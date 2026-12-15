@@ -1,0 +1,9 @@
+# This repository versions the design and implementation plan.
+!/docs/
+!/docs/**
+!/plans/
+!/plans/**
+
+.DS_Store
+.env
+.env.*
