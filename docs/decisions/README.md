@@ -2,7 +2,7 @@
 
 ## ADR-001: macOS native first
 
-**Accepted.** Use Swift with SwiftUI for the main window and AppKit for the recommendation panel. The critical surface must behave correctly across focus, fullscreen and two displays. Reuse compatible native helpers. A Rust core or Tauri shell would force a second capture/panel integration without a committed Linux user. Electron remains a fallback only if a signed native spike cannot preserve the core meeting path at reasonable cost. Do not claim an OS-version floor before testing the chosen APIs and capture path.
+**Accepted.** Use Swift with SwiftUI for the main window and AppKit for the recommendation panel. Prioritize the two-display call experience over a cross-platform shell. Verify focus, fullscreen and device permissions in the signed app. Do not infer a supported OS floor from an upstream recorder.
 
 ## ADR-002: Separate lifecycle ownership from model choice
 
@@ -10,8 +10,8 @@
 
 ## ADR-003: Local media and isolated storage
 
-**Accepted.** Audio, ASR and persistent meeting storage remain on the machine. Remote inference is optional and text-only with explicit destination and context scope. Turnlilt gets its own app identity and data directory. Do not open Sufflor's database for writes. Do not archive or delete the old repository or offer migration without a separate decision.
+**Accepted.** Audio, ASR and persistent meeting storage remain on the machine. Remote inference is optional and text-only with explicit destination and context scope. Turnlilt gets its own app identity and data directory. No access to another app's data or migration without a separate decision.
 
-## ADR-004: Hold the local summary runtime decision until the spike
+## ADR-004: Select local summary independently of live inference
 
-**Proposed gate.** Test parity using existing summary behavior, including cancellation, output language and long-meeting memory. Reusing the existing worker carries packaging cost but reduces behavior risk; a native engine removes Node only if it preserves the behavior. Do not replace working inference for language uniformity or force a permanent sidecar before measuring.
+**Proposed.** Choose a local runtime when building meeting review. Evaluate one viable path against requested language, factual accuracy, cancellation, memory and packaging on the target Mac. Compare another only if a requirement fails or a concrete trade-off remains. [Meetily's generation handling](../references.md#meetily-finalization-and-review) informs the job contract, not runtime selection. A failed summary must not invalidate capture, transcript or live help.

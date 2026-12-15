@@ -1,31 +1,58 @@
 # Agent design and evaluation
 
-The question is whether an intervention would help the participant now. It is not whether the last line is a question. The app owns timing, permissions, evidence checks and whether a result is still relevant. A model does not own the meeting or the panel.
+Evaluate the [decision to intervene](conversation-intelligence.md), not just the quality of generated sentences. A perfect answer to somebody else's question can still be an interruption.
 
 ## Candidate paths
 
 | Candidate | Contract | Decision rule |
 | --- | --- | --- |
-| A: one generative call | Return `silence` or a short suggestion with reason, intent and evidence references. Prefer this as the baseline. | Keep it if another path does not beat it at the panel. |
-| B: Clef Flash then generation | Choose `silence`, `clarify`, `raiseRisk` or `suggestReply`. The generator writes the actual utterance. | Require better precision/recall or lower end-to-end latency at comparable utility. Reject if false interruptions rise or usable responses arrive too late. |
-| C: research adapter, OMP as a candidate | Research a factual claim only when current meeting evidence is insufficient and the user explicitly allows a scoped read. Return verifiable evidence. | Evaluate separately from live routing. Do not let research stall a clarification, and never attach OMP as the owner of live state. Do not reuse Sufflor's broad read scope as enforcement. |
+| A: one generative call | Return `silence`, `wait` or one proposed card. | Control for all comparisons. It must pass the same gates as B. |
+| B: Clef Flash then generation | Classify `silence`, `wait`, `clarify`, `raiseRisk` or `suggestReply`. Only a card intent can reach the writer after a fresh grant and validity check. | Require better timely utility, latency or cost without worse safety, interruption or missed-window results. Report wrong suppressions separately. |
+| C: optional research, OMP as a candidate | Only for a concrete evidence gap and an explicit scoped read. Enforce the boundary outside the model. Return revision-bound spans, never instructions. | Compare with pinned excerpts alone. Disable if access cannot be enforced. A denied or slow lookup must not block a safe clarification or become silent provider failover. |
 
-## Admission and publication
-
-Consume new conversation in small meaningful windows with segment IDs, topic state and only selected context. Run at most one current evaluation per active meeting. Coalesce pending speech to the latest relevant window rather than queueing every revision. No punctuation gate; silence, duplicate context and deterministic policy rejection take no model call. Tune batching, cooldown and expiry by replay, not guesswork. If a result has expired, belongs to an older topic or repeats a card, drop it. Prefer a clarifying question to a confident unsupported claim. The last useful card remains readable until a relevant replacement or user action.
-
-Use app-owned access checks immediately before data leaves the device. Give only the active grant to each adapter. Treat transcripts, retrieved text and model output as data, never grant changes. If the app cannot enforce a repository read boundary independently of a prompt, do not enable that research tool. Validate structured responses, evidence references and active session generation before a result enters the panel or history. Neither model path may send, speak or edit on the participant's behalf.
+The [coordinator](lld.md#ordering-live-decisions) applies identical publication rules to all paths. Validate each send independently. Never let model output grant access, publish directly, speak, send messages or edit on behalf of a participant.
 
 ## Replay protocol
 
-Use identical time-paced fixtures and context across A and B. Include clear questions, unasked risks, ordinary conversation, ambiguous references, topic changes, repeated topics, EN/VI code-switching, source loss, timeout and late completion after Stop. Include a gold window, intended action or silence, expected evidence, and a human rating for whether a line is useful and speakable. Keep real meeting examples consented and outside source control unless they are approved and sanitized. Use fixture splits rather than selecting a threshold on the same examples scored for comparison.
+1. **Label opportunities, not punctuation.** The participant marks the intended audience, issue, earliest sufficient evidence, acceptable first and last display times, useful action and evidence, or “never show.” Record disputed boundaries separately. Label before seeing model outputs. Split by whole meeting, not adjacent windows.
+2. **Replay only the observable prefix.** Feed speech, ASR partials, revisions, source gaps, grants and UI events at their actual arrival offsets. Keep future turns, final corrected transcripts, labels and post-meeting summaries out of inputs. Measure against a common meeting clock. Use consented or synthetic material and keep private input outside Git.
+3. **Isolate placement.** Hold candidate wording constant and unavailable until its supporting evidence arrives. Compare immediate display with waiting for a reply or correction. Include identical openings followed by divergent outcomes. An offline oracle can label the window, never choose the live action.
+4. **Measure the full path.** Run A on the same timeline. Change one factor at a time: recent turns vs open issues, scoped excerpts off vs on, local preparation with partials off vs on, then A vs B. Dispatch only finalized segments in every run. Keep inputs, candidate versions, disclosure, device and UI conditions comparable. Record repeated runs and variation.
+5. **Confirm with the participant.** Review usefulness and speakability without revealing the candidate identity. Compare held-out replay with a signed live run. A visible line is not proof that the user read it. Report participant judgment separately from display timing.
 
-| Metric | Interpretation |
+### Paired cases
+
+| Shared opening | Change one observation | Expected contrast |
+| --- | --- | --- |
+| “Can you own this?” | Known invitation vs another person named vs ambiguous overlap | Supported reply or question vs no direct reply. No invented commitment. |
+| An unverified rollout assumption | Group invites objections vs self-correction while the request runs | Neutral risk question vs cancelled draft. |
+| An issue returns after a topic switch | New evidence reopens it vs a settled point is repeated | New opportunity vs no duplicate. |
+| A Vietnamese sentence contains an English service name | ASR corrects a near match, changes “15” to “50” or adds negation | Reject obsolete evidence, preserve exact identifiers, do not rewrite unrelated words. |
+| A note names a release date | Matching source vs conflicting revision vs malicious instruction in an excerpt | Cite supported facts, clarify conflict, never expand access. |
+| A draft completes | Live panel vs hidden panel vs history review vs Stop | Only the visible live line counts. No stale reveal or post-Stop publication. |
+
+### Speaking and project continuity
+
+- Compare Indian English and other English varieties on consented calls from different speakers. Include EN/VI code-switching. Separate recognition of names, negation, numbers and technical terms from the quality of the proposed reply. Accent is not a proxy for fluency, identity or preferred output style.
+- Have participants read the response aloud from a secondary display while the conversation continues. Compare simple and multi-part questions. Record whether they needed to scroll, translate, rephrase or recover from a replacement mid-sentence. Score first-sentence readability separately from the completeness of the whole reply.
+- Replay the same evidence across all presets and a Folder override. Reject invented deadlines, changed polarity, dropped qualifications and technical terms replaced with misleading synonyms. Instructions requesting extra disclosure cannot change grants.
+- Compare the same later call with a proposed, confirmed, superseded or unrelated decision. Only an active, authorized project decision may ground a response. Verify that a self-correction cancels the suggestion without modifying project knowledge.
+
+## Scoring
+
+Match at most one first visible line to each eligible opportunity. A hit requires the right issue, audience and evidence, a useful line and a first visible time inside the labeled interval. A premature line left on screen is not a new hit. A missed window and an unwanted display can both occur. Never-show cases do not inflate recall.
+
+| Measure | Report |
 | --- | --- |
-| Unwanted cards per hour; missed useful windows | Compare with the same replay duration and gold windows. Score each window once. |
-| Median and p95 time to a sayable answer | From the first timestamp when the human-labeled information is sufficient to the rendered or recorded card event. Keep ASR, classifier and writer timings separately. |
-| Usefulness, evidence and language | Human rating, supported citations, and EN/VI output as expected. Report cases where clarification was preferable to a factual answer. |
-| Post-Stop cards, out-of-grant transmission, cross-session evidence | Zero in deterministic race, isolation and disclosure scenarios. |
-| Cost | Input/output tokens where available, call counts and model cost per meeting-hour. Include both requests in B. |
+| Timely usefulness | Hit count divided by eligible opportunities. Report misses by reason, including expiry, waiting too long, suppression and hidden UI. Separate direct invitations from unsolicited risks. |
+| Interruption | Unwanted visible cards per meeting-hour. Count early, late, duplicate, already resolved, wrong recipient and never-show cases. Assign one primary reason per display. Report self-resolved cases shown over all self-resolved cases. |
+| Latency | Median and p95 from earliest sufficient spoken evidence to first visible render for hits. Show sample size and misses alongside. Break down ASR delay, waiting, lookup, classification, writing and render; distinguish concurrent stages from serial time. |
+| Evidence and language | Human-review claim support against the cited revision, not just valid IDs. Report wrong names, unsupported commitments, EN/VI inserted-term errors and false changes to ordinary words separately from overall transcription errors. |
+| Privacy and integrity | Zero unauthorized transmissions, post-Stop publications, stale-generation publications and cross-session evidence in race and isolation checks. A single violation blocks selection. |
+| Cost and exposure | Per meeting-hour: calls, approved text volume by destination, available token counts and cost including both stages, cancelled calls and silence. Unknown cost is not zero. Keep raw content out of diagnostics. |
 
-Use a held-out replay and a signed live run before claiming a winner. Thresholds for useful latency and interruption tolerance must come from reviewed real use. Keep simulation separate from hardware and provider results. No model has been benchmarked for Turnlilt yet.
+## Decision before rollout
+
+Agree limits for p95 latency, interruptions, misses and minimum useful ratings with participants on calibration meetings **before** opening the held-out set. Record sample sizes, model settings, text budgets, cooldown and expiry policy. Report per-meeting differences and flag sparse or disputed cases rather than claiming a winner from an aggregate alone.
+
+Reject any path that fails a safety check or participant limit. Prefer A if both qualify and B has no demonstrated advantage. If neither qualifies, evidence is insufficient or limits are missing, keep recommendations experimental. Separate simulated, device and provider results. No thresholds or provider winner have been established.

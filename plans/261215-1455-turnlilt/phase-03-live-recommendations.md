@@ -1,9 +1,20 @@
+---
+phase: 3
+title: "Live recommendations"
+status: pending
+priority: P2
+effort: ""
+dependencies: [2]
+---
+
 # M3: Live recommendations
 
-**Depends on:** M2 passed. **Status:** Pending.
+**Entry:** M2 accepted. Use the [evaluation protocol](../../docs/agent-evaluation.md). A test session never implies permission for a remote call.
 
-- Implement the request lifecycle with app-owned coalescing, disclosure, expiry, deduplication and active generation check before publishing. Connect the panel without coupling it to the provider.
-- Implement the one-call baseline and the typed classifier plus generator as evaluation candidates. Record evidence references and feedback. Compare on identical paced fixtures and held-out meetings, using the rubric in [Agent evaluation](../../docs/agent-evaluation.md).
-- Evaluate OMP research separately with a real scope boundary. An unavailable or denied adapter must not stop local capture or become silent failover. Test late responses after Stop, topic changes, hallucinated evidence, untrusted text and mismatched grants.
+- [ ] **S07 · Follow a changing conversation.** Extend S04 with [bounded working memory](../../docs/conversation-intelligence.md#state-owned-by-the-session). Coalesce speech and suppress repeats. Compare immediate placement with waiting on identical prefixes. Exercise another addressee, group invitation, overlap, a corrected premise and a reopened topic. Invalidate obsolete drafts within a topic. Keep call focus, review older cards, return to live without a backlog and save feedback for S12 (UX-01, UX-07, UX-10, UX-11).
+- [ ] **S08 · Withdraw permission mid-request.** Exercise revocation between classifier and writer, expired input, Stop, late responses, untrusted instructions, invented citations, wrong destination and provider loss. Require zero unauthorized sends, stale cards or cross-session evidence. Local recording must continue during provider loss (UX-04, UX-08, UX-09). Assess OMP separately; leave it disabled unless a scoped read is independently enforceable and approved.
+- [ ] **S09 · Decide whether a second call helps.** Freeze participant limits and meeting splits before scoring. Run the [replay comparisons](../../docs/agent-evaluation.md#replay-protocol) one factor at a time, then compare A with Clef Flash plus generation on held-out meetings and a signed live run. Report [scores](../../docs/agent-evaluation.md#scoring) by opportunity type, including wrong suppressions, first visible latency, exposure and both calls. Apply the same safety checks to both paths.
 
-**Evidence:** replay report compares unwanted cards per hour, missed windows, usefulness, p95 time to a usable line and estimated costs. Zero post-Stop cards and out-of-grant calls. If there is no win, ship baseline, not an unproved split pipeline. Leave OMP disabled if a narrow read grant cannot be enforced.
+**Reading and timing checks:** In S07, prioritize a direct invitation over a speculative risk. Do not replace an answer mid-read with a routine update. Remove it on correction or resolution. In S08, test untrusted project instructions and partial-derived text at each outbound boundary. In S09, run the [read-aloud protocol](../../docs/agent-evaluation.md#speaking-and-project-continuity) for both paths. Separate recognition mistakes from wording failures. Report rephrasing, premature replacements and misses by audience and input variety. Run cross-meeting cases only after S12, not as an M3 dependency.
+
+**Exit:** Record the qualified path and trade-offs. If neither qualifies or the comparison lacks evidence, return to refinement. Do not promote the baseline by default.

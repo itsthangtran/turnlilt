@@ -1,9 +1,17 @@
+---
+phase: 5
+title: "Signed rehearsal"
+status: pending
+priority: P2
+effort: ""
+dependencies: [3, 4]
+---
+
 # M5: Signed rehearsal
 
-**Depends on:** M3 and M4 passed. **Status:** Pending.
+**Entry:** M3 and M4 accepted. Use the [scenario list](../../docs/product-design.md#acceptance-scenarios) and [verification guide](../../docs/verification.md).
 
-- Use a signed build in a controlled two-display scenario before scheduling a consented meeting. Exercise [UX-01 to UX-06](../../docs/product-design.md#acceptance-scenarios), including panel hide, focus, source loss, restart and stale work.
-- Record timing and feedback without raw private content in Git. Compare the observed recommendation experience against replay. Rehearse provider loss and verify the app keeps recording and clearly explains unavailable recommendations.
-- Update setup documentation with actual toolchain, permissions and support bounds. Verify Sufflor still opens its own data if a fallback is needed. Release and data migration require a separate decision.
+- [ ] **S13 · Rehearse on two displays.** Run UX-01 through UX-16 on a signed build with controlled input. Include permission denial, source and provider loss, revocation, restart, stale work and display changes. Repeat the same opening with a different addressee, a self-correction and conflicting EN/VI evidence. Run the [speaking and project continuity cases](../../docs/agent-evaluation.md#speaking-and-project-continuity) across two calls and an unrelated project. With synthetic cards, inspect the receiver's view before and after Hide during screen sharing. Verify no reappearance while hidden. Record a verdict per scenario. Any failure blocks a real meeting.
+- [ ] **S14 · Review a consented meeting.** After S13 acceptance, confirm participants, retention and text destination before Start. Compare observed timing, interruptions and feedback with replay limits. Reopen the session and verify the retained or audio-free review path. Document tested setup, permissions and known limits without private content.
 
-**Evidence:** list each device scenario and result, measured timings, and unresolved rollout blockers. If a privacy or data-integrity scenario fails, do not promote the build.
+**Exit:** Review the scenario results, observed differences and unresolved risks. Stop on privacy or integrity failure. A passed rehearsal does not authorize release or migration.

@@ -1,32 +1,48 @@
+---
+title: "Turnlilt delivery plan"
+description: "Deliver a macOS meeting prompter one independently reviewed product increment at a time."
+status: pending
+priority: P2
+effort: ""
+branch: main
+tags: [macos, design]
+created: 2026-12-15
+---
+
 # Turnlilt delivery plan
 
-**Status:** Pre-implementation plan. Do not start this plan's engineering phases until review accepts the docs and this gate. A checked documentation link is not evidence that a native spike or benchmark passed.
+**Draft. No active sprint. M1 has not started.** The user must accept the design and explicitly select a sprint before engineering starts. The first candidate is S01 only. A milestone is a review boundary, not a batch of work to run.
 
-## Inputs
+[Design guide](../../docs/README.md) · [Acceptance scenarios](../../docs/product-design.md#acceptance-scenarios) · [Evidence rules](../../docs/verification.md)
 
-[Product and UX](../../docs/product-design.md) · [HLA](../../docs/hla.md) · [ADRs](../../docs/decisions/README.md) · [LLD](../../docs/lld.md) · [Agent design and evaluation](../../docs/agent-evaluation.md) · [References](../../docs/references.md)
+**Design review before engineering:** Walk through the [paired examples](../../docs/agent-evaluation.md#paired-cases) and [proposed policy](../../docs/conversation-intelligence.md). The [research report](../reports/261215-1539-research-conversation-intelligence.md) explains the trade-offs and open questions. Agreement on the design does not authorize a sprint or a provider.
 
-## Engineering milestones
+## Product backlog
 
-| ID | Depends on | Deliverable | Gate and stop condition |
+| Milestone | Entry | Proposed sprints | Decision at review |
 | --- | --- | --- | --- |
-| [M1](phase-01-signed-spikes.md) | Design review | Signed macOS harness for capture, panel, and a summary runtime spike. Pin requirements and toolchain only after testing. | Start and Stop with real mic/system audio, no focus theft across fullscreen and display reconnect, local summary survives cancellation. If capture or summary parity requires replacing an engine, record the evidence and revisit the stack before proceeding. |
-| [M2](phase-02-session-core.md) | M1 | Session coordinator, scoped Space/Folder context, timestamp and audio store, local capture and ASR with scoped hotwords. | Deterministic tests for state, revisions, device loss, crash recovery, Stop flush, EN/VI terms and session isolation. Real recording has a stable timeline; no Sufflor writes. |
-| [M3](phase-03-live-recommendations.md) | M2 | Live recommendations and replay comparison A/B. Assess any OMP research adapter independently. | Compare latency, interruptions, misses, usefulness and cost against baseline. Exercise stale completion, opt-out, disabled provider, scope and untrusted input. No default Clef or OMP until the evidence supports it. |
-| [M4](phase-04-meeting-review.md) | M2 | Whole Library/History flow with summary and playback. | Reopen two known sessions and check correct audio seeks, missing audio, summary language, failed regeneration, and context isolation. Verify playback on the real macOS surface. |
-| [M5](phase-05-signed-rehearsal.md) | M3 and M4 | Integrated signed rehearsal on two displays and a consented real meeting. | Exercise UX-01 through UX-06; record known runtime limits and document actual setup. Keep Sufflor installed and data untouched for fallback. No remote promotion or migration is implied. |
+| [M1: native meeting](phase-01-native-meeting.md) | Design acceptance and sprint approval | S01–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
+| [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06 | Can I say a grounded response aloud without assembling fragments, and recover the right project context? |
+| [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09 | Does a safe candidate meet participant limits on replay and live input? |
+| [M4: review](phase-04-meeting-review.md) | M2 accepted; S12 also needs S07 | S10–S12 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
+| [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-16 on a signed build? |
 
-## Verification and rollback
+## Validation log
 
-For each milestone use the narrowest test that exercises the changed contract, plus the real app for permission, hardware and window claims. Capture evidence with synthetic or consented recordings; do not commit call audio, private transcript, provider credentials or repo contents. Keep file formats explicitly versioned when implementation creates them. If an incremental change cannot satisfy a gate, leave the previous passing signed build usable and disable the affected new path without deleting data. For a failed storage migration, restore a pre-change backup before retrying. No old-suite test proves new Swift code.
+The design review selected [personal speaking preferences](../../docs/product-design.md#speaking-preferences), project overrides and an optional confirmation step for [project decisions](../../docs/lld.md#project-decisions). S04 must work with defaults before settings exist. S05 uses approved references, not prior meeting transcripts. S12 adds confirmed decisions to the same evidence path. No gate depends on a new provider or on access to earlier calls.
 
-## Ready for implementation
+**Separate product decision, not a sprint:** Evaluate “Phrase my thought” against the existing proactive response using a participant's own short Vietnamese thought. Compare meaning preservation, time to speak and focus disruption. The input would be user-initiated, never automatic speech. Do not add an input surface or backlog commitment without a separate decision.
 
-- The repository contains the PRD/UX, HLA, ADRs, LLD, agent evaluation and pinned sources above with working internal links.
-- The first engineering milestone names the signed device tests that can invalidate the design. Later milestones name dependencies, observable acceptance and failure behavior.
-- Turnlilt has no feature code. Sufflor is deprecated without archiving, migration, or edits to its working tree.
-- Review accepts this package before an implementation workflow starts. The engineering gates are intentionally not marked passed.
+No runtime behavior has been verified. Timing limits, acceptable interruptions and misses remain calibration decisions before held-out evaluation. Neither design agreement nor plan validation authorizes S01.
 
-## Handoff
+## Sprint working agreement
 
-Objective: build the approved macOS-native meeting prompter, starting with M1. Do not implement M2 until M1 proves capture, overlay and summary viability. Stop and ask only when a failure invalidates the chosen stack, a change needs to disclose additional data, or the work would migrate/delete existing data or change an approved scope boundary.
+Start with the [upstream review](../../docs/references.md). Integrate into the product and test Turnlilt's requirements. Propose a separate experiment only for an unresolved question that could change a decision. State the alternatives, time limit and deciding observation before asking for approval. Summary selection belongs to S11, not the live path.
+
+- **Refine.** The user owns priority and acceptance. Sprint IDs identify proposals, not dates. S10 or S11 may move ahead of model evaluation once their prerequisites hold. Keep one sprint active. Split an oversized item before committing to it.
+- **Ready.** Record the selected ID, goal, owner, timebox, exclusions, dependencies, approved inputs and pass criteria in the phase. Resolve missing device access, consent or measurement limits before starting the affected work. An unchecked box is backlog, not permission.
+- **Execute.** The implementer works on that increment only. At a session boundary record what changed, evidence, blockers and the next safe action in the phase. Resume from that record, not from an old handoff or an agent's task list.
+- **Review.** Demo the stated outcome and failure case. Link sanitized evidence. The user accepts, requests changes or stops. Leave rejected or blocked items unchecked. A negative spike result is useful evidence, not a passing milestone.
+- **Done.** Check the item only after acceptance, reconcile phase status and affected docs, and record one lesson or backlog change if needed. Stop. Approval never rolls forward to another sprint. Review the milestone exit separately when all its items pass.
+
+If a gate fails, preserve the last working build and valid data. Back up before schema changes and restore the backup on failed migration. Reopen the relevant decision for a stack change or broader disclosure. No sprint authorizes release, data migration or provider enrollment.
