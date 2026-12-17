@@ -1,0 +1,107 @@
+# Session lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> Preparing: Start
+  Preparing --> Recording: capture ready
+  Preparing --> Failed: cannot start
+  Preparing --> Stopping: user stops
+  Recording --> Stopping: Stop or unrecoverable capture fault
+  Stopping --> Cancelled: stopped before capture
+  Stopping --> Saved: local drain and final commit
+  Stopping --> Recoverable: interrupted with a committed prefix
+  Stopping --> Failed: no recoverable data
+```
+
+Saving is the user-visible part of Stopping after inputs close. Saved requires a complete local commit. An interrupted or incomplete capture with committed data is Recoverable, not a clean save. A crash with no committed data cannot promise recovery. Stop never reopens the same session.
+
+## Start Meeting
+
+```mermaid
+sequenceDiagram
+  participant UI as Start entry
+  participant Session
+  participant Store
+  participant Capture
+  UI->>Session: Explicit Start
+  Session->>Session: Resolve scope and check permissions
+  alt Blocked
+    Session-->>UI: Explain without recording
+  else Valid
+    Session->>Store: Persist setup and ready revisions
+    Store-->>Session: Commit result
+    opt Committed and not cancelled
+      Session->>Capture: Open selected inputs
+      Capture-->>Session: Ready or source fault
+      Session-->>UI: Recording or failure
+    end
+  end
+```
+
+Use the [shared records](../lld.md#records-and-contracts) for identity and clocks. `Start` allocates a session ID and persists the resolved Space/Folder, language preferences, disclosure policy and retention setting before recording. A per-session serial coordinator owns state transitions. Capture can report `available`, `silence`, `unavailable` or `ended` per source. Silence keeps the session alive. If one input fails, disclose the gap and continue on the remaining input only if that source was already granted. If the last input is lost, finish with a visible incomplete-recording status. The panel is a projection of state and never becomes a second session owner.
+
+## Stop and finalization
+
+```mermaid
+sequenceDiagram
+  participant UI
+  participant Session
+  participant Capture
+  participant Store
+  UI->>Session: Stop
+  Session->>Session: Close live gate and freeze offsets
+  Session->>Capture: Close inputs
+  Capture-->>Session: Inputs closed
+  Session-->>UI: Saving
+  Session->>Session: Drain accepted frames within deadline
+  Session->>Store: Finalize transcript and media status
+  Store-->>Session: Commit outcome
+  Session-->>UI: Saved, incomplete or failed
+```
+
+Cancel pending work at the cutoff and reject late completions by session ID and generation. Local drain may finish the transcript, but must not schedule inference or change the displayed card. Stop is idempotent. After a crash, reopen a recoverable saved prefix and mark the session incomplete. Never resume capture automatically or hide a gap. Post-meeting summary is a separate cancellable job over saved data.
+
+## Continuation
+
+- **Resume:** Accept any finished note. Resolve the proposed scope again and require explicit Start through Resume. Never infer permission from the note’s location. A missing Space blocks capture. Reject a different Space and require a new note.
+- **Switch active Folder:** Confirm the target within the same Space. Close the old session through Stop, discard live memory and cancel pending work. Start the next session only after successful close and fresh checks. Never carry transcript, recommendations or grants into the new live context. If the transition fails, show the interruption and preserve prior data. Never silently restart.
+- **Duplicate action:** Serialize Start, Resume and switches. Ignore repeated activation while preparing or recording the requested session. A move in Library never triggers a switch.
+
+## Switch Meeting
+
+Use one serialized transition for all [entry points](../product-design.md#before-the-meeting). Match the active event by occurrence, not title or recurring series. The same occurrence opens its note. Ignore duplicate or competing activations while a switch is pending. An explicit user Stop cancels pending starts, including during finalization. Reject late callbacks from cancelled transitions.
+
+```mermaid
+sequenceDiagram
+  participant UI
+  participant Session
+  participant Capture
+  participant Store
+  UI->>Session: Switch from A to B
+  Session->>Session: Preflight B while A records
+  alt B blocked
+    Session-->>UI: A still recording, offer Stop
+  else B ready
+    Session->>Capture: Apply Stop to A
+    Capture-->>Session: Inputs closed
+    Session->>Store: Drain and finalize A
+    Store-->>Session: Save outcome
+    opt Complete save and switch still pending
+      Session->>Session: Recheck B and use normal Start
+    end
+  end
+```
+
+1. **Check B while A records.** Bind the explicit switch to A and the displayed destination B. Validate Space, Folder, inputs, permissions, retention and processing choice locally. Do not open B’s inputs, send text or change A. Cancellation or a blocked check leaves A recording with Stop available. Require a fresh action after a blocked attempt.
+2. **Finish A.** Apply the normal Stop cutoff, close inputs, drain within the deadline and commit locally. Do not wait for inference, summary or provider responses. Never admit B on timeout, partial save or failure. Preserve committed data and offer recovery only when possible. A separate Start requires an informed action after protecting recoverable data.
+3. **Recheck B.** After a successful save, validate the displayed setup and any fresh authorization again. A changed destination, lost input or invalid grant blocks admission. Show the change for explicit review rather than substituting a source or project. A stays saved. Never restart it automatically.
+4. **Start B.** Use ordinary preparation with a new note and session, including across Spaces. Resolve vocabulary and project overrides afresh. Do not reuse A’s memory, transcript, suggestions, Ask results or grants. Only personal preferences and a pending manual Hide carry over. Reassess sharing before rendering. If opening B fails, close partial inputs and report B as not started.
+
+## Ordering and failure rules
+
+- Allow one active capture. Persist setup before opening inputs. Check all selected permissions first. Denial or a failed setup write ends preparation without recording. Stop during preparation invalidates pending opens. Close late handles and discard an empty attempt rather than creating a meeting.
+- Serialize Stop, revocation, send and publication decisions. At Stop, freeze the last accepted frame offset per source. Reject later frames, even if their timestamps are earlier. Keep the capture indicator until all inputs close. Bound the drain by a deadline fixed before the run. On timeout mark the missing tail incomplete. Never wait for a provider.
+- Enforce [live disclosure](disclosure.md#live-grants) before sending.
+- Accept only newer revisions of the same segment. If a supporting revision changes, invalidate pending results and retire the affected live card. Keep its original evidence revision in history. Do not resolve a saved citation through the latest Folder contents.
+- With retention off, keep raw frames in memory only. On a write failure, stop capture, preserve the last committed prefix and report any missing tail. If nothing was committed, report a failed save rather than promising recovery.
+- Resolve Keep Audio per session from the explicit override or app default (initially Off). For 7, 30 or 90 days, expire media relative to capture end. Until Deleted has no automatic expiry. Block expired playback, remove expired media including on restart, and preserve transcript timestamps. Surface deletion failures. Never change earlier sessions when a preference changes.

@@ -5,10 +5,13 @@ The [Main flow reconciliation](design/README.md#main-flow-decisions) records the
 | Question | Authority |
 | --- | --- |
 | What should a participant experience before, during and after a call? | [Product requirements and acceptance scenarios](product-design.md) |
-| How do personal style, project knowledge and meeting history interact? | [Speaking preferences](product-design.md#speaking-preferences), [context resolution](lld.md#context-resolution) and [confirmed decisions](lld.md#project-decisions). |
+| How do personal style, project knowledge and meeting history interact? | [Speaking preferences](product-design.md#speaking-preferences), [context resolution](lld.md#context-resolution) and [confirmed decisions](architecture/project-sources.md#project-decisions). |
 | What should each screen look like, and where does the design depart from these documents? | [Design snapshot](design/README.md), a copy of the claude.ai artifacts. It does not decide behavior. |
 | Which decisions are settled, and what did the upstream projects demonstrate? | [Architecture decisions](decisions/README.md) and [Yogurt, Luna Translator and Meetily source review](references.md). Source review does not establish runtime behavior. |
-| Who owns a request, window or write? | [Architecture](hla.md) and [session and data contracts](lld.md) |
+| Who owns a request, window or write? | [Architecture](hla.md) and [shared records and presentation](lld.md) |
+| When do inputs open, close or switch? | [Session lifecycle](architecture/session-lifecycle.md) |
+| Which project sources can support a reply? | [Project sources](architecture/project-sources.md) |
+| What can leave this Mac, and what does cancellation mean? | [Disclosure and request control](architecture/disclosure.md) |
 | Who should respond, and when should the panel stay quiet? | [Conversation intelligence](conversation-intelligence.md) defines the proposed policy for timing, context and evidence. |
 | How do we know a suggestion helped? | [Agent evaluation](agent-evaluation.md) separates placement, usefulness and safety. |
 | What counts as proof? | [Verification guide](verification.md) |

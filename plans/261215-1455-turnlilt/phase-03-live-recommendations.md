@@ -22,4 +22,8 @@ dependencies: [2]
 
 **Reading and timing checks:** In S07, prioritize a direct invitation over a speculative risk. Do not replace an answer mid-read with a routine update. Remove it on correction or resolution. In S08, test untrusted project instructions and partial-derived text at each outbound boundary. In S09, run the [read-aloud protocol](../../docs/agent-evaluation.md#speaking-and-project-continuity) for both paths. Separate recognition mistakes from wording failures. Report rephrasing, premature replacements and misses by audience and input variety. Run cross-meeting cases only after S12, not as an M3 dependency.
 
-**Exit:** Record the qualified path and trade-offs. If neither qualifies or the comparison lacks evidence, return to refinement. Do not promote the baseline by default.
+- [ ] **K02 · Ground live replies in a project.** After K01 and S07, retrieve bounded pinned passages by text, identifiers and supported references. Demonstrate [UX-22](../../docs/verification.md#sources-and-disclosure) with conflicting evidence and stale revisions. Show citations in Why This. Compare misses and latency before adding retrieval complexity.
+
+**S08 and S09:** Exercise UX-23 and UX-24 for each live send. Evaluate K02 against the same opportunity limits as S09. Never count late research as timely help.
+
+**Exit:** Review K02 and disclosure evidence. Record the qualified path and trade-offs. If neither qualifies or the comparison lacks evidence, return to refinement. Do not promote the baseline by default.

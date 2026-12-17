@@ -14,7 +14,7 @@
 
 ## ADR-005: Separate note identity from capture authority
 
-**Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../lld.md#ask-and-note-review) on every read.
+**Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../architecture/disclosure.md#ask-and-note-review) on every read.
 
 ## ADR-006: Keep Ask separate from live assistance
 
@@ -23,3 +23,11 @@
 ## ADR-004: Select local summary independently of live inference
 
 **Proposed.** Choose a local runtime when building meeting review. Evaluate one viable path against requested language, factual accuracy, cancellation, memory and packaging on the target Mac. Compare another only if a requirement fails or a concrete trade-off remains. [Meetily's generation handling](../references.md#meetily-finalization-and-review) informs the job contract, not runtime selection. A failed summary must not invalidate capture, transcript or live help.
+
+## ADR-007: Prepare selected sources locally
+
+**Accepted.** A Folder can reference multiple local files, directories or checkouts. Choosing a source grants read access for [offline preparation](../architecture/project-sources.md#add-source), not transmission. Avoid a mandatory account, external indexer, model download or setup wizard. Partial coverage must be visible. This trades automatic access to upstream changes for user control and leaves the original files untouched.
+
+## ADR-008: Retrieve evidence by scope and revision
+
+**Accepted.** Use a [local project map](../architecture/project-sources.md#local-project-map) instead of passing a checkout to the model. Live gets a bounded lookup against pinned revisions. Explicit Ask can investigate further within its own scope. A missing revision costs an answer rather than silently substituting newer content. Evaluate more complex retrieval only against measured misses.

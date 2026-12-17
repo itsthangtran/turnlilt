@@ -15,7 +15,13 @@ Use a local profile with optional name, aliases and role. Set up permissions and
 
 Edit shared hotwords on the Space page and project terms on the Folder page. Show the merged result on demand. Folder spelling wins duplicates. Changing a glossary affects the next session, not the current one.
 
-### Speaking preferences
+### Project sources
+
+In a project Folder, choose **Add Source**, select a local document, directory or cloned repository and choose Open. Repeat for other sources. After system permission, there is no configuration step. Turnlilt [prepares sources offline](architecture/project-sources.md#add-source) and shows what is ready, incomplete or inaccessible. Start works immediately. New content applies to the next recording.
+
+Why This identifies the file, passage and version behind a claim or says the source is unavailable. A checkout does not prove production behavior. Remove Source stops its use without touching the original. Neither attachment nor local processing grants permission to share.
+
+## Speaking preferences
 
 Default to **Simple & Natural** without setup. Offer **Professional** and **Casual** alongside it. Show how each would phrase the same example. Personal settings cover preferred response language, style, brevity and optional instructions such as “Use short sentences and keep the technical terms.” A project may override these settings without changing other projects. Show inherited values and let the participant restore them.
 
@@ -89,7 +95,14 @@ Offer to pin a proposed decision directly from the note. Show its source and tim
 
 Ask runs only on an explicit question. In Live, use authorized content of this meeting. In a note, limit answers to that note. Folder and Space questions cover only authorized sources in the selected scope. Library Home requires a scope before searching multiple projects. Never search across Spaces.
 
-Cite the transcript or approved evidence at its original revision. When support is missing, say so. Ask has [separate permissions](lld.md#ask-and-note-review), never silently uses a remote service and cannot update project knowledge or feed proactive suggestions.
+Cite the transcript or approved evidence at its original revision. When support is missing, say so. Ask has [separate permissions](architecture/disclosure.md#ask-and-note-review), never silently uses a remote service and cannot update project knowledge or feed proactive suggestions.
+
+In a project, explicitly ask to investigate linked documentation, code or tests. Distinguish local defaults from deployment and cite supporting versions. Questions about a meeting do not automatically search a repository. Stop waiting at any time without ending recording.
+
+## Remote review
+
+- **D20:** Cancel before sending or stop waiting afterwards. Turnlilt distinguishes an unsent request, a confirmed send and uncertain delivery. A timeout is not proof that nothing left the Mac. See [message rules](architecture/disclosure.md#cancellation-and-delivery).
+- **D21:** Review what may leave this Mac before allowing remote assistance. Live approval covers one recording. Each remote question has its own review, including follow-ups. Show the [effective fields and exclusions](architecture/disclosure.md#permitted-fields), not an unconditional list. Keep on-device processing as the default. Revoking remote help does not stop recording.
 
 ## Acceptance scenarios
 
@@ -115,6 +128,10 @@ Cite the transcript or approved evidence at its original revision. When support 
 | UX-18 | Keep Suggestions Floating survives restart. With Live visible, show one eligible current reply in the panel or dock, never both. Hide suppresses both. |
 | UX-19 | Notification, menu and Library show and enforce the same effective setup for the same meeting. Concurrent actions start at most one session. |
 | UX-20 | A blocked switch leaves the current meeting recording until Stop. Once stopped, it must save successfully before a fresh check and a new note. No overlapping capture, inherited grant or silent failure. |
+| UX-21 | Attach multiple sources offline without settings. Start during preparation. Revoking one source prevents its use without interrupting the meeting or modifying files. |
+| UX-22 | Live cites the pinned passage or asks for clarification. An explicit project question can trace related evidence. Neither substitutes a newer revision nor claims to know production from local code. |
+| UX-23 | Cancel, Stop, timeout and revocation report only known transmission facts. Late results never appear. |
+| UX-24 | Review lists every permitted category. Excluded text cannot leak through derived content. A follow-up never reuses a question or recording grant. |
 
 ## Non-goals
 

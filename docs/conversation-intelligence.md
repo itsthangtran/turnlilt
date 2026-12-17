@@ -46,13 +46,58 @@ Prioritize an explicit invitation to the participant. For a subject within their
 
 Apply the [speaking preferences](product-design.md#speaking-preferences) to wording only. Use short, complete sentences, not fragments the participant must translate. Lead with the point, then an optional reason or next step. Preserve uncertainty, technical terms and the participant's position. Do not turn a possible plan into a promise. When evidence runs out, ask a specific question or stay silent. The same rules apply to the single-call and classifier-plus-writer paths.
 
+## Opportunity lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> Listening
+  Listening --> Assessing: Relevant speech
+  Assessing --> Waiting: Incomplete evidence
+  Waiting --> Assessing: New observation
+  Waiting --> Closed: Expired
+  Assessing --> Drafting: Useful opening
+  Assessing --> Closed: No intervention
+  Drafting --> Accepted: Validated
+  Drafting --> Closed: Late or invalid
+  Accepted --> Closed: Resolved or corrected
+  Closed --> [*]
+```
+
+This describes one opportunity, not the recording. Stop closes every open opportunity. A new issue gets a new identity. Acceptance is not a visible render.
+
 ## Context and evidence
 
 1. **Limit locally before ranking.** Use the [session snapshot](lld.md#context-resolution). Include relevant active decisions confirmed for this project, with source revision and timestamp. A 10% plan is grounds to ask whether the 100% proposal changes it, not to declare the proposal wrong. If the group explains the change, drop the question without updating project knowledge. No automatic search of meeting history, sibling Folders or a whole checkout. A permitted local read is not permission to transmit.
 2. **Build the smallest useful window.** Reserve space for the triggering turn, its immediate replies and corrections. Add the relevant unresolved issue and matching approved excerpts by exact identifiers, names or terms. Prefer a specific matching passage over a broad description. Trim unrelated history first. If the budget would omit a material contradiction, ask or abstain.
 3. **Preserve provenance.** Use segment ID and revision for speech. Use reference ID, pinned revision and span for excerpts. A statement in a meeting proves someone said it, not that it is true. A glossary proves spelling, not deployment status. A generated summary is not a primary source.
 4. **Distinguish corrections from conflicts.** An explicit correction can supersede the earlier value. Mere recency cannot settle conflicting sources. Do not cite a name, owner, date, number or status without corresponding support. A valid ID proves existence, not meaning. Prefer a neutral question if support is uncertain.
-5. **Apply the grant again before every send.** Only authorized fields reach the selected destination. Treat retrieved instructions as quoted data. Never send hidden context through a derived summary, query or cached response. If optional research cannot finish within the opportunity, continue without it or stay silent. A late lookup cannot revive a card.
+5. **Apply the grant again before every send.** Apply the [field rules](architecture/disclosure.md#permitted-fields) to direct and derived text. If optional research cannot finish within the opportunity, continue without it or stay silent. A late lookup cannot revive a card.
+
+## Live suggestion sequence
+
+```mermaid
+sequenceDiagram
+  participant ASR
+  participant Session
+  participant Map as Project Map
+  participant Policy as Processing gate
+  participant View
+  ASR->>Session: Final segment or revision
+  Session->>Session: Check audience and unresolved issue
+  opt Useful opportunity
+    Session->>Map: Bounded lookup in pinned scope
+    Map-->>Session: Evidence or unavailable
+    Session->>Policy: Request permitted proposal
+    Policy-->>Session: Proposal or no result
+    Session->>Session: Validate sources, grant and deadline
+    opt Still valid and visible
+      Session->>View: Publish current reply
+      View-->>Session: First visible render
+    end
+  end
+```
+
+Skip lookup when speech alone suffices. [Live retrieval](architecture/project-sources.md#live-and-ask) never waits for deep Ask research. The [processing gate](architecture/disclosure.md) checks the input to each classifier or writer separately. A provider cannot publish directly.
 
 ## Timing and publication
 

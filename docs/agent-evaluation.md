@@ -41,6 +41,12 @@ The [coordinator](lld.md#ordering-live-decisions) applies identical publication 
 - Replay the same evidence across all presets and a Folder override. Reject invented deadlines, changed polarity, dropped qualifications and technical terms replaced with misleading synonyms. Instructions requesting extra disclosure cannot change grants.
 - Compare the same later call with a proposed, confirmed, superseded or unrelated decision. Only an active, authorized project decision may ground a response. Verify that a self-correction cancels the suggestion without modifying project knowledge.
 
+## Project evidence comparison
+
+Use approved synthetic repositories with labelled passages, plausible distractors in another Folder, unsupported formats and conflicting revisions. Pair exact identifiers with paraphrases, then compare pinned excerpts, lexical lookup and lightweight symbol references on the same frozen split. Score correct source and revision, abstention on missing evidence, retrieval misses and time to the first useful visible reply. Report cold preparation, incremental refresh, disk and memory separately. A 150 ms warm lookup p95 is a benchmark hypothesis, not a release limit.
+
+Try semantic indexing or a research tool only if measured misses justify it. Compare deeper Ask separately from Live. Under a stalled lookup, capture and Stop must still run. Seed distinct synthetic markers in forbidden code, private instructions and partial speech. Check outbound questions, summaries, cached prompts and research terms for those markers and paraphrases. Inspect actual permitted test traffic locally, never put payloads in reports. Apply the [disclosure checks](verification.md#sources-and-disclosure) to each candidate.
+
 ## Scoring
 
 Match at most one first visible line to each eligible opportunity. A hit requires the right issue, audience and evidence, a useful line and a first visible time inside the labeled interval. A premature line left on screen is not a new hit. A missed window and an unwanted display can both occur. Never-show cases do not inflate recall.

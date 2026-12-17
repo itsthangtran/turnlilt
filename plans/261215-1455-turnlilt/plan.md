@@ -22,18 +22,24 @@ created: 2026-12-15
 | Milestone | Entry | Proposed sprints | Decision at review |
 | --- | --- | --- | --- |
 | [M1: native meeting](phase-01-native-meeting.md) | Explicit S01 approval | S01–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
-| [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL | Can I start in the right context from the menu or calendar and say a grounded response aloud? |
-| [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09 | Does a safe candidate meet participant limits on replay and live input? |
-| [M4: review](phase-04-meeting-review.md) | M2 accepted; S12 also needs S07 | S10–S12 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
-| [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-20 on a signed build? |
+| [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL, K01 | Can I start in the right context from the menu or calendar and say a grounded response aloud? |
+| [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09, K02 | Does a safe candidate meet participant limits on replay and live input? |
+| [M4: review](phase-04-meeting-review.md) | M2 accepted. S12 needs S07 and K03 needs K02 | S10–S12, RES, ASK1, ASK2, K03 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
+| [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-24 on a signed build? |
+
+### Project evidence track
+
+Each K item needs its own approval and review. K01 follows S05. K02 follows K01 and S07. K03 follows K02 and ASK1. M4 review work independent of K02 can proceed under its own entry rules. S13 covers all [source and disclosure cases](../../docs/verification.md#sources-and-disclosure). See the [domain guide](../../docs/README.md) for contract owners.
 
 ## Validation log
+
+**2026-12-17:** Adopt [D20 and D21](../../docs/product-design.md#remote-review) and [ADR-007 and ADR-008](../../docs/decisions/README.md#adr-007-prepare-selected-sources-locally). Review the [remaining design changes](../../docs/design/README.md#open-differences) against the next export. No provider or implementation is authorized.
 
 **2026-12-17: [Interaction decisions D16–D19](../../docs/design/README.md#interaction-decisions).** S01 and S07 cover sharing and placement. S02 owns shared Start and switch ordering. CAL adds scheduled entry and S06 checks recovery. S10 adds Library entry. S13 verifies [UX-17 through UX-20](../../docs/verification.md#interaction-checks) together. These are acceptance criteria for existing items, not new sprints or authorization.
 
 **2026-12-17:** Adopt the [meeting journey](../../docs/product-design.md) and [session boundaries](../../docs/decisions/README.md#adr-005-separate-note-identity-from-capture-authority). CAL (optional calendar entry), RES (Resume), ASK1 (one meeting) and ASK2 (scoped Library) are separate proposals, not automatic additions to another sprint. The phase files give prerequisites. Keep sign-in outside core scope. Track [artifact changes](../../docs/design/README.md#main-flow-decisions) independently of implementation and never edit the exported copies.
 
-The design review selected [personal speaking preferences](../../docs/product-design.md#speaking-preferences), project overrides and an optional confirmation step for [project decisions](../../docs/lld.md#project-decisions). S04 must work with defaults before settings exist. S05 uses approved references, not prior meeting transcripts. S12 adds confirmed decisions to the same evidence path. No gate depends on a new provider or on access to earlier calls.
+The design review selected [personal speaking preferences](../../docs/product-design.md#speaking-preferences), project overrides and an optional confirmation step for [project decisions](../../docs/architecture/project-sources.md#project-decisions). S04 must work with defaults before settings exist. S05 uses approved references, not prior meeting transcripts. S12 adds confirmed decisions to the same evidence path. No gate depends on a new provider or on access to earlier calls.
 
 **Separate product decision, not a sprint:** Evaluate “Phrase my thought” against the existing proactive response using a participant's own short Vietnamese thought. Compare meaning preservation, time to speak and focus disruption. The input would be user-initiated, never automatic speech. Do not add an input surface or backlog commitment without a separate decision.
 
