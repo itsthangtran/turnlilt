@@ -15,11 +15,12 @@ Primary and default buttons, pop-up button (including an inherited first item), 
 
 ## Patterns built from these
 - **Recording capsule** (*RecordingStatus*): microphone level, meeting menu, Stop Meeting.
-- **Keep Audio** pop-up and its per-meeting override (*AudioRetention*).
-- **Inherited values** in pop-ups and token fields, and **Restore Personal Settings** (*PreferenceInheritance*).
+- **Keep Audio** pop-up in the start summary, disabled (locked) while recording (*AudioRetention*).
+- **Inherited values** in pop-ups and token fields, and **Restore Personal Settings**; Folder values replace personal ones, only hotwords merge. Aliases in the local profile are a token field (*PreferenceInheritance*).
 - **Useful / Incorrect** toggle buttons (*SuggestionFeedback*).
-- **Privacy review** sheet: **Use On-Device Only** is the default button (*PrivacyDisclosure*).
-- **Hide Suggestions / Show Suggestions:** one menu item and one button whose title swaps; never a checkbox labeled “Hidden”.
+- **Privacy reviews** (sheets): **Use On-Device Only** is the default for live suggestions, **Cancel** for a remote Ask question; Allow and Send never are (*PrivacyDisclosure*).
+- **Alerts** for Show Anyway and Switch Meeting: the safe choice (**Cancel**, **Keep Recording**) is the default button.
+- **Hide Suggestions / Show Suggestions:** one menu item and one button whose title swaps; never a checkbox labeled “Hidden”. **Keep Suggestions Floating** is the one checked menu item.
 - Controls grow with the system text size; labels wrap before they truncate.
 
 ## Don’t

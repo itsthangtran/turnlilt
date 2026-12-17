@@ -1,35 +1,41 @@
 # PrivacyDisclosure
 
-How Turnlilt asks before sending text anywhere, and how it says where processing happens. Built from a native sheet, the meeting menu and InlineMessage.
+How Turnlilt asks before sending text anywhere, and how it says where processing happens. Built from native sheets, the meeting menu and InlineMessage.
 
-## Always on this Mac
-Audio capture, speech recognition and the stored notes, transcripts and recordings never leave the Mac. Say so wherever processing is discussed.
+## What is local
+> Audio stays on this Mac. Speech recognition runs here. Only text you approve can be sent to a service.
 
-## The review
-A native sheet, shown the first time remote suggestions are chosen for a meeting (or when its permission has expired). It states, in plain words:
-- **Destination:** the provider’s name and what it is used for (“Suggestions in Payments Platform”).
-- **Shared:** the categories of text that may be sent (“Relevant transcript excerpts”, “Approved Folder context”).
-- **Not shared:** what never leaves (“Audio and recordings”, “Other meetings and Folders”).
-- **Duration:** how long the permission lasts; default “This meeting only”.
-- **Continuing locally:** the default button **Use On-Device Only** (Return); **Allow** is the other button.
+Capture, recognition and stored notes, transcripts and audio are local. No audio ever goes to a provider. Setting up a provider in Settings grants nothing. Never say that transcripts or notes never leave the Mac (approved excerpts can), and never promise that sent text can be recalled.
 
-Treat the example copy as content, not a form to reproduce. Use a disclosure for further detail rather than a longer sheet.
+## Review 1 · Live suggestions (per recording)
+A native sheet, opened from the **Suggestions** row of the start summary (*MeetingLifecycle*) before **Start Meeting**:
+- **Destination:** the provider’s name. **Purpose:** “Suggesting replies during this recording”.
+- **Shared:** the categories of text: transcript excerpts from this recording and any approved excerpts from the Folder’s context. **Not shared:** audio; earlier recordings, other Folders and Spaces.
+- **Duration:** “This recording only”.
+- Buttons: **Allow** and **Use On-Device Only** (default, Return).
+
+Rules: a recording started on this Mac can’t turn remote mid-recording. A broader scope, a new destination or renewed permission after revoking needs a fresh recording and a fresh review. Earlier content is never sent retroactively. **Turn Off Remote Suggestions** (meeting menu) cancels pending requests at once; recording and transcription continue locally.
+
+## Review 2 · Remote Ask (per question)
+Only when the question can’t be answered on this Mac. Prefer local processing whenever it is available, and never imply that every question needs a network connection.
+- **Question** as typed, **Destination**, **Purpose** (“Answering this question”), **Shared:** the permitted excerpts per source meeting (“Weekly Sync, 12 Dec · 3 excerpts”), only from meetings the user can open in the chosen scope, never across Spaces.
+- **Duration:** “This question only”. Each follow-up is a new request with its own review; a live-suggestions approval is never reused.
+- Buttons: **Send** and **Cancel** (default). Cancel sends nothing.
 
 ## States
 | State | Level | Words |
 |---|---|---|
 | On-device | Info | “Suggestions run on this Mac.” |
-| Remote allowed | Info | “Remote suggestions on for this meeting · [Provider]” + **Turn Off** |
-| Permission required | Info | “Remote suggestions need your permission for this meeting.” + **Review…** |
-| Permission denied | Info | “Using on-device suggestions.” |
-| Permission revoked | Warning | “Remote suggestions stopped. Recording and transcription continue on this Mac.” |
-| Remote processing unavailable | Warning | “Remote suggestions aren’t available. Recording and transcription continue on this Mac.” + **Try Again** |
+| Remote allowed | Info | “Remote suggestions on · [Provider]”, “This recording only.” + **Turn Off Remote Suggestions** |
+| Review before Start | Info | “[Provider] needs your approval before Start.” + **Review…** |
+| Started on this Mac | Info | “Remote suggestions are off for this recording. To use them, start a new recording.” |
+| Turned off or revoked | Warning | “Remote suggestions stopped. Pending requests were cancelled. Recording and transcription continue on this Mac.” |
+| Remote processing unavailable | Warning | “Remote suggestions aren’t available. Recording and transcription continue on this Mac.” |
 
 ## Rules
-- Never a mandatory privacy dialog before every meeting; on-device needs no review.
-- Configuring a provider in Settings never grants permission; each destination and purpose is allowed separately. Ask has its own permission and never inherits one from live suggestions (*AskField*).
-- Never imply that text already sent can be recalled, that the provider stores nothing unless that is verified, or that disconnecting a provider deletes local notes or recordings.
-- When permission ends, say what continues on this Mac.
+- No privacy dialog before every meeting; on-device needs no review.
+- Allow and Send are never default buttons.
+- Disconnecting a provider never deletes local notes or recordings; say so where a provider is removed.
 
 ## Validation
-Participants: whether people can say, after the review, where text goes, what is not shared and for how long. Native: sheet size at large text sizes.
+Participants: whether people can say, after each review, where text goes, what is not shared and for how long. Native: sheet size at large text sizes; cancelling pending requests.

@@ -37,7 +37,7 @@
       "x": 0,
       "y": 0,
       "w": 1600,
-      "h": 1700,
+      "h": 1950,
       "title": "UI surface inventory",
       "page": "overview"
     },
@@ -61,7 +61,7 @@
       "x": 5372,
       "y": 960,
       "w": 2376,
-      "h": 5800,
+      "h": 6900,
       "title": "LivePanel · states × appearances",
       "page": "meeting"
     },
@@ -69,7 +69,7 @@
       "x": 2420,
       "y": 0,
       "w": 560,
-      "h": 340,
+      "h": 560,
       "title": "MenuBarMenu · component",
       "page": "meeting"
     },
@@ -77,7 +77,7 @@
       "x": 2420,
       "y": 960,
       "w": 2832,
-      "h": 12400,
+      "h": 22500,
       "title": "MenuBarMenu · states × appearances",
       "page": "meeting"
     },
@@ -93,7 +93,7 @@
       "x": 0,
       "y": 960,
       "w": 5416,
-      "h": 20500,
+      "h": 23500,
       "title": "MeetingNote · states × appearances",
       "page": "after"
     },
@@ -101,7 +101,7 @@
       "x": 3408,
       "y": 0,
       "w": 1600,
-      "h": 5200,
+      "h": 5700,
       "title": "Product decisions",
       "page": "overview"
     },
@@ -117,7 +117,7 @@
       "x": 0,
       "y": 960,
       "w": 2300,
-      "h": 2600,
+      "h": 3400,
       "title": "MeetingNotification · states × appearances",
       "page": "meeting"
     },
@@ -158,7 +158,7 @@
       "x": 0,
       "y": 960,
       "w": 5416,
-      "h": 14800,
+      "h": 17800,
       "title": "Library · states × appearances",
       "page": "library"
     },
@@ -190,7 +190,7 @@
       "x": 7868,
       "y": 960,
       "w": 5416,
-      "h": 12900,
+      "h": 15800,
       "title": "MeetingLive · states × appearances",
       "page": "meeting"
     },
@@ -206,7 +206,7 @@
       "x": 5536,
       "y": 960,
       "w": 3656,
-      "h": 13100,
+      "h": 14500,
       "title": "Ask · states × appearances",
       "page": "after"
     },
@@ -214,13 +214,13 @@
       "x": 1680,
       "y": 1040,
       "w": 1648,
-      "h": 1300,
+      "h": 1480,
       "title": "LivePanel · when it shows",
       "page": "overview"
     },
     "Specs.dc.html": {
       "w": 1600,
-      "h": 2700,
+      "h": 3000,
       "title": "Specs",
       "page": "overview",
       "x": 5088,
@@ -232,12 +232,12 @@
       "title": "LivePanel · reply relevance",
       "page": "meeting",
       "x": 5372,
-      "y": 6860
+      "y": 7960
     },
     "InteractionExamples.dc.html": {
       "title": "Interaction examples",
       "w": 2000,
-      "h": 1900,
+      "h": 2600,
       "page": "a11y",
       "x": 0,
       "y": 0
@@ -277,7 +277,7 @@
       "title": "Turnlilt",
       "namespace": "turnlilt",
       "artifact": "https://claude.ai/code/artifact/8417f80a-46d2-4a3e-b1bb-850adc397931",
-      "version": "1797506479-43cc",
+      "version": "1797512377-a02f",
       "copiedAt": "2026-12-16T11:34:43Z"
     }
   ]

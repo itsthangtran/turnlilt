@@ -4,7 +4,7 @@ An optional, quiet way to mark a suggestion **Useful** or **Incorrect**, kept ou
 
 ## Where
 - Inside an expanded **Why This** disclosure, below its quote: the floating panel and the docked Live view.
-- On an earlier suggestion in the Live tab or the meeting review: shown on hover or keyboard focus, and always once marked.
+- On an earlier suggestion in the Live tab or in note review: shown on hover or keyboard focus, and always once marked.
 - Never beside a sentence, never in the reply itself, never as icons.
 
 ## Anatomy and states

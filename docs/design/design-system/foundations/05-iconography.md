@@ -4,7 +4,7 @@
 
 ## Recording status
 
-The mark never changes. While a meeting is active, one SF Symbol sits after it in the same status item, as a template image (*RecordingStatus*). **A circle means the microphone is open**: `circle.dotted` Preparing, `record.circle` Recording, `exclamationmark.circle` Recording with a source problem, `stop.circle` Stopping. After capture ends the shape leaves the circle: `square.and.arrow.down` Saving, `exclamationmark.triangle` Incomplete Recording, `xmark.octagon` Save Failed. Idle and Saved show the mark alone.
+The mark never changes. While a meeting is active, one SF Symbol sits after it in the same status item, as a template image (*RecordingStatus*). **A circle means capture is open**: `circle.dotted` Preparing, `record.circle` Recording, `exclamationmark.circle` Recording with a lost input, `stop.circle` Stopping. After capture ends the shape leaves the circle: `square.and.arrow.down` Saving, `exclamationmark.triangle` Incomplete Recording, `xmark.octagon` Save Failed. Idle and Saved show the mark alone.
 
 ## Rules
 
@@ -20,8 +20,8 @@ The mark never changes. While a meeting is active, one SF Symbol sits after it i
 
 | Level | Symbol | Color | Example |
 |---|---|---|---|
-| Info | `info.circle` | `text-tertiary` | “No audio for this meeting” |
-| Warning | `exclamationmark.triangle` | `state-warning` | “System audio lost” |
+| Info | `info.circle` | `text-tertiary` | “Audio wasn’t kept for this meeting” |
+| Warning | `exclamationmark.triangle` | `state-warning` | “Microphone disconnected” |
 | Error | `xmark.octagon` | `state-error` | “Couldn’t save the recording” |
 
 One icon per message, at its start, always with words; errors add a next step. Warning and error never share a shape. When suggestions fail, the panel leads its context line with the warning glyph and says what still works; no alert, and the mark never changes shape. **Success** (`checkmark.circle`, `state-success`) is used only for a saved note and a confirmed decision.
