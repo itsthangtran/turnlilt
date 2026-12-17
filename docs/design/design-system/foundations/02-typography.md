@@ -5,7 +5,7 @@ Sizes, line heights and weights are in the **Typography** view. Use the system f
 | Family | Use for |
 |---|---|
 | **SF Pro** | Everything live and interactive: the panel, controls, navigation, settings, metadata, transcript, hotwords |
-| **New York** | Long reading after the meeting: note titles, summaries, decisions, evidence quotes. Never in the panel or UI labels |
+| **New York** | Long reading after the meeting: note titles, summaries, decisions, quotes from the transcript. Never in the panel or UI labels |
 | **SF Mono** | Technical identifiers in technical contexts (issue keys, build IDs). Never in spoken text or hotwords |
 
 ## Styles
@@ -19,7 +19,7 @@ Sizes, line heights and weights are in the **Typography** view. Use the system f
 | `app-caption` | Metadata and timestamps; the smallest app size. Keeps metadata in notes from reading as prose |
 | `app-mono` | Identifiers and timecodes in technical contexts |
 | `note-title`, `note-heading`, `note-body` | The meeting note; `note-body` at a 60–72 character measure |
-| `note-quote` | Evidence quotes, italic |
+| `note-quote` | Quotes from the transcript (What was said), italic |
 | `live-*` | The live panel only (*Live panel*) |
 
 ## Rules

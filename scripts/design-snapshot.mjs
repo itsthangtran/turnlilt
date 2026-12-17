@@ -15,6 +15,7 @@ const SPEC_MAP = {
   Main: { spec: 'product-design.md', items: 'all' },
   Flows: { spec: 'product-design.md', items: 'all' },
   Decisions: { spec: 'product-design.md', items: 'all' },
+  Specs: { spec: 'lld.md#persistence-and-placement', items: 'S01' },
   Journey: { spec: 'product-design.md', items: 'all' },
   Interaction: { spec: 'product-design.md#acceptance-scenarios', items: 'all' },
   LivePanel: { spec: 'product-design.md#what-changes-on-the-panel', items: 'S01, S04, S07' },

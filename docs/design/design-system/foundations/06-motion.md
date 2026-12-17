@@ -12,6 +12,6 @@ Motion explains a change and never competes with reading. Motion is not a token 
 
 **Replacing a reply:** fade the old one out (`motion-reply-out`), resize the panel instantly from its top edge, fade the new one in (`motion-reply-in`). No sliding, scaling, blurring or staggering.
 
-**Instant, always:** panel moves between displays, status glyph and word changes, anything during Stop. Nothing in the panel changes while the user reviews an earlier reply. The menu bar recording dot never pulses or blinks.
+**Instant, always:** panel moves between displays, status glyph and word changes, anything during Stop. The menu bar icon never changes, pulses or blinks; nothing anywhere pulses.
 
 **Reduce Motion:** every movement becomes instant; reply replacement keeps one 100 ms crossfade so the change is still noticed.

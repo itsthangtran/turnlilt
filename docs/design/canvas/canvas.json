@@ -5,27 +5,31 @@
     "at": "2026-12-16T09:35:00Z"
   },
   "title": "Turnlilt UI",
-  "launch": "journey",
+  "launch": "overview",
   "pages": [
     {
+      "id": "overview",
+      "name": "Overview"
+    },
+    {
+      "id": "meeting",
+      "name": "During a meeting"
+    },
+    {
+      "id": "after",
+      "name": "After a meeting"
+    },
+    {
+      "id": "library",
+      "name": "Library & Settings"
+    },
+    {
+      "id": "a11y",
+      "name": "Interaction & accessibility"
+    },
+    {
       "id": "journey",
-      "name": "Journey · clickable prototype"
-    },
-    {
-      "id": "step1",
-      "name": "Step 1 · Information architecture"
-    },
-    {
-      "id": "step2",
-      "name": "Step 2 · Core screens"
-    },
-    {
-      "id": "step3",
-      "name": "Step 3 · Library & Settings"
-    },
-    {
-      "id": "step4",
-      "name": "Step 4 · Interaction & accessibility"
+      "name": "Prototype"
     }
   ],
   "boards": {
@@ -33,9 +37,9 @@
       "x": 0,
       "y": 0,
       "w": 1600,
-      "h": 1990,
+      "h": 1400,
       "title": "UI surface inventory",
-      "page": "step1"
+      "page": "overview"
     },
     "Flows.dc.html": {
       "x": 1680,
@@ -43,95 +47,95 @@
       "w": 1648,
       "h": 960,
       "title": "Main flow: before → during → after",
-      "page": "step1"
+      "page": "overview"
     },
     "LivePanel.dc.html": {
-      "x": 0,
+      "x": 5236,
       "y": 0,
       "w": 440,
       "h": 250,
       "title": "LivePanel · component",
-      "page": "step2"
+      "page": "meeting"
     },
     "LivePanel-States.dc.html": {
-      "x": 0,
+      "x": 5236,
       "y": 960,
       "w": 2376,
       "h": 4150,
       "title": "LivePanel · states × appearances",
-      "page": "step2"
+      "page": "meeting"
     },
     "MenuBarMenu.dc.html": {
-      "x": 520,
+      "x": 2420,
       "y": 0,
       "w": 520,
       "h": 340,
       "title": "MenuBarMenu · component",
-      "page": "step2"
+      "page": "meeting"
     },
     "MenuBarMenu-States.dc.html": {
-      "x": 2456,
+      "x": 2420,
       "y": 960,
       "w": 2696,
       "h": 3500,
       "title": "MenuBarMenu · states × appearances",
-      "page": "step2"
+      "page": "meeting"
     },
     "MeetingNote.dc.html": {
-      "x": 1120,
+      "x": 0,
       "y": 0,
       "w": 1200,
       "h": 820,
       "title": "MeetingNote · component",
-      "page": "step2"
+      "page": "after"
     },
     "MeetingNote-States.dc.html": {
-      "x": 5232,
+      "x": 0,
       "y": 960,
       "w": 5416,
       "h": 12100,
       "title": "MeetingNote · states × appearances",
-      "page": "step2"
+      "page": "after"
     },
     "Decisions.dc.html": {
       "x": 3408,
       "y": 0,
       "w": 1600,
-      "h": 3760,
-      "title": "Applied product decisions",
-      "page": "step1"
+      "h": 3300,
+      "title": "Product decisions",
+      "page": "overview"
     },
     "MeetingNotification.dc.html": {
-      "x": 2400,
+      "x": 0,
       "y": 0,
       "w": 420,
       "h": 84,
       "title": "MeetingNotification · component",
-      "page": "step2"
+      "page": "meeting"
     },
     "MeetingNotification-States.dc.html": {
-      "x": 10728,
+      "x": 0,
       "y": 960,
       "w": 2300,
       "h": 1100,
       "title": "MeetingNotification · states × appearances",
-      "page": "step2"
+      "page": "meeting"
     },
     "Settings.dc.html": {
-      "x": 0,
+      "x": 5536,
       "y": 0,
       "w": 760,
       "h": 520,
       "title": "Settings · component",
-      "page": "step3"
+      "page": "library"
     },
     "Settings-States.dc.html": {
-      "x": 0,
-      "y": 940,
+      "x": 5536,
+      "y": 960,
       "w": 3656,
       "h": 6200,
       "title": "Settings · panes × appearances",
-      "page": "step3"
+      "page": "library"
     },
     "Journey.dc.html": {
       "x": 0,
@@ -143,20 +147,20 @@
       "is_interactive": true
     },
     "Library.dc.html": {
-      "x": 840,
+      "x": 0,
       "y": 0,
       "w": 1200,
       "h": 820,
       "title": "Library · component",
-      "page": "step3"
+      "page": "library"
     },
     "Library-States.dc.html": {
-      "x": 3736,
-      "y": 940,
+      "x": 0,
+      "y": 960,
       "w": 5416,
       "h": 11700,
       "title": "Library · states × appearances",
-      "page": "step3"
+      "page": "library"
     },
     "Interaction.dc.html": {
       "x": 0,
@@ -164,7 +168,7 @@
       "w": 640,
       "h": 420,
       "title": "Interaction · component",
-      "page": "step4"
+      "page": "a11y"
     },
     "Interaction-States.dc.html": {
       "x": 0,
@@ -172,73 +176,82 @@
       "w": 3200,
       "h": 2900,
       "title": "Interaction · states × appearances",
-      "page": "step4"
+      "page": "a11y"
     },
     "MeetingLive.dc.html": {
-      "x": 2900,
+      "x": 7732,
       "y": 0,
       "w": 1200,
       "h": 820,
       "title": "MeetingLive · component",
-      "page": "step2"
+      "page": "meeting"
     },
     "MeetingLive-States.dc.html": {
-      "x": 13108,
+      "x": 7732,
       "y": 960,
       "w": 5416,
       "h": 5100,
       "title": "MeetingLive · states × appearances",
-      "page": "step2"
+      "page": "meeting"
     },
     "Ask.dc.html": {
-      "x": 4180,
+      "x": 5536,
       "y": 0,
       "w": 760,
       "h": 560,
       "title": "Ask · component",
-      "page": "step2"
+      "page": "after"
     },
     "Ask-States.dc.html": {
-      "x": 18604,
+      "x": 5536,
       "y": 960,
       "w": 3656,
       "h": 7100,
       "title": "Ask · states × appearances",
-      "page": "step2"
+      "page": "after"
     },
     "PanelRules.dc.html": {
-      "x": 5020,
-      "y": 0,
+      "x": 1680,
+      "y": 1040,
       "w": 1648,
       "h": 1010,
       "title": "LivePanel · when it shows",
-      "page": "step2"
+      "page": "overview"
+    },
+    "Specs.dc.html": {
+      "w": 1600,
+      "h": 1500,
+      "title": "Specs",
+      "page": "overview",
+      "x": 5088,
+      "y": 0
     }
   },
   "order": [
     "Main.dc.html",
     "Flows.dc.html",
-    "LivePanel.dc.html",
-    "LivePanel-States.dc.html",
     "PanelRules.dc.html",
-    "MenuBarMenu.dc.html",
-    "MenuBarMenu-States.dc.html",
-    "MeetingNote.dc.html",
-    "MeetingNote-States.dc.html",
-    "MeetingLive.dc.html",
-    "MeetingLive-States.dc.html",
-    "Ask.dc.html",
-    "Ask-States.dc.html",
     "Decisions.dc.html",
+    "Specs.dc.html",
     "MeetingNotification.dc.html",
     "MeetingNotification-States.dc.html",
-    "Journey.dc.html",
-    "Settings.dc.html",
-    "Settings-States.dc.html",
+    "MenuBarMenu.dc.html",
+    "MenuBarMenu-States.dc.html",
+    "LivePanel.dc.html",
+    "LivePanel-States.dc.html",
+    "MeetingLive.dc.html",
+    "MeetingLive-States.dc.html",
+    "MeetingNote.dc.html",
+    "MeetingNote-States.dc.html",
+    "Ask.dc.html",
+    "Ask-States.dc.html",
     "Library.dc.html",
     "Library-States.dc.html",
+    "Settings.dc.html",
+    "Settings-States.dc.html",
     "Interaction.dc.html",
-    "Interaction-States.dc.html"
+    "Interaction-States.dc.html",
+    "Journey.dc.html"
   ],
   "notes": {},
   "designSystems": [
@@ -246,7 +259,7 @@
       "title": "Turnlilt",
       "namespace": "turnlilt",
       "artifact": "https://claude.ai/code/artifact/8417f80a-46d2-4a3e-b1bb-850adc397931",
-      "version": "1797497050-aeab",
+      "version": "1797499329-55aa",
       "copiedAt": "2026-12-16T11:34:43Z"
     }
   ]
