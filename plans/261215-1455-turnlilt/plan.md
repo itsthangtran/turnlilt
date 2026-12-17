@@ -25,9 +25,11 @@ created: 2026-12-15
 | [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL | Can I start in the right context from the menu or calendar and say a grounded response aloud? |
 | [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09 | Does a safe candidate meet participant limits on replay and live input? |
 | [M4: review](phase-04-meeting-review.md) | M2 accepted; S12 also needs S07 | S10–S12 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
-| [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-16 on a signed build? |
+| [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-20 on a signed build? |
 
 ## Validation log
+
+**2026-12-17: [Interaction decisions D16–D19](../../docs/design/README.md#interaction-decisions).** S01 and S07 cover sharing and placement. S02 owns shared Start and switch ordering. CAL adds scheduled entry and S06 checks recovery. S10 adds Library entry. S13 verifies [UX-17 through UX-20](../../docs/verification.md#interaction-checks) together. These are acceptance criteria for existing items, not new sprints or authorization.
 
 **2026-12-17:** Adopt the [meeting journey](../../docs/product-design.md) and [session boundaries](../../docs/decisions/README.md#adr-005-separate-note-identity-from-capture-authority). CAL (optional calendar entry), RES (Resume), ASK1 (one meeting) and ASK2 (scoped Library) are separate proposals, not automatic additions to another sprint. The phase files give prerequisites. Keep sign-in outside core scope. Track [artifact changes](../../docs/design/README.md#main-flow-decisions) independently of implementation and never edit the exported copies.
 

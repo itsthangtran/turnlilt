@@ -8,7 +8,8 @@ Use a local profile with optional name, aliases and role. Set up permissions and
 
 - **Scheduled:** With optional calendar access, offer Start Meeting one minute before the event. Use its title and calendar Space. Prefer the recurring series’ Folder, otherwise the last Folder in that Space. Never infer identity from attendees.
 - **Ad hoc:** Start Meeting in the menu bar works without calendar access. Use the last selected Space and its last Folder. A missing Folder means visible **No Folder**, never a substitute project. If the Space is missing or ambiguous, ask before recording.
-- **Both entries:** Show the resolved project, sources, audio retention and processing destination before the click. One click starts a valid configuration without a setup window. It never joins the call or opens the note. No click means no recording. Use the menu to change inputs or retention and inspect vocabulary, project settings or an optional meeting objective.
+- **Library Home:** Offer Start Meeting on the upcoming event, using its calendar mapping. Selecting a Library item never changes an active recording. A finished note offers Resume instead.
+- **All three entries:** The notification, menu and Library show the resolved Space and Folder, selected inputs, retention and processing destination before activation. One click starts a valid configuration without a setup window. It never joins the call or opens the note. No click means no recording. Use the menu to change inputs or retention and inspect vocabulary, project settings or an optional meeting objective.
 - **Processing:** Default to on-device processing. Before Start, remote suggestions require explicit approval for this session’s destination, purpose and text fields, including excerpts. Provider setup alone grants nothing. Offer local-only Start instead. Revoke from the menu bar without losing local capture, transcript or Stop.
 - **Keep Audio:** Default Off. Settings also offers 7, 30 or 90 days, or Until Deleted. Allow an override before each Start. Off leaves no raw recording on disk. Explain the playback trade-off before selection. Notes and transcripts stay local until deleted, independently of audio expiry.
 
@@ -24,7 +25,9 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 
 ## During the meeting
 
-Start in Listening with a floating panel. Show the current response in exactly one place: docked when the note’s Live view is visible, floating when covered, minimized or closed. Side by side counts as visible even when the call has focus. Never take focus on arrival. Earlier replies belong only in Live, newest first below the current reply.
+Start in Listening. By default, float the current reply unless the active note’s Live view is visible. Dock it there even when the call has focus beside Live. Float again when Live is covered, minimized or closed. Never take focus or replay an arrival when changing surfaces.
+
+**Keep Suggestions Floating** is a personal menu preference, off by default. Remember it across restarts, Spaces and Folders. When enabled, keep the current reply near the chosen display position even with Live visible. Live retains the transcript and earlier replies, newest first, without duplicating the current one. Neither mode bypasses Hide.
 
 On first use, place the panel at top center on the camera display if identifiable without camera access. Otherwise use the current display. A manual move takes precedence. Remember position per display and restore the preferred display after reconnect unless the user moved the panel elsewhere.
 
@@ -44,7 +47,19 @@ If the approval condition is unknown, ask what needs to pass instead of inventin
 
 Example: a teammate says “We can roll this out everywhere. Rollback should work.” Turnlilt could suggest “Can we start at 10% and confirm the old version still reads the new schema?” The card says why: rollback was assumed but not established. It does not say rollback is broken.
 
-Hide suggestions when sharing is detected. Restore only an automatic hide when sharing ends. Manual Hide persists until Show, including across docking and reconnection. Detection and capture exclusion are not guaranteed. Keep manual Hide available before sharing. Hiding suggestions does not hide a shared transcript or note window.
+### Sharing a screen
+
+When sharing is detected, hide suggestions in both surfaces. Report the reason in the menu, not a floating strip. Recording and transcription continue. Keep manual Hide available before sharing because detection and capture exclusion are not guaranteed. Hiding suggestions does not hide a shared transcript or note window.
+
+For an automatic hide, **Show Anyway…** warns that others may see suggestions. Cancel keeps them hidden. Confirmation applies only to this share in this meeting. Never offer an always-allow setting. Manual Hide cancels the exception and survives docking, reconnecting and the end of sharing. Explicit Show clears manual Hide but still requires confirmation if sharing continues. On share end, clear automatic protection and the exception, then respect manual Hide and the preferred placement.
+
+### Switching meetings
+
+If the chosen event is already recording, offer **Open Meeting Note**. For a different event, name both meetings and show the next configuration. Explain that **Switch Meeting** stops and saves the current meeting before recording into a new note. **Keep Recording** or dismissal leaves the current meeting alone. Calendar time alone never switches, stops or joins a call.
+
+Check the destination before stopping. If blocked, say which meeting is still recording and offer **Stop Current Meeting** alongside the fix. After Stop, a failed or incomplete save blocks the switch. Show what can be recovered and state that the next meeting did not start. If the next setup fails after saving, distinguish “Previous meeting saved” from “Next meeting not started.” Retry only on explicit action. A switch can leave a gap.
+
+Switch Meeting can cross Spaces. It never transfers project data or permissions. Carry manual Hide across a direct switch, but discard Show Anyway and reassess sharing. A separate later Start uses normal visibility rules.
 
 See [one conversation with different outcomes](conversation-intelligence.md#one-conversation-different-outcomes). A suggestion may be relevant to the subject but inappropriate for this participant or already answered. In those cases the panel stays quiet.
 
@@ -83,7 +98,7 @@ Cite the transcript or approved evidence at its original revision. When support 
 | UX-01 | With the call focused on one display, a statement that warrants a response produces a readable card on display two without taking focus. Quiet conversation leaves the current card unchanged. |
 | UX-02 | The panel survives fullscreen and display disconnect, returns on-screen, and can be hidden without hiding the recording indicator. |
 | UX-03 | Two folders with different glossary terms and context produce separate sessions. Reopening or moving them does not change their recorded context. |
-| UX-04 | A ready menu or calendar entry takes one click. Ignoring a prompt never starts or joins a call. Stop blocks late cards. Resume keeps the note but starts a fresh session without inherited grants. |
+| UX-04 | A ready Start takes one click. Ignoring a prompt never starts or joins a call. Stop blocks late cards. Resume keeps the note but starts a fresh session without inherited grants. |
 | UX-05 | History reopens the correct summary, transcript and cards. A timestamp seeks to the correct retained audio; a session without audio has no working seek control. |
 | UX-06 | An EN/VI code-switched meeting uses scoped hotwords without changing unrelated ordinary words. |
 | UX-07 | Live history holds its reading position. Returning skips superseded replies. Docking never duplicates a reply. Manual Hide survives sharing, reconnection and docking. |
@@ -96,6 +111,10 @@ Cite the transcript or approved evidence at its original revision. When support 
 | UX-14 | A simple question gets at most one spoken sentence. A multi-part question can get up to three, readable without scrolling. Switching style preserves numbers, negation, uncertainty and technical terms. |
 | UX-15 | The next call in the same Folder can cite a confirmed decision. Dismissed, superseded and other projects’ decisions do not appear. Moving the original call grants no new access. |
 | UX-16 | Saved never opens a note unasked. Review works without pinning or a successful summary. Transcript, replies, feedback and earlier decisions survive. Ask cites permitted sources or reports insufficient evidence. |
+| UX-17 | Show Anyway needs a warning and confirmation. A new share or meeting hides suggestions again while sharing. Manual Hide always wins. |
+| UX-18 | Keep Suggestions Floating survives restart. With Live visible, show one eligible current reply in the panel or dock, never both. Hide suppresses both. |
+| UX-19 | Notification, menu and Library show and enforce the same effective setup for the same meeting. Concurrent actions start at most one session. |
+| UX-20 | A blocked switch leaves the current meeting recording until Stop. Once stopped, it must save successfully before a fresh check and a new note. No overlapping capture, inherited grant or silent failure. |
 
 ## Non-goals
 

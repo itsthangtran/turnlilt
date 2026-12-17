@@ -5,14 +5,16 @@ The app is macOS-first: SwiftUI owns the Library and review windows, and an AppK
 ```mermaid
 flowchart LR
   Calendar[Optional calendar] --> Setup[Local preferences and proposed context]
-  Setup -->|Explicit Start| Session[Session coordinator]
+  Entry[Notification, menu or Library] --> Setup
+  Setup -->|Explicit Start or Switch| Session[Session coordinator]
   Store -->|Scoped decisions at Start| Session
   Review -->|Explicit confirmation| Store
   Session -->|Start and Stop| Capture[Native capture]
   Capture -->|Frames and source status| Session
   Session -->|Accepted frames| ASR[Local ASR]
   ASR --> Session
-  Session --> Panel[One reply surface: floating panel or Live tab]
+  Session --> Placement[Visibility and placement]
+  Placement --> Panel[Hidden, floating or docked]
   Session --> Store[(SQLite and local audio)]
   Session --> Window[Session working memory and scoped selection]
   Window --> Gate[Disclosure check]
@@ -32,7 +34,8 @@ flowchart LR
 
 | Owner | Contract | Failure boundary |
 | --- | --- | --- |
-| Calendar and menu | Resolve the proposed Space, Folder and capture settings locally. Only the participant can start capture. | Calendar denial leaves manual Start available. No join, identity inference or permission inheritance. |
+| Notification, menu and Library | Use one local resolver for display and admission. The coordinator serializes Start, Resume and [meeting switches](lld.md#switch-meeting). | Calendar denial leaves manual Start available. Browsing never mutates capture. A proposed destination cannot open inputs or inherit authority. |
+| Reply presentation | One coordinator decision combines manual Hide, sharing protection, personal placement and Live visibility. The views render only that result. | No duplicate reply or permission change on a surface transition. Keep recording status and Stop independent. |
 | MeetingNote | The store groups sessions in one Space. Resume and active Folder changes go through the coordinator’s Start boundary. | Filing never changes evidence access. A failed continuation preserves the earlier sessions. |
 | Ask | Accept an explicit question from Live, a note or Library. Filter sources before retrieval and check again before dispatch and display. | No live grant reuse, automatic remote fallback or writes to project knowledge. |
 | Capture | Emits source frames, source-specific status and an end signal. The session routes accepted frames to ASR and, only with retention, to the media writer. | Mic and system audio can fail independently. Silence is not disconnection. Do not switch to an unselected device. |

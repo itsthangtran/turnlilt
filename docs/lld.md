@@ -27,6 +27,15 @@ A `MeetingNote` has a stable ID, one Space, a mutable filing location and an ord
 - **Switch active Folder:** Confirm the target within the same Space. Close the old session through Stop, discard live memory and cancel pending work. Start the next session only after successful close and fresh checks. Never carry transcript, recommendations or grants into the new live context. If the transition fails, show the interruption and preserve prior data. Never silently restart.
 - **Duplicate action:** Serialize Start, Resume and switches. Ignore repeated activation while preparing or recording the requested session. A move in Library never triggers a switch.
 
+### Switch Meeting
+
+Use one serialized transition for all [entry points](product-design.md#before-the-meeting). Match the active event by occurrence, not title or recurring series. The same occurrence opens its note. Ignore duplicate or competing activations while a switch is pending. An explicit user Stop cancels pending starts, including during finalization. Reject late callbacks from cancelled transitions.
+
+1. **Check B while A records.** Bind the explicit switch to A and the displayed destination B. Validate Space, Folder, inputs, permissions, retention and processing choice locally. Do not open B’s inputs, send text or change A. Cancellation or a blocked check leaves A recording with Stop available. Require a fresh action after a blocked attempt.
+2. **Finish A.** Apply the normal Stop cutoff, close inputs, drain within the deadline and commit locally. Do not wait for inference, summary or provider responses. Never admit B on timeout, partial save or failure. Preserve committed data and offer recovery only when possible. A separate Start requires an informed action after protecting recoverable data.
+3. **Recheck B.** After a successful save, validate the displayed setup and any fresh authorization again. A changed destination, lost input or invalid grant blocks admission. Show the change for explicit review rather than substituting a source or project. A stays saved. Never restart it automatically.
+4. **Start B.** Use ordinary preparation with a new note and session, including across Spaces. Resolve vocabulary and project overrides afresh. Do not reuse A’s memory, transcript, suggestions, Ask results or grants. Only personal preferences and a pending manual Hide carry over. Reassess sharing before rendering. If opening B fails, close partial inputs and report B as not started.
+
 ### Ordering and failure rules
 
 - Allow one active capture. Persist setup before opening inputs. Check all selected permissions first. Denial or a failed setup write ends preparation without recording. Stop during preparation invalidates pending opens. Close late handles and discard an empty attempt rather than creating a meeting.
@@ -38,7 +47,7 @@ A `MeetingNote` has a stable ID, one Space, a mutable filing location and an ord
 
 ## Context resolution
 
-Use the [entry rules](product-design.md#before-the-meeting) for both Start paths. Scope series associations and last-used Folder IDs to the resolved Space. Recheck membership at activation. If a remembered Folder disappeared, show No Folder before starting. Never substitute a different project. Require selection if the Space is unavailable.
+Apply the [entry rules](product-design.md#before-the-meeting) equally to notification, menu and Library. Scope series associations and last-used Folder IDs to the resolved Space. Recheck membership at activation. If a remembered Folder disappeared, show No Folder before starting. Never substitute a different project. Require selection if the Space is unavailable.
 
 Resolve locally at Start. Snapshot effective values and permitted source versions, not copies of every document. The current grant can narrow access at any time. Configuration edits take effect on the next Start. A move never reassigns the original scope.
 
@@ -91,4 +100,15 @@ On hide or manual review, distinguish an accepted card from its first visible re
 
 Only the store writes meetings. Put SQLite and audio under the new app identity. Foreign keys and session-scoped queries prevent accidental cross-session joins. Use transactions for session state with related persisted rows. Close or safely finalize media before marking it playable. Reconcile interrupted writes at restart. An audio-free session must not leave retained raw audio behind. Preserve stable session and evidence IDs across summary regeneration.
 
-Use the [first placement rule](product-design.md#during-the-meeting) only without a user preference. Store the chosen display and relative bounds per display on explicit drag. Recompute visible bounds on display changes. Return from temporary fallback on reconnect. Manual Hide overrides automatic sharing protection and docking. Otherwise route the reply to the visible Live view or a single floating panel. Keep status and Stop independent of both. Verify focus and fullscreen on a signed build, including clicks on controls.
+Use the [first placement rule](product-design.md#during-the-meeting) only without a user preference. Store the chosen display and relative bounds per display on explicit drag. Recompute visible bounds on display changes. Return from temporary fallback on reconnect. Keep status and Stop independent of both surfaces.
+
+For an active meeting, evaluate the first matching rule on every change, before rendering:
+
+| Condition | Presentation |
+| --- | --- |
+| Manual Hide | Hidden, including earlier suggestions in Live. Only explicit Show clears this state. |
+| Detected sharing without a confirmed exception for this share and meeting | Hidden. Show alone cannot bypass the warning. |
+| Keep Suggestions Floating or no visible active Live view | Floating only. |
+| Otherwise | Docked only. |
+
+Persist Keep Suggestions Floating as a personal preference, initially off. Keep manual Hide in memory across direct switches. Never persist Show Anyway. Bind its confirmation to the current meeting and sharing event. Invalidate it on manual Hide, share end or replacement, meeting end or switch. Ignore stale confirmations. Recheck reply validity before restoring visibility. Verify focus and fullscreen on a signed build, including clicks on controls.

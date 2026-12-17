@@ -22,4 +22,6 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/l
 
 - [ ] **S06 · Recover an interrupted meeting.** Exercise setup failure, interrupted writes, drain timeout and restart with retention on and off. Use [Meetily's recovery cases](../../docs/references.md#meetily-finalization-and-review) to test the last committed prefix. Show gaps, no automatic restart, no raw file without retention and no cross-session reads. Fix the session and card read contracts for History.
 
+**CAL and S06:** In CAL, compare notification and menu setup for the same occurrence (UX-19). Show Open Meeting Note for the active occurrence and Switch Meeting for another, including a later occurrence of the same series. Test Keep Recording, dismissal and an unavailable destination. In S06, inject partial saves, Stop during finalization and permission loss after save using the S02 transition. Require explicit recovery and no automatic restart. Combine CAL and recovery evidence for UX-20 at milestone exit.
+
 **Exit:** Demo a speakable response, deliberate silence and safe recovery in distinct contexts. Block further evaluation if an input remains open, a gap disappears or session isolation fails.

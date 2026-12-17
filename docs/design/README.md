@@ -20,6 +20,27 @@ The design system covers the interface. The system architecture is in [hla.md](.
 - **Appearance, wording and component anatomy:** this snapshot. Token values come from `design-system/tokens.json`.
 - **Scope:** the [delivery plan](../../plans/261215-1455-turnlilt/plan.md). An artboard does not authorize work.
 
+## Interaction decisions
+
+Accepted after reviewing [PR #2](https://github.com/itsthangtran/turnlilt/pull/2) at `ec3518c`. These decisions extend D01, D08, D09 and D14 below. They settle the sharing, floating, Library and back-to-back meeting questions. The screens still need changes. Apply the earlier Start requirements to Library as well. See [UX-17 through UX-20](../product-design.md#acceptance-scenarios).
+
+| ID | Decision and trade-off | Change in the source artifacts |
+| --- | --- | --- |
+| D16 | Show Anyway lets presenters read while sharing, at the risk of exposing a reply. Require confirmation for this share and meeting only. Manual Hide wins. | PanelRules, LivePanel and NativeMenus: put the warning and Cancel in the menu flow. Leave no floating status line when hidden. Show expiry on a new share or meeting. |
+| D17 | Keep Suggestions Floating supports reading near the camera. It overrides automatic docking, never privacy. | MenuBarMenu, MeetingLive and Specs: show a persistent personal checkmark, off by default. Keep history in Live without duplicating the current reply. |
+| D18 | Library Home saves a trip to the menu. It needs the same disclosure space as other entries. | Library, MeetingNotification and MenuBarMenu: show the resolved project, all inputs, retention and destination. Show blocked Start, Open Meeting Note and Switch Meeting as appropriate. |
+| D19 | Switch Meeting avoids mixed transcripts. A safe switch can leave a recording gap. | MeetingNotification, InteractionExamples and MeetingLifecycle: name both meetings, explain Stop and save, and show Keep Recording, blocked destination, failed save and failed restart checks. |
+
+### Corrections for the next artifact refresh
+
+Apply the same rules to Main, Flows, Decisions, Specs and Journey. Update state boards in every appearance. The v1.1 review also found these gaps outside the four decisions:
+
+- **PrivacyDisclosure, Settings and Ask:** distinguish local storage from permitted text excerpts. Broader live access requires a fresh session. Remote Ask needs a grant per request, not per meeting.
+- **AudioRetention, LivePanel and MenuBarMenu:** lock retention before Start. Never promise a kept recording with Off or offer recovery without committed data. Continue on a remaining authorized input if the microphone fails.
+- **Library and Settings:** distinguish a Folder speaking override from project instructions. Expose aliases, role, effective vocabulary and the optional objective. Show missing Space for manual Start.
+- **MeetingLive and MeetingNote:** describe relevance, not speaker turns. Offer feedback during review and show scope and retention before Resume.
+- **Journey:** keep Resume later than Stop and review. Select retention explicitly in the playback example. With Off, a timestamp opens the transcript only.
+
 ## Main flow decisions
 
 Accepted 2026-12-17 for the product documents, not sprint approval or a claim about shipped behavior. Use [Main flow](canvas/Flows.dc.html) for the journey, [Panel rules](canvas/PanelRules.dc.html) for placement and [Journey](canvas/Journey.dc.html) for the walkthrough. The [product requirements](../product-design.md) settle conflicts with the exported v1.0 screens.

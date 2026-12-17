@@ -13,7 +13,7 @@ dependencies: [2]
 
 - [ ] **S07 · Follow a changing conversation.** Extend S04 with [bounded working memory](../../docs/conversation-intelligence.md#state-owned-by-the-session). Coalesce speech and suppress repeats. Compare immediate placement with waiting on identical prefixes. Exercise another addressee, group invitation, overlap, a corrected premise and a reopened topic. Invalidate obsolete drafts within a topic. Keep call focus, review older cards, return to live without a backlog and save feedback for S12 (UX-01, UX-07, UX-10, UX-11).
 
-**S07 surfaces:** Compare acknowledgment with resolution, not just speaker changes. Dock only in a visible Live view. Keep floating history-free. Test side-by-side focus, reading position, manual Hide and sharing protection across transitions. Record one first-visible event per reply. Verify local Useful / Incorrect marks under Why This.
+**S07 surfaces:** Compare acknowledgment with resolution, not just speaker changes. Test [visibility precedence](../../docs/lld.md#persistence-and-placement) with real replies (UX-17, UX-18). Try automatic docking and Keep Suggestions Floating side by side. Preserve Live history position. Confirm Show Anyway, then manually hide, switch meetings and start another share. Never revive an expired reply or record a second arrival. Verify local Useful / Incorrect marks under Why This.
 
 **S08 consent:** Review destination, purpose and fields before remote opt-in. Verify a local-only alternative and menu revocation. Provider setup never grants access. Test stale results across the S05 session boundary.
 
