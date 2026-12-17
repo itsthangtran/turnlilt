@@ -24,9 +24,10 @@ Every SF Symbol in use, by exact name, with where it appears. Rules: *Iconograph
 | Status | `info.circle`, `exclamationmark.triangle`, `xmark.octagon` | Info, Warning, Error messages |
 | Status | `checkmark.circle`, `circle` | Note saved (with `state-success`); confirmed and proposed decisions |
 | Live | `mic` | Microphone menu; static fallback for the microphone level in the recording capsule |
+| Live | `mic.slash` | Microphone disconnected during capture (replaces the level in the capsule) |
 | Recording status | `circle.dotted` | Preparing (after the menu bar mark) |
 | Recording status | `record.circle` | Recording |
-| Recording status | `exclamationmark.circle` | Recording with a source problem |
+| Recording status | `exclamationmark.circle` | Recording with a lost input |
 | Recording status | `stop.circle` | Stopping |
 | Recording status | `square.and.arrow.down` | Saving |
 | Recording status | `exclamationmark.triangle`, `xmark.octagon` | Incomplete Recording, Save Failed (also the Warning and Error alerts) |

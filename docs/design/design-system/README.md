@@ -1,6 +1,6 @@
 Turnlilt is a native macOS meeting copilot for people who work in English as a second language: during a live meeting it suggests what the user could say next, without pulling their attention from the conversation. These rules cover the live suggestion panel, the meeting note window around it, and the note afterwards.
 
-**Status:** v1.1 · 17 Dec 2026 · product and design reconciliation of v1.0 (no visual change of direction). What is decided and what still needs a native build or participant testing: *Decisions and validation*, below.
+**Status:** v1.1.1 · 17 Dec 2026 · consistency patch of v1.1 (storage, permission and recovery; suggestion visibility; meeting entry and switching). No visual change. What is decided and what still needs a native build or participant testing: *Decisions and validation*, below.
 
 ## The idea
 
@@ -13,7 +13,7 @@ Be native everywhere except where speaking happens. Use standard macOS windows, 
 3. **Native first, distinctive on purpose.** Use the native control whenever macOS has one. Custom design is reserved for the spoken reply, the ask field, recording status beside the mark, and long reading.
 4. **Shape means, color confirms.** Every state is readable without color: by shape, position or words. Each color role has one job.
 5. **Honest.** Say plainly when something is unavailable, incomplete or failed; never fake progress, certainty, completion or activity.
-6. **Local first, in plain view.** Capture, transcription and storage stay on this Mac. Anything sent elsewhere is asked for first, says where and why, and can be stopped; the user can always tell whether Turnlilt is recording.
+6. **Local first, in plain view.** Audio stays on this Mac. Speech recognition runs here. Only text you approve can be sent to a service: each recording or question is reviewed first, says where and why, and can be stopped; nothing is sent retroactively. The user can always tell whether Turnlilt is recording.
 7. **Comfortable for hours.** Warm neutrals instead of pure white, high but not glaring contrast, one accent, quiet metadata, a genuinely dark Dark mode.
 
 ## Native or custom
@@ -35,7 +35,7 @@ The **Lilt**: a short `accent` dash on the baseline, then one stroke that rises 
 
 ## Voice
 
-Plain and short. Title Case for buttons and menu items (**Start Meeting**, **Stop Meeting**, **Hide Suggestions**, **Show Suggestions**, **Open Note**, **Why This**); sentence case everywhere else. Say what happened and what continues: “System audio lost. Recording continues from your microphone.” Never mention AI or models, never say “I”, never apologize. Product words (Space, Folder, Meeting note, Live, Suggestion, Ask, Keep Audio): *Content & writing*.
+Plain and short. Title Case for buttons and menu items (**Start Meeting**, **Stop Meeting**, **Hide Suggestions**, **Show Suggestions**, **Open Note**, **Why This**); sentence case everywhere else. Say what happened and what continues: “Microphone disconnected. Recording continues with system audio.” Never mention AI or models, never say “I”, never apologize. Product words (Space, Folder, Meeting note, Live, Suggestion, Ask, Keep Audio): *Content & writing*.
 
 ## Components by job
 
@@ -60,10 +60,10 @@ Screens, navigation and complete journeys belong to the Turnlilt UI design, whic
 
 ## Decisions and validation
 
-**Accepted in v1.1 (design decisions):** the vocabulary in *Content & writing*; recording status separate from the logo; the microphone level as a functional meter; Hide Suggestions as full hiding, distinct from a compact panel; replies replaced on a meaningful change in relevance, not on a speaker turn; optional, local suggestion feedback; remote processing asked per destination and purpose; Keep Audio choices and playback treatments; the meeting lifecycle states and the session separator; preference inheritance from personal settings to Folder; Ask scopes with grounded, attributed answers; no Turnlilt account.
+**Accepted (v1.1, corrected in v1.1.1):** the vocabulary in *Content & writing*; recording status separate from the logo; the microphone level as a functional meter; inputs: a denied input blocks Start, a lost input leaves a marked gap, the last lost input ends the recording as incomplete; where suggestions appear, by one ordered rule (manual Hide, detected sharing with Show Anyway, Keep Suggestions Floating, docked); replies replaced on a meaningful change in relevance; optional, local feedback; remote processing reviewed per recording (live suggestions, before Start) and per question (Ask), never mid-recording or retroactively; Keep Audio set before each recording and locked while it runs; save failures that say what, if anything, can be recovered; the start summary (Space, Folder, inputs, Keep Audio, processing) wherever a meeting starts; Switch Meeting as its own sequence; Folder values replace personal ones, only hotwords merge; no Turnlilt account.
 
-**Needs a native build:** the status glyph beside the mark in a crowded menu bar and behind the notch; how macOS hides status items when space runs out; microphone level smoothing and rate; window exclusion from screen capture (never promised); docking and display-reconnect behavior of Hide; sheet sizes at large text; all contrast at 1×.
+**Needs a native build:** the status glyph beside the mark in a crowded menu bar and behind the notch; how macOS hides status items when space runs out; microphone level smoothing; screen-sharing detection and its gaps (never guaranteed); docking, Hide and Show Anyway across Spaces, full screen and display reconnects; time to stop, save and recheck during Switch Meeting; what can actually be recovered after a failed save; sheet sizes at large text; all contrast at 1×.
 
-**Needs participant testing:** whether people notice the status glyph without looking for it; when a reply should be replaced in real meetings; whether the compact panel is needed at all; whether feedback is used; whether the remote-processing review is understood (where text goes, what is not shared, for how long).
+**Needs participant testing:** whether people notice the status glyph; when a reply should be replaced; whether Compact is needed; whether feedback is used; whether both privacy reviews are understood (where text goes, what is not shared, for how long); whether the start summary is read before Start.
 
-Each component’s *Validation* line lists its own open items.
+**Not checked in this artifact:** keyboard order, VoiceOver output and Reduce Motion were specified, not run; previews are HTML stand-ins. Each component’s *Validation* line lists its own open items.

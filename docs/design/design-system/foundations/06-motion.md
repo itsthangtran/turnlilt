@@ -12,7 +12,7 @@ Motion explains a change and never competes with reading. Motion is not a token 
 
 **Replacing a reply:** only on a meaningful change in relevance (*Live panel*). Fade the old one out (`motion-reply-out`), resize the panel instantly from its top edge, fade the new one in (`motion-reply-in`). No sliding, scaling, blurring, staggering, typing or per-word animation. A reply removed without a replacement fades out the same way.
 
-**Hide and Show Suggestions:** the panel closes and opens with the system window transition; the Live tab swaps its content instantly. Nothing animates to draw the eye back.
+**Hide and Show Suggestions:** the panel closes and opens with the system window transition; the Live tab swaps its content instantly. Nothing animates to draw the eye back. Moving a reply between floating and docked, or restoring it after Show, shows it in place: no replacement crossfade and no new announcement.
 
 **Microphone level:** the only continuously moving element, and only because it reports real input. It follows the measured level with short smoothing (rise about 50 ms, fall about 150 ms; verify in a native build) and holds still at its floor in silence. It never idles, breathes or simulates activity.
 

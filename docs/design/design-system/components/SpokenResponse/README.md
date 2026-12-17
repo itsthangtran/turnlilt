@@ -8,16 +8,19 @@ Context line (who and what, about 30 characters at most; no logo; the recording 
 ## Variants
 - **One sentence:** turn dash, no number.
 - **Two or three sentences:** numbers, “1” in `accent`.
-- **Empty:** context line only, reading “Listening”.
+- **Empty:** context line only, reading “Suggestions appear here when there’s something useful to say.”
 - **Unavailable:** the warning glyph (`exclamationmark.triangle`, `state-warning`) at the start of the context line and the words in `state-warning`; never a placeholder sentence. Saving uses the spinner. Same 14pt box, so the words start at one edge.
 - **Saved and failures:** after Stop the panel shows the *MeetingLifecycle* message: “Note saved” with **Open Note** (may close by itself), or Incomplete Recording / Save Failed (stay until acted on). The note never opens by itself.
-- **Docked:** the same reply inside the note window’s **Live** tab while a meeting records. It appears automatically while the note window is visible on screen (also side by side with the meeting app), and the floating panel hides; when the note window is covered, minimized or closed, the panel floats again. Same anatomy and type on `bg-panel`, `radius-l`, a `separator` hairline instead of the window shadow. No control moves it (no Pop Out or Show in Note Window); **Keep Suggestions Floating** in the menu bar menu is the one override. Only one of floating or docked shows at a time.
-- **Suggestions Hidden:** after **Hide Suggestions** the floating panel closes and the Live tab shows only “Suggestions Hidden” with **Show Suggestions**; earlier suggestions are hidden too. Recording continues. A new reply never brings them back; the choice survives window changes, docking and display reconnects. Hiding for screen sharing is a separate reason and never undoes a manual Hide.
+- **Where it appears** follows one ordered rule, first match wins (*Live panel › Where suggestions appear*): (1) manual Hide hides the current and earlier suggestions; (2) detected screen sharing hides them unless the user chose **Show Anyway** for this share in this meeting; (3) **Keep Suggestions Floating** is on, or no active Live view is visible: floating only; (4) otherwise docked in the Live tab only.
+- **Docked:** the same reply inside the note window’s **Live** tab, while that view is visible and active. Same anatomy and type on `bg-panel`, `radius-l`, a `separator` hairline instead of the window shadow. No control moves it (no Pop Out or Show in Note Window). Only one of floating or docked shows at a time. **Keep Suggestions Floating** (a checked menu item, off by default, personal, remembered across restarts and Folders) overrides docking only; the Live tab still lists earlier suggestions without copying the current one.
+- **Moving or restoring** a reply (docked ↔ floating, or after Show) shows it in place: no arrival crossfade, no second VoiceOver announcement.
+- **Suggestions Hidden:** after **Hide Suggestions** the floating panel closes completely (no strip) and the Live tab shows only “Suggestions Hidden” with **Show Suggestions**; earlier suggestions are hidden too. Recording continues; status and **Stop Meeting** stay in the menu bar. A new reply never brings them back; manual Hide survives window changes, docking, display reconnects and a direct Switch Meeting.
+- **Hidden for screen sharing:** “Suggestions hidden while you share your screen.” The menu offers **Show Anyway…**, which warns “People in the meeting may see your suggestions, depending on what you share.” with **Cancel** (default, keeps them hidden) and **Show Anyway**. No Always Allow. The exception ends with a manual Hide, when the share ends or is replaced, and when the meeting ends or is switched. **Show Suggestions** clears a manual Hide but, while sharing, goes through the same warning. Hiding suggestions never hides a shared note window or transcript; never claim detection or capture exclusion is guaranteed.
 - **Compact (optional):** the floating panel reduced to its context line and capsule. Not hiding: a new suggestion still appears. Never labeled Hide.
 
 ## Stability
 Replace on a meaningful change in conversational relevance, not merely on a speaker turn.
-- A complete reply appears at once; never streamed or animated word by word.
+- A complete reply appears at once; never streamed or animated word by word. Never promise a reply when a speaker finishes.
 - Keep a useful reply while the user may be reading it. Acknowledgments, interruptions, another speaker’s turn and routine updates don’t replace a still-relevant reply mid-read.
 - Remove a reply when its premise is corrected, the question is resolved or the topic materially changes; replace it only if there is a better one.
 - Never queue replies for display one after another; never remove a relevant reply on a timer.
@@ -34,4 +37,4 @@ Read as one region in sentence order; numbers and dash are hidden from assistive
 Put the Turnlilt mark in the panel, stream words in, stack or queue several replies, highlight words, scroll, add pause buttons, progress bars, countdowns, confidence scores, model names, emoji, icons or feedback controls inside the reply, or use this layout for notifications.
 
 ## Validation
-Participants: when people expect a reply to be replaced, and whether keeping it through other speakers’ turns helps or confuses. Native: docking and Hide across Spaces, full screen and display reconnects.
+Participants: when people expect a reply to be replaced, and whether keeping it through other speakers’ turns helps or confuses. Native: docking, Hide and Show Anyway across Spaces, full screen and display reconnects; how reliably screen sharing is detected.
