@@ -37,7 +37,7 @@
       "x": 0,
       "y": 0,
       "w": 1600,
-      "h": 1400,
+      "h": 1700,
       "title": "UI surface inventory",
       "page": "overview"
     },
@@ -50,7 +50,7 @@
       "page": "overview"
     },
     "LivePanel.dc.html": {
-      "x": 5236,
+      "x": 5372,
       "y": 0,
       "w": 440,
       "h": 250,
@@ -58,17 +58,17 @@
       "page": "meeting"
     },
     "LivePanel-States.dc.html": {
-      "x": 5236,
+      "x": 5372,
       "y": 960,
       "w": 2376,
-      "h": 4150,
+      "h": 5800,
       "title": "LivePanel · states × appearances",
       "page": "meeting"
     },
     "MenuBarMenu.dc.html": {
       "x": 2420,
       "y": 0,
-      "w": 520,
+      "w": 560,
       "h": 340,
       "title": "MenuBarMenu · component",
       "page": "meeting"
@@ -76,8 +76,8 @@
     "MenuBarMenu-States.dc.html": {
       "x": 2420,
       "y": 960,
-      "w": 2696,
-      "h": 3500,
+      "w": 2832,
+      "h": 12400,
       "title": "MenuBarMenu · states × appearances",
       "page": "meeting"
     },
@@ -93,7 +93,7 @@
       "x": 0,
       "y": 960,
       "w": 5416,
-      "h": 12100,
+      "h": 20500,
       "title": "MeetingNote · states × appearances",
       "page": "after"
     },
@@ -101,7 +101,7 @@
       "x": 3408,
       "y": 0,
       "w": 1600,
-      "h": 3300,
+      "h": 5200,
       "title": "Product decisions",
       "page": "overview"
     },
@@ -109,7 +109,7 @@
       "x": 0,
       "y": 0,
       "w": 420,
-      "h": 84,
+      "h": 108,
       "title": "MeetingNotification · component",
       "page": "meeting"
     },
@@ -117,7 +117,7 @@
       "x": 0,
       "y": 960,
       "w": 2300,
-      "h": 1100,
+      "h": 2600,
       "title": "MeetingNotification · states × appearances",
       "page": "meeting"
     },
@@ -125,7 +125,7 @@
       "x": 5536,
       "y": 0,
       "w": 760,
-      "h": 520,
+      "h": 640,
       "title": "Settings · component",
       "page": "library"
     },
@@ -133,7 +133,7 @@
       "x": 5536,
       "y": 960,
       "w": 3656,
-      "h": 6200,
+      "h": 12100,
       "title": "Settings · panes × appearances",
       "page": "library"
     },
@@ -158,12 +158,12 @@
       "x": 0,
       "y": 960,
       "w": 5416,
-      "h": 11700,
+      "h": 14800,
       "title": "Library · states × appearances",
       "page": "library"
     },
     "Interaction.dc.html": {
-      "x": 0,
+      "x": 2120,
       "y": 0,
       "w": 640,
       "h": 420,
@@ -171,15 +171,15 @@
       "page": "a11y"
     },
     "Interaction-States.dc.html": {
-      "x": 0,
-      "y": 500,
+      "x": 2120,
+      "y": 520,
       "w": 3200,
-      "h": 2900,
+      "h": 3500,
       "title": "Interaction · states × appearances",
       "page": "a11y"
     },
     "MeetingLive.dc.html": {
-      "x": 7732,
+      "x": 7868,
       "y": 0,
       "w": 1200,
       "h": 820,
@@ -187,10 +187,10 @@
       "page": "meeting"
     },
     "MeetingLive-States.dc.html": {
-      "x": 7732,
+      "x": 7868,
       "y": 960,
       "w": 5416,
-      "h": 5100,
+      "h": 12900,
       "title": "MeetingLive · states × appearances",
       "page": "meeting"
     },
@@ -206,7 +206,7 @@
       "x": 5536,
       "y": 960,
       "w": 3656,
-      "h": 7100,
+      "h": 13100,
       "title": "Ask · states × appearances",
       "page": "after"
     },
@@ -214,16 +214,32 @@
       "x": 1680,
       "y": 1040,
       "w": 1648,
-      "h": 1010,
+      "h": 1300,
       "title": "LivePanel · when it shows",
       "page": "overview"
     },
     "Specs.dc.html": {
       "w": 1600,
-      "h": 1500,
+      "h": 2700,
       "title": "Specs",
       "page": "overview",
       "x": 5088,
+      "y": 0
+    },
+    "ReplyRelevance.dc.html": {
+      "w": 2376,
+      "h": 1500,
+      "title": "LivePanel · reply relevance",
+      "page": "meeting",
+      "x": 5372,
+      "y": 6860
+    },
+    "InteractionExamples.dc.html": {
+      "title": "Interaction examples",
+      "w": 2000,
+      "h": 1900,
+      "page": "a11y",
+      "x": 0,
       "y": 0
     }
   },
@@ -239,6 +255,7 @@
     "MenuBarMenu-States.dc.html",
     "LivePanel.dc.html",
     "LivePanel-States.dc.html",
+    "ReplyRelevance.dc.html",
     "MeetingLive.dc.html",
     "MeetingLive-States.dc.html",
     "MeetingNote.dc.html",
@@ -249,6 +266,7 @@
     "Library-States.dc.html",
     "Settings.dc.html",
     "Settings-States.dc.html",
+    "InteractionExamples.dc.html",
     "Interaction.dc.html",
     "Interaction-States.dc.html",
     "Journey.dc.html"
@@ -259,7 +277,7 @@
       "title": "Turnlilt",
       "namespace": "turnlilt",
       "artifact": "https://claude.ai/code/artifact/8417f80a-46d2-4a3e-b1bb-850adc397931",
-      "version": "1797499329-55aa",
+      "version": "1797506479-43cc",
       "copiedAt": "2026-12-16T11:34:43Z"
     }
   ]

@@ -2,6 +2,10 @@
 
 **SF Symbols only**, plus one custom glyph: the Turnlilt mark, used as the menu bar icon (*Logo*). The **Icons** component lists every symbol in use by name.
 
+## Recording status
+
+The mark never changes. While a meeting is active, one SF Symbol sits after it in the same status item, as a template image (*RecordingStatus*). **A circle means the microphone is open**: `circle.dotted` Preparing, `record.circle` Recording, `exclamationmark.circle` Recording with a source problem, `stop.circle` Stopping. After capture ends the shape leaves the circle: `square.and.arrow.down` Saving, `exclamationmark.triangle` Incomplete Recording, `xmark.octagon` Save Failed. Idle and Saved show the mark alone.
+
 ## Rules
 
 - **Weight:** Regular next to Regular text, Semibold only next to Semibold text. One weight per view.
@@ -20,7 +24,7 @@
 | Warning | `exclamationmark.triangle` | `state-warning` | “System audio lost” |
 | Error | `xmark.octagon` | `state-error` | “Couldn’t save the recording” |
 
-One icon per message, at its start, always with words; errors add a next step. Warning and error never share a shape. When suggestions fail, the panel leads its context line with the warning glyph and says what still works; no alert, and the mark never changes shape.
+One icon per message, at its start, always with words; errors add a next step. Warning and error never share a shape. When suggestions fail, the panel leads its context line with the warning glyph and says what still works; no alert, and the mark never changes shape. **Success** (`checkmark.circle`, `state-success`) is used only for a saved note and a confirmed decision.
 
 ## Menus
 

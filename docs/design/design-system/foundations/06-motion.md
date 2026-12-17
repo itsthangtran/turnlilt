@@ -10,8 +10,12 @@ Motion explains a change and never competes with reading. Motion is not a token 
 | `motion-reply-out` | 80 ms | ease-in | Old reply fades out |
 | `motion-reply-in` | 160 ms | ease-out | New reply fades in |
 
-**Replacing a reply:** fade the old one out (`motion-reply-out`), resize the panel instantly from its top edge, fade the new one in (`motion-reply-in`). No sliding, scaling, blurring or staggering.
+**Replacing a reply:** only on a meaningful change in relevance (*Live panel*). Fade the old one out (`motion-reply-out`), resize the panel instantly from its top edge, fade the new one in (`motion-reply-in`). No sliding, scaling, blurring, staggering, typing or per-word animation. A reply removed without a replacement fades out the same way.
 
-**Instant, always:** panel moves between displays, status glyph and word changes, anything during Stop. The menu bar icon never changes, pulses or blinks; nothing anywhere pulses.
+**Hide and Show Suggestions:** the panel closes and opens with the system window transition; the Live tab swaps its content instantly. Nothing animates to draw the eye back.
 
-**Reduce Motion:** every movement becomes instant; reply replacement keeps one 100 ms crossfade so the change is still noticed.
+**Microphone level:** the only continuously moving element, and only because it reports real input. It follows the measured level with short smoothing (rise about 50 ms, fall about 150 ms; verify in a native build) and holds still at its floor in silence. It never idles, breathes or simulates activity.
+
+**Instant, always:** panel moves between displays, status glyph and word changes, anything during Stop and saving. The menu bar mark never changes, pulses or blinks; nothing anywhere pulses.
+
+**Reduce Motion:** every movement becomes instant; reply replacement keeps one 100 ms crossfade so the change is still noticed. The microphone level updates in steps at most four times a second, without easing.

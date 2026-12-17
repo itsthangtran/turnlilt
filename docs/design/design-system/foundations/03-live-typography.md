@@ -40,6 +40,22 @@ The panel grows in height and never scrolls or shrinks the chosen size.
 - A reply appears complete or not at all, replaced with the crossfade in *Motion*.
 - Empty: the context line reads “Listening”. Unavailable: the `exclamationmark.triangle` glyph and words in `state-warning`, never a placeholder sentence.
 
+## When a reply changes
+
+Replace on a meaningful change in conversational relevance, not merely on a speaker turn.
+
+- **Keep** a useful reply while the user may be reading or saying it. An acknowledgment (“Right”, “Okay”), an interruption, another speaker taking a turn or a routine update does not replace a reply that is still relevant.
+- **Replace** when the premise is corrected, the question is answered or resolved, or the topic materially changes. Remove a reply that has become wrong even if nothing replaces it (the panel returns to “Listening”).
+- **Never** queue replies to show one after another, remove a relevant reply on a reading timer, or show a countdown, progress bar, pause button or highlighted words.
+- The floating panel shows **only the current suggestion**. Earlier suggestions are listed in the note window’s **Live** tab, newest first, with their times.
+
+## Hidden and compact
+
+- **Hide Suggestions** removes all suggestion content: the floating panel closes and the Live tab shows only “Suggestions Hidden” with **Show Suggestions**. Recording continues; status and **Stop Meeting** stay in the menu bar and the recording capsule.
+- Hidden stays hidden: a new suggestion never brings the panel back, and the choice survives window changes, docking, Spaces and display reconnects, until **Show Suggestions**.
+- Hiding for screen sharing is a separate reason. Suggestions show only when neither applies, so the end of screen sharing never undoes a manual Hide.
+- **Compact** (optional, a UI decision) shrinks the floating panel to its context line and capsule. It is not hiding: a new suggestion still appears. Never label Compact as Hide.
+
 ## Never
 
 A chat bubble, toast, card stack, teleprompter or language exercise. No word highlighting, progress bars or per-word animation.

@@ -22,35 +22,33 @@ The design system covers the interface. The system architecture is in [hla.md](.
 
 ## Main flow decisions
 
-Accepted 2026-12-17 for the product documents, not sprint approval or a claim about shipped behavior. Use [Main flow](canvas/Flows.dc.html) for the journey, [Panel rules](canvas/PanelRules.dc.html) for placement and [Journey](canvas/Journey.dc.html) for the walkthrough. The [product requirements](../product-design.md) settle conflicts with the exported v1.0 screens.
+Accepted 2026-12-17 for the product documents, not sprint approval or a claim about shipped behavior. Use [Main flow](canvas/Flows.dc.html) for the journey, [Panel rules](canvas/PanelRules.dc.html) for placement and [Journey](canvas/Journey.dc.html) for the walkthrough. The [product requirements](../product-design.md) settle conflicts with the exported screens.
 
-The last column tracks work in the **source artifacts**, not local edits. “Aligned” means the documents adopted the interaction. Keep outstanding changes visible until a refreshed snapshot demonstrates them. Check each affected component and its state boards in all appearances.
+The last column tracks work in the **source artifacts**, not local edits. Keep outstanding changes visible until a refreshed snapshot demonstrates them. Check each affected component and its state boards in all appearances. The v1.1 review compared text, states and specs only, so “Aligned” is not yet a visual check.
 
-| ID | Accepted behavior and reason | UI canvas change still needed |
+| ID | Accepted behavior and reason | State in the v1.1 artifacts |
 | --- | --- | --- |
-| D01 | One explicit Start from the notification or menu avoids a setup window. | MeetingNotification and MenuBarMenu: show project, sources, retention and destination before Start. Show blocked permissions. |
-| D02 | Remote text requires per-session approval. Provider settings cannot authorize disclosure. | MenuBarMenu and Settings: review destination, purpose and fields, choose local only and revoke. Show cancellation in Live and Ask. |
-| D03 | Use the series or last Folder in the Space. Switching active project starts a new session to protect earlier evidence. | Flows, LivePanel and MenuBarMenu: show No Folder, missing Space and switch confirmation. Distinguish filing from switching. |
-| D04 | Personal presets keep setup short. Folder overrides preserve project-specific wording. | Settings and Library: language, brevity, instructions, inherited values and reset. |
-| D05 | Share vocabulary without duplicating company terms in each project. | Library: add Space hotwords and show the effective merge with Folder precedence. |
-| D06 | A new turn alone cannot interrupt reading. Retire obsolete advice immediately. | Decisions, LivePanel and Journey: contrast acknowledgment with correction. |
-| D07 | Live owns history so the floating panel stays readable. | Aligned on location. MeetingLive: illustrate stable history position on arrival. |
-| D08 | Camera placement helps on first use. Explicit placement wins thereafter. | Specs and PanelRules: show fallback, drag and reconnect priority. |
-| D09 | Hide removes both suggestion surfaces. A collapsed line can still disclose tool use. | PanelRules, LivePanel, MeetingLive and Interaction: distinguish manual Hide from automatic sharing protection. Show only one reply surface. |
-| D10 | Capture must remain visible even without a panel. | MenuBarMenu: add a persistent accessible recording state separate from the unchanged mark, with Stop. |
-| D11 | Optional local feedback must not crowd spoken text. | Why This, MeetingLive and MeetingNote: add Useful / Incorrect on the original reply. |
-| D12 | Saved offers Open Note without taking focus. | Aligned on normal Stop. LivePanel and menu: add hidden completion, keyboard pause and persistent incomplete or failed saves. |
-| D13 | Resume keeps one note without reopening a stopped session. | MeetingNote and Journey: show boundaries, fresh scope, gaps and session-specific playback. |
-| D14 | Default Off avoids unexpected audio storage. | Settings and both Start entries: add Off, override, expiry and playback explanation. |
-| D15 | Calendar assists entry. Ask answers explicit questions. Neither needs a Turnlilt account. | Keep optional calendar and manual entry. Add Ask scope, consent, evidence and refusal states. Move sign-in and sign-out out of core Settings and Library. |
+| D01 | One explicit Start from the notification or menu avoids a setup window. | MeetingNotification aligned, including blocked permissions. MenuBarMenu: show system audio next to the microphone, not only in its submenu. See [Start without a setup line](#open-differences). |
+| D02 | Remote text requires per-session approval. Provider settings cannot authorize disclosure. | Review sheet, local only, revoke and stopped states aligned. Timing, Ask scope and wording still differ: see [Open differences](#open-differences). |
+| D03 | Use the series or last Folder in the Space. Switching active project starts a new session to protect earlier evidence. | No Folder, switch confirmation, and filing separate from switching aligned. Missing Space is drawn in MeetingNotification. MenuBarMenu: show it for an ad hoc Start too. |
+| D04 | Personal presets keep setup short. Folder overrides preserve project-specific wording. | Presets, inherited values and reset aligned. Folder instructions still differ: see [Open differences](#open-differences). |
+| D05 | Share vocabulary without duplicating company terms in each project. | Aligned: shared hotwords, the merged list and Folder precedence. |
+| D06 | A new turn alone cannot interrupt reading. Retire obsolete advice immediately. | Aligned in ReplyRelevance. MeetingLive: the Listening text still says suggestions appear when the other person finishes a turn. |
+| D07 | Live owns history so the floating panel stays readable. | Aligned, including the stable reading position. |
+| D08 | Camera placement helps on first use. Explicit placement wins thereafter. | Aligned: fallback, drag and reconnect priority. |
+| D09 | Hide removes both suggestion surfaces. A collapsed line can still disclose tool use. | Hide and one reply surface aligned. Two overrides are new: see [Open differences](#open-differences). |
+| D10 | Capture must remain visible even without a panel. | Aligned: a status glyph beside the unchanged mark, words in the menu and Stop. |
+| D11 | Optional local feedback must not crowd spoken text. | Useful / Incorrect in Why This and on earlier replies in Live aligned. MeetingNote: draw the buttons, not only a mark made during the meeting. |
+| D12 | Saved offers Open Note without taking focus. | Aligned on hidden completion, keyboard pause and persistent problems. Recovery wording still differs: see [Open differences](#open-differences). |
+| D13 | Resume keeps one note without reopening a stopped session. | Boundaries, gaps and per-session playback aligned. MeetingNote: show scope and retention before Resume starts. |
+| D14 | Default Off avoids unexpected audio storage. | Off, override and playback explanation aligned. AudioRetention: its spec applies the override to the current recording, while the boards lock it before Start as the documents require. |
+| D15 | Calendar assists entry. Ask answers explicit questions. Neither needs a Turnlilt account. | No account, optional calendar, Ask scope and evidence states aligned. Ask permission still differs: see [Open differences](#open-differences). |
 
-**UI canvas:** Apply these changes to Main, Flows, Decisions, PanelRules, Specs and Journey wherever they describe the affected behavior. Preserve the native Library sidebar and optional decision confirmation. Keep the notification and menu as equal Start paths.
-
-**Design system:** Update NativeMenus, Icons and the writing guide for Hide versus collapse, recording status and grant language. Keep Logo state-neutral. Specify real input levels and a static fallback in NativeControls. Update AskField and InlineMessage for scoped sources, unavailable answers and revoked access. Keep feedback outside SpokenResponse.
+Preserve the native Library sidebar and optional decision confirmation. Keep the notification and menu as equal Start paths.
 
 ## Canvas questions
 
-These are the dispositions of the nine questions in [Decisions](canvas/Decisions.dc.html). A validation target is not a measured result. Use the [meeting journey checks](../verification.md#meeting-journey-checks).
+These are the dispositions of the nine questions in [Decisions](canvas/Decisions.dc.html), whose v1.1 resolutions match. A validation target is not a measured result. Use the [meeting journey checks](../verification.md#meeting-journey-checks).
 
 | ID | Question | Decision or validation target |
 | --- | --- | --- |
@@ -66,14 +64,28 @@ These are the dispositions of the nine questions in [Decisions](canvas/Decisions
 
 ## Open differences
 
-The table above tracks known v1.0 drift. Add newly discovered conflicts here on refresh. Do not reopen an accepted decision just because the artifact still differs.
+Found in v1.1 and not settled. Follow the documents until the user decides. Do not reopen an accepted decision just because the artifact still differs.
+
+| Topic | The design shows | The documents say |
+| --- | --- | --- |
+| Recovery without kept audio | MenuBarMenu and LivePanel say “The recording is kept on this Mac” after Save Failed and offer Recover Note, with no exception for Keep Audio Off. | Off leaves no raw recording on disk. With nothing committed, [report a failed save](../lld.md#ordering-and-failure-rules) rather than promise recovery. |
+| Remote during a recording | Review… or the Suggestions menu can allow remote after a local Start. Decisions says a meeting never broadens mid-meeting. | Start sets the maximum grant. A new destination or broader scope [requires a new session](../lld.md#ordering-and-failure-rules). |
+| Remote Ask permission | Specs asks once per meeting. | Each request needs [its own grant](../lld.md#ask-and-note-review). |
+| Privacy wording | PrivacyDisclosure says stored transcripts never leave the Mac, yet its own review shares transcript excerpts. | With a grant, [approved recent text can be sent](../hla.md#privacy-and-process-model). Capture and speech recognition stay local. |
+| Sharing override | Show Anyway reveals suggestions while sharing is still detected. | [Hide suggestions when sharing is detected](../product-design.md#during-the-meeting) and restore them when it ends. No override is described. |
+| Floating override | Keep Suggestions Floating keeps the panel up while Live is visible. | The reply is [docked when Live is visible](../product-design.md#during-the-meeting). No override is described. |
+| Microphone access lost | LivePanel says “Recording stopped”, without saying whether system audio was also lost. | Recording [continues on the remaining granted source](../product-design.md#what-changes-on-the-panel). |
+| Folder instructions | Added to the personal instructions. | A Folder value [overrides the personal one](../lld.md#context-resolution), setting by setting. |
+| Start without a setup line | Library Home has a third Start Meeting button, without sources, retention or destination. | Start is in the notification and the menu, and [shows all of them first](../product-design.md#before-the-meeting). |
+| Fields not drawn | Settings has only a name. The menu has no meeting objective or vocabulary. | The profile has optional [aliases and role](../product-design.md#before-the-meeting). The menu gives access to the objective and vocabulary. |
+| Back-to-back meetings | Switch Meeting stops and saves the current meeting, then starts the next. | Not described. Only [one capture can be active](../lld.md#ordering-and-failure-rules). |
 
 ## How to read an artboard
 
 The markup inside `<x-dc>` is the layout. `{{name}}` holes are filled by `renderVals()` in the
 `<script type="text/x-dc">` block, `<sc-for>` repeats, `<sc-if>` branches, and `<dc-import name="LivePanel" …>` embeds
 another artboard with props. Each `-States` file shows one component in all its states and four appearances. Meeting
-content is sample data. The account name and email addresses may resemble the owner's.
+content, names and email addresses are sample data.
 
 Native controls are HTML stand-ins. Build the real macOS control, and use the SF Symbol names in
 [Icons](design-system/components/Icons/README.md).
