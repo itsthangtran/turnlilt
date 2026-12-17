@@ -1,19 +1,23 @@
 # InlineMessage
 
-A short message inside a window that says what happened and what still works, at one of four levels.
+A short message inside a window or menu that says what happened and what still works, at one of five levels.
 
 ## Levels
-| Level | Glyph | Title color |
+| Level | Glyph | Use |
 |---|---|---|
-| Progress | Spinner | `text-primary` |
-| Error | `xmark.octagon` in `state-error` | `text-primary`; add an action (a native button) |
-| Warning | `exclamationmark.triangle` in `state-warning` | `text-primary` |
-| Info | `info.circle` in `text-tertiary` | `text-primary` |
+| Progress | Spinner | Stopping, saving, loading: “Saving the note…” |
+| Success | `checkmark.circle` in `state-success` | Only a saved note (“Note saved” + **Open Note**) |
+| Error | `xmark.octagon` in `state-error` | Needs action: Save Failed, permission off; add an action (a native button) |
+| Warning | `exclamationmark.triangle` in `state-warning` | Degraded but working: source lost, Incomplete Recording, remote processing stopped or unavailable, audio can’t be found |
+| Info | `info.circle` in `text-tertiary` | Facts with nothing to fix: audio not kept or expired, on-device processing, permission needed |
 
-Anatomy: glyph in a 14pt box on the first baseline · title (`app-body`, Semibold) · one line in `text-secondary` · optional action. Surface `bg-subtle`, `radius-m`.
+Anatomy: glyph in a 14pt box on the first baseline · title (`app-body`, Semibold) · one line in `text-secondary` · optional action. Surface `bg-subtle`, `radius-m`. In a menu, the same glyph, title and line without the surface.
 
 ## Content
-The title states the fact in sentence case; the line below says what still works or what to do. Never “Something went wrong”; never call a partial result complete.
+The title states the fact in sentence case (or a fixed state name: **Incomplete Recording**, **Save Failed**); the line below says what still works or what to do. Never “Something went wrong”; never call a partial result complete. Wording sets: *Content & writing*.
+
+## Persistence
+Success and progress may disappear on their own. Warnings about a finished meeting (Incomplete Recording) and every error stay until the user acts or dismisses them.
 
 ## Don’t
-Use red for anything that is not an error; show an icon without words; use it inside the live panel (the panel shows status through the mark).
+Use red for anything that is not an error; show an icon without words; use green without a checkmark; put a message inside the spoken reply (the panel shows status in its context line).

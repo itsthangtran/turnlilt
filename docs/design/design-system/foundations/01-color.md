@@ -5,7 +5,7 @@ Reference roles, never hex values. Values for Light, Dark and both Increase Cont
 ## Native or Turnlilt
 
 - **Native colors** for native controls, sidebar and toolbar materials, selection in native lists, and focus rings on native views. They follow the user’s accent and system settings.
-- **Turnlilt roles** for the live panel, window content (`bg-window`), custom lists, the transcript, decisions and all states.
+- **Turnlilt roles** for the live panel, window content (`bg-window`), custom lists, the transcript, decisions and all states. The menu bar status item is a template image: macOS colors it, Turnlilt never does.
 - Declare Turn Green as the app’s **AccentColor** with the `accent-fill` values. macOS draws white labels on accent fills, which is why `accent-fill` is darker than `accent` in Dark. Native controls show it only when the user picks the Multicolor accent (verify). Turnlilt-drawn green (start cue, custom selection, confirmed decisions) always uses `accent`.
 
 ## Roles
@@ -21,7 +21,8 @@ Reference roles, never hex values. Values for Light, Dark and both Increase Cont
 
 ## States
 
-- **Recording:** said in words (“Recording · 12 min”) and shown by the live microphone level in `state-listening`. No red dot anywhere; Stop is a neutral square.
+- **Recording:** a template status glyph beside the menu bar mark (`record.circle`), words (“Recording · 12 min”) and the microphone level in `state-listening`. No red dot and no colored logo; Stop is a neutral square. Capture states are told apart by shape (*RecordingStatus*), never by color.
+- **Saved:** `state-success` with `checkmark.circle` and words. **Incomplete Recording** is a warning, **Save Failed** an error.
 - **Warning** (degraded but working: a lost source, suggestions unavailable, a duplicate hotword): `state-warning` with `exclamationmark.triangle`, plus words.
 - **Error** (needs action: a failed save, a denied permission, invalid input): `state-error` with `xmark.octagon`, words and a next step.
 - **Info:** `info.circle` in `text-tertiary`; no state color.
