@@ -21,15 +21,24 @@ stateDiagram-v2
 
 `Stop` ends live work first: close the inference admission gate, cancel pending live work, and reject completions using session ID and generation. Request capture stop, drain only the bounded local frames already received, then persist final segments and audio status. Local drain may finish the transcript, but must not schedule inference or change the displayed card. Stop is idempotent. After a crash, reopen a recoverable saved prefix and mark the session incomplete. Never resume capture automatically or hide a gap. Post-meeting summary is a separate cancellable job over saved data.
 
+A `MeetingNote` has a stable ID, one Space, a mutable filing location and an ordered list of session IDs. Each session has its own clock, pinned Folder or No Folder, retention, grants and terminal state. Keep gaps explicit. A note ID alone authorizes no reads.
+
+- **Resume:** Accept any finished note. Resolve the proposed scope again and require explicit Start through Resume. Never infer permission from the note’s location. A missing Space blocks capture. Reject a different Space and require a new note.
+- **Switch active Folder:** Confirm the target within the same Space. Close the old session through Stop, discard live memory and cancel pending work. Start the next session only after successful close and fresh checks. Never carry transcript, recommendations or grants into the new live context. If the transition fails, show the interruption and preserve prior data. Never silently restart.
+- **Duplicate action:** Serialize Start, Resume and switches. Ignore repeated activation while preparing or recording the requested session. A move in Library never triggers a switch.
+
 ### Ordering and failure rules
 
-- Allow one active capture. Persist setup before opening inputs. Check all selected permissions first. Denial or a failed setup write ends preparation without recording. Stop during preparation invalidates pending opens; close late handles and discard an empty attempt rather than creating a meeting.
-- Serialize Stop, revocation, send and publication decisions. At Stop, freeze the last accepted frame offset per source. Reject later frames, even if their timestamps are earlier. Keep the capture indicator until all inputs close. Bound the drain by a deadline fixed before the run; on timeout mark the missing tail incomplete. Never wait for a provider.
+- Allow one active capture. Persist setup before opening inputs. Check all selected permissions first. Denial or a failed setup write ends preparation without recording. Stop during preparation invalidates pending opens. Close late handles and discard an empty attempt rather than creating a meeting.
+- Serialize Stop, revocation, send and publication decisions. At Stop, freeze the last accepted frame offset per source. Reject later frames, even if their timestamps are earlier. Keep the capture indicator until all inputs close. Bound the drain by a deadline fixed before the run. On timeout mark the missing tail incomplete. Never wait for a provider.
 - Start sets the maximum text grant. Show each destination, purpose and allowed fields, including excerpts, before opt-in. Default to local only. Revocation narrows the grant immediately, advances the generation and cancels outstanding work. Already transmitted text cannot be recalled. A new destination or broader scope requires a new session. Check each classifier, writer and research send separately.
-- Accept only newer revisions of the same segment. If a supporting revision changes, invalidate pending results and retire the affected live card. Keep its original evidence revision in history. Do not resolve a saved citation through today's Folder contents.
+- Accept only newer revisions of the same segment. If a supporting revision changes, invalidate pending results and retire the affected live card. Keep its original evidence revision in history. Do not resolve a saved citation through the latest Folder contents.
 - With retention off, keep raw frames in memory only. On a write failure, stop capture, preserve the last committed prefix and report any missing tail. If nothing was committed, report a failed save rather than promising recovery.
+- Resolve Keep Audio per session from the explicit override or app default (initially Off). For 7, 30 or 90 days, expire media relative to capture end. Until Deleted has no automatic expiry. Block expired playback, remove expired media including on restart, and preserve transcript timestamps. Surface deletion failures. Never change earlier sessions when a preference changes.
 
 ## Context resolution
+
+Use the [entry rules](product-design.md#before-the-meeting) for both Start paths. Scope series associations and last-used Folder IDs to the resolved Space. Recheck membership at activation. If a remembered Folder disappeared, show No Folder before starting. Never substitute a different project. Require selection if the Space is unavailable.
 
 Resolve locally at Start. Snapshot effective values and permitted source versions, not copies of every document. The current grant can narrow access at any time. Configuration edits take effect on the next Start. A move never reassigns the original scope.
 
@@ -43,19 +52,27 @@ Resolve locally at Start. Snapshot effective values and permitted source version
 
 ## Project decisions
 
-A proposal belongs to its source meeting. Only explicit confirmation creates an active project decision. Store the Folder ID, decision ID, reviewed wording, source meeting ID, evidence revision and offset, status and any predecessor ID. Preserve the original source separately from user edits. A meeting without a Folder cannot publish project knowledge.
+A proposal belongs to its source session. Only explicit confirmation creates an active project decision. Store the original Folder, decision ID, reviewed wording, note and session IDs, evidence revision, session offset, status and predecessor. Preserve the original source separately from edits. A No Folder session cannot publish project knowledge.
 
 On confirmation, check the original project and expected active predecessor. Atomically save the new decision and supersede the old one. A failed write or stale confirmation leaves the previous decision intact. Dismissal, closing a note, regenerating a summary and moving a meeting never promote or transfer decisions.
 
-Use only the active revisions pinned for this project at Start. Recheck authorization and validity before use. If a source becomes inaccessible or the decision is superseded during a call, invalidate dependent suggestions; do not silently introduce the replacement into that session. Keep past citations tied to their original versions. A later call may use the replacement. Never search previous transcripts to fill a gap.
+Use only the active revisions pinned for this project at Start. Recheck authorization and validity before use. If a source becomes inaccessible or the decision is superseded during a call, invalidate dependent suggestions. Do not silently introduce the replacement into that session. Keep past citations tied to their original versions. A later call may use the replacement. Never search previous transcripts to fill a gap.
+
+## Ask and note review
+
+Compose the note locally from authorized session sections. Summarize each session independently. Keep source IDs, revision and offset on every citation, even when two sessions share a timestamp. Never merge evidence across contexts into a single claim. Recheck access when displaying saved results. A move, rename or Resume grants no new access.
+
+Ask is read-only and user-initiated. Bind a question to its selected [scope](product-design.md#ask), permitted session IDs, source revisions and a request ID. In Live, restrict retrieval to the active session. Filter by original scope and current authorization before retrieval. A Folder query excludes sessions filed there from other projects. A wider explicit query stays inside one Space and attributes each answer to its permitted sources.
+
+Remote Ask needs a separate, request-specific grant for destination, purpose, question and allowed text excerpts from each source session. Never inherit live consent or transmit audio, partials or hidden context. Check again at each send and before display. Cancel on revocation, scope change or invalid evidence. Stop also cancels live questions. Drop late results. If sources cannot support a claim, report insufficient evidence. No answer becomes live memory or a confirmed decision.
 
 ## Records and contracts
 
 | Record or boundary | Minimum data and invariant |
 | --- | --- |
 | `Space`, `Folder` | Stable IDs. A project Folder belongs to one Space. Use the pinned scope, never the current Library selection, for live reads. |
-| `MeetingSession` | ID, lifecycle state, pinned context/reference revision or resolved snapshot, retention grant, permitted destination, timebase origin, source faults. A mutable Library location is separate from the pinned snapshot. |
-| Capture event | Session ID, `mic` or `system`, selected device identity, monotonic frame offset, format, and payload or source state. Map both sources to one meeting clock before ASR and storage. Preserve gap intervals across device changes. A source is not a speaker identity. |
+| `MeetingSession` | ID, parent note ID, ordinal, lifecycle state, pinned context and reference versions, retention, text grants, clock origin and source faults. |
+| Capture event | Session ID, `mic` or `system`, selected device, monotonic frame offset, format and payload or state. Map both sources to one session clock. Preserve gaps across device changes. A source is not a speaker identity. |
 | `TranscriptSegment` | Session ID, source, stable segment ID, ordered start/end offset, text, language when known, revision and final flag. A revision replaces an earlier value for that ID, never creates an unrelated segment. Keep uncertainty and gap metadata. |
 | Live opportunity (memory only) | Session-scoped ID, issue and topic versions, audience hypothesis, supporting revisions, pending reason, opened offset and admission deadline. A resolved issue cannot accept an older result. |
 | `LiveRequest` | Session ID, generation, opportunity ID and versions, segment IDs and revisions, permitted excerpt spans and revisions, purpose, allowed fields, expiry and destination. Compose only after a current disclosure check. No network request for empty, duplicate or disallowed input. |
@@ -72,6 +89,6 @@ On hide or manual review, distinguish an accepted card from its first visible re
 
 ## Persistence and placement
 
-Only the store writes meetings. Put SQLite and audio under the new app identity. Foreign keys and session-scoped queries prevent accidental cross-session joins. Use transactions for session state with related persisted rows. Close or safely finalize media before marking it playable; reconcile interrupted writes at restart. An audio-free session must not leave retained raw audio behind. Preserve stable session and evidence IDs across summary regeneration.
+Only the store writes meetings. Put SQLite and audio under the new app identity. Foreign keys and session-scoped queries prevent accidental cross-session joins. Use transactions for session state with related persisted rows. Close or safely finalize media before marking it playable. Reconcile interrupted writes at restart. An audio-free session must not leave retained raw audio behind. Preserve stable session and evidence IDs across summary regeneration.
 
-Store preferred display identity and bounds relative to its work area. Only an explicit move updates that preference. Recompute visible bounds on open and display changes. Keep one panel, preserve hidden state and return from temporary fallback on reconnect. Separate drag and review targets from passive text. Verify focus and fullscreen on a signed build, including clicks on controls.
+Use the [first placement rule](product-design.md#during-the-meeting) only without a user preference. Store the chosen display and relative bounds per display on explicit drag. Recompute visible bounds on display changes. Return from temporary fallback on reconnect. Manual Hide overrides automatic sharing protection and docking. Otherwise route the reply to the visible Live view or a single floating panel. Keep status and Stop independent of both. Verify focus and fullscreen on a signed build, including clicks on controls.

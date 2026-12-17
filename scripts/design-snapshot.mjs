@@ -20,13 +20,13 @@ const SPEC_MAP = {
   Interaction: { spec: 'product-design.md#acceptance-scenarios', items: 'all' },
   LivePanel: { spec: 'product-design.md#what-changes-on-the-panel', items: 'S01, S04, S07' },
   PanelRules: { spec: 'product-design.md#what-changes-on-the-panel', items: 'S01, S07' },
-  MenuBarMenu: { spec: 'product-design.md#during-the-meeting', items: 'S01, S02' },
-  MeetingLive: { spec: 'product-design.md#during-the-meeting', items: 'S03, S07' },
-  MeetingNote: { spec: 'product-design.md#after-the-meeting', items: 'S10, S11, S12' },
-  Library: { spec: 'product-design.md#before-the-meeting', items: 'S05, S10' },
-  Settings: { spec: 'product-design.md#speaking-preferences', items: 'S05' },
-  MeetingNotification: { spec: null, items: 'none' },
-  Ask: { spec: null, items: 'none' },
+  MenuBarMenu: { spec: 'product-design.md#during-the-meeting', items: 'S01, S02, S05, S08' },
+  MeetingLive: { spec: 'product-design.md#during-the-meeting', items: 'S03, S07, ASK1' },
+  MeetingNote: { spec: 'product-design.md#after-the-meeting', items: 'S10, S11, S12, RES, ASK1' },
+  Library: { spec: 'product-design.md#before-the-meeting', items: 'S05, S10, ASK2' },
+  Settings: { spec: 'product-design.md#speaking-preferences', items: 'S02, S05, CAL' },
+  MeetingNotification: { spec: 'product-design.md#before-the-meeting', items: 'CAL' },
+  Ask: { spec: 'product-design.md#ask', items: 'ASK1, ASK2' },
 }
 
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(design, rel), 'utf8'))
@@ -69,7 +69,7 @@ function buildIndex() {
     `- Design system: <${source.designSystem.url}>, version \`${source.designSystem.version}\``,
     `- Exported on ${source.exportedAt}. How to read and refresh it: [README.md](README.md).`,
     '',
-    'An artboard is not a requirement. The contract column names the document that decides behavior; the backlog',
+    'An artboard is not a requirement. The contract column names the document that decides behavior. The backlog',
     'column names the proposed items that would build it, not approved work.',
   ]
   for (const page of canvas.pages) {

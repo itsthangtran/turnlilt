@@ -20,41 +20,60 @@ The design system covers the interface. The system architecture is in [hla.md](.
 - **Appearance, wording and component anatomy:** this snapshot. Token values come from `design-system/tokens.json`.
 - **Scope:** the [delivery plan](../../plans/261215-1455-turnlilt/plan.md). An artboard does not authorize work.
 
-The current design is v1.0, marked "ready for implementation" by its author. That describes the design, not approval of
-a sprint, and it does not settle the differences below.
+## Main flow decisions
+
+Accepted 2026-12-17 for the product documents, not sprint approval or a claim about shipped behavior. Use [Main flow](canvas/Flows.dc.html) for the journey, [Panel rules](canvas/PanelRules.dc.html) for placement and [Journey](canvas/Journey.dc.html) for the walkthrough. The [product requirements](../product-design.md) settle conflicts with the exported v1.0 screens.
+
+The last column tracks work in the **source artifacts**, not local edits. “Aligned” means the documents adopted the interaction. Keep outstanding changes visible until a refreshed snapshot demonstrates them. Check each affected component and its state boards in all appearances.
+
+| ID | Accepted behavior and reason | UI canvas change still needed |
+| --- | --- | --- |
+| D01 | One explicit Start from the notification or menu avoids a setup window. | MeetingNotification and MenuBarMenu: show project, sources, retention and destination before Start. Show blocked permissions. |
+| D02 | Remote text requires per-session approval. Provider settings cannot authorize disclosure. | MenuBarMenu and Settings: review destination, purpose and fields, choose local only and revoke. Show cancellation in Live and Ask. |
+| D03 | Use the series or last Folder in the Space. Switching active project starts a new session to protect earlier evidence. | Flows, LivePanel and MenuBarMenu: show No Folder, missing Space and switch confirmation. Distinguish filing from switching. |
+| D04 | Personal presets keep setup short. Folder overrides preserve project-specific wording. | Settings and Library: language, brevity, instructions, inherited values and reset. |
+| D05 | Share vocabulary without duplicating company terms in each project. | Library: add Space hotwords and show the effective merge with Folder precedence. |
+| D06 | A new turn alone cannot interrupt reading. Retire obsolete advice immediately. | Decisions, LivePanel and Journey: contrast acknowledgment with correction. |
+| D07 | Live owns history so the floating panel stays readable. | Aligned on location. MeetingLive: illustrate stable history position on arrival. |
+| D08 | Camera placement helps on first use. Explicit placement wins thereafter. | Specs and PanelRules: show fallback, drag and reconnect priority. |
+| D09 | Hide removes both suggestion surfaces. A collapsed line can still disclose tool use. | PanelRules, LivePanel, MeetingLive and Interaction: distinguish manual Hide from automatic sharing protection. Show only one reply surface. |
+| D10 | Capture must remain visible even without a panel. | MenuBarMenu: add a persistent accessible recording state separate from the unchanged mark, with Stop. |
+| D11 | Optional local feedback must not crowd spoken text. | Why This, MeetingLive and MeetingNote: add Useful / Incorrect on the original reply. |
+| D12 | Saved offers Open Note without taking focus. | Aligned on normal Stop. LivePanel and menu: add hidden completion, keyboard pause and persistent incomplete or failed saves. |
+| D13 | Resume keeps one note without reopening a stopped session. | MeetingNote and Journey: show boundaries, fresh scope, gaps and session-specific playback. |
+| D14 | Default Off avoids unexpected audio storage. | Settings and both Start entries: add Off, override, expiry and playback explanation. |
+| D15 | Calendar assists entry. Ask answers explicit questions. Neither needs a Turnlilt account. | Keep optional calendar and manual entry. Add Ask scope, consent, evidence and refusal states. Move sign-in and sign-out out of core Settings and Library. |
+
+**UI canvas:** Apply these changes to Main, Flows, Decisions, PanelRules, Specs and Journey wherever they describe the affected behavior. Preserve the native Library sidebar and optional decision confirmation. Keep the notification and menu as equal Start paths.
+
+**Design system:** Update NativeMenus, Icons and the writing guide for Hide versus collapse, recording status and grant language. Keep Logo state-neutral. Specify real input levels and a static fallback in NativeControls. Update AskField and InlineMessage for scoped sources, unavailable answers and revoked access. Keep feedback outside SpokenResponse.
+
+## Canvas questions
+
+These are the dispositions of the nine questions in [Decisions](canvas/Decisions.dc.html). A validation target is not a measured result. Use the [meeting journey checks](../verification.md#meeting-journey-checks).
+
+| ID | Question | Decision or validation target |
+| --- | --- | --- |
+| Q01 | Sign Out | No account in core. Disconnecting a provider preserves local data. |
+| Q02 | Retention | Off by default. Explain the loss of playback and test comprehension. |
+| Q03 | Microphone level | Use real input only. Silence is still. Fall back to a static microphone. |
+| Q04 | Resume age | Any finished note, with a fresh session and scope checks. |
+| Q05 | Saved duration | Start with 10 seconds. Pause for hover or keyboard interaction. Test whether people miss it. |
+| Q06 | Ask shortcut | ⌘J is an in-app candidate only. Check conflicts before assignment. |
+| Q07 | Style by Space | No. Use personal defaults and optional Folder overrides. |
+| Q08 | Join link | Start records only. Joining stays in the calendar or call app. |
+| Q09 | Hide shortcut | Provide a configurable global shortcut. Test conflicts and manual recovery while sharing. |
 
 ## Open differences
 
-The design was drawn after the documents and departs from them here. Until the user settles a row, follow the
-document. When a row is settled, update the document or the artifact, then delete the row.
-
-| Topic | Documents | Design |
-| --- | --- | --- |
-| Before Start | Show the selection, capture sources, retention and destination before Start ([before the meeting](../product-design.md#before-the-meeting)). | One click starts recording. No start window and no source choice. |
-| Remote disclosure | Remote text needs a grant that shows destination, purpose and fields, and can be revoked ([lifecycle rules](../lld.md#ordering-and-failure-rules), UX-09). | No artboard shows the destination, the grant or revocation. |
-| Folder at Start | Ask when the previous selection is gone (UX-13). Context is pinned at Start; a move never reassigns it ([context resolution](../lld.md#context-resolution)). | Chosen automatically from the calendar series or last use, and changeable during the meeting. |
-| Speaking style | Personal default with Folder overrides, response language, brevity and optional instructions ([speaking preferences](../product-design.md#speaking-preferences)). | One of three styles for the whole app. Override per Space is an open question. |
-| Hotwords | Space and Folder terms are merged ([context resolution](../lld.md#context-resolution)). | Edited per Folder only. |
-| Replacing a reply | Never replace a relevant reply mid-read for a routine update ([panel events](../product-design.md#what-changes-on-the-panel)). | Replaced when a new turn starts. |
-| Earlier replies | Reviewed in the panel with "Back to live" (UX-07). | No review mode in the panel. Earlier replies are in the note window's Live tab. |
-| Panel placement | The panel follows the display the person chose last time and returns there on reconnect ([during the meeting](../product-design.md#during-the-meeting), UX-01). | It opens at the top center of the display that holds the camera, and remembers a position per display ([Specs](canvas/Specs.dc.html)). |
-| Hiding the panel | Hide removes the panel; the menu bar keeps status and Stop (UX-02). The participant hides it before sharing. | Hide collapses it to one line that stays on screen. It collapses by itself during screen sharing and returns afterwards, and disappears while the note window is visible. |
-| Recording indicator | A persistent capture indicator and Stop outside the panel (UX-02). | The menu bar icon never changes; recording is stated only in the opened menu, the panel or the note window. |
-| Feedback | Suggestions can be marked useful or wrong ([after the meeting](../product-design.md#after-the-meeting)), and the mark is stored with the card. | No artboard has a feedback control. |
-| After Stop | Open the saved meeting as a note ([after the meeting](../product-design.md#after-the-meeting)). | The panel offers Open Note for 10 seconds. The note never opens by itself. |
-| Resume | A stopped session is final ([session lifecycle](../lld.md#session-lifecycle)). | Resume records into the same note. |
-| Audio retention | A choice per meeting that includes keeping no audio ([lifecycle rules](../lld.md#ordering-and-failure-rules)). | An app setting: 7, 30 or 90 days or until deleted, 30 by default. |
-| Not in the documents or backlog | | Calendar start prompts, account sign-in, and Ask. The Ask artboards assume a network connection and leave the provider undecided. |
-
-The design also lists questions it leaves open, such as what happens to local data after sign-out and the default audio
-retention: see "Open questions" in [Decisions](canvas/Decisions.dc.html).
+The table above tracks known v1.0 drift. Add newly discovered conflicts here on refresh. Do not reopen an accepted decision just because the artifact still differs.
 
 ## How to read an artboard
 
 The markup inside `<x-dc>` is the layout. `{{name}}` holes are filled by `renderVals()` in the
 `<script type="text/x-dc">` block, `<sc-for>` repeats, `<sc-if>` branches, and `<dc-import name="LivePanel" …>` embeds
 another artboard with props. Each `-States` file shows one component in all its states and four appearances. Meeting
-content is sample data; the account name and email addresses may resemble the owner's.
+content is sample data. The account name and email addresses may resemble the owner's.
 
 Native controls are HTML stand-ins. Build the real macOS control, and use the SF Symbol names in
 [Icons](design-system/components/Icons/README.md).

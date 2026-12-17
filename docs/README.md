@@ -1,6 +1,6 @@
 # Turnlilt design guide
 
-This is a design under review. Start with the decision you need to make.
+The [Main flow reconciliation](design/README.md#main-flow-decisions) records the accepted experience and remaining artifact changes. Runtime behavior still needs evidence. Start with the decision you need to make.
 
 | Question | Authority |
 | --- | --- |

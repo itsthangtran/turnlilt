@@ -11,7 +11,7 @@ created: 2026-12-15
 
 # Turnlilt delivery plan
 
-**Draft. No active sprint. M1 has not started.** The user must accept the design and explicitly select a sprint before engineering starts. The first candidate is S01 only. A milestone is a review boundary, not a batch of work to run.
+**Pending. No active sprint. M1 has not started.** The user accepted the [Main flow decisions](../../docs/design/README.md#main-flow-decisions), not implementation. S01 is the first candidate and still needs explicit approval. Each milestone is a review boundary, not a batch of work.
 
 [Design guide](../../docs/README.md) · [Acceptance scenarios](../../docs/product-design.md#acceptance-scenarios) · [Evidence rules](../../docs/verification.md)
 
@@ -21,13 +21,15 @@ created: 2026-12-15
 
 | Milestone | Entry | Proposed sprints | Decision at review |
 | --- | --- | --- | --- |
-| [M1: native meeting](phase-01-native-meeting.md) | Design acceptance and sprint approval | S01–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
-| [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06 | Can I say a grounded response aloud without assembling fragments, and recover the right project context? |
+| [M1: native meeting](phase-01-native-meeting.md) | Explicit S01 approval | S01–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
+| [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL | Can I start in the right context from the menu or calendar and say a grounded response aloud? |
 | [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09 | Does a safe candidate meet participant limits on replay and live input? |
 | [M4: review](phase-04-meeting-review.md) | M2 accepted; S12 also needs S07 | S10–S12 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
 | [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-16 on a signed build? |
 
 ## Validation log
+
+**2026-12-17:** Adopt the [meeting journey](../../docs/product-design.md) and [session boundaries](../../docs/decisions/README.md#adr-005-separate-note-identity-from-capture-authority). CAL (optional calendar entry), RES (Resume), ASK1 (one meeting) and ASK2 (scoped Library) are separate proposals, not automatic additions to another sprint. The phase files give prerequisites. Keep sign-in outside core scope. Track [artifact changes](../../docs/design/README.md#main-flow-decisions) independently of implementation and never edit the exported copies.
 
 The design review selected [personal speaking preferences](../../docs/product-design.md#speaking-preferences), project overrides and an optional confirmation step for [project decisions](../../docs/lld.md#project-decisions). S04 must work with defaults before settings exist. S05 uses approved references, not prior meeting transcripts. S12 adds confirmed decisions to the same evidence path. No gate depends on a new provider or on access to earlier calls.
 

@@ -4,20 +4,25 @@ The app is macOS-first: SwiftUI owns the Library and review windows, and an AppK
 
 ```mermaid
 flowchart LR
-  Setup[Personal preferences and project context] --> Session[Session coordinator]
+  Calendar[Optional calendar] --> Setup[Local preferences and proposed context]
+  Setup -->|Explicit Start| Session[Session coordinator]
   Store -->|Scoped decisions at Start| Session
   Review -->|Explicit confirmation| Store
   Session -->|Start and Stop| Capture[Native capture]
   Capture -->|Frames and source status| Session
   Session -->|Accepted frames| ASR[Local ASR]
   ASR --> Session
-  Session --> Panel[AppKit recommendation panel]
+  Session --> Panel[One reply surface: floating panel or Live tab]
   Session --> Store[(SQLite and local audio)]
   Session --> Window[Session working memory and scoped selection]
   Window --> Gate[Disclosure check]
   Gate --> Decision[Live inference adapter]
   Decision -->|Proposal only| Session
-  Store --> Review[SwiftUI History and playback]
+  Store --> Review[SwiftUI Library and note review]
+  Review -->|Explicit question| Ask[Scoped Ask]
+  Store -->|Authorized evidence| Ask
+  Ask --> AskGate[Independent disclosure check]
+  AskGate --> Answer[Cited answer or insufficient evidence]
   Review --> Job[App summary job]
   Store --> Job
   Job --> Summary[Local summary worker]
@@ -27,6 +32,9 @@ flowchart LR
 
 | Owner | Contract | Failure boundary |
 | --- | --- | --- |
+| Calendar and menu | Resolve the proposed Space, Folder and capture settings locally. Only the participant can start capture. | Calendar denial leaves manual Start available. No join, identity inference or permission inheritance. |
+| MeetingNote | The store groups sessions in one Space. Resume and active Folder changes go through the coordinator’s Start boundary. | Filing never changes evidence access. A failed continuation preserves the earlier sessions. |
+| Ask | Accept an explicit question from Live, a note or Library. Filter sources before retrieval and check again before dispatch and display. | No live grant reuse, automatic remote fallback or writes to project knowledge. |
 | Capture | Emits source frames, source-specific status and an end signal. The session routes accepted frames to ASR and, only with retention, to the media writer. | Mic and system audio can fail independently. Silence is not disconnection. Do not switch to an unselected device. |
 | ASR | Consumes local frames and emits time-stamped revisions and final segments. Recognition hints and spelling corrections have separate rules. | Engine delay or failure must not block Stop or allow a final segment to masquerade as live. |
 | Session | Pins the Space and Folder context, owns the session ID and Stop boundary, selects the current card and persists events. | A failed provider must not stop recording or change the selected provider. |
@@ -41,6 +49,8 @@ The store separates session history from [confirmed project decisions](lld.md#pr
 
 ## Privacy and process model
 
+The [note and Ask contracts](lld.md#ask-and-note-review) govern review across sessions. Live and Ask share permission checks but have independent request identities and cancellation. Neither needs an account. A note is a reading surface, not an authorization boundary.
+
 Capture and ASR remain local. A remote live request can include only the approved recent text and the selected context subset. Check the destination, data scope and active session before creating each request. Logs record timing, status, model and sizes, not transcript bodies, context, provider secrets or raw evidence. Keep credentials outside the database and docs. Do not create a cloud relay, always-running daemon or plugin registry for the initial design.
 
-The coordinator owns admission, not signal processing. Keep disk and model work off the capture path. The product boundary is a session-scoped event, not an upstream process protocol. Local summary runs only on saved data; its runtime does not block live recommendations. See [source trade-offs](references.md), [decisions](decisions/README.md) and [contracts](lld.md).
+The coordinator owns admission, not signal processing. Keep disk and model work off the capture path. The product boundary is a session-scoped event, not an upstream process protocol. Local summary runs only on saved data. Its runtime does not block live recommendations. See [source trade-offs](references.md), [decisions](decisions/README.md) and [contracts](lld.md).

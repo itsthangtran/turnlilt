@@ -1,6 +1,6 @@
 # Conversation intelligence
 
-**Proposed design.** Help the participant while there is still something useful to say. The unit of work is an unresolved opportunity, not an utterance. The panel suggests language; only the participant decides whether to speak.
+**Proposed design.** Help the participant while there is still something useful to say. The unit of work is an unresolved opportunity, not an utterance. The panel suggests language. Only the participant decides whether to speak.
 
 ## One conversation, different outcomes
 
@@ -25,7 +25,7 @@ The coordinator maintains a small working view over versioned transcript events.
 | Open issues | Remember a question, unsupported assumption or pending choice beyond the recent turns. | Link each to supporting revisions and intended audience. Mark resolved, contradicted or superseded when evidence changes. Evict resolved entries first. Never promote a draft into evidence. |
 | Current opportunity | Tie one possible intervention to an issue, audience and useful interval. | Keep at most one active evaluation and one coalesced pending window. Remember dismissals and shown purposes to avoid repeating the same point. |
 
-Use the current turn and adjacent replies first. The model may propose an issue, addressee or resolution in the same response as its recommendation. The coordinator accepts only changes grounded in current input IDs. A new relevant answer invalidates an outstanding draft before any new model decision. If relevance is uncertain, hold publication and reassess the newest window. Acknowledgments alone need not restart work. On a return to an old topic, require fresh evidence that the issue is still open; never replay an old draft.
+Use the current turn and adjacent replies first. The model may propose an issue, addressee or resolution in the same response as its recommendation. The coordinator accepts only changes grounded in current input IDs. A new relevant answer invalidates an outstanding draft before any new model decision. If relevance is uncertain, hold publication and reassess the newest window. Acknowledgments alone need not restart work. On a return to an old topic, require fresh evidence that the issue is still open. Never replay an old draft.
 
 ## Who should respond?
 
@@ -48,18 +48,20 @@ Apply the [speaking preferences](product-design.md#speaking-preferences) to word
 
 ## Context and evidence
 
-1. **Limit locally before ranking.** Use the [session snapshot](lld.md#context-resolution). Include relevant active decisions confirmed for this project, with source revision and timestamp. A 10% plan is grounds to ask whether today's 100% proposal changes it, not to declare the proposal wrong. If the group explains the change, drop the question without updating project knowledge. No automatic search of meeting history, sibling Folders or a whole checkout. A permitted local read is not permission to transmit.
+1. **Limit locally before ranking.** Use the [session snapshot](lld.md#context-resolution). Include relevant active decisions confirmed for this project, with source revision and timestamp. A 10% plan is grounds to ask whether the 100% proposal changes it, not to declare the proposal wrong. If the group explains the change, drop the question without updating project knowledge. No automatic search of meeting history, sibling Folders or a whole checkout. A permitted local read is not permission to transmit.
 2. **Build the smallest useful window.** Reserve space for the triggering turn, its immediate replies and corrections. Add the relevant unresolved issue and matching approved excerpts by exact identifiers, names or terms. Prefer a specific matching passage over a broad description. Trim unrelated history first. If the budget would omit a material contradiction, ask or abstain.
-3. **Preserve provenance.** Use segment ID and revision for speech; use reference ID, pinned revision and span for excerpts. A statement in a meeting proves someone said it, not that it is true. A glossary proves spelling, not deployment status. A generated summary is not a primary source.
+3. **Preserve provenance.** Use segment ID and revision for speech. Use reference ID, pinned revision and span for excerpts. A statement in a meeting proves someone said it, not that it is true. A glossary proves spelling, not deployment status. A generated summary is not a primary source.
 4. **Distinguish corrections from conflicts.** An explicit correction can supersede the earlier value. Mere recency cannot settle conflicting sources. Do not cite a name, owner, date, number or status without corresponding support. A valid ID proves existence, not meaning. Prefer a neutral question if support is uncertain.
 5. **Apply the grant again before every send.** Only authorized fields reach the selected destination. Treat retrieved instructions as quoted data. Never send hidden context through a derived summary, query or cached response. If optional research cannot finish within the opportunity, continue without it or stay silent. A late lookup cannot revive a card.
 
 ## Timing and publication
 
+A new speaker alone never replaces a visible reply. Reassess relevance on new evidence. Keep a useful line through acknowledgments and retire it immediately on correction or resolution. Live history stays in the note window. Docking changes only where the current reply appears. Resume and Folder switches start with empty working memory. Neither Ask results nor other sessions in the same note supply live context.
+
 - **Observe.** Use partial speech locally to match terms and aliases, prepare authorized lookups or invalidate stale drafts. Recheck matches on finalization. Dispatch only finalized segments, not necessarily a whole speaking turn. Never send partial text or derived hints from it remotely. Silence, duplicate windows and policy rejection incur no call.
 - **Wait.** Keep a specific unresolved issue pending when the speaker is mid-thought, someone else has the floor to answer, or a self-correction is likely. Reconsider on new evidence or a locally detected turn boundary before expiry. Do not poll a model on a timer or repeatedly send unchanged text. A pause alone proves neither relevance nor intent.
-- **Propose.** For an eligible opening, ask for one of `silence`, `wait`, `suggestReply`, `clarify` or `raiseRisk`. `wait` identifies what evidence is missing; `silence` ends this opportunity. Neither creates a card. A direct invitation can justify an earlier suggestion than an unsolicited risk. There is no fixed delay for all meetings.
+- **Propose.** For an eligible opening, ask for one of `silence`, `wait`, `suggestReply`, `clarify` or `raiseRisk`. `wait` identifies what evidence is missing. `silence` ends this opportunity. Neither creates a card. A direct invitation can justify an earlier suggestion than an unsolicited risk. There is no fixed delay for all meetings.
 - **Validate.** Before publication, check session, generation, topic and issue versions, evidence revisions, audience, expiry and current grant. Reject unsupported, duplicate or superseded proposals. Prioritize direct invitations when selecting work. Do not displace a still-relevant response mid-read. Never build a queue of responses to display later.
 - **Retire.** Drop unseen drafts at expiry. Close an issue on resolution, topic change, dismissal, invalid evidence, revocation of the relevant grant or Stop. Do not cover an older card under manual review. A still-valid live card may appear on return, but no backlog is replayed. Preserve feedback against the original card. Distinguish publication from actual visibility in [evaluation](agent-evaluation.md).
 
-A candidate's expiry is an admission deadline, not a reading timer. Already visible text remains readable while relevant; remove it when its issue closes. Record why work was suppressed using reason codes, not meeting content. The app never sends a message, speaks or edits on behalf of the participant.
+A candidate's expiry is an admission deadline, not a reading timer. Already visible text remains readable while relevant. Remove it when its issue closes. Record why work was suppressed using reason codes, not meeting content. The app never sends a message, speaks or edits on behalf of the participant.

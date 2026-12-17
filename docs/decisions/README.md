@@ -12,6 +12,14 @@
 
 **Accepted.** Audio, ASR and persistent meeting storage remain on the machine. Remote inference is optional and text-only with explicit destination and context scope. Turnlilt gets its own app identity and data directory. No access to another app's data or migration without a separate decision.
 
+## ADR-005: Separate note identity from capture authority
+
+**Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../lld.md#ask-and-note-review) on every read.
+
+## ADR-006: Keep Ask separate from live assistance
+
+**Accepted.** An explicit question can search authorized history within a selected scope. Proactive suggestions cannot. Reuse disclosure checks, never a live grant or working memory. This costs a separate consent step for remote Ask but prevents silent history searches. Calendar access remains optional and grants no disclosure rights. No Turnlilt account is required.
+
 ## ADR-004: Select local summary independently of live inference
 
 **Proposed.** Choose a local runtime when building meeting review. Evaluate one viable path against requested language, factual accuracy, cancellation, memory and packaging on the target Mac. Compare another only if a requirement fails or a concrete trade-off remains. [Meetily's generation handling](../references.md#meetily-finalization-and-review) informs the job contract, not runtime selection. A failed summary must not invalidate capture, transcript or live help.
