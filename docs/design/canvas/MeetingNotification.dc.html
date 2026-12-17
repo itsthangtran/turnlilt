@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MeetingNotification</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#2A6B57}a:hover{color:#1D5141}
+button{-webkit-appearance:none;appearance:none}
+</style>
+</helmet>
+<div style="width: 420px; padding: 8px 0 0 8px; box-sizing: border-box">
+<div role="dialog" aria-label="{{title}}, {{time}}" style="position: relative; width: 412px; height: 76px; box-sizing: border-box; padding: 12px 12px 12px 14px; display: flex; align-items: center; gap: 12px; background: {{c.bgElevated}}; border-radius: 12px; box-shadow: {{c.shadowPopover}}; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', 'Helvetica Neue', sans-serif; color: {{c.textPrimary}}">
+<span aria-hidden="true" style="width: 4px; align-self: stretch; flex: none; border-radius: 2px; background: {{c.accent}}"></span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 17px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{title}}</span>
+<span style="font-size: 13px; line-height: 16px; font-variant-numeric: tabular-nums; color: {{c.textTertiary}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{time}}</span>
+</div>
+<button style="height: 44px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 8px; border: none; border-radius: 6px; background: {{c.bgElevated}}; box-shadow: 0 0 0 1px {{c.separator}}; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', 'Helvetica Neue', sans-serif; font-size: 13px; line-height: 16px; font-weight: 600; color: {{c.textPrimary}}; cursor: default"><sc-if value="{{lightIcon}}" hint-placeholder-val="{{ true }}"><img src="/_blob/dfd7f36d9cb0da3b3dddbebfe5520193" alt="" width="28" height="28" style="width: 28px; height: 28px; flex: none; border-radius: 7px"></sc-if><sc-if value="{{darkIcon}}" hint-placeholder-val="{{ false }}"><img src="/_blob/e6e08cb9f3dc5919e9a6a2a936a4bb9d" alt="" width="28" height="28" style="width: 28px; height: 28px; flex: none; border-radius: 7px"></sc-if><span>{{action}}</span></button>
+<sc-if value="{{hover}}" hint-placeholder-val="{{ false }}"><button aria-label="Dismiss" title="Dismiss" style="position: absolute; left: -8px; top: -8px; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; padding: 0; border: none; border-radius: 50%; background: {{c.bgElevated}}; box-shadow: 0 0 0 0.5px {{c.borderStrong}}, 0 1px 2px rgba(0,0,0,0.15); color: {{c.textSecondary}}; cursor: default"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style="flex: none" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 4.5 L11.5 11.5"></path><path d="M11.5 4.5 L4.5 11.5"></path></svg></button></sc-if>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme": {"editor": "enum", "options": ["light", "dark", "light-hc", "dark-hc"], "default": "light"}, "state": {"editor": "enum", "options": ["upcoming", "hover", "switch", "micoff"], "default": "upcoming"}, "$preview": {"width": 420, "height": 84}}'>
+const PAL = {"light": {"bgWindow": "#FCFBF9", "bgSidebar": "#F3F1EE", "bgPanel": "#FAF9F6", "bgElevated": "#FFFFFF", "bgSubtle": "#F1EFEB", "bgSelected": "#E1ECE7", "fillHover": "#0000000D", "fillPressed": "#0000001A", "textPrimary": "#1C1B19", "textSecondary": "#45423D", "textTertiary": "#6D6962", "textDisabled": "#A9A59D", "textOnAccent": "#FFFFFF", "separator": "#E2DFD9", "borderStrong": "#8C877F", "accent": "#2A6B57", "accentFill": "#2A6B57", "accentSubtle": "#E1ECE7", "focusRing": "#2A6B57", "stateListening": "#6D6962", "stateWarning": "#8F4E0E", "stateError": "#B42318", "stateSuccess": "#2A6B57", "shadowPanel": "0 0 0 0.5px rgba(0,0,0,0.18), 0 12px 32px rgba(0,0,0,0.16)", "shadowPopover": "0 0 0 0.5px rgba(0,0,0,0.14), 0 6px 18px rgba(0,0,0,0.14)"}, "dark": {"bgWindow": "#1C1C1B", "bgSidebar": "#232321", "bgPanel": "#262624", "bgElevated": "#2C2C2A", "bgSubtle": "#2F2F2C", "bgSelected": "#20322A", "fillHover": "#FFFFFF14", "fillPressed": "#FFFFFF24", "textPrimary": "#F2F0EC", "textSecondary": "#D2CEC6", "textTertiary": "#9D9890", "textDisabled": "#67645E", "textOnAccent": "#FFFFFF", "separator": "#3A3936", "borderStrong": "#7C7871", "accent": "#79C1A6", "accentFill": "#2E7D64", "accentSubtle": "#20322A", "focusRing": "#79C1A6", "stateListening": "#9D9890", "stateWarning": "#E9A55A", "stateError": "#FF8A80", "stateSuccess": "#79C1A6", "shadowPanel": "0 0 0 0.5px rgba(255,255,255,0.12), 0 16px 40px rgba(0,0,0,0.45)", "shadowPopover": "0 0 0 0.5px rgba(255,255,255,0.10), 0 8px 24px rgba(0,0,0,0.40)"}, "light-hc": {"bgWindow": "#FFFFFF", "bgSidebar": "#EFEDE9", "bgPanel": "#FFFFFF", "bgElevated": "#FFFFFF", "bgSubtle": "#E9E6E1", "bgSelected": "#DDEBE4", "fillHover": "#0000001A", "fillPressed": "#0000002E", "textPrimary": "#000000", "textSecondary": "#22201C", "textTertiary": "#45423C", "textDisabled": "#77736B", "textOnAccent": "#FFFFFF", "separator": "#8F8A82", "borderStrong": "#4A4741", "accent": "#1D5141", "accentFill": "#1D5141", "accentSubtle": "#DDEBE4", "focusRing": "#1D5141", "stateListening": "#45423C", "stateWarning": "#6E3A00", "stateError": "#8E1B12", "stateSuccess": "#1D5141", "shadowPanel": "0 0 0 1.5px #000000", "shadowPopover": "0 0 0 1.5px #000000"}, "dark-hc": {"bgWindow": "#0F0F0E", "bgSidebar": "#1A1A19", "bgPanel": "#121211", "bgElevated": "#1E1E1D", "bgSubtle": "#2A2A28", "bgSelected": "#15302A", "fillHover": "#FFFFFF29", "fillPressed": "#FFFFFF42", "textPrimary": "#FFFFFF", "textSecondary": "#EDE9E2", "textTertiary": "#CFCAC1", "textDisabled": "#9D9890", "textOnAccent": "#FFFFFF", "separator": "#7A766F", "borderStrong": "#B5B0A7", "accent": "#9AD7BF", "accentFill": "#246150", "accentSubtle": "#15302A", "focusRing": "#9AD7BF", "stateListening": "#CFCAC1", "stateWarning": "#FFC07A", "stateError": "#FFB0A8", "stateSuccess": "#9AD7BF", "shadowPanel": "0 0 0 1.5px #FFFFFF", "shadowPopover": "0 0 0 1.5px #FFFFFF"}};
+const S = {
+  upcoming: { title: "Weekly sync · Rollout", time: "10:00–10:30", action: "Start Meeting" },
+  hover: { title: "Weekly sync · Rollout", time: "10:00–10:30", action: "Start Meeting", hover: true },
+  switch: { title: "Design review", time: "10:30 · Weekly sync recording", action: "Switch Meeting" },
+  micoff: { title: "Weekly sync · Rollout", time: "10:00 · Microphone is off", action: "Turn On Microphone" }
+};
+class Component extends DCLogic {
+  renderVals() {
+    const t = PAL[this.props.theme] ? this.props.theme : "light";
+    const c = PAL[t];
+    const s = S[this.props.state] || S.upcoming;
+    return { c, title: s.title, time: s.time, action: s.action, hover: !!s.hover, lightIcon: t.indexOf("dark") !== 0, darkIcon: t.indexOf("dark") === 0 };
+  }
+}
+</script>
+</body>
+</html>

@@ -9,3 +9,10 @@
 .DS_Store
 .env
 .env.*
+
+# Share only the design snapshot skill; other .claude content stays local.
+!/.claude/
+/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/design-snapshot/

@@ -1,0 +1,494 @@
+{
+  "name": "Turnlilt",
+  "version": "1.0.0-draft",
+  "generated": "from the Turnlilt design system artifact; edit the system, not this file",
+  "units": "points (1pt = 1px at 1×). Colors are sRGB hex.",
+  "appearances": [
+    "light",
+    "dark",
+    "lightHighContrast",
+    "darkHighContrast"
+  ],
+  "color": {
+    "bg-window": {
+      "swiftName": "bgWindow",
+      "light": "#FCFBF9",
+      "dark": "#1C1C1B",
+      "lightHighContrast": "#FFFFFF",
+      "darkHighContrast": "#0F0F0E",
+      "usage": "Main window content background: meeting notes, library, settings panes.",
+      "native": "Product. Warm neutral; replaces windowBackgroundColor in content areas only."
+    },
+    "bg-sidebar": {
+      "swiftName": "bgSidebar",
+      "light": "#F3F1EE",
+      "dark": "#232321",
+      "lightHighContrast": "#EFEDE9",
+      "darkHighContrast": "#1A1A19",
+      "usage": "Opaque fallback of the sidebar. The sidebar itself uses the system sidebar material.",
+      "native": "Native material (.sidebar); this value is used only with Reduce Transparency or in previews."
+    },
+    "bg-panel": {
+      "swiftName": "bgPanel",
+      "light": "#FAF9F6",
+      "dark": "#262624",
+      "lightHighContrast": "#FFFFFF",
+      "darkHighContrast": "#121211",
+      "usage": "Live recommendation panel. Always opaque; never a material.",
+      "native": "Product. Fixed opaque surface."
+    },
+    "bg-elevated": {
+      "swiftName": "bgElevated",
+      "light": "#FFFFFF",
+      "dark": "#2C2C2A",
+      "lightHighContrast": "#FFFFFF",
+      "darkHighContrast": "#1E1E1D",
+      "usage": "Popovers, sheets, menus drawn by Turnlilt, the hotword editor field.",
+      "native": "Prefer native popover/menu; this value is for custom elevated views."
+    },
+    "bg-subtle": {
+      "swiftName": "bgSubtle",
+      "light": "#F1EFEB",
+      "dark": "#2F2F2C",
+      "lightHighContrast": "#E9E6E1",
+      "darkHighContrast": "#2A2A28",
+      "usage": "Quiet fills: row hover, evidence quote background, inline code.",
+      "native": "Product."
+    },
+    "bg-selected": {
+      "swiftName": "bgSelected",
+      "light": "#E1ECE7",
+      "dark": "#20322A",
+      "lightHighContrast": "#DDEBE4",
+      "darkHighContrast": "#15302A",
+      "aliasOf": "accent-subtle",
+      "usage": "Selected row or item in Turnlilt-drawn lists. Text on it stays text-primary.",
+      "native": "Native lists use the system selection; this is for custom lists only."
+    },
+    "fill-hover": {
+      "swiftName": "fillHover",
+      "light": "#0000000D",
+      "dark": "#FFFFFF14",
+      "lightHighContrast": "#0000001A",
+      "darkHighContrast": "#FFFFFF29",
+      "usage": "Translucent overlay for hover on Turnlilt-drawn controls (the live panel capsule, plain and icon buttons in the panel and note), over any surface including bg-subtle.",
+      "native": "Native controls draw their own hover and press."
+    },
+    "fill-pressed": {
+      "swiftName": "fillPressed",
+      "light": "#0000001A",
+      "dark": "#FFFFFF24",
+      "lightHighContrast": "#0000002E",
+      "darkHighContrast": "#FFFFFF42",
+      "usage": "Translucent overlay while a Turnlilt-drawn control is pressed. Same scope as fill-hover; never a resting state.",
+      "native": "Native controls draw their own hover and press."
+    },
+    "text-primary": {
+      "swiftName": "textPrimary",
+      "light": "#1C1B19",
+      "dark": "#F2F0EC",
+      "lightHighContrast": "#000000",
+      "darkHighContrast": "#FFFFFF",
+      "usage": "Primary text, the live opener sentence, note body.",
+      "native": "labelColor equivalent, warmed."
+    },
+    "text-secondary": {
+      "swiftName": "textSecondary",
+      "light": "#45423D",
+      "dark": "#D2CEC6",
+      "lightHighContrast": "#22201C",
+      "darkHighContrast": "#EDE9E2",
+      "usage": "Live follow-up sentences, secondary labels, transcript text.",
+      "native": "secondaryLabelColor equivalent. Darker than the system value so spoken text stays ≥ 7:1."
+    },
+    "text-tertiary": {
+      "swiftName": "textTertiary",
+      "light": "#6D6962",
+      "dark": "#9D9890",
+      "lightHighContrast": "#45423C",
+      "darkHighContrast": "#CFCAC1",
+      "usage": "Metadata, timestamps, context line, sentence numbers 2 and 3. Never spoken text.",
+      "native": "tertiaryLabelColor equivalent, raised to pass 4.5:1."
+    },
+    "text-disabled": {
+      "swiftName": "textDisabled",
+      "light": "#A9A59D",
+      "dark": "#67645E",
+      "lightHighContrast": "#77736B",
+      "darkHighContrast": "#9D9890",
+      "usage": "Disabled labels only. Exempt from contrast minimums; never used for information.",
+      "native": "Native controls draw their own disabled state."
+    },
+    "text-on-accent": {
+      "swiftName": "textOnAccent",
+      "light": "#FFFFFF",
+      "dark": "#FFFFFF",
+      "lightHighContrast": "#FFFFFF",
+      "darkHighContrast": "#FFFFFF",
+      "usage": "Text and glyphs on accent-fill. White in every appearance, as macOS draws labels on accent-filled controls.",
+      "native": "Product."
+    },
+    "separator": {
+      "swiftName": "separator",
+      "light": "#E2DFD9",
+      "dark": "#3A3936",
+      "lightHighContrast": "#8F8A82",
+      "darkHighContrast": "#7A766F",
+      "usage": "Hairlines between rows and sections. Decorative; carries no meaning.",
+      "native": "separatorColor equivalent."
+    },
+    "border-strong": {
+      "swiftName": "borderStrong",
+      "light": "#8C877F",
+      "dark": "#7C7871",
+      "lightHighContrast": "#4A4741",
+      "darkHighContrast": "#B5B0A7",
+      "usage": "Boundaries that identify a control or a state (proposed-decision outline, custom field edge). ≥ 3:1 on its background.",
+      "native": "Product."
+    },
+    "accent": {
+      "swiftName": "accent",
+      "light": "#2A6B57",
+      "dark": "#79C1A6",
+      "lightHighContrast": "#1D5141",
+      "darkHighContrast": "#9AD7BF",
+      "usage": "Turn Green: start cue (green 1, turn dash), selection and focus in Turnlilt-drawn views, links, the confirmed-decision mark. One brand color only.",
+      "native": "Declared as the app AccentColor; native controls follow the user’s system accent unless it is Multicolor."
+    },
+    "accent-fill": {
+      "swiftName": "accentFill",
+      "light": "#2A6B57",
+      "dark": "#2E7D64",
+      "lightHighContrast": "#1D5141",
+      "darkHighContrast": "#246150",
+      "aliasOf": "accent",
+      "usage": "Turn Green as a fill under white text: the AccentColor asset, primary buttons, checked boxes, toggles, menu highlight, progress. In Dark it is darker than accent so white labels keep contrast.",
+      "native": "Product. Native controls take it from AccentColor."
+    },
+    "accent-subtle": {
+      "swiftName": "accentSubtle",
+      "light": "#E1ECE7",
+      "dark": "#20322A",
+      "lightHighContrast": "#DDEBE4",
+      "darkHighContrast": "#15302A",
+      "usage": "Tinted fill behind accent content (selected style option, confirmed decision band).",
+      "native": "Product."
+    },
+    "focus-ring": {
+      "swiftName": "focusRing",
+      "light": "#2A6B57",
+      "dark": "#79C1A6",
+      "lightHighContrast": "#1D5141",
+      "darkHighContrast": "#9AD7BF",
+      "aliasOf": "accent",
+      "usage": "Keyboard focus ring for custom views, 3pt outside the element.",
+      "native": "Native views use keyboardFocusIndicatorColor automatically."
+    },
+    "state-listening": {
+      "swiftName": "stateListening",
+      "light": "#6D6962",
+      "dark": "#9D9890",
+      "lightHighContrast": "#45423C",
+      "darkHighContrast": "#CFCAC1",
+      "aliasOf": "text-tertiary",
+      "usage": "The live microphone level in the panel’s controls capsule and in MeetingLive’s title bar. Deliberately neutral, so the normal state never draws the eye; recording itself is said in words. Native: Product.",
+      "native": "Product."
+    },
+    "state-warning": {
+      "swiftName": "stateWarning",
+      "light": "#8F4E0E",
+      "dark": "#E9A55A",
+      "lightHighContrast": "#6E3A00",
+      "darkHighContrast": "#FFC07A",
+      "usage": "Degraded states: a source lost, suggestions unavailable, retained audio missing. Always with an icon and words.",
+      "native": "systemOrange role, darkened for text."
+    },
+    "state-error": {
+      "swiftName": "stateError",
+      "light": "#B42318",
+      "dark": "#FF8A80",
+      "lightHighContrast": "#8E1B12",
+      "darkHighContrast": "#FFB0A8",
+      "usage": "Failures that need action: save failed, permission denied. Always with exclamationmark.triangle and words; never a filled dot.",
+      "native": "systemRed role, darkened for text."
+    },
+    "state-success": {
+      "swiftName": "stateSuccess",
+      "light": "#2A6B57",
+      "dark": "#79C1A6",
+      "lightHighContrast": "#1D5141",
+      "darkHighContrast": "#9AD7BF",
+      "aliasOf": "accent",
+      "usage": "Completion (saved, decision confirmed). Always with a checkmark; green alone never means success.",
+      "native": "Product."
+    }
+  },
+  "typography": {
+    "families": {
+      "sans": "SF Pro (system, default design)",
+      "display": "SF Pro (system, default design; Display optical size applies automatically ≥ 20pt)",
+      "serif": "New York (system, serif design)",
+      "mono": "SF Mono (system, monospaced design)"
+    },
+    "styles": {
+      "live-opener": {
+        "family": "display",
+        "size": 22,
+        "lineHeight": 29,
+        "weight": 500,
+        "usage": "First sentence of a reply. text-primary. Size M (default)."
+      },
+      "live-follow": {
+        "family": "display",
+        "size": 19,
+        "lineHeight": 26,
+        "weight": 400,
+        "usage": "Second and third sentences. text-secondary."
+      },
+      "live-number": {
+        "family": "sans",
+        "size": 12,
+        "lineHeight": 16,
+        "weight": 500,
+        "usage": "Sentence numbers in the hanging margin, tabular. “1” in accent at 600, others text-tertiary."
+      },
+      "live-context": {
+        "family": "sans",
+        "size": 11,
+        "lineHeight": 14,
+        "weight": 400,
+        "usage": "Context line and Why this disclosure label. text-tertiary."
+      },
+      "app-title": {
+        "family": "display",
+        "size": 22,
+        "lineHeight": 28,
+        "weight": 600,
+        "usage": "Window and pane titles (macOS Title 1)."
+      },
+      "app-title-2": {
+        "family": "sans",
+        "size": 17,
+        "lineHeight": 22,
+        "weight": 600,
+        "usage": "Section titles in settings and folder context (Title 2)."
+      },
+      "app-headline": {
+        "family": "sans",
+        "size": 13,
+        "lineHeight": 16,
+        "weight": 600,
+        "usage": "Row titles, group headers (Headline)."
+      },
+      "app-body": {
+        "family": "sans",
+        "size": 13,
+        "lineHeight": 18,
+        "weight": 400,
+        "usage": "Default UI text (Body)."
+      },
+      "app-callout": {
+        "family": "sans",
+        "size": 12,
+        "lineHeight": 16,
+        "weight": 400,
+        "usage": "Help text under controls (Callout)."
+      },
+      "app-caption": {
+        "family": "sans",
+        "size": 11,
+        "lineHeight": 14,
+        "weight": 400,
+        "usage": "Metadata and timestamps. Minimum application size."
+      },
+      "app-mono": {
+        "family": "mono",
+        "size": 12,
+        "lineHeight": 16,
+        "weight": 400,
+        "usage": "Identifiers and timecodes in technical contexts (issue keys, build IDs). Not for hotwords, which include names. Never in live speech."
+      },
+      "note-title": {
+        "family": "serif",
+        "size": 26,
+        "lineHeight": 32,
+        "weight": 600,
+        "usage": "Meeting note title."
+      },
+      "note-heading": {
+        "family": "serif",
+        "size": 17,
+        "lineHeight": 24,
+        "weight": 600,
+        "usage": "Section heading inside a note."
+      },
+      "note-body": {
+        "family": "serif",
+        "size": 15,
+        "lineHeight": 23,
+        "weight": 400,
+        "usage": "Summary and note text. Measure 60–72 characters."
+      },
+      "note-quote": {
+        "family": "serif",
+        "size": 14,
+        "lineHeight": 21,
+        "weight": 400,
+        "usage": "Evidence quotes from the transcript, italic."
+      }
+    },
+    "live": {
+      "default": "M",
+      "phraseTargets": {
+        "openerMaxCharacters": 32,
+        "followUpMaxCharacters": 42
+      },
+      "hangingIndentEm": 0.9,
+      "maxSentences": 3,
+      "sizes": {
+        "S": {
+          "opener": {
+            "size": 19,
+            "lineHeight": 25,
+            "weight": 500
+          },
+          "followUp": {
+            "size": 16,
+            "lineHeight": 22,
+            "weight": 400
+          },
+          "number": 11,
+          "context": 11,
+          "sentenceGap": 10,
+          "numberMargin": 20,
+          "insets": {
+            "top": 12,
+            "trailing": 18,
+            "bottom": 10,
+            "leading": 12
+          },
+          "panelWidth": 380
+        },
+        "M": {
+          "opener": {
+            "size": 22,
+            "lineHeight": 29,
+            "weight": 500
+          },
+          "followUp": {
+            "size": 19,
+            "lineHeight": 26,
+            "weight": 400
+          },
+          "number": 12,
+          "context": 11,
+          "sentenceGap": 12,
+          "numberMargin": 22,
+          "insets": {
+            "top": 14,
+            "trailing": 20,
+            "bottom": 12,
+            "leading": 14
+          },
+          "panelWidth": 440
+        },
+        "L": {
+          "opener": {
+            "size": 26,
+            "lineHeight": 34,
+            "weight": 500
+          },
+          "followUp": {
+            "size": 22,
+            "lineHeight": 30,
+            "weight": 400
+          },
+          "number": 14,
+          "context": 12,
+          "sentenceGap": 14,
+          "numberMargin": 26,
+          "insets": {
+            "top": 16,
+            "trailing": 22,
+            "bottom": 14,
+            "leading": 16
+          },
+          "panelWidth": 500
+        },
+        "XL": {
+          "opener": {
+            "size": 30,
+            "lineHeight": 39,
+            "weight": 500
+          },
+          "followUp": {
+            "size": 26,
+            "lineHeight": 34,
+            "weight": 400
+          },
+          "number": 16,
+          "context": 13,
+          "sentenceGap": 16,
+          "numberMargin": 30,
+          "insets": {
+            "top": 18,
+            "trailing": 24,
+            "bottom": 16,
+            "leading": 18
+          },
+          "panelWidth": 560
+        }
+      }
+    }
+  },
+  "spacing": {
+    "space-1": 4,
+    "space-2": 8,
+    "space-3": 12,
+    "space-4": 16,
+    "space-6": 24,
+    "space-8": 32,
+    "panel-inset": 20,
+    "panel-inset-leading": 14,
+    "panel-number-margin": 22,
+    "panel-measure": 384
+  },
+  "radius": {
+    "radius-s": 4,
+    "radius-m": 6,
+    "radius-l": 12,
+    "radius-full": 999
+  },
+  "motion": {
+    "instant": {
+      "duration": 0
+    },
+    "fast": {
+      "duration": 120,
+      "easing": "easeOut"
+    },
+    "standard": {
+      "duration": 200,
+      "easing": "easeInOut"
+    },
+    "replyOut": {
+      "duration": 80,
+      "easing": "easeIn"
+    },
+    "replyIn": {
+      "duration": 160,
+      "easing": "easeOut"
+    },
+    "reducedMotionReplyCrossfade": {
+      "duration": 100,
+      "easing": "linear"
+    }
+  },
+  "rules": {
+    "livePanelOpaque": true,
+    "livePanelAnchor": "top",
+    "livePanelScrolls": false,
+    "sentenceNumbers": "shown only for 2–3 sentences; number 1 uses accent; one sentence shows the turn dash",
+    "nativeControlsUseSystemAccent": true
+  }
+}

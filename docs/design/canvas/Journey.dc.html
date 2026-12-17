@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Turnlilt · meeting journey</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#2A6B57}a:hover{color:#1D5141}
+button{-webkit-appearance:none;appearance:none}
+</style>
+</helmet>
+<div style="position: relative; width: 1280px; height: 800px; overflow: hidden; background: {{desk}}; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', 'Helvetica Neue', sans-serif">
+<div style="position: absolute; left: 0; top: 0; right: 0; height: 26px; box-sizing: border-box; padding: 0 14px; display: flex; align-items: center; justify-content: flex-end; gap: 14px; background: {{bar}}; color: {{c.textPrimary}}; font-size: 13px; line-height: 16px">
+<span role="img" aria-label="Turnlilt, {{markLabel}}" style="display: flex; align-items: center; padding: 2px 6px; border-radius: 4px"><svg width="24.5" height="14" viewBox="0 0 28 16" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M1.6 13H7" stroke="{{markInk}}"></path><path d="M7 13C9.6 13 10.5 3 14 3C17.4 3 18.6 9.6 23.2 10.6" stroke="{{markInk}}" stroke-dasharray="{{markDash}}"></path><circle cx="25.7" cy="13" r="2.15" fill="{{dotFill}}" stroke="none"></circle></svg></span>
+<span aria-hidden="true" style="font-variant-numeric: tabular-nums">Mon 14 Dec  {{clock}}</span>
+</div>
+<sc-if value="{{isNotif}}" hint-placeholder-val="{{ true }}"><div style="position: absolute; right: 12px; top: 34px"><dc-import name="MeetingNotification" theme="{{theme}}" state="{{childState}}" hint-size="420px,84px"></dc-import></div></sc-if>
+<sc-if value="{{isPanel}}" hint-placeholder-val="{{ false }}"><div style="position: absolute; right: 28px; top: 44px"><dc-import name="LivePanel" theme="{{theme}}" state="{{childState}}" hint-size="440px,250px"></dc-import></div></sc-if>
+<sc-if value="{{isNote}}" hint-placeholder-val="{{ false }}"><div style="position: absolute; left: 202px; top: 40px; width: 1200px; height: 820px; transform: scale(0.73); transform-origin: top left"><dc-import name="MeetingNote" theme="{{theme}}" state="{{childState}}" hint-size="1200px,820px"></dc-import></div></sc-if>
+<div style="position: absolute; left: 24px; right: 24px; bottom: 20px; box-sizing: border-box; padding: 16px 20px; display: flex; align-items: center; gap: 24px; border-radius: 12px; background: #1C1B19; color: #F2F0EC">
+<div style="width: 56px; flex: none; font-size: 11px; line-height: 14px; color: #9D9890; font-variant-numeric: tabular-nums">{{counter}}</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px; line-height: 20px; font-weight: 600">{{title}}</span><span style="font-size: 13px; line-height: 18px; color: #D2CEC6">{{text}}</span></div>
+<div style="display: flex; gap: 6px" role="tablist" aria-label="Steps"><sc-for list="{{dots}}" as="d" hint-placeholder-count="9"><button role="tab" aria-label="{{d.label}}" aria-selected="{{d.sel}}" onClick="{{d.go}}" style="width: 10px; height: 10px; padding: 0; border: none; border-radius: 50%; background: {{d.color}}; cursor: pointer"></button></sc-for></div>
+<button onClick="{{back}}" style="height: 32px; padding: 0 16px; border: none; border-radius: 6px; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', 'Helvetica Neue', sans-serif; font-size: 13px; line-height: 16px; font-weight: 600; cursor: pointer; background: #2F2F2C; color: #F2F0EC">Back</button>
+<button onClick="{{next}}" style="height: 32px; padding: 0 16px; border: none; border-radius: 6px; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', 'Helvetica Neue', sans-serif; font-size: 13px; line-height: 16px; font-weight: 600; cursor: pointer; background: #2E7D64; color: #FFFFFF">{{nextLabel}}</button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme": {"editor": "enum", "options": ["light", "dark", "light-hc", "dark-hc"], "default": "light"}, "$preview": {"width": 1280, "height": 800}}'>
+const PAL = {"light": {"bgWindow": "#FCFBF9", "bgSidebar": "#F3F1EE", "bgPanel": "#FAF9F6", "bgElevated": "#FFFFFF", "bgSubtle": "#F1EFEB", "bgSelected": "#E1ECE7", "fillHover": "#0000000D", "fillPressed": "#0000001A", "textPrimary": "#1C1B19", "textSecondary": "#45423D", "textTertiary": "#6D6962", "textDisabled": "#A9A59D", "textOnAccent": "#FFFFFF", "separator": "#E2DFD9", "borderStrong": "#8C877F", "accent": "#2A6B57", "accentFill": "#2A6B57", "accentSubtle": "#E1ECE7", "focusRing": "#2A6B57", "stateListening": "#6D6962", "stateWarning": "#8F4E0E", "stateError": "#B42318", "stateSuccess": "#2A6B57", "shadowPanel": "0 0 0 0.5px rgba(0,0,0,0.18), 0 12px 32px rgba(0,0,0,0.16)", "shadowPopover": "0 0 0 0.5px rgba(0,0,0,0.14), 0 6px 18px rgba(0,0,0,0.14)"}, "dark": {"bgWindow": "#1C1C1B", "bgSidebar": "#232321", "bgPanel": "#262624", "bgElevated": "#2C2C2A", "bgSubtle": "#2F2F2C", "bgSelected": "#20322A", "fillHover": "#FFFFFF14", "fillPressed": "#FFFFFF24", "textPrimary": "#F2F0EC", "textSecondary": "#D2CEC6", "textTertiary": "#9D9890", "textDisabled": "#67645E", "textOnAccent": "#FFFFFF", "separator": "#3A3936", "borderStrong": "#7C7871", "accent": "#79C1A6", "accentFill": "#2E7D64", "accentSubtle": "#20322A", "focusRing": "#79C1A6", "stateListening": "#9D9890", "stateWarning": "#E9A55A", "stateError": "#FF8A80", "stateSuccess": "#79C1A6", "shadowPanel": "0 0 0 0.5px rgba(255,255,255,0.12), 0 16px 40px rgba(0,0,0,0.45)", "shadowPopover": "0 0 0 0.5px rgba(255,255,255,0.10), 0 8px 24px rgba(0,0,0,0.40)"}, "light-hc": {"bgWindow": "#FFFFFF", "bgSidebar": "#EFEDE9", "bgPanel": "#FFFFFF", "bgElevated": "#FFFFFF", "bgSubtle": "#E9E6E1", "bgSelected": "#DDEBE4", "fillHover": "#0000001A", "fillPressed": "#0000002E", "textPrimary": "#000000", "textSecondary": "#22201C", "textTertiary": "#45423C", "textDisabled": "#77736B", "textOnAccent": "#FFFFFF", "separator": "#8F8A82", "borderStrong": "#4A4741", "accent": "#1D5141", "accentFill": "#1D5141", "accentSubtle": "#DDEBE4", "focusRing": "#1D5141", "stateListening": "#45423C", "stateWarning": "#6E3A00", "stateError": "#8E1B12", "stateSuccess": "#1D5141", "shadowPanel": "0 0 0 1.5px #000000", "shadowPopover": "0 0 0 1.5px #000000"}, "dark-hc": {"bgWindow": "#0F0F0E", "bgSidebar": "#1A1A19", "bgPanel": "#121211", "bgElevated": "#1E1E1D", "bgSubtle": "#2A2A28", "bgSelected": "#15302A", "fillHover": "#FFFFFF29", "fillPressed": "#FFFFFF42", "textPrimary": "#FFFFFF", "textSecondary": "#EDE9E2", "textTertiary": "#CFCAC1", "textDisabled": "#9D9890", "textOnAccent": "#FFFFFF", "separator": "#7A766F", "borderStrong": "#B5B0A7", "accent": "#9AD7BF", "accentFill": "#246150", "accentSubtle": "#15302A", "focusRing": "#9AD7BF", "stateListening": "#CFCAC1", "stateWarning": "#FFC07A", "stateError": "#FFB0A8", "stateSuccess": "#9AD7BF", "shadowPanel": "0 0 0 1.5px #FFFFFF", "shadowPopover": "0 0 0 1.5px #FFFFFF"}};
+const STEPS = [{"kind": "notif", "state": "upcoming", "mark": "idle", "title": "A minute before", "text": "Turnlilt offers to start from the calendar event. Nothing records until you click Start Meeting."}, {"kind": "panel", "state": "empty", "mark": "rec", "title": "One click to start", "text": "Recording begins and the panel waits quietly. The folder came from the event; change it from the context line."}, {"kind": "panel", "state": "default", "mark": "rec", "title": "Your turn to speak", "text": "A complete reply appears at once. Start with the green 1; stop after it if you like."}, {"kind": "panel", "state": "why", "mark": "rec", "title": "Why this reply?", "text": "The disclosure shows what was heard, so the user can trust the suggestion before saying it."}, {"kind": "panel", "state": "lost", "mark": "attn", "title": "Something drops", "text": "The panel says what dropped and what still works, with a warning glyph. No pop-ups, no alarms."}, {"kind": "panel", "state": "saving", "mark": "spin", "title": "Stop and save", "text": "Stop Meeting from the panel or the menu bar. The panel shows Saving with a spinner while the note is saved."}, {"kind": "panel", "state": "saved", "mark": "ready", "title": "Saved", "text": "The panel says the note is saved: nothing is captured now. The note waits until you open it."}, {"kind": "note", "state": "notes", "mark": "ready", "title": "Read it back", "text": "Summary, decisions and the replies that were suggested, on one calm page."}, {"kind": "note", "state": "jump", "mark": "ready", "title": "Check the evidence", "text": "A timestamp opens the transcript at that line and moves playback there."}];
+const DESK = { light: "#D8D4CC", dark: "#0E0E0D", "light-hc": "#D3D0C9", "dark-hc": "#000000" };
+const BAR = { light: "#ECEAE5", dark: "#2B2B29", "light-hc": "#FFFFFF", "dark-hc": "#000000" };
+const CLOCK = ["9:59", "10:00", "10:04", "10:04", "10:21", "10:42", "10:42", "10:50", "10:51"];
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { i: 0 }; }
+  renderVals() {
+    const t = PAL[this.props.theme] ? this.props.theme : "light";
+    const c = PAL[t];
+    const i = this.state.i, s = STEPS[i], last = STEPS.length - 1;
+    const rec = s.mark === "rec" || s.mark === "attn";
+    return {
+      c, theme: t, desk: DESK[t], bar: BAR[t], clock: CLOCK[i],
+      isNotif: s.kind === "notif", isPanel: s.kind === "panel", isNote: s.kind === "note", childState: s.state,
+      markInk: c.textPrimary, markDash: "none",
+      dotFill: "none", markLabel: "Turnlilt",
+      counter: (i + 1) + " of " + STEPS.length, title: s.title, text: s.text,
+      nextLabel: i === last ? "Start Over" : "Next",
+      next: () => this.setState({ i: i === last ? 0 : i + 1 }),
+      back: () => this.setState({ i: Math.max(0, i - 1) }),
+      dots: STEPS.map((x, k) => ({ label: (k + 1) + ". " + x.title, sel: k === i ? "true" : "false", color: k === i ? "#79C1A6" : "#67645E", go: () => this.setState({ i: k }) }))
+    };
+  }
+}
+</script>
+</body>
+</html>
