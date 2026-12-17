@@ -2,176 +2,28 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Turnlilt · UI surface inventory</title>
+<title>UI surface inventory</title>
 <script src="./support.js"></script>
 </head>
 <body>
 <x-dc>
 <helmet>
-<style>
+<style>body{margin:0}.inv{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #E2DFD9;border-radius:12px;background:#FFFFFF}.inv th,.inv td{text-align:left;vertical-align:top;padding:12px 14px;border-bottom:1px solid #E2DFD9;font-size:13px;line-height:18px}.inv thead th{background:#F1EFEB;font-size:11px;line-height:14px;font-weight:600;color:#45423D;letter-spacing:0.02em}.inv tbody tr:last-child th,.inv tbody tr:last-child td{border-bottom:none}</style><style>
 body{margin:0}
 a{color:#2A6B57}a:hover{color:#1D5141}
-.inv{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid #E2DFD9;border-radius:12px;background:#FFFFFF}
-.inv th,.inv td{text-align:left;vertical-align:top;padding:12px 14px;border-bottom:1px solid #E2DFD9;font-size:13px;line-height:18px}
-.inv thead th{background:#F1EFEB;font-size:11px;line-height:14px;font-weight:600;color:#45423D;letter-spacing:0.02em}
-.inv tbody tr:last-child th,.inv tbody tr:last-child td{border-bottom:none}
+button{-webkit-appearance:none;appearance:none}
 </style>
 </helmet>
-<div style="width: 1600px; height: 1990px; box-sizing: border-box; padding: 64px; background: #FCFBF9; color: #1C1B19; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', 'Helvetica Neue', sans-serif; display: flex; flex-direction: column; gap: 24px">
-<div style="display: flex; flex-direction: column; gap: 8px">
-<div style="font-size: 11px; line-height: 14px; color: #6D6962">Step 1 · Inventory and information architecture · draft for review · 16 Dec 2026</div>
-<h1 style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro', sans-serif; font-size: 34px; line-height: 40px; font-weight: 600">Turnlilt: every UI surface</h1>
-<p style="margin: 0; max-width: 980px; font-size: 15px; line-height: 22px; color: #45423D">Each row is a surface that becomes one or more artboards in Steps 2–3. “Native” means standard macOS windows, controls and menus. “Custom” is used only where the design system allows it: the spoken reply (SpokenResponse), status messages (InlineMessage), the ask field (AskField) and long reading (note-*).</p>
-</div>
-<div style="display: flex; gap: 32px; font-size: 12px; line-height: 16px; color: #45423D">
-<span><b style="color: #1C1B19">In the design system:</b> color tokens for 4 appearances, live-* / app-* / note-* type, spacing, radius. Component names SpokenResponse, InlineMessage, AskField.</span>
-<span style="color: #8F4E0E"><b>Missing:</b> turnlilt-design-notes.md is not available in this session, so the earlier drafts are not assessed yet.</span>
-</div>
-<table class="inv">
-<thead>
-<tr>
-<th scope="col" style="width: 14%">SURFACE</th>
-<th scope="col" style="width: 17%">FORM · DESIGN SYSTEM PARTS</th>
-<th scope="col" style="width: 25%">STATES TO DRAW</th>
-<th scope="col" style="width: 14%">EARLIER DRAFTS</th>
-<th scope="col" style="width: 23%">PRODUCT DECISIONS</th>
-<th scope="col" style="width: 7%">STEP</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<th scope="row"><b>LivePanel</b><br><span style="font-weight: 400; color: #6D6962">Floating panel during a meeting</span></th>
-<td>Custom on bg-panel (always opaque), radius-l. SpokenResponse, InlineMessage, AskField. Sizes S / M / L / XL.</td>
-<td>Default: reply 1·2·3. Empty: listening, no reply yet. Loading: preparing a reply. Degraded: system audio lost, suggestions unavailable. Error: microphone access off. Also: Hidden, screen sharing.</td>
-<td>WhyThis, SpeakingStyle<br><span style="color: #6D6962">Not assessed</span></td>
-<td>Decided: replace on a new turn; no Paused; collapse while screen sharing; status in words on the context line, no logo in the panel.</td>
-<td>2.1</td>
-</tr>
-<tr>
-<th scope="row"><b>MeetingNotification</b><br><span style="font-weight: 400; color: #6D6962">Start from the calendar</span></th>
-<td>Turnlilt pop-up under the menu bar (custom; design system proposal). Name, time, one Start Meeting button.</td>
-<td>Default: one minute before. Hover: close button. Back to back: Switch Meeting. Error: microphone off.</td>
-<td>—</td>
-<td>Decided: never records on its own; Start does not join the call. Open: should Start also open the call link?</td>
-<td>2.0</td>
-</tr>
-<tr>
-<th scope="row"><b>MenuBarMenu</b><br><span style="font-weight: 400; color: #6D6962">Menu bar icon and menu</span></th>
-<td>Native NSStatusItem + NSMenu. The icon is the Turnlilt template mark, the same while recording; status is said in the menu’s first row.</td>
-<td>Default: idle, with Start Meeting and a Folder submenu. Recording. Loading: saving the note. Degraded: an audio source lost. Error: missing permission. Empty: no folders yet.</td>
-<td>MenuBarMenu<br><span style="color: #6D6962">Not assessed</span></td>
-<td>Decided: Coming Up, Start Meeting, Folder and Space submenus, Hide/Show Suggestions, Stop Meeting; no recent list.</td>
-<td>2.2</td>
-</tr>
-<tr>
-<th scope="row"><b>StartMeetingWindow</b><br><span style="font-weight: 400; color: #6D6962">Removed</span></th>
-<td>Replaced by a one-click Start Meeting in MenuBarMenu. The folder pull-down moves to the LivePanel context line and a Folder submenu.</td>
-<td>Its states move to LivePanel: Empty (meeting just started), Degraded (no system audio), Error (microphone off).</td>
-<td>ProjectSelector<br><span style="color: #6D6962">Not assessed</span></td>
-<td>Decided: no start window, no audio source choice, no required folder. Calendar meetings start from MeetingNotification.</td>
-<td>—</td>
-</tr>
-<tr>
-<th scope="row"><b>MeetingNote</b><br><span style="font-weight: 400; color: #6D6962">The note after a meeting</span></th>
-<td>Native main window, sidebar hidden by default. Notes / Transcript capsule switch under the title, one 620 pt column in New York (note-*). Floating playback in the Transcript view.</td>
-<td>Sections: Summary, Decisions, Transcript, Playback, Suggestions. Loading: summary in progress. Empty: meeting too short. Degraded: no retained audio. Error: save failed.</td>
-<td>NoteTypography, TranscriptSegment, Decision, PlaybackControls<br><span style="color: #6D6962">Not assessed</span></td>
-<td>Decided: Notes / Transcript switch under the title, Resume at the right end of that row; each summary sentence can Show What Was Said; user confirms decisions; Suggestions lists only what was shown. Audio kept 30 days by default (Settings › General).</td>
-<td>2.4</td>
-</tr>
-<tr>
-<th scope="row"><b>MeetingLive</b><br><span style="font-weight: 400; color: #6D6962">The note window while recording</span></th>
-<td>Same native window as MeetingNote. Live / Transcript switch under the title. Docked suggestion uses SpokenResponse on bg-panel; controls capsule at the right end of the Live / Transcript and folder row.</td>
-<td>Live docked, Live with the panel floating, Transcript live, Listening.</td>
-<td>—</td>
-<td>Decided: suggestions show where they can be seen (docked here while the note window is visible, floating otherwise; see “LivePanel: when it shows”); Keep Suggestions Floating in the menu bar is the one override; earlier suggestions live here.</td>
-<td>2.5</td>
-</tr>
-<tr>
-<th scope="row"><b>WhyThis</b><br><span style="font-weight: 400; color: #6D6962">Why a reply was suggested</span></th>
-<td>A live-context disclosure in the panel; in the note, a note-quote evidence block on bg-subtle.</td>
-<td>Default: quote from the transcript. Empty: no evidence to show. Loading. Screen sharing.</td>
-<td>WhyThis<br><span style="color: #6D6962">Not assessed</span></td>
-<td>Decided: inline disclosure in the panel; evidence quotes under each decision in the note.</td>
-<td>2.1 · 2.4</td>
-</tr>
-<tr>
-<th scope="row"><b>Ask</b><br><span style="font-weight: 400; color: #6D6962">Questions about your meetings</span></th>
-<td>An ask field at the bottom of MeetingNote, MeetingLive and Library (Home, Folder) in the floating control bar shape (radius-full, shadow-popover); answers are radius-l popovers with quotes under a hairline. Not in LivePanel. Design system: AskField.</td>
-<td>Rest, Focus with suggested questions, Typing, Loading, Answer, Empty (not in the transcript), Error (no network). Scope: meeting, meeting so far, folder, all meetings.</td>
-<td>—</td>
-<td>Decided: after Granola, scope follows the view; every answer quotes the transcript; not saved; no model picker, attachments or note rewriting.</td>
-<td>2.6</td>
-</tr>
-<tr>
-<th scope="row"><b>Library</b><br><span style="font-weight: 400; color: #6D6962">Home, folders, Spaces</span></th>
-<td>Native main window: sidebar with Home, then Spaces as groups with their folders nested inside. Folder pages hold description, hotwords and meetings.</td>
-<td>Home, Folder, Folder empty, hotword error, Space context menu, first run, folder context menu, rename, delete.</td>
-<td>—</td>
-<td>Decided: Spaces, folders and hotwords are managed here, not in Settings.</td>
-<td>3</td>
-</tr>
-<tr>
-<th scope="row"><b>Settings · Speaking Style</b></th>
-<td>Native Settings window with a sidebar on the left (Account card, General, Speaking Style, Calendar, Audio). The selected option uses accent-subtle.</td>
-<td>Default, saving, save error. Preview of a reply at the chosen size.</td>
-<td>SpeakingStyle<br><span style="color: #6D6962">Not assessed</span></td>
-<td>Decided: three styles with samples, app-wide; reading size S–XL. Open: override per Space?</td>
-<td>3</td>
-</tr>
-<tr>
-<th scope="row"><b>Settings · Hotwords</b><br><span style="font-weight: 400; color: #6D6962">Moved to Library</span></th>
-<td>Native list + field; the editing field uses bg-elevated.</td>
-<td>Default, Empty, duplicate or invalid (error), saving.</td>
-<td>HotwordEditor<br><span style="color: #6D6962">Not assessed</span></td>
-<td>Moved: hotwords are edited on each folder’s page in the Library.</td>
-<td>→ Library</td>
-</tr>
-<tr>
-<th scope="row"><b>Settings · Folders</b><br><span style="font-weight: 400; color: #6D6962">Moved to Library</span></th>
-<td>Native list with folder details (app-title-2 “Folder context”).</td>
-<td>Default, Empty, Error (deleting a folder in use).</td>
-<td>ProjectSelector<br><span style="color: #6D6962">Not assessed</span></td>
-<td>Moved: folders live in the Library sidebar; description on the folder page.</td>
-<td>→ Library</td>
-</tr>
-<tr>
-<th scope="row"><b>Settings · Calendar</b></th>
-<td>Native Settings pane: connected accounts, calendars to use, notification timing.</td>
-<td>Default, Empty (not connected), Loading (syncing), Error (access revoked).</td>
-<td>—</td>
-<td>Decided: accounts each assigned to a Space, calendars to use, start prompt one minute before; reconnect on expiry.</td>
-<td>3</td>
-</tr>
-<tr>
-<th scope="row"><b>Settings · Spaces</b><br><span style="font-weight: 400; color: #6D6962">Moved to Library</span></th>
-<td>Native list and detail: name, calendars, folders.</td>
-<td>Default (two Spaces). Switcher hidden with one Space.</td>
-<td>—</td>
-<td>Moved: Spaces are groups in the Library sidebar, folders nested inside (New Space…, Rename…).</td>
-<td>→ Library</td>
-</tr>
-<tr>
-<th scope="row"><b>Settings · Audio</b></th>
-<td>Native pop-up for the microphone; InlineMessage when system audio isn’t allowed.</td>
-<td>Default, Degraded (system audio not allowed).</td>
-<td>—</td>
-<td>Decided: replaces the removed “Listen to” choice; no per-meeting source choice.</td>
-<td>3</td>
-</tr>
-<tr>
-<th scope="row"><b>System permissions</b><br><span style="font-weight: 400; color: #6D6962">Microphone, system audio</span></th>
-<td>macOS dialogs. Turnlilt draws only the in-app messages (InlineMessage, state-error).</td>
-<td>Error and Degraded only, shown in LivePanel and MenuBarMenu.</td>
-<td>—</td>
-<td>The first-run permission flow is onboarding, out of scope. Message copy and the link to System Settings need confirmation.</td>
-<td>Within 2.1–2.3</td>
-</tr>
-</tbody>
-</table>
+<div style="width: 1600px; height: 1400px; box-sizing: border-box; padding: 64px; background: #FCFBF9; color: #1C1B19; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro', 'Helvetica Neue', sans-serif; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="font-size: 11px; line-height: 14px; color: #6D6962">Overview · v1.0, ready for implementation · 17 Dec 2026</div>
+<h1 style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro', 'Helvetica Neue', sans-serif; font-size: 34px; line-height: 40px; font-weight: 600">Turnlilt: every UI surface</h1>
+<p style="margin: 0; max-width: 1040px; font-size: 15px; line-height: 22px; color: #45423D">Each row is one surface: where it is on this canvas, what it is built from, the states drawn, and what is decided. “Native” means the standard macOS window, control or menu: build it with the system, not from the preview. “Custom” is used only where the design system allows it: the spoken reply, status messages, the ask field, the meeting start pop-up and long reading. Every color, type style, spacing, radius and symbol comes from the Turnlilt design system.</p></div>
+<div style="display: flex; gap: 24px; padding: 16px 20px; border: 1px solid #E2DFD9; border-radius: 12px; background: #FFFFFF"><div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px"><b style="font-size: 13px; line-height: 18px">Overview</b><span style="font-size: 12px; line-height: 16px; color: #45423D">This inventory, Main flow, LivePanel · when it shows, Product decisions, Specs.</span></div><div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px"><b style="font-size: 13px; line-height: 18px">During a meeting</b><span style="font-size: 12px; line-height: 16px; color: #45423D">MenuBarMenu, MeetingNotification, LivePanel, MeetingLive: each component above its states.</span></div><div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px"><b style="font-size: 13px; line-height: 18px">After a meeting</b><span style="font-size: 12px; line-height: 16px; color: #45423D">MeetingNote and Ask.</span></div><div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px"><b style="font-size: 13px; line-height: 18px">Library & Settings</b><span style="font-size: 12px; line-height: 16px; color: #45423D">Library and Settings.</span></div><div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px"><b style="font-size: 13px; line-height: 18px">Interaction & accessibility</b><span style="font-size: 12px; line-height: 16px; color: #45423D">States of Turnlilt-drawn controls and the motion and transparency settings.</span></div><div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px"><b style="font-size: 13px; line-height: 18px">Prototype</b><span style="font-size: 12px; line-height: 16px; color: #45423D">Click-through journey of one meeting.</span></div></div>
+<table class="inv"><thead><tr><th scope="col" style="width: 13%">SURFACE</th><th scope="col" style="width: 11%">CANVAS PAGE</th><th scope="col" style="width: 25%">BUILT FROM</th><th scope="col" style="width: 25%">STATES DRAWN</th><th scope="col" style="width: 26%">DECIDED</th></tr></thead><tbody><tr><th scope="row"><b>MenuBarMenu</b><br><span style="font-weight: 400; color: #6D6962">Menu bar icon and menu</span></th><td>During a meeting</td><td>Native NSStatusItem + NSMenu. Icon: the Turnlilt template mark, the same while recording.</td><td>Idle with Coming Up, Folder submenu, two Spaces; Recording; Hidden; Degraded; no calendar; Error; Saving.</td><td>Status said in the first row (“Recording · Payments Platform · 12 min”). Keep Suggestions Floating is a checkmark item, off by default.</td></tr><tr><th scope="row"><b>MeetingNotification</b><br><span style="font-weight: 400; color: #6D6962">Start from the calendar</span></th><td>During a meeting</td><td>Custom pop-up under the menu bar (native-or-custom table): bg-elevated, radius-l, shadow-popover. App icon, name, time, Start Meeting.</td><td>Default one minute before; Hover with close; Back to back (Switch Meeting); Error (Turn On Microphone).</td><td>Never records on its own; one click starts recording.</td></tr><tr><th scope="row"><b>LivePanel</b><br><span style="font-weight: 400; color: #6D6962">Floating suggestions panel</span></th><td>During a meeting</td><td>Custom, opaque bg-panel, radius-l, system window shadow. SpokenResponse, InlineMessage glyphs, recording capsule. Reading sizes S–XL.</td><td>Default 1·2·3, one sentence, Why This, meeting menu, focus; Empty; folder pull-down; Loading; Hidden; Screen share; Degraded ×3; Error; Saving; Saved; Save failed.</td><td>Shows only while the note window is not visible (see LivePanel · when it shows). Status in words on the context line; no logo.</td></tr><tr><th scope="row"><b>MeetingLive</b><br><span style="font-weight: 400; color: #6D6962">Note window while recording</span></th><td>During a meeting</td><td>Native window. Live / Transcript tabs and folder pull-down on the toolbar row (28 pt capsules); recording capsule at its right end; docked SpokenResponse; AskField.</td><td>Docked; Keep Suggestions Floating on; Transcript live; Listening; Ask.</td><td>Suggestions dock here automatically while the window is visible; never both docked and floating.</td></tr><tr><th scope="row"><b>MeetingNote</b><br><span style="font-weight: 400; color: #6D6962">The note after a meeting</span></th><td>After a meeting</td><td>Native window, sidebar hidden by default. Notes / Transcript, folder and Resume on the toolbar row; New York reading column 620 pt; decisions; floating playback in Transcript; AskField.</td><td>Notes; Transcript; Transcript opened from a quote; Loading; Empty; Degraded; Error; sidebar shown (with and without notes); Ask answered; Show What Was Said hover and open.</td><td>User confirms decisions; Resume records into the same note; summary sentences show What was said.</td></tr><tr><th scope="row"><b>Ask</b><br><span style="font-weight: 400; color: #6D6962">Questions about meetings</span></th><td>After a meeting</td><td>AskField: 48 pt capsule field; suggestions and answers in one tray around it (28 pt concentric corner); quotes under a hairline.</td><td>Rest; Focus with suggestions; Typing; Loading; Answer; No answer; Error; During a meeting; Folder scope; Home.</td><td>Scope follows the view; every answer quotes the transcript; nothing is saved; never in the floating panel.</td></tr><tr><th scope="row"><b>Library</b><br><span style="font-weight: 400; color: #6D6962">Home, Spaces and folders</span></th><td>Library & Settings</td><td>Native main window sidebar (edge to edge, accent icons in macOS 27): Home, Spaces as groups with folders, account at the foot. Folder pages with description and hotwords (token field).</td><td>Home; first run; folder; empty folder; hotword error; context menus; rename; delete; account menu; Ask.</td><td>Spaces, folders and hotwords are managed here, not in Settings.</td></tr><tr><th scope="row"><b>Settings</b><br><span style="font-weight: 400; color: #6D6962">Settings window</span></th><td>Library & Settings</td><td>Native Settings window, 760 × 520, sidebar with the account card, General, Speaking Style, Calendar, Audio.</td><td>Account; sign-out sheet; General; General needing approval; Speaking Style; Calendar; Calendar error; Audio; Audio degraded.</td><td>No theme setting; appearance follows the Mac. Audio kept 30 days by default (open question).</td></tr><tr><th scope="row"><b>Interaction & accessibility</b><br><span style="font-weight: 400; color: #6D6962">Hover, press, focus, motion</span></th><td>Interaction & accessibility</td><td>fill-hover, fill-pressed, focus-ring on Turnlilt-drawn controls; native controls keep system states.</td><td>Capsule, start button, sidebar rows, decisions, scrolled note, Reduce Motion and Reduce Transparency table.</td><td>Nothing pulses or blinks; Reduce Motion keeps a 100 ms crossfade for a new reply.</td></tr><tr><th scope="row"><b>System permissions</b><br><span style="font-weight: 400; color: #6D6962">Microphone, system audio</span></th><td>—</td><td>macOS dialogs. Turnlilt draws only its own messages (InlineMessage) in LivePanel and MenuBarMenu.</td><td>Error and Degraded, inside LivePanel, MenuBarMenu and Settings · Audio.</td><td>The first-run permission flow is onboarding, out of scope.</td></tr></tbody></table>
+<p style="margin: 0; font-size: 12px; line-height: 16px; color: #6D6962"><b style="color: #45423D">Removed or moved:</b> StartMeetingWindow (replaced by one-click Start Meeting); Settings · Hotwords, Folders and Spaces (moved to the Library); Pop Out, Show in Note Window and the menu bar recording dot (replaced by the panel rules and words).</p>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1600,"height":1990}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1600, "height": 1400}}'>
 class Component extends DCLogic {
 renderVals() {
 return {};

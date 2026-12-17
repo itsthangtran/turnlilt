@@ -1,5 +1,7 @@
 Turnlilt is a native macOS meeting copilot for people who work in English as a second language: during a meeting it suggests what the user could say next. These rules cover the live suggestion panel, the app around it, and the meeting note afterwards.
 
+**Status:** v1.0 · ready for implementation · 17 Dec 2026. Open product questions are listed on the canvas (Overview › Decisions); they affect single screens, not these rules.
+
 ## The idea
 
 Be native everywhere except where speaking happens. Use standard macOS windows, controls, menus and materials. Spend identity in three places only: **how a spoken reply is set** (phrase-set lines, numbered sentences, a green start cue), **how a meeting is asked about** (the ask field, with quotes from the transcript), and **how a meeting reads afterwards** (a typeset page in New York). Turn Green (`accent`) means one thing: *start here*.
@@ -33,3 +35,10 @@ The **Lilt**: a short `accent` dash on the baseline, then one stroke that rises 
 ## Voice
 
 Plain and short. Title Case for buttons and menu items (**Start**, **Stop Meeting**, **Hide Suggestions**, **Show Suggestions**, **Why This**); sentence case everywhere else. Say what happened and what continues: “System audio lost. Recording continues from your microphone.” Never mention AI or models, never say “I”, never apologize. Full rules: *Content & writing*.
+
+## For implementation
+
+- **Tokens:** `assets/Exports/turnlilt-tokens.json` (Swift-style names, four appearances, type, reading sizes, spacing, radius, motion). One Color Set per color role in Xcode.
+- **Symbols:** *Icons* lists every SF Symbol by name and where it appears.
+- **Screens, states and specs:** the Turnlilt UI canvas: one page per product area, each component above its states, plus Specs (window sizes, panel position, keyboard).
+- **Native first:** anything in the left column of *Native or custom* is the system control, not a rebuild of the preview.

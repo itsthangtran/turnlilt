@@ -1,6 +1,6 @@
 {
   "name": "Turnlilt",
-  "version": "1.0.0-draft",
+  "version": "1.0.0",
   "generated": "from the Turnlilt design system artifact; edit the system, not this file",
   "units": "points (1pt = 1px at 1×). Colors are sRGB hex.",
   "appearances": [
@@ -52,7 +52,7 @@
       "dark": "#2F2F2C",
       "lightHighContrast": "#E9E6E1",
       "darkHighContrast": "#2A2A28",
-      "usage": "Quiet fills: row hover, evidence quote background, inline code.",
+      "usage": "Quiet fills: row hover, quote background, inline code.",
       "native": "Product."
     },
     "bg-selected": {
@@ -257,7 +257,7 @@
         "size": 11,
         "lineHeight": 14,
         "weight": 400,
-        "usage": "Context line and Why this disclosure label. text-tertiary."
+        "usage": "Context line and Why This disclosure label. text-tertiary."
       },
       "app-title": {
         "family": "display",
@@ -334,7 +334,7 @@
         "size": 14,
         "lineHeight": 21,
         "weight": 400,
-        "usage": "Evidence quotes from the transcript, italic."
+        "usage": "Quotes from the transcript (What was said), italic."
       }
     },
     "live": {

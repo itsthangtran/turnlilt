@@ -20,6 +20,9 @@ The design system covers the interface. The system architecture is in [hla.md](.
 - **Appearance, wording and component anatomy:** this snapshot. Token values come from `design-system/tokens.json`.
 - **Scope:** the [delivery plan](../../plans/261215-1455-turnlilt/plan.md). An artboard does not authorize work.
 
+The current design is v1.0, marked "ready for implementation" by its author. That describes the design, not approval of
+a sprint, and it does not settle the differences below.
+
 ## Open differences
 
 The design was drawn after the documents and departs from them here. Until the user settles a row, follow the
@@ -34,13 +37,17 @@ document. When a row is settled, update the document or the artifact, then delet
 | Hotwords | Space and Folder terms are merged ([context resolution](../lld.md#context-resolution)). | Edited per Folder only. |
 | Replacing a reply | Never replace a relevant reply mid-read for a routine update ([panel events](../product-design.md#what-changes-on-the-panel)). | Replaced when a new turn starts. |
 | Earlier replies | Reviewed in the panel with "Back to live" (UX-07). | No review mode in the panel. Earlier replies are in the note window's Live tab. |
+| Panel placement | The panel follows the display the person chose last time and returns there on reconnect ([during the meeting](../product-design.md#during-the-meeting), UX-01). | It opens at the top center of the display that holds the camera, and remembers a position per display ([Specs](canvas/Specs.dc.html)). |
 | Hiding the panel | Hide removes the panel; the menu bar keeps status and Stop (UX-02). The participant hides it before sharing. | Hide collapses it to one line that stays on screen. It collapses by itself during screen sharing and returns afterwards, and disappears while the note window is visible. |
-| Recording indicator | A persistent capture indicator and Stop outside the panel (UX-02). | The menu bar icon never changes; recording is stated only in the opened menu, the panel or the note window. The design system's [motion rules](design-system/foundations/07-motion.md) still mention a menu bar recording dot. |
+| Recording indicator | A persistent capture indicator and Stop outside the panel (UX-02). | The menu bar icon never changes; recording is stated only in the opened menu, the panel or the note window. |
 | Feedback | Suggestions can be marked useful or wrong ([after the meeting](../product-design.md#after-the-meeting)), and the mark is stored with the card. | No artboard has a feedback control. |
 | After Stop | Open the saved meeting as a note ([after the meeting](../product-design.md#after-the-meeting)). | The panel offers Open Note for 10 seconds. The note never opens by itself. |
 | Resume | A stopped session is final ([session lifecycle](../lld.md#session-lifecycle)). | Resume records into the same note. |
 | Audio retention | A choice per meeting that includes keeping no audio ([lifecycle rules](../lld.md#ordering-and-failure-rules)). | An app setting: 7, 30 or 90 days or until deleted, 30 by default. |
 | Not in the documents or backlog | | Calendar start prompts, account sign-in, and Ask. The Ask artboards assume a network connection and leave the provider undecided. |
+
+The design also lists questions it leaves open, such as what happens to local data after sign-out and the default audio
+retention: see "Open questions" in [Decisions](canvas/Decisions.dc.html).
 
 ## How to read an artboard
 
