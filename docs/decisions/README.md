@@ -44,10 +44,12 @@ This adds cost controls, cancellation and [separate disclosure](../architecture/
 
 **Accepted.** Implement the session coordinator and shared product logic once in Rust. Keep SwiftUI, AppKit and OS integrations in the macOS application. A Swift-only core would simplify the first build but make later clients duplicate or migrate recording and privacy rules. A shared UI would compromise the native experience in ADR-001.
 
+[TablePro’s staged migration](../references.md#tablepro-shared-core-and-native-clients) illustrates the cost of replacing an existing client’s data ownership. Start with one application-owned Rust instance across views and keep its dependency graph free of native adapters. Rust clients can use the core directly.
+
 Accept the cost of two toolchains and a [three-OS core matrix](../verification.md#portable-core-and-native-evidence) from S00. Only macOS ships in the current plan. Core portability neither requires other app shells nor proves device support.
 
 ## ADR-011: Typed in-process native integration
 
 **Accepted.** Use a [typed in-process boundary](../architecture/platform-boundary.md) for native commands, queries, events and platform effects. Keep raw audio on a bounded data path. Do not add a local HTTP server or daemon for app integration. An in-process fault can affect the whole app. Reconsider process isolation for a specific runtime only with evidence that it needs a separate failure boundary.
 
-Choose bindings only after the S00 lifecycle and packaging comparison. The choice must not move business rules into a bridge or export native framework types to the core.
+The [TablePro spike](../references.md#tablepro-shared-core-and-native-clients) motivates evaluating generated bindings for commands independently of a specialized C path for high-volume data. It does not prove audio safety. Choose control bindings only after the S00 lifecycle and packaging comparison. Evaluate audio transport separately in S02. The choice must not move business rules into a bridge or export native framework types to the core.

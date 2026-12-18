@@ -37,6 +37,8 @@ Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks
 
 ## Validation log
 
+**2026-12-18:** The [TablePro checkout review](../../docs/references.md#tablepro-shared-core-and-native-clients) refines ADR-010 and ADR-011. S00 checks dependency direction, one root owner and reproducible Swift integration. S02 measures audio transport separately. No binding is selected and neither item is authorized.
+
 **2026-12-18:** [ADR-010 and ADR-011](../../docs/decisions/README.md#adr-010-shared-rust-core-with-native-applications) put the shared core foundation before panel work. S00 requires a separate decision to start. S01 retains its focus and placement rehearsal after S00 review.
 
 **2026-12-18:** Evaluate app-selected evidence and direct inference before model-directed investigation. Compare structural extraction in K01, optional local semantic retrieval in K02, bounded deep Ask in K03 and direct Brief synthesis in K04. Keep [ADR-009](../../docs/decisions/README.md#adr-009-separate-offline-preparation-from-optional-remote-research) and independent grant boundaries intact.

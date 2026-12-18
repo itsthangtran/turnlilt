@@ -6,11 +6,15 @@
 
 | Planned location | Responsibility |
 | --- | --- |
-| `crates/turnlilt-core` | Shared domain and application logic, persistence and platform-neutral requests. Builds and tests without bindings, a UI runtime, device or production provider. |
-| `crates/turnlilt-bindings` | Typed foreign function interface (FFI). Convert values, validate inputs, manage handles and deliver events. Depend on the core, never the reverse. No policy or storage. |
+| `core/crates/turnlilt-core` | Shared domain and application logic, persistence and platform-neutral requests. Builds and tests without bindings, a UI runtime, device or production provider. |
+| `core/crates/turnlilt-bindings` | Typed foreign function interface (FFI). Convert values, validate inputs, manage handles and deliver events. Depend on the core, never the reverse. No policy or storage. |
 | `apps/macos` | Swift application, SwiftUI and AppKit views, bridge and native adapters. Package the matching bindings and core together. |
 
-Start with these two crates in one workspace. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
+Keep one Cargo workspace and lockfile at the repository root. Start with these two shared crates only. The core depends on neither bindings nor GUI toolkits, native clients or platform implementations, even transitively. Native adapters implement operations defined by the core. A future Rust client may call the public Rust API directly without FFI. Both routes enforce the same admission, authorization and ordering rules. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
+
+## Application lifetime
+
+At launch the native host opens one root core for its isolated app profile and retains it until shutdown. Share that instance across the menu, panel, Library, Settings and all note windows. Views own subscriptions, not the runtime. Closing a view detaches its subscription without stopping recording or shutting down other clients of the core. Session, Ask and research IDs and cancellation scopes stay independent. Failed initialization must not create a fallback store or a second coordinator.
 
 ## State and effects
 
@@ -44,6 +48,10 @@ sequenceDiagram
 
 The binding exposes portable values, IDs and errors, not Swift objects, framework types or internal database records. Check boundary compatibility at initialization. A mismatch prevents startup of core-dependent actions. Require matching signed components, not independent version negotiation.
 
+### Stable errors
+
+Rust returns a stable machine-readable code, typed safe fields and the request identity. For example, `capture.source_unavailable` identifies the selected input, `session.save_incomplete` distinguishes recoverable data from a complete save and `ask.delivery_unknown` preserves transmission uncertainty. Native clients localize the message and available actions. Never parse prose for control flow. An unfamiliar code maps to a safe failure, not success or automatic retry. Do not display raw provider or OS errors.
+
 ## Threading, ownership and shutdown
 
 - Native UI updates run on the UI thread. Submit commands without blocking it. Core state transitions are serialized, but disk, capture and model work must not block admission or Stop. Never call back synchronously while holding a state lock.
@@ -71,6 +79,8 @@ Report actual availability, OS permission and later loss separately. Unknown is 
 
 ## Binding decision and delivery
 
-In S00 compare a generated binding candidate such as UniFFI with a thin C ABI against the same preference round trip. Record conversion cost, async cancellation, callback teardown, errors, memory ownership, build reproducibility and signed packaging. Consider future clients without building them. Choose the smallest boundary that passes the [verification matrix](../verification.md#portable-core-and-native-evidence). Record the choice and rejected alternative. No binding library is selected here.
+Use the [TablePro comparison](../references.md#tablepro-shared-core-and-native-clients) as a starting point. In S00 evaluate UniFFI first for typed control calls and compare with a thin C ABI on the same preference round trip. Record conversion cost, async cancellation, callback teardown, errors, memory ownership, build reproducibility and signed packaging. Consider future clients without building them. Choose the smallest boundary that passes the [verification matrix](../verification.md#portable-core-and-native-evidence). Record the choice and rejected alternative. No binding library is selected here.
+
+Evaluate a local Swift package wrapping generated bindings and a matching static library in an XCFramework. Generate build products from pinned inputs, without checked-in binaries, manual copies or a warm cache. For S02, assess a dedicated C ABI for bounded audio buffers independently of the S00 choice. Both mechanisms may coexist. Require measurements before adopting either.
 
 Document the actual toolchain versions, clean core build and test commands, bridge generation or linking, signed app build and launch from an isolated profile only after reproducing them. Never publish signing credentials. A successful build alone does not verify audio transport or device behavior.

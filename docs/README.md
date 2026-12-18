@@ -7,7 +7,7 @@ The [Main flow reconciliation](design/README.md#main-flow-decisions) records the
 | What should a participant experience before, during and after a call? | [Product requirements and acceptance scenarios](product-design.md) |
 | How do personal style, project knowledge and meeting history interact? | [Speaking preferences](product-design.md#speaking-preferences), [context resolution](lld.md#context-resolution) and [confirmed decisions](architecture/project-sources.md#project-decisions). |
 | What should each screen look like, and where does the design depart from these documents? | [Design snapshot](design/README.md), a copy of the claude.ai artifacts. It does not decide behavior. |
-| Which decisions are settled, and what did the upstream projects demonstrate? | [Architecture decisions](decisions/README.md) and [Yogurt, Luna Translator and Meetily source review](references.md). Source review does not establish runtime behavior. |
+| Which decisions are settled, and what did the upstream projects demonstrate? | [Architecture decisions](decisions/README.md), [meeting app reviews](references.md) and [TablePro shared core](references.md#tablepro-shared-core-and-native-clients). Source review does not establish runtime behavior. |
 | Who owns a request, window or write? | [Architecture](hla.md) and [shared records and presentation](lld.md) |
 | What belongs in Rust, Swift or the bridge? | [Platform boundary and repository layout](architecture/platform-boundary.md) and [cross-platform evidence](verification.md#portable-core-and-native-evidence) |
 | When do inputs open, close or switch? | [Session lifecycle](architecture/session-lifecycle.md) |

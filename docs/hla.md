@@ -2,6 +2,8 @@
 
 The app is macOS-first: SwiftUI owns the Library and review windows, and an AppKit panel owns the floating recommendation surface. The shared Rust session coordinator owns live state and alone can publish cards. Swift renders authorized state and performs OS operations through the [typed platform boundary](architecture/platform-boundary.md). Do not put capture, inference calls or session state in view models.
 
+The macOS host [opens one root core](architecture/platform-boundary.md#application-lifetime) for the app, not one per window. Swift calls Rust through the bindings. A Rust client can use the same public API directly. The core defines platform operations without importing their implementations. Runtime messages below do not reverse that dependency.
+
 ## System context
 
 ```mermaid

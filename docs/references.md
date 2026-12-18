@@ -1,6 +1,6 @@
 # Reference architecture review
 
-Turnlilt owns its behavior. These are source observations from three clean local checkouts, not runtime results or dependencies. Follow the linked revisions rather than a moving branch. Evaluate each pattern against the product requirements, not upstream feature parity.
+Turnlilt owns its behavior. These are source observations from pinned local checkouts, not runtime results or dependencies. Follow the linked revisions rather than a moving branch. Evaluate each pattern against the product requirements, not upstream feature parity.
 
 ## Yogurt: capture and vocabulary
 
@@ -25,9 +25,21 @@ Turnlilt owns its behavior. These are source observations from three clean local
 - The [player](https://github.com/Zackriya-Solutions/meetily/blob/2166bc6fe3ba585580f3f94b79cda7e7b91deb76/frontend/src/hooks/useAudioPlayer.ts#L60-L95) reads and copies file bytes before decoding and [starts from an offset](https://github.com/Zackriya-Solutions/meetily/blob/2166bc6fe3ba585580f3f94b79cda7e7b91deb76/frontend/src/hooks/useAudioPlayer.ts#L198-L204). Keep offset-based seeking; avoid making a full in-memory copy a prerequisite for reviewing long recordings.
 - The summary service [tracks output language](https://github.com/Zackriya-Solutions/meetily/blob/2166bc6fe3ba585580f3f94b79cda7e7b91deb76/frontend/src-tauri/src/summary/service.rs#L138-L201) and [cancels a specific generation per meeting](https://github.com/Zackriya-Solutions/meetily/blob/2166bc6fe3ba585580f3f94b79cda7e7b91deb76/frontend/src-tauri/src/summary/service.rs#L217-L254). Apply those checks at publication too. A cancelled result must never overwrite the last completed summary. This does not select a model or require Meetily's runtime.
 
+## TablePro: shared core and native clients
+
+[TableProApp/TablePro · 932fd332f · AGPL-3.0-or-later](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/README.md#L156-L158). Use the architecture as a reference only. Do not copy code, scripts, generated bindings or assets. Review the [license](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/LICENSE), file notices and dependency terms before considering any reuse.
+
+| Question | Evidence at this revision | Application to Turnlilt |
+| --- | --- | --- |
+| Where does shared code live? | [Root workspace](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/Cargo.toml#L1-L25), [ADR 0001](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/core/docs/decisions/0001-shared-core.md#L7-L11) and [dependency rule](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/core/ARCHITECTURE.md#L93-L94) | Keep shared crates free of GUI and OS adapter dependencies. Adopt the boundary, not the driver and service inventory. |
+| Does every client need FFI? | [Linux layout](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/linux/ARCHITECTURE.md#L3-L22), [Windows root handle](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/windows/src/TablePro.Interop/TableProCore.cs#L11-L22) and [error mapping](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/core/ARCHITECTURE.md#L149) | Rust clients can call the core directly. Other languages use a thin wrapper. Keep one owner and stable errors, with native localization. |
+| Why start with a shared core? | [Mac migration](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/core/docs/decisions/0010-macos-on-the-core.md#L7-L23) moves existing stores and callers in stages. | Avoid a second session store or preference authority from S00. There is no legacy client to migrate. |
+| Which boundary should we measure? | [ADR 0002](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/core/docs/decisions/0002-uniffi-bindings.md#L7-L17) reports 51 checks on a prototype and separates generated bindings from specialized C calls for high-volume data. | Compare typed control calls in S00. Grid and terminal results cannot establish audio latency or safe callback ownership in S02. |
+| How is integration checked? | [Apple build](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/apple/scripts/build-core.sh#L1-L16), [local package](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/apple/project.yml#L54-L57) and [core CI](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/.github/workflows/core.yml#L31-L157) | Test clean generation, packaging and target-specific runs independently. These sources do not prove a Turnlilt build or select a binding. |
+
 ## Other references
 
-These are background links, not part of the three-checkout review. Before copying anything, review file notices and dependency, model and asset terms separately from the root license.
+These are background links, outside the checkout reviews above. Before copying anything, review file notices and dependency, model and asset terms separately from the root license.
 
 | Source | Reference | Use | Exclude |
 | --- | --- | --- | --- |
