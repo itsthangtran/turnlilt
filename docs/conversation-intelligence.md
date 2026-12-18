@@ -16,7 +16,7 @@ A teammate says, “Let's roll out everywhere Friday. Rollback should work.” T
 
 ## State owned by the session
 
-The coordinator maintains a small working view over versioned transcript events. This is not another service or a second transcript. It can be rebuilt from the authorized session prefix. Keep live state in memory and discard it at Stop. Persist only the records needed for review under the [session contracts](lld.md#records-and-contracts).
+The Rust session coordinator maintains a small working view over versioned transcript events. This is not another service or a second transcript. It can be rebuilt from the authorized session prefix. Keep live state in memory and discard it at Stop. Persist only the records needed for review under the [session contracts](lld.md#records-and-contracts).
 
 | State | Purpose | Update rule |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ stateDiagram-v2
   Closed --> [*]
 ```
 
-This describes one opportunity, not the recording. Stop closes every open opportunity. A new issue gets a new identity. Acceptance is not a visible render.
+This describes one opportunity, not the recording. Stop closes every open opportunity. A new issue gets a new identity. Acceptance is not a visible render. The [native renderer](architecture/platform-boundary.md#state-and-effects) reports first visibility for the current card and generation. Only the core decides eligibility.
 
 ## Context and evidence
 

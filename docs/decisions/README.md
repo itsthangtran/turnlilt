@@ -4,6 +4,8 @@
 
 **Accepted.** Use Swift with SwiftUI for the main window and AppKit for the recommendation panel. Prioritize the two-display call experience over a cross-platform shell. Verify focus, fullscreen and device permissions in the signed app. Do not infer a supported OS floor from an upstream recorder.
 
+ADR-010 assigns application logic to Rust. This decision still governs native UI and release order.
+
 ## ADR-002: Separate lifecycle ownership from model choice
 
 **Accepted.** The session coordinator owns Stop, freshness, deduplication, data grants and card publication. A model may suggest what to do but cannot reveal its own permissions, publish a card directly, or start a new request after Stop. Keep a single-model baseline. Treat Clef as a classifier candidate and OMP as a research runtime candidate, not dependencies of the session core. Selection criteria are in [Agent evaluation](../agent-evaluation.md).
@@ -37,3 +39,15 @@
 **Accepted.** Keep ADR-007 unchanged. A local map locates passages without a provider. An independently authorized [background job](../architecture/project-sources.md#project-brief) may use selected documentation and code excerpts to investigate relationships across files. Connecting a provider does not opt a project in. Use [direct synthesis](../architecture/project-sources.md#project-brief) first. Turnlilt selects the evidence, not an autonomous agent. Additional bounded reads are an evaluation candidate only if the direct path misses necessary evidence.
 
 This adds cost controls, cancellation and [separate disclosure](../architecture/disclosure.md#project-research-grants). In exchange, the user can inspect and correct generated claims without changing the checkout or losing edits on refresh. Live and Ask retain independent permissions and can run without the Brief. Measure improvement over map-only retrieval before expanding research.
+
+## ADR-010: Shared Rust core with native applications
+
+**Accepted.** Implement the session coordinator and shared product logic once in Rust. Keep SwiftUI, AppKit and OS integrations in the macOS application. A Swift-only core would simplify the first build but make later clients duplicate or migrate recording and privacy rules. A shared UI would compromise the native experience in ADR-001.
+
+Accept the cost of two toolchains and a [three-OS core matrix](../verification.md#portable-core-and-native-evidence) from S00. Only macOS ships in the current plan. Core portability neither requires other app shells nor proves device support.
+
+## ADR-011: Typed in-process native integration
+
+**Accepted.** Use a [typed in-process boundary](../architecture/platform-boundary.md) for native commands, queries, events and platform effects. Keep raw audio on a bounded data path. Do not add a local HTTP server or daemon for app integration. An in-process fault can affect the whole app. Reconsider process isolation for a specific runtime only with evidence that it needs a separate failure boundary.
+
+Choose bindings only after the S00 lifecycle and packaging comparison. The choice must not move business rules into a bridge or export native framework types to the core.

@@ -1,6 +1,6 @@
 # Disclosure and request control
 
-Local access is not consent to send. A notification, source attachment or provider setting grants nothing. Check the current purpose-specific authority for every send. The app enforces these rules outside the model.
+Local access is not consent to send. A notification, source attachment or provider setting grants nothing. Check the current purpose-specific authority for every send. The Rust core enforces these rules at dispatch and publication, outside the model and UI. The [native credential adapter](platform-boundary.md#capability-differences) supplies access only for the authorized destination. Credential access is not permission to send.
 
 ```mermaid
 flowchart TD

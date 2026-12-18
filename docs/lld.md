@@ -1,6 +1,6 @@
 # Low-level design
 
-**Status:** Design contract. Type names describe intended semantics, not existing Swift APIs. Use the [HLA](hla.md) for ownership and the [milestones](../plans/261215-1455-turnlilt/plan.md) for implementation order.
+**Status:** Design contract. Names describe platform-neutral contracts in the Rust core, not native APIs. The [bindings](architecture/platform-boundary.md#state-and-effects) translate commands, queries, events and platform results without owning state. Use the [HLA](hla.md) for ownership and the [milestones](../plans/261215-1455-turnlilt/plan.md) for implementation order.
 
 The [session coordinator](architecture/session-lifecycle.md) owns capture transitions. [Project sources](architecture/project-sources.md) owns evidence selection by scope and revision. [Disclosure](architecture/disclosure.md) controls every external send.
 
@@ -68,6 +68,8 @@ Use arrival order to determine what was knowable and meeting offsets to place ev
 On hide or manual review, distinguish an accepted card from its first visible render. Check validity again on return. Only render a previously unseen line before its deadline. A closed opportunity cannot reopen from a timeout, late lookup or reconnect. Stop clears working memory and pending timers before local drain.
 
 ## Persistence and placement
+
+Rust owns all writes, including placement preferences. Native code reports user moves, visible bounds and sharing signals. It applies the authorized mode to actual windows and may suppress rendering for safety, never independently reveal a reply.
 
 Only the store writes meetings. Put SQLite and audio under the new app identity. Foreign keys and session-scoped queries prevent accidental cross-session joins. Use transactions for session state with related persisted rows. Close or safely finalize media before marking it playable. Reconcile interrupted writes at restart. An audio-free session must not leave retained raw audio behind. Preserve stable session and evidence IDs across summary regeneration.
 

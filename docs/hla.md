@@ -1,6 +1,6 @@
 # High-level architecture
 
-The app is macOS-first: SwiftUI owns the Library and review windows, and an AppKit panel owns the floating recommendation surface. A Swift session coordinator owns live state and is the only component that can publish cards. Do not put capture, inference calls or session state in view models.
+The app is macOS-first: SwiftUI owns the Library and review windows, and an AppKit panel owns the floating recommendation surface. The shared Rust session coordinator owns live state and alone can publish cards. Swift renders authorized state and performs OS operations through the [typed platform boundary](architecture/platform-boundary.md). Do not put capture, inference calls or session state in view models.
 
 ## System context
 
@@ -21,10 +21,14 @@ These are responsibilities inside the app, not separately deployed services. The
 
 ```mermaid
 flowchart TD
-  Inputs[Capture and local ASR] --> Session[Session coordinator]
-  Session --> Surface[Live view or panel]
+  Native[Mac UI and OS adapters] -->|Commands and observations| Bridge[Typed bindings]
+  Bridge --> Session[Rust session coordinator]
+  Inputs[Native capture] -->|Bounded frames| Pipeline[Rust routing and local ASR coordination]
+  Pipeline --> Session
+  Session -->|State and effects| Bridge
+  Bridge --> Native
   Session --> Store[(Local store)]
-  Store --> Review[Library and review]
+  Store --> Review[Rust review services]
   Review --> Summary[Local summary job]
   Review --> Ask[Ask coordinator]
   Map[Local Project Map] --> Session
@@ -41,7 +45,7 @@ flowchart TD
 
 | Owner | Contract | Failure boundary |
 | --- | --- | --- |
-| Notification, menu and Library | Use one local resolver for display and admission. The coordinator serializes Start, Resume and [meeting switches](architecture/session-lifecycle.md#switch-meeting). | Calendar denial leaves manual Start available. Browsing never mutates capture. A proposed destination cannot open inputs or inherit authority. |
+| Notification, menu and Library | Send intent through the bridge to one Rust resolver for display and admission. The coordinator serializes Start, Resume and [meeting switches](architecture/session-lifecycle.md#switch-meeting). | Calendar denial leaves manual Start available. Browsing never mutates capture. A proposed destination cannot open inputs or inherit authority. |
 | Reply presentation | One coordinator decision combines manual Hide, sharing protection, personal placement and Live visibility. The views render only that result. | No duplicate reply or permission change on a surface transition. Keep recording status and Stop independent. |
 | MeetingNote | The store groups sessions in one Space. Resume and active Folder changes go through the coordinator’s Start boundary. | Filing never changes evidence access. A failed continuation preserves the earlier sessions. |
 | [Project sources](architecture/project-sources.md) | Prepare a read-only map locally and return attributable spans, not instructions. | Missing or slow sources reduce evidence, never block capture. |
@@ -50,7 +54,7 @@ flowchart TD
 | Capture | Emits source frames, source-specific status and an end signal. The session routes accepted frames to ASR and, only with retention, to the media writer. | Mic and system audio can fail independently. Silence is not disconnection. Do not switch to an unselected device. |
 | ASR | Consumes local frames and emits time-stamped revisions and final segments. Recognition hints and spelling corrections have separate rules. | Engine delay or failure must not block Stop or allow a final segment to masquerade as live. |
 | Session | Pins the Space and Folder context, owns the session ID and Stop boundary, selects the current card and persists events. | A failed provider must not stop recording or change the selected provider. |
-| Persistence | Owns a Turnlilt-specific SQLite database and meeting audio directory. | Retain a recoverable local session when data already written is valid. Never substitute another meeting's files. |
+| Persistence | The Rust store owns a Turnlilt-specific SQLite database and meeting audio directory. | Retain a recoverable local session when data already written is valid. Never substitute another meeting's files. |
 | Inference | Accepts purpose-specific input through the disclosure check. Live judgment and post-meeting summary are separate lifecycles. | Local transcript and review still run without a live provider. A failed summary leaves the saved transcript intact. |
 | App summary job | Reads a saved transcript through the store, invokes the local worker and submits a completed result to the store. | Ignore cancelled or superseded jobs. The worker cannot open the meeting database or publish a revision. |
 | Panel and Library | Consume state and issue explicit user actions. | Window placement and input focus must not change capture state. No network or model call originates here. |
@@ -65,4 +69,4 @@ The [store](lld.md#records-and-contracts) composes notes. [Ask authorization](ar
 
 Prefer local meeting inference and keep summary local. Optional project research uses the user-configured provider, outside the recording lifecycle. Apply the [field policy](architecture/disclosure.md#permitted-fields) before any remote processing. Keep credentials outside the database and docs. Do not create a cloud relay, always-running daemon or plugin registry for the initial design.
 
-The coordinator owns admission, not signal processing. Keep disk and model work off the capture path. The product boundary is a session-scoped event, not an upstream process protocol. Local summary runs only on saved data. Its runtime does not block live recommendations. See [source trade-offs](references.md), [decisions](decisions/README.md) and [contracts](lld.md).
+The Rust coordinator owns admission, not signal processing. Native adapters own OS resource lifetimes, not session policy. Keep disk and model work off the capture path. The product boundary is a session-scoped event, not an upstream process protocol. Local summary runs only on saved data. Its runtime does not block live recommendations. See [source trade-offs](references.md), [decisions](decisions/README.md) and [contracts](lld.md).

@@ -11,6 +11,19 @@ Match the evidence to the claim. A passing replay does not establish that a wind
 | The response can be spoken and trusted | Run the [read-aloud and project tests](agent-evaluation.md#speaking-and-project-continuity) with different styles and source states. | Forced scrolling, altered meaning, a stale decision or a cross-project citation. |
 | Review is faithful | Reopen distinct meetings, seek to labeled utterances and cancel summary regeneration. | Wrong source, incorrect language or loss of the last complete revision. |
 
+## Portable core and native evidence
+
+Starting with S00, run the same headless Rust core suite on macOS, Windows and Linux at the same revision. Record OS, architecture, toolchain, command, cases, skips and outcome per runner. Missing or skipped required coverage is unverified and blocks acceptance. Cross-compilation alone is not a test run. No native UI, device, provider, network or production data is required for these cases.
+
+| Gate | Exercise | Required evidence |
+| --- | --- | --- |
+| S00 shared preference | Start from an isolated empty store, set Keep Suggestions Floating, reopen, repeat the same value and inject a failed write. | Same default, durable value and unchanged state on failure on all three OSes. No dependency on native bindings. |
+| S00 Mac integration | Compare [binding candidates](architecture/platform-boundary.md#binding-decision-and-delivery). Toggle the actual menu item and relaunch. Cancel work, deliver a stale callback and close during pending work. | A signed, packaged app loads its matching core from a clean build. Only the core response changes the checkmark. Show typed errors, safe teardown and no callback into a released target. Record reproducible build steps and the choice. |
+| S01–S03 native Mac | Test focus and privacy on real displays, permissions on real inputs and buffer pressure during Stop. | No focus theft, silent device substitution, unreported gap, blocked Stop, double release or accepted frame beyond cutoff. Check partial and final ASR ordering separately. |
+| Later shared behavior | As each item lands, extend the three-OS suite with synthetic event sequences and temporary stores for lifecycle, grants, recovery, retention, presentation, evidence, research and stale results. | Equivalent decisions and durable records on each OS. No provider, capture or UI support claim follows from a headless pass. |
+
+Use the [platform contract](architecture/platform-boundary.md) for boundary failures. A missing provider or signed-device run remains unverified. Only the Mac client is under test in this plan.
+
 ## Meeting journey checks
 
 Use [UX-01 through UX-27](product-design.md#acceptance-scenarios) for the signed rehearsal. Run these cases in the owning backlog item first. A missing device, permission or provider is not a pass.

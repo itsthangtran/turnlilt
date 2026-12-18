@@ -2,6 +2,8 @@
 
 **Status:** Design target, not shipped. **Audience:** People who know their subject but need help responding in spoken English during technical calls. Prioritize understanding Indian English alongside other English accents and EN/VI code-switching. Input accent does not dictate how the participant should sound.
 
+**Delivery scope:** macOS is the only application target in this plan. The [portable core](architecture/platform-boundary.md) preserves meeting behavior for future native clients. It does not promise identical device capabilities or a Windows or Linux app.
+
 ## Before the meeting
 
 Use a local profile with optional name, aliases and role. Set up permissions and defaults on first use. The Library is the main window’s collapsible native sidebar. It groups project Folders under work environments called Spaces. Show the Space selector only when needed. A meeting can belong to a Space without a Folder.

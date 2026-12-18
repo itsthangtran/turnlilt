@@ -11,17 +11,19 @@ created: 2026-12-15
 
 # Turnlilt delivery plan
 
-**Pending. No active sprint. M1 has not started.** The user accepted the [Main flow decisions](../../docs/design/README.md#main-flow-decisions), not implementation. S01 is the first candidate and still needs explicit approval. Each milestone is a review boundary, not a batch of work.
+**Pending. No active sprint. M1 has not started.** The user accepted the [Main flow decisions](../../docs/design/README.md#main-flow-decisions), not implementation. S00 is the first candidate and still needs explicit approval. Each milestone is a review boundary, not a batch of work.
 
 [Design guide](../../docs/README.md) · [Acceptance scenarios](../../docs/product-design.md#acceptance-scenarios) · [Evidence rules](../../docs/verification.md)
 
 **Design review before engineering:** Walk through the [paired examples](../../docs/agent-evaluation.md#paired-cases) and [proposed policy](../../docs/conversation-intelligence.md). The [research report](../reports/261215-1539-research-conversation-intelligence.md) explains the trade-offs and open questions. Agreement on the design does not authorize a sprint or a provider.
 
+**Shared foundation:** Use the [Rust core and native boundary](../../docs/architecture/platform-boundary.md) in one repository. From S00 onward, the [three-OS core matrix](../../docs/verification.md#portable-core-and-native-evidence) is required at review. Only macOS has an application deliverable. A bridge or hardware result cannot substitute for core portability or vice versa.
+
 ## Product backlog
 
 | Milestone | Entry | Proposed sprints | Decision at review |
 | --- | --- | --- | --- |
-| [M1: native meeting](phase-01-native-meeting.md) | Explicit S01 approval | S01–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
+| [M1: native meeting](phase-01-native-meeting.md) | Explicit S00 approval | S00–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
 | [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL, K01 | Can I start in the right context from the menu or calendar and say a grounded response aloud? |
 | [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09, K02, K04 | Does a safe candidate meet participant limits on replay and live input? |
 | [M4: review](phase-04-meeting-review.md) | M2 accepted. S12 needs S07 and K03 needs K02 | S10–S12, RES, ASK1, ASK2, K03 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
@@ -34,6 +36,8 @@ Each K item needs its own approval and review. K01 follows S05. K02 follows K01 
 Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks) at each K review. Accept capabilities on evidence, not adoption of a named tool. No new sprint, user setting or installation requirement follows from an experiment.
 
 ## Validation log
+
+**2026-12-18:** [ADR-010 and ADR-011](../../docs/decisions/README.md#adr-010-shared-rust-core-with-native-applications) put the shared core foundation before panel work. S00 requires a separate decision to start. S01 retains its focus and placement rehearsal after S00 review.
 
 **2026-12-18:** Evaluate app-selected evidence and direct inference before model-directed investigation. Compare structural extraction in K01, optional local semantic retrieval in K02, bounded deep Ask in K03 and direct Brief synthesis in K04. Keep [ADR-009](../../docs/decisions/README.md#adr-009-separate-offline-preparation-from-optional-remote-research) and independent grant boundaries intact.
 
@@ -49,7 +53,7 @@ The design review selected [personal speaking preferences](../../docs/product-de
 
 **Separate product decision, not a sprint:** Evaluate “Phrase my thought” against the existing proactive response using a participant's own short Vietnamese thought. Compare meaning preservation, time to speak and focus disruption. The input would be user-initiated, never automatic speech. Do not add an input surface or backlog commitment without a separate decision.
 
-No runtime behavior has been verified. Timing limits, acceptable interruptions and misses remain calibration decisions before held-out evaluation. Neither design agreement nor plan validation authorizes S01.
+No runtime behavior has been verified. Timing limits, acceptable interruptions and misses remain calibration decisions before held-out evaluation. Neither design agreement nor plan validation authorizes S00 or S01.
 
 ## Sprint working agreement
 

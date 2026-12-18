@@ -2,6 +2,8 @@
 
 ## Source scope
 
+The [native adapter](platform-boundary.md#capability-differences) obtains read access and reports changes. Rust owns filtering, indexing, refresh, evidence selection and Brief publication. Use a portable source ID rather than an OS permission handle in stored domain references.
+
 Resolve the [effective Folder](../lld.md#context-resolution) before looking up a reference. Pin the authorized versions at Start. Keep the original source and span on each [evidence reference](../lld.md#records-and-contracts). A later edit to a Folder or note location cannot expand a live read.
 
 ## Add Source

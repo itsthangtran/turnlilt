@@ -1,5 +1,7 @@
 # Session lifecycle
 
+The Rust session coordinator owns transitions, cutoff and publication. In these sequences, UI and Capture communicate through the [native boundary](platform-boundary.md#state-and-effects). Store is a Rust service. Device results do not change state until the core accepts their operation and generation. Frames use the separate [audio path](platform-boundary.md#audio-data-path).
+
 ```mermaid
 stateDiagram-v2
   [*] --> Preparing: Start
