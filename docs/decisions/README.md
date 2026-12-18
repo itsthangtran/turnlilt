@@ -31,3 +31,9 @@
 ## ADR-008: Retrieve evidence by scope and revision
 
 **Accepted.** Use a [local project map](../architecture/project-sources.md#local-project-map) instead of passing a checkout to the model. Live gets a bounded lookup against pinned revisions. Explicit Ask can investigate further within its own scope. A missing revision costs an answer rather than silently substituting newer content. Evaluate more complex retrieval only against measured misses.
+
+## ADR-009: Separate offline preparation from optional remote research
+
+**Accepted.** Keep ADR-007 unchanged. A local map locates passages without a provider. An independently authorized [background job](../architecture/project-sources.md#project-brief) may use selected documentation and code excerpts to investigate relationships across files. Connecting a provider does not opt a project in. Use [direct synthesis](../architecture/project-sources.md#project-brief) first. Turnlilt selects the evidence, not an autonomous agent. Additional bounded reads are an evaluation candidate only if the direct path misses necessary evidence.
+
+This adds cost controls, cancellation and [separate disclosure](../architecture/disclosure.md#project-research-grants). In exchange, the user can inspect and correct generated claims without changing the checkout or losing edits on refresh. Live and Ask retain independent permissions and can run without the Brief. Measure improvement over map-only retrieval before expanding research.

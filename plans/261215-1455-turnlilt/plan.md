@@ -23,15 +23,21 @@ created: 2026-12-15
 | --- | --- | --- | --- |
 | [M1: native meeting](phase-01-native-meeting.md) | Explicit S01 approval | S01–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
 | [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL, K01 | Can I start in the right context from the menu or calendar and say a grounded response aloud? |
-| [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09, K02 | Does a safe candidate meet participant limits on replay and live input? |
+| [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09, K02, K04 | Does a safe candidate meet participant limits on replay and live input? |
 | [M4: review](phase-04-meeting-review.md) | M2 accepted. S12 needs S07 and K03 needs K02 | S10–S12, RES, ASK1, ASK2, K03 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
-| [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-24 on a signed build? |
+| [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-27 on a signed build? |
 
 ### Project evidence track
 
-Each K item needs its own approval and review. K01 follows S05. K02 follows K01 and S07. K03 follows K02 and ASK1. M4 review work independent of K02 can proceed under its own entry rules. S13 covers all [source and disclosure cases](../../docs/verification.md#sources-and-disclosure). See the [domain guide](../../docs/README.md) for contract owners.
+Each K item needs its own approval and review. K01 follows S05. K02 follows K01 and S07. K03 follows K02 and ASK1. K04 follows K01 and the S08 authorization checks. It is a separate M3 review, not a prerequisite for K02 or K03. Compare each with and without the Brief once available. M4 review work independent of K02 can proceed under its own entry rules. S13 covers all [source and disclosure cases](../../docs/verification.md#sources-and-disclosure). See the [domain guide](../../docs/README.md) for contract owners.
+
+Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks) at each K review. Accept capabilities on evidence, not adoption of a named tool. No new sprint, user setting or installation requirement follows from an experiment.
 
 ## Validation log
+
+**2026-12-18:** Evaluate app-selected evidence and direct inference before model-directed investigation. Compare structural extraction in K01, optional local semantic retrieval in K02, bounded deep Ask in K03 and direct Brief synthesis in K04. Keep [ADR-009](../../docs/decisions/README.md#adr-009-separate-offline-preparation-from-optional-remote-research) and independent grant boundaries intact.
+
+**2026-12-17:** Adopt [D22–D24](../../docs/product-design.md#project-brief) and [ADR-009](../../docs/decisions/README.md#adr-009-separate-offline-preparation-from-optional-remote-research). Amend D21 only for explicitly authorized background research. No production provider, model, spend or sprint is approved by this decision.
 
 **2026-12-17:** Adopt [D20 and D21](../../docs/product-design.md#remote-review) and [ADR-007 and ADR-008](../../docs/decisions/README.md#adr-007-prepare-selected-sources-locally). Review the [remaining design changes](../../docs/design/README.md#open-differences) against the next export. No provider or implementation is authorized.
 

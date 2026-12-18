@@ -10,6 +10,7 @@ The [Main flow reconciliation](design/README.md#main-flow-decisions) records the
 | Which decisions are settled, and what did the upstream projects demonstrate? | [Architecture decisions](decisions/README.md) and [Yogurt, Luna Translator and Meetily source review](references.md). Source review does not establish runtime behavior. |
 | Who owns a request, window or write? | [Architecture](hla.md) and [shared records and presentation](lld.md) |
 | When do inputs open, close or switch? | [Session lifecycle](architecture/session-lifecycle.md) |
+| How does a Folder get a Project Brief? | [Research and corrections](architecture/project-sources.md#project-brief) and [permission and cost limits](architecture/disclosure.md#project-research-grants) |
 | Which project sources can support a reply? | [Project sources](architecture/project-sources.md) |
 | What can leave this Mac, and what does cancellation mean? | [Disclosure and request control](architecture/disclosure.md) |
 | Who should respond, and when should the panel stay quiet? | [Conversation intelligence](conversation-intelligence.md) defines the proposed policy for timing, context and evidence. |

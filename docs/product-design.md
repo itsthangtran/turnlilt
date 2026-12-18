@@ -21,6 +21,14 @@ In a project Folder, choose **Add Source**, select a local document, directory o
 
 Why This identifies the file, passage and version behind a claim or says the source is unavailable. A checkout does not prove production behavior. Remove Source stops its use without touching the original. Neither attachment nor local processing grants permission to share.
 
+### Project Brief
+
+**D22 · Background research.** Open a Folder’s Overview to see sources, last update and the optional [Project Brief](architecture/project-sources.md#project-brief). Show what the project does, how its parts interact and what remains uncertain. Distinguish observations from inferences. View Sources opens the cited version and passage or explains why it is unavailable. A user can start a meeting even if the Brief has never run.
+
+**D23 · User control.** Keep the generated text read-only. Use Correct on a claim, Exclude from Suggestions to keep it out of Live, or Project Context for manual additions. Label user corrections separately. A disputed claim stops influencing suggestions immediately. When supporting code changes, preserve the edit and offer [review against new evidence](architecture/project-sources.md#brief-refresh-and-corrections). Do not promote edits into confirmed decisions.
+
+**D24 · Optional provider.** Configure a provider, model and personal API key once under AI & Processing. In the Folder, review [source access and spending limits](architecture/disclosure.md#project-research-grants) before choosing Enable Project Research. Keep Local Only leaves offline search available. After approval, research runs in the background and refreshes affected sections within the approved scope. Show pending, running, paused, budget exhausted, offline and failed states with usage and relevant Pause, Cancel, Refresh or Revoke actions. Never make recording wait for a provider.
+
 ## Speaking preferences
 
 Default to **Simple & Natural** without setup. Offer **Professional** and **Casual** alongside it. Show how each would phrase the same example. Personal settings cover preferred response language, style, brevity and optional instructions such as “Use short sentences and keep the technical terms.” A project may override these settings without changing other projects. Show inherited values and let the participant restore them.
@@ -102,7 +110,7 @@ In a project, explicitly ask to investigate linked documentation, code or tests.
 ## Remote review
 
 - **D20:** Cancel before sending or stop waiting afterwards. Turnlilt distinguishes an unsent request, a confirmed send and uncertain delivery. A timeout is not proof that nothing left the Mac. See [message rules](architecture/disclosure.md#cancellation-and-delivery).
-- **D21:** Review what may leave this Mac before allowing remote assistance. Live approval covers one recording. Each remote question has its own review, including follow-ups. Show the [effective fields and exclusions](architecture/disclosure.md#permitted-fields), not an unconditional list. Keep on-device processing as the default. Revoking remote help does not stop recording.
+- **D21:** Review what may leave this Mac before allowing remote assistance. Live approval covers one recording. Each remote question has its own review, including follow-ups. Only a separate Project Research grant can allow selected code excerpts. It never authorizes meeting content. Show the [effective fields and exclusions](architecture/disclosure.md#permitted-fields), not an unconditional list. Keep on-device processing as the default. Revoking remote help does not stop recording.
 
 ## Acceptance scenarios
 
@@ -132,6 +140,9 @@ In a project, explicitly ask to investigate linked documentation, code or tests.
 | UX-22 | Live cites the pinned passage or asks for clarification. An explicit project question can trace related evidence. Neither substitutes a newer revision nor claims to know production from local code. |
 | UX-23 | Cancel, Stop, timeout and revocation report only known transmission facts. Late results never appear. |
 | UX-24 | Review lists every permitted category. Excluded text cannot leak through derived content. A follow-up never reuses a question or recording grant. |
+| UX-25 | Without a key, preparing files and starting a meeting still work. A configured key alone sends nothing. Only approved project excerpts reach the selected research destination within the limits. |
+| UX-26 | The Folder shows an attributable Brief. A corrected or excluded claim stops affecting Live immediately. Refresh preserves edits, flags changed evidence and never rewrites confirmed decisions. |
+| UX-27 | Cancellation, revocation, changed scope or exhausted budget blocks further research sends and late publication. Live and Ask work from the map alone without inheriting research permissions. |
 
 ## Non-goals
 

@@ -8,7 +8,7 @@ Evaluate the [decision to intervene](conversation-intelligence.md), not just the
 | --- | --- | --- |
 | A: one generative call | Return `silence`, `wait` or one proposed card. | Control for all comparisons. It must pass the same gates as B. |
 | B: Clef Flash then generation | Classify `silence`, `wait`, `clarify`, `raiseRisk` or `suggestReply`. Only a card intent can reach the writer after a fresh grant and validity check. | Require better timely utility, latency or cost without worse safety, interruption or missed-window results. Report wrong suppressions separately. |
-| C: optional research, OMP as a candidate | Only for a concrete evidence gap and an explicit scoped read. Enforce the boundary outside the model. Return revision-bound spans, never instructions. | Compare with pinned excerpts alone. Disable if access cannot be enforced. A denied or slow lookup must not block a safe clarification or become silent provider failover. |
+| C: optional local evidence lookup | For a concrete gap, compare a bounded local lookup with pinned excerpts alone. Return revision-bound spans, never instructions. | No agent loop in Live. A denied or slow lookup must not block a safe clarification or trigger remote fallback. |
 
 The [coordinator](lld.md#ordering-live-decisions) applies identical publication rules to all paths. Validate each send independently. Never let model output grant access, publish directly, speak, send messages or edit on behalf of a participant.
 
@@ -43,9 +43,29 @@ The [coordinator](lld.md#ordering-live-decisions) applies identical publication 
 
 ## Project evidence comparison
 
-Use approved synthetic repositories with labelled passages, plausible distractors in another Folder, unsupported formats and conflicting revisions. Pair exact identifiers with paraphrases, then compare pinned excerpts, lexical lookup and lightweight symbol references on the same frozen split. Score correct source and revision, abstention on missing evidence, retrieval misses and time to the first useful visible reply. Report cold preparation, incremental refresh, disk and memory separately. A 150 ms warm lookup p95 is a benchmark hypothesis, not a release limit.
+Freeze approved synthetic fixtures for a small repository, a documentation-heavy project, a monorepo and a multi-repository Folder. Label relevant spans and revisions, including distractors in another Folder, unsupported files, conflicting defaults and unanswerable deployment questions. Pair spoken paraphrases with exact identifiers. Hold scope, writer, context budget and splits constant. Change one factor per run.
 
-Try semantic indexing or a research tool only if measured misses justify it. Compare deeper Ask separately from Live. Under a stalled lookup, capture and Stop must still run. Seed distinct synthetic markers in forbidden code, private instructions and partial speech. Check outbound questions, summaries, cached prompts and research terms for those markers and paraphrases. Inspect actual permitted test traffic locally, never put payloads in reports. Apply the [disclosure checks](verification.md#sources-and-disclosure) to each candidate.
+| Item | Baseline | Challenger and decision question |
+| --- | --- | --- |
+| K01 | Reuse local parsers for sections, terms and direct references. | Compare [Graphify](https://github.com/graphify-labs/graphify) code-only structural extraction on the same files with identical document handling. Does it improve cross-file evidence enough to justify packaging and resource costs? |
+| K02 | Lexical and exact lookup, then add direct reference traversal. | Compare the stronger baseline with the same retrieval plus local embeddings and rank fusion. Does it recover paraphrased questions without displacing exact matches or missing speaking windows? |
+| K03 | Explicit Ask over app-selected evidence and a direct model call. | Compare bounded app-mediated search, read and reassess steps on multi-file questions. Test OMP separately only if read isolation, cancellation and no unapproved transmission are independently enforceable. Never require it. |
+
+Before any reuse, record the candidate revision, license, distribution requirements and offline behavior. Reject K01 candidates requiring network, model credentials or writes inside the selected checkout. K02 embeddings are a controlled local experiment, not a new Add Source requirement. Keep derived indexes scoped and purge them on removal. For K03 cap turns, time and tokens before running. Stop on no progress, revocation or budget exhaustion. Do not give remote Ask code or a Brief, even through derived queries.
+
+Report Recall@5 (fraction of labelled relevant spans found in the first five results), exact citation accuracy, paraphrase and cross-file answer accuracy, abstentions, cold preparation, incremental refresh, peak memory, disk footprint and warm lookup p95. Treat 150 ms as a hypothesis, not a release limit. Prefer the simpler path unless the alternative improves held-out utility within agreed resource and timing limits without a safety regression. Report unrun comparisons explicitly.
+
+Compare deeper Ask separately from Live. Under a stalled lookup, capture and Stop must still run. Seed distinct synthetic markers in forbidden code, private instructions and partial speech. Check outbound questions, summaries, cached prompts and research terms for those markers and paraphrases. Inspect actual permitted test traffic locally, never put payloads in reports. Apply the [disclosure checks](verification.md#sources-and-disclosure) to each candidate.
+
+### Project Brief comparison
+
+**K04 construction.** First combine structural evidence and document passages in direct model calls without tools. Evaluate an approved provider and, where available, a suitable on-device model as separate runs. A local model is not an installation requirement. If direct synthesis misses necessary evidence, record specific misses before testing a bounded model-directed loop. Hold the model, allowed sources and total job limits fixed. Compare support for the missed claims, cost and extra reads on held-out cases. Keep the direct path unless those gains justify the loop. Missing evidence about deployment is not a reason to expand access.
+
+**K04 impact.** On the same synthetic multi-repository fixture, pin identical revisions, questions, speaking settings and timing. Compare map-only retrieval with map plus a validated Brief. Keep the writer and retrieval budget fixed. Include undocumented behavior, contradictory docs, ambiguous test names, a changed dependency and a local correction. Evaluate K02 Live and K03 Ask separately, without letting either query drive the background job.
+
+- Score evidence recall, correct file and revision, supported factual claims, labelled inferences, conflict handling and appropriate abstention. A citation that exists but does not support the claim is a miss.
+- Compare time to first useful visible reply, usefulness and Ask accuracy. Measure cold research and incremental refresh separately: elapsed time, requests, input and output tokens, known cost or unknown pricing, changed versus reprocessed sections and impact on capture.
+- Require zero unauthorized sends, unsupported published factual claims, lost edits, stale claims treated as current, budget overruns and recording waits. Reject any unsafe path regardless of speed. If the Brief does not justify its cost in quality or latency, keep map-only retrieval as the baseline and refine research before expanding it.
 
 ## Scoring
 

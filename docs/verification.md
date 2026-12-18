@@ -13,7 +13,7 @@ Match the evidence to the claim. A passing replay does not establish that a wind
 
 ## Meeting journey checks
 
-Use [UX-01 through UX-24](product-design.md#acceptance-scenarios) for the signed rehearsal. Run these cases in the owning backlog item first. A missing device, permission or provider is not a pass.
+Use [UX-01 through UX-27](product-design.md#acceptance-scenarios) for the signed rehearsal. Run these cases in the owning backlog item first. A missing device, permission or provider is not a pass.
 
 | Boundary | Exercise | Required evidence |
 | --- | --- | --- |
@@ -45,6 +45,26 @@ Use isolated synthetic sources and a controlled destination. Keep raw text out o
 | UX-22 · K02, K03 | Pair docs saying three retries with disabled local defaults. Change branch, edit an uncommitted file and revoke access during lookup. Ask for the test and deployed value. | Cite exact permitted revisions or abstain. No production claim, cross-project hit, stale card or retroactive citation change. Compare [retrieval paths](agent-evaluation.md#project-evidence-comparison). |
 | UX-23 · S08, ASK1 | Cancel in review and between approval and handoff. Stop local work, interrupt dispatch, time out after confirmed send, then deliver late results. | No transmission before approval or after cancellation. Compare copy to independent transport evidence. Unknown is not unsent. No late publication, automatic retry or promise of deletion. |
 | UX-24 · S08, ASK1, ASK2 | Compare the displayed fields to each actual send. Try a new destination, revoked grant, different Folder, resumed session and follow-up. Include hidden text in a derived query. | Every send has the current purpose, destination, field and source authority. No raw code, private fields or derived leaks. Recheck before publication. No inherited grant. |
+
+### Retrieval candidate checks
+
+Use the [K01–K03 comparisons](agent-evaluation.md#project-evidence-comparison) and [K04 comparison](agent-evaluation.md#project-brief-comparison). Record the baseline, changed variable, fixture revision, measurements and retain or reject rationale per item. A candidate that cannot be run safely stays disabled. Record it as unverified, never as a pass.
+
+- K01: deny outbound traffic and compare the checkout before and after preparation. Confirm zero attempted sends and writes, including caches, and no dependency on a model or coding agent.
+- K02: repeat exact and spoken queries with an absent semantic index, revoked access and a stalled lookup. Check isolation, deadlines and the lexical fallback. No Live research loop.
+- K03: request an out-of-scope passage, repeat a lookup and cancel mid-read. Verify denial, bounded termination and no additional send under an earlier Ask approval.
+- K04: verify the direct run makes no model-requested reads. Reject fabricated handles and stale spans. For any justified loop, count every turn against the same limits and repeat the grant and cancellation checks below.
+
+### Project Brief checks
+
+Use synthetic code and documents with distinct markers for allowed spans, denied paths, secrets, meeting material and private corrections. Inspect each send locally against the [research grant](architecture/disclosure.md#project-research-grants). Report only counts, timings and outcomes. Exercise the [paired comparison](agent-evaluation.md#project-brief-comparison) on identical inputs.
+
+| Scenario | Exercise | Required evidence |
+| --- | --- | --- |
+| UX-25 · Admission | Add sources offline, connect a provider without a grant, then approve selected paths. Add another source, change endpoint or model and request an unapproved file through a malicious excerpt. | Zero sends on attachment or setup alone. Only approved, filtered code and documentation excerpts leave for research. No meeting content, secrets, checkout writes or automatic expansion. Start never waits. |
+| UX-26 · Ownership | Correct a claim and exclude another while a refresh is pending. Change an unrelated file, then change evidence, switch branches, revoke local access and return an old result. | Preserve user edits. Suppress dependent Live replies immediately. Refresh affected sections only, flag disputed revisions and reject late or inaccessible results. Verify original spans, no fabricated citations and no change to confirmed decisions. |
+| UX-27 · Limits | Race two sends at the last allowance, retry after timeout, restart, pause, cancel and revoke during dispatch. Test unknown rates, unavailable provider and exhausted limits. | No cap overshoot or reset on restart. No further dispatch after pause, cancellation or revocation. Reject cancelled results and report uncertainty honestly. Still-valid local sections and map-only assistance remain usable. |
+| UX-27 · Isolation | Try sending a code-derived Brief through Live and Ask to the same provider. Try using a recording or Ask grant to launch research. | Zero inherited permissions or derived leaks. No background traffic triggered by meeting speech or Ask. Capture and Stop remain responsive. |
 
 ## Evidence for review
 

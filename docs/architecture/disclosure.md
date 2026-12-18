@@ -1,6 +1,6 @@
 # Disclosure and request control
 
-Local access is not consent to send. A notification, source attachment, provider setting or prior approval cannot authorize a request. The app enforces these rules outside the model.
+Local access is not consent to send. A notification, source attachment or provider setting grants nothing. Check the current purpose-specific authority for every send. The app enforces these rules outside the model.
 
 ```mermaid
 flowchart TD
@@ -16,7 +16,7 @@ flowchart TD
 
 ## Permitted fields
 
-**D21.** Default to on-device inference. Before approval, show the destination, purpose, duration and only the categories in the proposed request. Build from an empty request. Intersect source access, the table below and the explicit grant. Omit missing categories. A Folder name or file extension is never permission.
+**D21.** Default to on-device inference. Before approval, show the destination, purpose, duration and only the categories in the proposed request. Build from an empty request. Intersect source access, the table below and the explicit grant. Omit missing categories. A Folder name or file extension is never permission. The table covers meeting assistance. [Project Research](#project-research-grants) is a separate, optional purpose with a narrower input list and the only exception for selected code excerpts.
 
 | Input | Live suggestions | Remote Ask |
 | --- | --- | --- |
@@ -29,9 +29,25 @@ flowchart TD
 
 Exclude credentials, unrelated projects and out-of-scope history entirely. Approved excerpts can themselves contain names. Do not promise anonymity. Enforce restrictions on derived prompts, summaries, search terms, embeddings and cached results as well as literal fields. If an answer needs private evidence, finish locally or abstain. Never send a model’s paraphrase of excluded code. No automatic remote fallback on a local failure. Logs contain timing, status, model and sizes, not request bodies, file contents, credentials or raw evidence.
 
+## Project Research grants
+
+**D24.** A user configures their provider, endpoint, model and API key in Settings. Keep keys in system credential storage, never in the project, index, application database, logs or prompts. A connection check uses no user content. A shared provider or model does not share grants. Disconnecting cancels dependent jobs and disables future sends without deleting local notes.
+
+**Enable Project Research** in the Folder, not Add Source. Before opt-in, show the destination, model, selected sources and path boundaries, permitted excerpt types, purpose (build and maintain this Folder’s Brief), update policy, duration and hard limits. Offer **Keep Local Only**. Authorization lasts until revoked or its scope changes. Record a grant revision. New sources start excluded. Changing provider, endpoint, model, expanding paths, enabling automatic updates or raising limits requires explicit review before use. Never substitute a provider or more expensive model.
+
+| Research input | Rule |
+| --- | --- |
+| Documentation and code | Only necessary, filtered text spans within explicitly approved sources, paths and categories. Apply [local exclusions](project-sources.md#local-project-map) first. Attach only opaque evidence handles and essential structural context from permitted spans. |
+| Everything else | Deny by default. No full files, checkout, index dump, configuration, secrets, absolute paths, meeting content, decisions derived from meetings, profile, private context, user corrections or notes. Exclude meeting material even inside an approved repo. If sensitivity is unclear, skip the passage. |
+| Derived output | Retain source restrictions on every claim and intermediate result. Never forward a Brief or code-derived text to remote Live or Ask, even with the same provider. A separately authorized original document excerpt can qualify under its own purpose. |
+
+**Cost and cancellation.** Estimate initial work and unusually large updates before starting. Show estimated cost when rates are available, otherwise label cost unknown. Require finite request, input/output token and elapsed-time limits per job and cumulative request/token limits per approved update period. Show remaining allowance and usage. If a monetary cap applies, require a defensible upper bound or block the send. Reserve worst-case usage atomically before dispatch, including concurrent jobs, retries and tool turns. Do not release uncertain charges or reset limits on restart. Stop before crossing a cap. No endless retries or unapproved full rebuilds.
+
+Check the grant revision, source access, selected spans and budget at each send. Pause stops new dispatches until explicit resume and revalidation. Cancel stops the job. Revocation invalidates pending jobs and future updates immediately. Reject late results and recheck scope before publication. Apply [D20](#cancellation-and-delivery) to uncertain sends. Revoking remote access alone does not erase a previously validated local Brief. Losing local source access invalidates its [dependent claims](project-sources.md#brief-refresh-and-corrections).
+
 ## Live grants
 
-Start sets the maximum text grant. Show each destination, purpose and allowed fields, including excerpts, before opt-in. Default to local only. Revocation narrows the grant immediately, advances the generation and cancels outstanding work. Already transmitted text cannot be recalled. A new destination or broader scope requires a new session. Check each classifier, writer and research send separately.
+Start sets the maximum text grant. Show each destination, purpose and allowed fields, including excerpts, before opt-in. Default to local only. Revocation narrows the grant immediately, advances the generation and cancels outstanding work. Already transmitted text cannot be recalled. A new destination or broader scope requires a new session. Check each live classifier and writer send separately. A recording grant cannot authorize background Project Research.
 
 ## Ask and note review
 
@@ -63,7 +79,7 @@ sequenceDiagram
 
 Ask is read-only and user-initiated. Bind a question to its selected [scope](../product-design.md#ask), permitted session IDs, source revisions and a request ID. In Live, restrict meeting retrieval to the active session. For explicit [project research](project-sources.md#live-and-ask), also enforce the original Folder boundary. Filter by original scope and current authorization before retrieval. A Folder query excludes sessions filed there from other projects. A wider explicit query stays inside one Space and attributes each answer to its permitted sources.
 
-Remote Ask needs a separate, request-specific grant for destination, purpose, question and allowed text excerpts from each source session. Never inherit live consent or transmit audio, partials or hidden context. Check again at each send and before display. Cancel on revocation, scope change or invalid evidence. Stop also cancels live questions. Drop late results. If sources cannot support a claim, report insufficient evidence. No answer becomes live memory or a confirmed decision.
+Remote Ask needs a separate, request-specific grant for destination, purpose, question and allowed text excerpts from each source session. Never inherit live or Project Research consent or transmit audio, partials or hidden context. Check again at each send and before display. Cancel on revocation, scope change or invalid evidence. Stop also cancels live questions. Drop late results. If sources cannot support a claim, report insufficient evidence. No answer becomes live memory or a confirmed decision.
 
 ## Cancellation and delivery
 

@@ -73,6 +73,8 @@ This describes one opportunity, not the recording. Stop closes every open opport
 4. **Distinguish corrections from conflicts.** An explicit correction can supersede the earlier value. Mere recency cannot settle conflicting sources. Do not cite a name, owner, date, number or status without corresponding support. A valid ID proves existence, not meaning. Prefer a neutral question if support is uncertain.
 5. **Apply the grant again before every send.** Apply the [field rules](architecture/disclosure.md#permitted-fields) to direct and derived text. If optional research cannot finish within the opportunity, continue without it or stay silent. A late lookup cannot revive a card.
 
+A [Project Brief](architecture/project-sources.md#live-and-ask) can point to evidence, not replace it. Revalidate original passages and check current corrections and exclusions before display. Suppress disputed replies immediately. Never pass a code-derived claim to a remote writer or use an active conversation to drive background research. Missing research is not a reason to delay a response.
+
 ## Live suggestion sequence
 
 ```mermaid

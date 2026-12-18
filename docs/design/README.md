@@ -109,9 +109,14 @@ The product decisions below are accepted. The v1.1.1 copies still need changes i
 | Decision | Difference in v1.1.1 | Required artifact change |
 | --- | --- | --- |
 | D20 · Truthful cancellation | AskField and Ask states say “Nothing was sent or saved” even after dispatch. Failure copy also assumes no transmission. | AskField, InlineMessage, Ask, Ask-States and Journey: distinguish pre-send Cancel, local Stop, confirmed send and uncertain timeout using the [message rules](../architecture/disclosure.md#cancellation-and-delivery). |
-| D21 · Minimal disclosure | Live review lists transcript and Folder excerpts but leaves profile, style and objective ambiguous. | PrivacyDisclosure, Library and Specs: show actual approved excerpts, effective structured style values and exclusions per [field policy](../architecture/disclosure.md#permitted-fields). Keep remote Ask review separate. |
+| D21 · Minimal disclosure | Live review lists transcript and Folder excerpts but leaves profile, style and objective ambiguous. | PrivacyDisclosure, Library and Specs: show actual approved excerpts, effective structured style values and exclusions per [field policy](../architecture/disclosure.md#permitted-fields). Keep Live, Ask and Project Research permissions separate. Only the last can include approved code excerpts. |
+| D22 · Background research | Source readiness and research progress are distinct. | Library and Journey: show offline map ready before a Brief, optional research progress, partial results, unavailable evidence and nonblocking Start. |
+| D23 · Inspect and correct | Folder needs a readable overview, not a generated text editor. | Show observations, inferences, dated citations and Needs Attention. Include View Sources, Correct, Exclude from Suggestions, Project Context and Needs Review after refresh. Preserve user wording. |
+| D24 · Provider and research access | Provider setup must not grant repository access. | Settings, PrivacyDisclosure and Folder: separate key management from source consent. Show destination, model, eligible paths and excerpts, update policy, duration, estimates, unknown pricing, limits, usage, pause, cancel and revoke. Include Keep Local Only. |
 | Library input availability (D18) | Library shows missing Space but not a denied or missing input. | Show the selected input and blocked Start without silently choosing a replacement. |
 | Project sources | The new source and evidence flows need examples. | Show Add Source without options, partial preparation, removal, unavailable revisions, Why This citations and explicit deeper Ask with conflicting evidence. |
+
+For the next source-artifact pass, align both the design system patterns and canvas states with [Project Brief](../product-design.md#project-brief). Show the D20 uncertain-send case during cancellation. Never display a real key, private source excerpt or model-generated claim as a verified decision. Keep the Library input availability check independent of this work.
 
 ## How to read an artboard
 
