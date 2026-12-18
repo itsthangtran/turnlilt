@@ -1,7 +1,7 @@
 ---
 title: "Turnlilt delivery plan"
 description: "Deliver a macOS meeting prompter one independently reviewed product increment at a time."
-status: pending
+status: in-progress
 priority: P2
 effort: ""
 branch: main
@@ -11,7 +11,7 @@ created: 2026-12-15
 
 # Turnlilt delivery plan
 
-**Pending. No active sprint. M1 has not started.** The user accepted the [Main flow decisions](../../docs/design/README.md#main-flow-decisions), not implementation. S00 is the first candidate and still needs explicit approval. Each milestone is a review boundary, not a batch of work.
+**M1 in progress. Only [S00](phase-01-native-meeting.md) is authorized.** User acceptance and separate approval are required before S01. Each milestone is a review boundary, not a batch of work.
 
 [Design guide](../../docs/README.md) · [Acceptance scenarios](../../docs/product-design.md#acceptance-scenarios) · [Evidence rules](../../docs/verification.md)
 
@@ -37,6 +37,8 @@ Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks
 
 ## Validation log
 
+**2026-12-18:** The user authorized S00 and private branch verification only. See the [S00 evidence](phase-01-native-meeting.md#s00-review). No merge, release or subsequent sprint is authorized.
+
 **2026-12-18:** The [TablePro checkout review](../../docs/references.md#tablepro-shared-core-and-native-clients) refines ADR-010 and ADR-011. S00 checks dependency direction, one root owner and reproducible Swift integration. S02 measures audio transport separately. No binding is selected and neither item is authorized.
 
 **2026-12-18:** [ADR-010 and ADR-011](../../docs/decisions/README.md#adr-010-shared-rust-core-with-native-applications) put the shared core foundation before panel work. S00 requires a separate decision to start. S01 retains its focus and placement rehearsal after S00 review.
@@ -55,7 +57,7 @@ The design review selected [personal speaking preferences](../../docs/product-de
 
 **Separate product decision, not a sprint:** Evaluate “Phrase my thought” against the existing proactive response using a participant's own short Vietnamese thought. Compare meaning preservation, time to speak and focus disruption. The input would be user-initiated, never automatic speech. Do not add an input surface or backlog commitment without a separate decision.
 
-No runtime behavior has been verified. Timing limits, acceptable interruptions and misses remain calibration decisions before held-out evaluation. Neither design agreement nor plan validation authorizes S00 or S01.
+Timing limits, acceptable interruptions and misses remain calibration decisions before held-out evaluation. Design agreement and plan validation do not authorize implementation.
 
 ## Sprint working agreement
 

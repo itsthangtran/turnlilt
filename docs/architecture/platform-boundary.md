@@ -1,10 +1,10 @@
 # Platform boundary
 
-[ADR-010](../decisions/README.md#adr-010-shared-rust-core-with-native-applications) and [ADR-011](../decisions/README.md#adr-011-typed-in-process-native-integration) define the target, not an existing build. The Rust core must run headless on macOS, Windows and Linux. Only the Mac application is in scope.
+[ADR-010](../decisions/README.md#adr-010-shared-rust-core-with-native-applications) and [ADR-011](../decisions/README.md#adr-011-typed-in-process-native-integration) define the target. S00 implements the preference path only. The Rust core must run headless on macOS, Windows and Linux. Only the Mac application is in scope.
 
 ## Monorepo layout
 
-| Planned location | Responsibility |
+| Location | Responsibility |
 | --- | --- |
 | `core/crates/turnlilt-core` | Shared domain and application logic, persistence and platform-neutral requests. Builds and tests without bindings, a UI runtime, device or production provider. |
 | `core/crates/turnlilt-bindings` | Typed foreign function interface (FFI). Convert values, validate inputs, manage handles and deliver events. Depend on the core, never the reverse. No policy or storage. |
@@ -79,8 +79,10 @@ Report actual availability, OS permission and later loss separately. Unknown is 
 
 ## Binding decision and delivery
 
-Use the [TablePro comparison](../references.md#tablepro-shared-core-and-native-clients) as a starting point. In S00 evaluate UniFFI first for typed control calls and compare with a thin C ABI on the same preference round trip. Record conversion cost, async cancellation, callback teardown, errors, memory ownership, build reproducibility and signed packaging. Consider future clients without building them. Choose the smallest boundary that passes the [verification matrix](../verification.md#portable-core-and-native-evidence). Record the choice and rejected alternative. No binding library is selected here.
+**S00 selects UniFFI for control messages.** Following the [TablePro comparison](../references.md#tablepro-shared-core-and-native-clients), keep the Rust API independent and generate the Swift interface alongside its static XCFramework. The [build script](../../apps/macos/scripts/build.sh) generates both from one locked build. A plain C function exposes the bindings source fingerprint for comparison before any UniFFI call. This checks pairing, not authenticity. Sign the resulting app as one unit.
 
-Evaluate a local Swift package wrapping generated bindings and a matching static library in an XCFramework. Generate build products from pinned inputs, without checked-in binaries, manual copies or a warm cache. For S02, assess a dedicated C ABI for bounded audio buffers independently of the S00 choice. Both mechanisms may coexist. Require measurements before adopting either.
+The [comparison](../../apps/macos/Comparison/run.sh) uses the same core for both candidates. C had lower conversion cost but no material advantage for this persisted preference in the [measured run](../../plans/261215-1455-turnlilt/phase-01-native-meeting.md#s00-review). Its caller must explicitly release core handles and error strings and maintain a matching header. It would also need a callback lifetime protocol. The comparison does not implement or time C callbacks. Only the comparison build includes that ABI.
 
-Document the actual toolchain versions, clean core build and test commands, bridge generation or linking, signed app build and launch from an isolated profile only after reproducing them. Never publish signing credentials. A successful build alone does not verify audio transport or device behavior.
+UniFFI generates handle ownership, typed records, error conversion and observer plumbing. Neither synchronous API cancels an admitted SQLite transaction. Swift runs requests away from the main actor, closes the view’s admission gate before cancellation and waits for pending work at quit. A committed value can survive cancellation. The next launch reads it from Rust. A cancelled subscription waits for ongoing delivery outside the callback thread. Queued UI updates use a weak reference and reject closed views and stale revisions.
+
+See [build and launch instructions](../../README.md#build-the-menu-app). For S02, measure a dedicated C ABI for bounded audio buffers under consumer delay. Control timings do not establish callback safety or audio performance.

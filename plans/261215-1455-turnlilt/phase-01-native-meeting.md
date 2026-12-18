@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Native meeting"
-status: pending
+status: in-progress
 priority: P2
 effort: ""
 dependencies: []
@@ -27,3 +27,34 @@ dependencies: []
 **Interaction boundaries:** In S01, use synthetic replies for UX-17 and UX-18. Verify manual Hide outranks Show Anyway and the persistent floating preference. Check warning cancellation and a second share. Leave live inference to S07. In S02, use manual entry to exercise the [shared admission and switch rules](../../docs/architecture/session-lifecycle.md#switch-meeting) for UX-19 and UX-20. Repeated Start must not duplicate capture. A blocked destination leaves the current recording controllable. No calendar or Library UI is required here.
 
 **Exit:** Demo one signed Start-to-review path with local transcript, accessible Stop and stable panel placement. Verify UX-02 and the capture portion of UX-08. Model quality and summary runtime are not entry conditions for M2.
+
+## S00 review
+
+**2026-12-18: awaiting user review.** The implementer owns the preference round trip for this session. The user owns acceptance. Scope ends at the [S00 gates](../../docs/verification.md#portable-core-and-native-evidence). Inputs were empty temporary profiles, synthetic failures and the approved local development identity. No capture, inference, migration, release or S01 work.
+
+[CI run 50251750639](https://github.com/itsthangtran/turnlilt/actions/runs/50251750639) tested `35476405db` with Rust 1.100.1 and `cargo test --locked --no-fail-fast -p turnlilt-core`. All five jobs passed, including the standalone core builds, dependency checks, lint and ad hoc Mac build.
+
+| Runner | Architecture | Passed | Failed | Skipped |
+| --- | --- | ---: | ---: | ---: |
+| macOS 15 | ARM64 | 10 | 0 | 0 |
+| Ubuntu 24.04 | x64 | 10 | 0 | 0 |
+| Windows Server 2025 | x64 | 10 | 0 | 0 |
+
+The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers default, reopen, repeat, rollback, invalid requests, exclusive ownership, incompatible or unavailable stores, observer isolation, ordered drain and cancellation during delivery. The dependency gate also rejected the bindings graph. All three [Swift tests](../../apps/macos/Tests/TurnliltTests/PreferencesMenuTests.swift) passed:
+
+- `testTwoMenusAndDetachedObserver` checked that a click alone did not set the checkmark. Two menus observed one root. Closing the first left the second functional. Revision 1 could not overwrite revision 2.
+- `testCloseWhilePendingInvalidatesQueuedCallback` closed the menu with a request pending and a callback queued. The task was cancelled, the weak target was released and the detached item stayed disabled and unchecked.
+- `testWriteFailureAndUnknownCodeDoNotCheckItem` preserved the request ID and error code across a real failed write. A synthetic unknown code survived the generated buffer conversion and showed a generic failure. Neither error changed the checkmark or revision.
+
+**Signed Mac demo.** macOS 27.2.1 ARM64, Xcode 27.3 (27C47), Swift 6.4.4. In a fresh clone with an empty Cargo output directory, the [documented build](../../README.md#build-the-menu-app) generated UniFFI Swift sources and a static XCFramework. SwiftPM linked the app. Apple Development signing and `codesign --verify --strict` passed locally. The actual menu started unchecked, checked after selection and stayed checked after quit and relaunch. A SQLite trigger aborted a later update. The menu showed “Couldn’t save this preference. Try again.” and stayed checked. The stored value remained on at revision 1. An unusable profile disabled the action.
+
+**Pairing check.** In the disposable clone, add a UniFFI export and rebuild only the Rust library. Deliberately link the new archive with the previous Swift sources and sign the test bundle. This launch reported a mismatch, disabled the action and created no profile. Running the normal build script again regenerated the pair and restored the checked, enabled item without a manual copy.
+
+**Control comparison.** Run `apps/macos/Comparison/run.sh 10000 1000 30` after the app build. Both candidates passed the same persistence and error checks. The table shows median nanoseconds per operation across five rounds on the eight-core Mac. Echo isolates record conversion, not the full call. These timings are not a service target.
+
+| Boundary | Echo | Read | Committed write |
+| --- | ---: | ---: | ---: |
+| UniFFI 0.33.0 | 1079 | 1916 | 120772 |
+| Thin C ABI | 2 | 1352 | 121422 |
+
+[Decision](../../docs/architecture/platform-boundary.md#binding-decision-and-delivery): use UniFFI for control messages. Keep the audio decision separate for S02. The next action is user review, not a merge or S01.
