@@ -11,7 +11,7 @@ created: 2026-12-15
 
 # Turnlilt delivery plan
 
-**M1 in progress. Only [S00](phase-01-native-meeting.md) is authorized.** User acceptance and separate approval are required before S01. Each milestone is a review boundary, not a batch of work.
+**M1 in progress. [S00 accepted](phase-01-native-meeting.md#s00-review).** No sprint is active. S01 requires separate approval.
 
 [Design guide](../../docs/README.md) · [Acceptance scenarios](../../docs/product-design.md#acceptance-scenarios) · [Evidence rules](../../docs/verification.md)
 
@@ -37,7 +37,7 @@ Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks
 
 ## Validation log
 
-**2026-12-18:** The user authorized S00 and private branch verification only. See the [S00 evidence](phase-01-native-meeting.md#s00-review). No merge, release or subsequent sprint is authorized.
+**2026-12-18:** The user tested and accepted [S00](phase-01-native-meeting.md#s00-review) and authorized the merge to `main`. This does not authorize a release or another sprint.
 
 **2026-12-18:** The [TablePro checkout review](../../docs/references.md#tablepro-shared-core-and-native-clients) refines ADR-010 and ADR-011. S00 checks dependency direction, one root owner and reproducible Swift integration. S02 measures audio transport separately. No binding is selected and neither item is authorized.
 
