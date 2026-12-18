@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["core/crates/turnlilt-core", "core/crates/turnlilt-bindings"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+turnlilt-core = { path = "core/crates/turnlilt-core" }
+rusqlite = { version = "0.44", features = ["bundled"] }
+uniffi = "0.33"
+tempfile = "3.27"
+
+[profile.release]
+lto = "thin"

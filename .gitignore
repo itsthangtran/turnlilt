@@ -1,4 +1,7 @@
-# This repository versions the design and implementation plan.
+/target/
+/apps/macos/.build/
+/apps/macos/.swiftpm/
+/apps/macos/Generated/
 !/AGENTS.md
 !/CLAUDE.md
 !/docs/

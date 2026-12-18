@@ -1,0 +1,26 @@
+[package]
+name = "turnlilt-bindings"
+description = "Typed FFI between the Turnlilt core and native clients."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen-swift"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+# Thin C ABI for the S00 binding comparison only (apps/macos/Comparison/run.sh).
+comparison = []
+
+[dependencies]
+turnlilt-core.workspace = true
+uniffi.workspace = true
+
+[build-dependencies]
+sha2 = "0.11"
