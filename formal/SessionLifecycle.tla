@@ -305,7 +305,9 @@ OpenResult(s, i) ==
   /\ dev' = [dev EXCEPT ![s][i] = IF wanted \/ (Fault = "LateOpenAccepted" /\ @ = "opened")
                                   THEN "open" ELSE "closing"]
   /\ lamp' = TRUE
-  /\ UNCHANGED <<idVars, st, capVars, switchVars, userStop>>
+  /\ bad' = IF Fault = "LateAnswerSpoilsMeeting" /\ st[s] = "Recording"
+            THEN [bad EXCEPT ![s] = TRUE] ELSE bad
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, switchVars, userStop>>
 
 \* The second case never arises in the design. It lets the fault LateOpenAccepted clean up.
 AwaitsClose(s, i) ==
@@ -325,7 +327,9 @@ CloseTimeout(s, i) ==
   /\ AwaitsClose(s, i)
   /\ dev' = [dev EXCEPT ![s][i] = "unconfirmed"]
   /\ lamp' = (lamp /\ Fault # "IndicatorOffAtDeadline")
-  /\ UNCHANGED <<idVars, st, capVars, switchVars, userStop>>
+  /\ bad' = IF Fault = "CloseTimeoutSpoilsMeeting" /\ st[s] = "Recording"
+            THEN [bad EXCEPT ![s] = TRUE] ELSE bad
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, switchVars, userStop>>
 
 \* Every request is answered or has timed out, and enough inputs are open. An input that is
 \* not open gets its cutoff now.
@@ -486,7 +490,9 @@ PreflightReady ==
   /\ st' = [st EXCEPT ![n] = "Stopping"]
   /\ CloseOpenInputs(n)
   /\ IF Fault = "SwitchNeverCutsOff" THEN UNCHANGED cut ELSE FreezeOffsets(n)
-  /\ UNCHANGED <<idVars, setup, acc, com, save, bad, lamp, swKind, destOk, stale, userStop>>
+  /\ bad' = IF Fault = "GapSpoilsMeetingAtSwitch"
+            THEN [bad EXCEPT ![n] = @ \/ \E i \in Inputs : dev[n][i] # "open"] ELSE bad
+  /\ UNCHANGED <<idVars, setup, acc, com, save, lamp, swKind, destOk, stale, userStop>>
 
 \* A reply from a cancelled switch arrives and is rejected.
 StaleCheckReply ==
@@ -691,9 +697,12 @@ RecordingCanSave ==
 \* failed write or the loss of the last input does.
 GapIsNotIncomplete ==
   [][ \A s \in Sessions :
-        (st[s] = "Recording" /\ ~bad[s] /\ bad'[s])
+        (save[s] # "none" /\ ~bad[s] /\ bad'[s])
           => \/ save'[s] = "expired"
-             \/ ~userStop' /\ Cardinality({i \in Inputs : dev[s][i] = "open"}) = 1 ]_vars
+             \/ /\ st[s] = "Recording" /\ ~userStop' /\ sw' # "finish"
+                /\ \E i \in Inputs :
+                     /\ dev[s][i] = "open" /\ dev'[s][i] = "closing"
+                     /\ \A j \in Inputs \ {i} : dev[s][j] # "open" /\ dev'[s][j] = dev[s][j] ]_vars
 
 \* The indicator is on exactly while the core knows of an input that is or may be open.
 IndicatorIsHonest ==

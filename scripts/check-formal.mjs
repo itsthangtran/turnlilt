@@ -9,6 +9,8 @@
 //   node scripts/check-formal.mjs --trace <name>   print the shortest trace for a fault or a Never... claim
 //   node scripts/check-formal.mjs --mutate [text]  delete or invert each condition and effect in the actions, one at a
 //                                                  time, and list the edits that no check notices. Slow; not in CI.
+//   node scripts/check-formal.mjs --deep           check the "eventually" properties with frames at the larger bounds.
+//                                                  Takes about two minutes; not in CI.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -73,7 +75,7 @@ const FAULTS = {
   WriteFailureKeepsRecording: ['RecordingCanSave'],
   RecoveryPromisedWithoutData: ['StoreReportsTruth'],
   RecoverableDataHidden: ['OutcomeMatchesStore'],
-  LateCloseSpoilsNote: ['FinishedSessionIsFinal'],
+  LateCloseSpoilsNote: ['FinishedSessionIsFinal', 'GapIsNotIncomplete'],
   CompetingSwitchAdmitted: ['SwitchKeepsItsOrder'],
   SwitchDroppedAfterSave: ['SwitchDroppedForAReason'],
   SwitchBeforeSave: ['DestinationWaitsForSave', 'NewSessionNeedsClosedInputs'],
@@ -94,6 +96,9 @@ const FAULTS = {
   GapMarksIncomplete: ['GapIsNotIncomplete'],
   GapEndsRecording: ['GapIsNotIncomplete'],
   GapSpoilsMeetingAtStop: ['GapIsNotIncomplete'],
+  GapSpoilsMeetingAtSwitch: ['GapIsNotIncomplete'],
+  CloseTimeoutSpoilsMeeting: ['GapIsNotIncomplete'],
+  LateAnswerSpoilsMeeting: ['GapIsNotIncomplete'],
   SwitchStartsPartly: ['SwitchNeedsEveryInput'],
   StartGivesUpOnOneInput: ['StartUsesRemainingInput'],
   NoOpenDeadline: ['PreparingEnds', 'InputsEventuallyClose'],
@@ -108,6 +113,9 @@ const FAULT_BOUNDS = {
   GapMarksIncomplete: 'single',
   GapEndsRecording: 'single',
   GapSpoilsMeetingAtStop: 'single',
+  GapSpoilsMeetingAtSwitch: 'pairQuiet',
+  CloseTimeoutSpoilsMeeting: 'single',
+  LateAnswerSpoilsMeeting: 'single',
   RecordingBeforeAnswers: 'single',
   StartGivesUpOnOneInput: 'single',
   SwitchStartsPartly: 'pairQuiet',
@@ -291,9 +299,19 @@ async function trace(name) {
   console.log(errorText((claim ? await claimRun(claim) : await faultRun(name, [FAULTS[name][0]])).out));
 }
 
+const header = () => row('', 'model', 'result', 'distinct', 'generated', 'time');
+
+async function checkDeep() {
+  header();
+  for (const name of ['pair', 'chain']) {
+    const run = await tlc({ bounds: BOUNDS[name], ...only(LIVENESS), workers: 'auto' });
+    report(notClean(run), `design, ${name}, with frames`, `${LIVENESS.length} properties hold`, run);
+  }
+}
+
 async function checkAll() {
   const started = Date.now();
-  row('', 'model', 'result', 'distinct', 'generated', 'time');
+  header();
   for (const { name, properties, complete } of DESIGN) {
     const run = await tlc({ bounds: BOUNDS[name], ...only(properties), workers: 'auto', coverage: complete });
     let problem = notClean(run);
@@ -426,15 +444,16 @@ async function mutate(filter = '') {
 
 try {
   const [flag, name, ...rest] = process.argv.slice(2);
-  const valid = flag === undefined || (flag === '--trace' && name) || flag === '--mutate';
+  const valid = flag === undefined || (flag === '--trace' && name) || flag === '--mutate' || (flag === '--deep' && !name);
   if (!valid || rest.length) {
-    throw new Error('usage: node scripts/check-formal.mjs [--trace <fault or Never... claim> | --mutate [text]]');
+    throw new Error('usage: node scripts/check-formal.mjs [--trace <fault or Never... claim> | --mutate [text] | --deep]');
   }
   checkTables();
   checkJava();
   await ensureJar();
   if (flag === '--trace') await trace(name);
   else if (flag === '--mutate') await mutate(name);
+  else if (flag === '--deep') await checkDeep();
   else await checkAll();
 } catch (err) {
   failed = true;

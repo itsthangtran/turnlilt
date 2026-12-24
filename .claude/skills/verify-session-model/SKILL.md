@@ -59,7 +59,7 @@ check. Do not move the pin to v1.8.0: that project replaces the jar in place whe
 | `CutoffIsFrozen` | Stop, a switch or a lost input sets the cutoff at the last accepted frame, and it never moves. | Speech after Stop is kept. | `StopNeverCutsOff`, `SwitchNeverCutsOff` |
 | `StopCancelsPendingStart` | After a user Stop, nothing starts until a new user action. | The app records after the user said stop. | `StopIgnoredWhileSaving` |
 | `RecordingCanSave` | A failed write ends the recording. | The user talks while nothing is saved. | `WriteFailureKeepsRecording` |
-| `GapIsNotIncomplete` | Losing one of several inputs neither ends the meeting nor makes it incomplete. | A good note looks damaged and blocks a switch. | `GapMarksIncomplete`, `GapEndsRecording`, `GapSpoilsMeetingAtStop` |
+| `GapIsNotIncomplete` | Only a failed write, a drain timeout or the loss of the last open input makes a meeting incomplete. One lost input never does, nor does a late answer from it. | A good note looks damaged and blocks a switch. | `GapMarksIncomplete`, `GapEndsRecording`, `GapSpoilsMeetingAtStop`, `GapSpoilsMeetingAtSwitch`, `CloseTimeoutSpoilsMeeting`, `LateAnswerSpoilsMeeting` |
 | `IndicatorIsHonest` | The core asks for the indicator exactly while it knows of an input that is or may be open. | The user thinks the microphone is off. | `IndicatorOffAtDeadline` |
 | `StoreReportsTruth` | The store reports complete, partial or failed by what it holds, after the inputs settle. | Recovery is promised without data. | `RecoveryPromisedWithoutData` |
 | `SavedIsComplete` | Saved appears only when the store holds every accepted frame. | The user trusts an incomplete note. | `PartialShownAsSaved` |
@@ -93,7 +93,12 @@ draws. The message that an input may still be open is not modeled.
   | `chainQuiet` | 1 | 3 | 0 | The last four |
 
   The last four properties in the table above say that something eventually happens. They are slow to check, so the larger
-  bounds check them without frames.
+  bounds check them without frames. After you change an action, a deadline or one of these properties, also check them there
+  with frames. This takes about two minutes and is not part of CI:
+
+  ```sh
+  ak host gate -- node scripts/check-formal.mjs --deep
+  ```
 - One action in the model is one indivisible step of the coordinator, store or adapter. S02 must keep these steps atomic or
   split them in the model.
 - The last four properties need fairness: the core takes its next step and handles a result that has arrived, the setup,
@@ -180,8 +185,12 @@ This deletes or inverts each condition and effect in the actions, and removes ea
 It prints the edits that no check notices. The full run takes about half an hour and is not part of CI. The second command
 limits it to one action. `INVALID` means that the edit did not parse and proves nothing: fix the script.
 
-These 12 of 321 edits survive, because they change nothing that the design can do. Any other survivor is a rule without a
-check: add a property and a fault for it.
+The run only deletes, inverts or narrows lines that exist. It cannot find a wrong effect that someone adds, such as an action
+that also marks the meeting incomplete. For each variable that a new or changed action sets, ask which property limits that
+change, and plant a wrong effect as a fault.
+
+These 12 edits survive, because they change nothing that the design can do. Any other survivor is a rule without a check: add
+a property and a fault for it.
 
 | Edit | Why it changes nothing |
 | --- | --- |
