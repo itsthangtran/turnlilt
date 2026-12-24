@@ -87,7 +87,7 @@ Use synthetic code and documents with distinct markers for allowed spans, denied
 
 ## Merge verdict
 
-The verifying session runs `apps/macos/scripts/verify.sh run` at the pull request's head commit, then records the result with `node scripts/merge-gate.mjs verdict`. `node scripts/merge-gate.mjs merge` accepts only that commit with green required checks. Use these commands instead of the GitHub merge button. Run the script with `--help` for the options and for what the status does not prove.
+The verifying session runs `apps/macos/scripts/verify.sh run` at the pull request's head commit, then records the result with the `verdict` command of `scripts/merge-gate.mjs`. Its `merge` command accepts only that commit, with unchanged evidence and green required checks. Run the script from an up-to-date `main` checkout, with the pull request's worktree as the current directory. Use it instead of the GitHub merge button. Its `--help` explains the options, the first setup and what the status does not prove.
 
 ## Evidence for review
 

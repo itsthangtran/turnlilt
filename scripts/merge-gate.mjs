@@ -15,29 +15,50 @@ import { isPrivate } from './check-repository-rules.mjs';
 
 const USAGE = `usage:
   merge-gate.mjs verdict <pr> --result pass --manifest <path> --checks <ids> [--dry-run]
-  merge-gate.mjs verdict <pr> --result pass --no-app-change <reason> --checks <ids> [--dry-run]
+  merge-gate.mjs verdict <pr> --result pass --no-app-change <reason> --checks <ids> [--replace-fail] [--dry-run]
   merge-gate.mjs verdict <pr> --result fail --checks <ids> [--manifest <path>] [--dry-run]
   merge-gate.mjs merge <pr> [--dry-run]
   merge-gate.mjs --self-test
 
+Run the copy of this script that is on main, from an up-to-date main checkout, with a worktree of
+the pull request's head commit as the current directory. A pull request cannot bring its own gate.
+
 verdict  Run by the verifying session, never by the author of the change. A pass needs the
          manifest.json of a full, clean, passing "verify.sh run" at the pull request's head commit.
          --no-app-change is for pull requests whose files the app journeys cannot observe. The
-         script decides that from the changed files. Run it in a clean checkout of the head commit.
+         script decides that from the changed files. The current directory must then be a clean
+         checkout of the head commit.
          It posts the commit status verify/mac-local and keeps a record in .evidence/verdicts/ of
          the main checkout, which every worktree shares.
-merge    Squashes the exact commit that has a passing verdict and green required checks.
+merge    Squashes the exact commit that has a passing verdict and green required checks. It checks
+         the evidence again, so keep the worktree that holds it until the merge.
 
---checks lists comma-separated IDs of what the verifier checked. --dry-run checks everything, but
-posts, records and merges nothing.
+--checks        Comma-separated IDs of what the verifier checked: letters, digits, dots and hyphens.
+                With a manifest, "journeys" is enough for the full set. A pass must include
+                "checks-changed" when the pull request changes scripts/, .github/workflows/,
+                apps/macos/Verify/ or verify.sh. It says that the verifier reviewed those changes
+                and that they weaken no check.
+--replace-fail  Lets --no-app-change replace a fail on the same commit. A manifest replaces a fail
+                only if its run finished after the fail.
+--dry-run       Checks everything, but posts, records and merges nothing.
 
 What the status proves: the author and the verifier use one GitHub account, so verify/mac-local
 binds a result to a commit and its evidence. It does not prove who verified.
+
+Bootstrap, once:
+  1. Merge the verification app first, with the gate from its own branch. While main has no
+     scripts/merge-gate.mjs, any copy may run, and it says so.
+  2. Rebase the gate onto main, verify it again and merge it with its own copy. This is the only
+     time the gate judges itself, so the verifier must review it as such.
+  3. Then require verify/mac-local on main with app_id -1 (any source), and keep the existing
+     required checks. This script posts it as a user, so a check bound to an app never turns green.
 
 Exit codes: 0 done, 1 refused or stopped, 64 wrong usage.`;
 
 const CONTEXT = 'verify/mac-local';
 const BASE = 'main';
+const CHECKS_CHANGED = 'checks-changed';
+const GATE_FILES = ['merge-gate.mjs', 'check-repository-rules.mjs'];
 const DESCRIPTION_LIMIT = 140; // GitHub rejects longer status descriptions.
 
 // Paths that cannot change what the app journeys see. Anything else needs a journey run. Never add
@@ -49,10 +70,14 @@ const NOT_OBSERVABLE = [
   /^(?:AGENTS|CLAUDE|README)\.md$/,
 ];
 
+// What decides whether a change passes. A pull request that weakens it is judged by the weaker version.
+const CHECKS = /^(?:(?:scripts|\.github\/workflows|apps\/macos\/Verify)\/|apps\/macos\/scripts\/verify\.sh$)/;
+
 const REFUSALS = {
   'not-open': 'the pull request is not open',
   'wrong-base': `the pull request does not target ${BASE}; retarget it first`,
-  'manifest-unreadable': 'the manifest is missing or is not a version 1 verify.sh manifest',
+  'not-from-main': `this script or check-repository-rules.mjs differs from ${BASE}; run the copy in an up-to-date ${BASE} checkout`,
+  'manifest-unreadable': 'the manifest is missing or is not a version 2 verify.sh manifest',
   'stale-head': 'the manifest is for another commit; run verify.sh at the pull request head',
   'wrong-kind': 'the manifest is not from "verify.sh run"',
   'failed-run': 'the run or one of its journeys did not pass',
@@ -63,6 +88,8 @@ const REFUSALS = {
   'tampered-evidence': 'an evidence file no longer matches its recorded size and SHA-256',
   'files-incomplete': 'GitHub did not list every changed file',
   'app-change': 'the journeys may observe this change; verify it with a manifest',
+  'checks-unreviewed': `this changes a check; review that it weakens nothing, then add ${CHECKS_CHANGED} to --checks`,
+  'fail-stands': 'a fail stands on this commit; run verify.sh again, or add --replace-fail to --no-app-change',
   'wrong-checkout': 'this is not a clean checkout of the pull request head commit',
   'private-text': 'the text holds a machine path, an email address or a signing identity',
   'raw-text': 'the text has several lines or control characters; post one sanitized line',
@@ -105,18 +132,41 @@ function readPullRequest(io, number) {
   const api = `repos/${repo.full_name}`;
   const pr = get(io, `${api}/pulls/${number}`);
   if (pr.state !== 'open') refuse('not-open');
+  requireMainCopy(io, api);
   return { number, api, repo: repo.full_name, ownerId: repo.owner.id, data: pr, head: pr.head.sha };
 }
 
-/** Requires that the journeys cannot observe any changed file. A rename counts at both paths. */
-function requireNoAppChange(io, pr) {
+/** The hash Git gives this file's content. */
+function blobHash(file) {
+  const data = fs.readFileSync(file);
+  return createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex');
+}
+
+/** Requires that the running gate is the one on main, so a pull request cannot loosen its own gate. */
+function requireMainCopy(io, api) {
+  const onMain = new Map(get(io, `${api}/git/trees/${BASE}:scripts`).tree.map(({ path: name, sha }) => [name, sha]));
+  if (!onMain.has(GATE_FILES[0])) {
+    io.say(`Bootstrap: ${BASE} has no merge gate yet, so this copy is not checked against it.`);
+    return;
+  }
+  const changed = GATE_FILES.find((name) => onMain.get(name) !== blobHash(path.join(import.meta.dirname, name)));
+  if (changed) refuse('not-from-main', changed);
+}
+
+const verdictStatus = (statuses) => statuses.find(({ context }) => context === CONTEXT);
+const readStatuses = (io, pr) => getPages(io, `${pr.api}/commits/${pr.head}/status`).flatMap((page) => page.statuses);
+
+/** Requires that this kind of verdict covers every changed file. A rename counts at both paths. */
+function requireCoveredFiles(io, pr, { manifestSha256, checks }) {
   // The changed files depend on the base, and the status stays on the commit if the base changes.
   if (pr.data.base.ref !== BASE) refuse('wrong-base');
   const files = getPages(io, `${pr.api}/pulls/${pr.number}/files`).flat();
   if (files.length === 0 || files.length !== pr.data.changed_files) refuse('files-incomplete');
-  const observable = files.flatMap((file) => [file.filename, file.previous_filename ?? file.filename])
-    .find((file) => !NOT_OBSERVABLE.some((pattern) => pattern.test(file)));
+  const paths = files.flatMap((file) => [file.filename, file.previous_filename ?? file.filename]);
+  const observable = !manifestSha256 && paths.find((file) => !NOT_OBSERVABLE.some((pattern) => pattern.test(file)));
   if (observable) refuse('app-change', observable);
+  const check = !checks.includes(CHECKS_CHANGED) && paths.find((file) => CHECKS.test(file));
+  if (check) refuse('checks-unreviewed', check);
 }
 
 // --- Verdict
@@ -128,13 +178,15 @@ function readManifest(file) {
     bytes = fs.readFileSync(file);
     manifest = JSON.parse(bytes);
   } catch {
-    refuse('manifest-unreadable');
+    // Refused below, like a manifest of another version.
   }
-  if (manifest?.schemaVersion !== 1) refuse('manifest-unreadable');
-  return { manifest, dir: path.dirname(fs.realpathSync(file)), hash: sha256(bytes) };
+  const screen = manifest?.environment?.screen;
+  if (manifest?.schemaVersion !== 2 || (screen !== undefined && !/^[a-z]{1,10}$/.test(screen))) refuse('manifest-unreadable');
+  return { manifest, screen, file: fs.realpathSync(file), hash: sha256(bytes) };
 }
 
-function requireProof({ manifest, dir }) {
+function requireProof({ manifest, file: manifestFile }) {
+  const dir = path.dirname(manifestFile);
   if (manifest.kind !== 'run') refuse('wrong-kind');
   if (manifest.outcome !== 'pass') refuse('failed-run');
   if (manifest.cleanTree !== true) refuse('dirty-tree');
@@ -156,10 +208,11 @@ function requireProof({ manifest, dir }) {
 }
 
 /** The status for a record. merge derives it again, so a changed record or status does not match. */
-function statusFor({ result, manifestSha256, noAppChange, checks }) {
+function statusFor({ result, manifestSha256, screen, noAppChange, checks }) {
   const description = postable([
     result,
     ...(manifestSha256 ? [`manifest ${manifestSha256.slice(0, 16)}`] : []),
+    ...(screen ? [`screen ${screen}`] : []),
     ...(noAppChange ? [`no app change (${noAppChange})`] : []),
     `checks ${checks.join(' ')}`,
   ].join(', '));
@@ -167,33 +220,56 @@ function statusFor({ result, manifestSha256, noAppChange, checks }) {
   return { state: result === 'pass' ? 'success' : 'failure', context: CONTEXT, description };
 }
 
-const recordFile = (io, number) => path.join(io.verdicts, `pr-${number}.json`);
+const verdictsDir = (io) => path.join(io.root, '.evidence/verdicts');
+const recordFile = (io, number) => path.join(verdictsDir(io), `pr-${number}.json`);
 
-function verdict(io, number, { result, manifest: manifestFile, noAppChange, checks, dryRun }) {
+function readRecord(io, number) {
+  try {
+    const record = JSON.parse(fs.readFileSync(recordFile(io, number), 'utf8'));
+    if (record.schemaVersion === 1 && record.pr === number && Array.isArray(record.checks)) return record;
+  } catch {
+    // Handled like a record of another shape.
+  }
+  return undefined;
+}
+
+/** An older pass must not hide a newer fail, whichever session recorded or posted it. */
+function requireNoStandingFail(io, pr, { proof, replaceFail }) {
+  const record = readRecord(io, pr.number);
+  const posted = verdictStatus(readStatuses(io, pr));
+  const fails = [
+    ...(record?.commit === pr.head && record.result !== 'pass' ? [record.recordedAt] : []),
+    ...(posted && posted.state !== 'success' ? [posted.created_at] : []),
+  ];
+  const replaced = (time) => (proof ? Date.parse(proof.manifest.finishedAt) > Date.parse(time) : replaceFail);
+  if (!fails.every(replaced)) refuse('fail-stands');
+}
+
+function verdict(io, number, { result, manifest: manifestFile, noAppChange, checks, replaceFail, dryRun }) {
   const pr = readPullRequest(io, number);
   const proof = manifestFile && readManifest(manifestFile);
   if (proof && proof.manifest.commit !== pr.head) refuse('stale-head');
-  if (result === 'pass') {
-    if (proof) {
-      requireProof(proof);
-    } else {
-      requireNoAppChange(io, pr);
-      // Without a manifest, the checkout is what ties the verifier's work to this commit.
-      if (io.git(['rev-parse', 'HEAD']).trim() !== pr.head
-        || io.git(['status', '--porcelain', '--untracked-files=all']) !== '') refuse('wrong-checkout');
-    }
-  }
   const record = {
     schemaVersion: 1, pr: number, commit: pr.head, result, checks,
-    manifestSha256: proof?.hash, noAppChange, recordedAt: new Date().toISOString(),
+    // Relative to the main checkout, also when the evidence is in another worktree.
+    manifest: proof && path.relative(io.root, proof.file),
+    manifestSha256: proof?.hash, screen: proof?.screen, noAppChange, recordedAt: new Date().toISOString(),
   };
   const status = statusFor(record);
+  if (result === 'pass') {
+    if (proof) requireProof(proof);
+    requireCoveredFiles(io, pr, record);
+    // Without a manifest, the checkout is what ties the verifier's work to this commit.
+    if (!proof && (io.git(['rev-parse', 'HEAD']).trim() !== pr.head
+      || io.git(['status', '--porcelain', '--untracked-files=all']) !== '')) refuse('wrong-checkout');
+    requireNoStandingFail(io, pr, { proof, replaceFail });
+  }
   if (dryRun) {
     io.say(`Dry run: would post ${status.state} on ${pr.head}: ${status.description}`);
     return;
   }
   // The record goes first: if posting fails, the two differ and merge refuses.
-  fs.mkdirSync(io.verdicts, { recursive: true });
+  fs.mkdirSync(verdictsDir(io), { recursive: true });
   fs.writeFileSync(recordFile(io, number), `${JSON.stringify(record, null, 2)}\n`);
   io.gh(['api', '--method', 'POST', `${pr.api}/statuses/${pr.head}`,
     ...Object.entries(status).flatMap(([key, value]) => ['-f', `${key}=${value}`])]);
@@ -201,16 +277,6 @@ function verdict(io, number, { result, manifest: manifestFile, noAppChange, chec
 }
 
 // --- Merge
-
-function readRecord(io, number) {
-  try {
-    const record = JSON.parse(fs.readFileSync(recordFile(io, number), 'utf8'));
-    if (record.schemaVersion === 1 && record.pr === number && Array.isArray(record.checks)) return record;
-  } catch {
-    // Refused below, like a record of another shape.
-  }
-  return refuse('no-verdict');
-}
 
 function requireGreenChecks(io, pr, statuses) {
   const required = get(io, `${pr.api}/branches/${BASE}/protection/required_status_checks`).checks;
@@ -241,16 +307,20 @@ function squashMessage(io, pr) {
 
 function merge(io, number, { dryRun }) {
   const pr = readPullRequest(io, number);
-  if (pr.data.base.ref !== BASE) refuse('wrong-base');
   if (pr.data.user.id !== pr.ownerId) refuse('not-owner');
-  const record = readRecord(io, number);
+  const record = readRecord(io, number) ?? refuse('no-verdict');
   if (record.commit !== pr.head) refuse('head-moved');
   if (record.result !== 'pass') refuse('verdict-failed');
-  if (!record.manifestSha256) requireNoAppChange(io, pr);
-  const statuses = getPages(io, `${pr.api}/commits/${pr.head}/status`).flatMap((page) => page.statuses);
-  const posted = statuses.find(({ context }) => context === CONTEXT);
+  const statuses = readStatuses(io, pr);
+  const posted = verdictStatus(statuses);
   const expected = statusFor(record);
   if (posted?.state !== expected.state || posted.description !== expected.description) refuse('status-mismatch');
+  if (record.manifestSha256) {
+    const proof = readManifest(path.resolve(io.root, record.manifest));
+    if (proof.hash !== record.manifestSha256) refuse('tampered-evidence', 'manifest.json');
+    requireProof(proof);
+  }
+  requireCoveredFiles(io, pr, record);
   requireGreenChecks(io, pr, statuses);
   const { subject, body } = squashMessage(io, pr);
   if (dryRun) {
@@ -264,7 +334,7 @@ function merge(io, number, { dryRun }) {
 
 // --- Commands
 
-const CHECK_ID = /^[A-Za-z0-9][\w./-]*$/;
+const CHECK_ID = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
 
 function run(io, argv) {
   let parsed;
@@ -274,30 +344,31 @@ function run(io, argv) {
       allowPositionals: true,
       options: {
         manifest: { type: 'string' }, result: { type: 'string' }, checks: { type: 'string' },
-        'no-app-change': { type: 'string' }, 'dry-run': { type: 'boolean', default: false },
+        'no-app-change': { type: 'string' }, 'replace-fail': { type: 'boolean' }, 'dry-run': { type: 'boolean', default: false },
       },
     });
   } catch (error) {
     throw new UsageError(error.message);
   }
-  const { manifest, result, checks, 'no-app-change': noAppChange, 'dry-run': dryRun } = parsed.values;
+  const { manifest, result, checks, 'no-app-change': noAppChange, 'replace-fail': replaceFail, 'dry-run': dryRun } = parsed.values;
   const [command, pr, ...extra] = parsed.positionals;
   if (!['verdict', 'merge'].includes(command) || !/^[1-9]\d*$/.test(pr ?? '') || extra.length) {
     throw new UsageError('name a command and a pull request number');
   }
   if (command === 'merge') {
-    if ([manifest, result, checks, noAppChange].some((value) => value !== undefined)) throw new UsageError('merge takes only --dry-run');
+    if ([manifest, result, checks, noAppChange, replaceFail].some((value) => value !== undefined)) throw new UsageError('merge takes only --dry-run');
     return merge(io, Number(pr), { dryRun });
   }
   const ids = (checks ?? '').split(',').map((id) => id.trim());
-  if (!ids.every((id) => CHECK_ID.test(id))) throw new UsageError('--checks needs comma-separated IDs, such as launch,toggle');
+  if (!ids.every((id) => CHECK_ID.test(id))) throw new UsageError('--checks needs comma-separated IDs, such as launch,toggle. An ID has letters, digits, dots and hyphens');
   if (result !== 'pass' && result !== 'fail') throw new UsageError('--result must be pass or fail');
   if (manifest === '' || noAppChange?.trim() === '') throw new UsageError('--manifest and --no-app-change need a value');
   if (result === 'pass' && (manifest === undefined) === (noAppChange === undefined)) {
     throw new UsageError('a pass needs either --manifest or --no-app-change');
   }
   if (result === 'fail' && noAppChange !== undefined) throw new UsageError('a fail does not take --no-app-change');
-  return verdict(io, Number(pr), { result, manifest, noAppChange: noAppChange?.trim(), checks: ids, dryRun });
+  if (replaceFail && noAppChange === undefined) throw new UsageError('--replace-fail is only for --no-app-change');
+  return verdict(io, Number(pr), { result, manifest, noAppChange: noAppChange?.trim(), checks: ids, replaceFail, dryRun });
 }
 
 /** Prints a line, unless it holds a private value. */
@@ -315,7 +386,7 @@ function execute(command, args) {
 function realIo() {
   const git = (args) => execute('git', args);
   const common = git(['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
-  return { gh: (args) => execute('gh', args), git, say, verdicts: path.join(path.dirname(common), '.evidence/verdicts') };
+  return { gh: (args) => execute('gh', args), git, say, root: path.dirname(common) };
 }
 
 // --- Self-test
@@ -327,21 +398,25 @@ const PRIVATE_EMAIL = ['someone', 'corp.com'].join('@');
 const JOURNEY_IDS = ['launch', 'quit'];
 const PASS = ['verdict', '7', '--result', 'pass', '--checks', 'launch,quit'];
 const DOCS_ONLY = [...PASS, '--no-app-change', 'documentation'];
+const FAIL = ['verdict', '7', '--result', 'fail', '--checks', 'launch'];
 const MERGE = ['merge', '7'];
 
 /** An acceptable pull request, its evidence and a fake gh and git. A case then breaks one thing. */
 function fakeWorld(dir) {
-  const evidence = path.join(dir, 'run');
+  // Evidence of another worktree, beside the main checkout.
+  const evidence = path.join(dir, 'worktree/.evidence/run');
   const world = {
     file: (name) => path.join(evidence, name),
     pr: { state: 'open', title: 'test: sample', base: { ref: 'main' }, head: { sha: HEAD }, user: { id: 1 }, changed_files: 1, commits: 1 },
     files: [{ filename: 'apps/macos/Sources/Turnlilt/main.swift' }],
     commits: [{ commit: { message: 'test: sample\n\nWhy.' } }],
-    required: [{ context: 'Core', app_id: 5 }, { context: CONTEXT, app_id: null }],
+    required: [{ context: 'Core', app_id: 5 }, { context: CONTEXT, app_id: -1 }],
+    scripts: GATE_FILES.map((name) => ({ path: name, sha: blobHash(path.join(import.meta.dirname, name)) })),
     checkRuns: [{ id: 10, name: 'Core', status: 'completed', conclusion: 'success', app: { id: 5 } }],
     statuses: [],
     checkout: { head: HEAD, changes: '' },
     writes: [],
+    said: [],
   };
   const files = ['build.log', ...JOURNEY_IDS.map((id) => `${id}/journey.json`)].map((name) => {
     const data = `evidence for ${name}\n`;
@@ -350,12 +425,14 @@ function fakeWorld(dir) {
     return { path: name, bytes: data.length, sha256: sha256(data) };
   });
   world.manifest = {
-    schemaVersion: 1, kind: 'run', commit: HEAD, cleanTree: true, fullSet: true, outcome: 'pass',
+    schemaVersion: 2, kind: 'run', commit: HEAD, cleanTree: true, fullSet: true, outcome: 'pass',
+    environment: { screen: 'locked' }, finishedAt: '2020-01-01T00:00:00.000Z',
     journeys: JOURNEY_IDS.map((id) => ({ id, outcome: 'pass' })), files,
   };
   const answers = {
     'repos/{owner}/{repo}': () => ({ full_name: 'o/r', owner: { id: 1 } }),
     'repos/o/r/pulls/7': () => world.pr,
+    'repos/o/r/git/trees/main:scripts': () => ({ tree: world.scripts }),
     'repos/o/r/branches/main/protection/required_status_checks': () => ({ checks: world.required }),
   };
   // Two pages each, so that reading only the first page is noticed.
@@ -365,10 +442,14 @@ function fakeWorld(dir) {
     [`repos/o/r/commits/${HEAD}/check-runs`]: () => [{ check_runs: [] }, { check_runs: world.checkRuns }],
     [`repos/o/r/commits/${HEAD}/status`]: () => [{ statuses: [] }, { statuses: world.statuses }],
   };
+  const gitAnswers = {
+    'rev-parse HEAD': () => `${world.checkout.head}\n`,
+    'status --porcelain --untracked-files=all': () => world.checkout.changes,
+  };
   world.io = {
-    verdicts: path.join(dir, 'verdicts'),
-    say() {},
-    git: ([command]) => (command === 'rev-parse' ? `${world.checkout.head}\n` : world.checkout.changes),
+    root: path.join(dir, 'main'),
+    say: (line) => world.said.push(line),
+    git: (args) => gitAnswers[args.join(' ')](),
     gh(args) {
       if (args[0] === 'pr') {
         world.writes.push(args);
@@ -377,7 +458,7 @@ function fakeWorld(dir) {
       if (args.includes('POST')) {
         world.writes.push(args);
         const fields = args.filter((_, i) => args[i - 1] === '-f').map((field) => /^(\w+)=(.*)$/s.exec(field).slice(1));
-        world.statuses = [Object.fromEntries(fields)];
+        world.statuses = [{ ...Object.fromEntries(fields), created_at: new Date().toISOString() }];
         return '';
       }
       const url = args.at(-1);
@@ -390,14 +471,21 @@ function fakeWorld(dir) {
 }
 
 const withManifest = (world) => [...PASS, '--manifest', world.file('manifest.json')];
-const docsChange = (world) => { world.files = [{ filename: 'docs/README.md' }]; };
+const changes = (...names) => (world) => {
+  world.files = names.map((filename) => ({ filename }));
+  world.pr.changed_files = names.length;
+};
+const docsChange = changes('docs/README.md');
 
 // [refusal code, what is planted, how, arguments when not a pass with the manifest]
 const VERDICT_CASES = [
   ['not-open', 'closed pull request', (w) => { w.pr.state = 'closed'; }],
   ['stale-head', 'manifest for an older commit', (w) => { w.pr.head.sha = MOVED; }],
   ['stale-head', 'fail with a manifest for another commit', (w) => { w.manifest.commit = MOVED; },
-    (w) => ['verdict', '7', '--result', 'fail', '--checks', 'launch', '--manifest', w.file('manifest.json')]],
+    (w) => [...FAIL, '--manifest', w.file('manifest.json')]],
+  ['not-from-main', 'changed gate', (w) => { w.scripts[0].sha = MOVED; }],
+  ['not-from-main', 'changed rules script', (w) => { w.scripts[1].sha = MOVED; }],
+  ['not-from-main', 'main without the rules script', (w) => { w.scripts.pop(); }],
   ['wrong-kind', 'faults manifest', (w) => { w.manifest.kind = 'faults'; }],
   ['failed-run', 'failed run', (w) => { w.manifest.outcome = 'fail'; }],
   ['failed-run', 'failed journey in a passing run', (w) => { w.manifest.journeys[1].outcome = 'fail'; }],
@@ -405,20 +493,27 @@ const VERDICT_CASES = [
   ['partial-set', 'partial journey set', (w) => { w.manifest.fullSet = false; }],
   ['partial-set', 'no journeys', (w) => { w.manifest.journeys = []; }],
   ['manifest-unreadable', 'missing manifest', () => {}, (w) => [...PASS, '--manifest', w.file('none.json')]],
-  ['manifest-unreadable', 'unknown manifest version', (w) => { w.manifest.schemaVersion = 2; }],
+  ['manifest-unreadable', 'old manifest version', (w) => { w.manifest.schemaVersion = 1; }],
+  ['manifest-unreadable', 'free text as the screen state', (w) => { w.manifest.environment.screen = 'free text'; }],
   ['manifest-unreadable', 'manifest without files', (w) => { delete w.manifest.files; }],
   ['missing-file', 'deleted evidence', (w) => fs.rmSync(w.file('build.log'))],
   ['missing-file', 'journey without evidence', (w) => { w.manifest.files.pop(); }],
   ['tampered-evidence', 'changed evidence of the same size', (w) => fs.writeFileSync(w.file('build.log'), 'Evidence for build.log\n')],
   ['tampered-evidence', 'wrong recorded size', (w) => { w.manifest.files[0].bytes += 1; }],
   ['outside-evidence', 'path outside the run', (w) => { w.manifest.files[0].path = '../run/build.log'; }],
+  ...['scripts/x.mjs', '.github/workflows/ci.yml', 'apps/macos/Verify/journeys.mjs', 'apps/macos/scripts/verify.sh']
+    .map((file) => ['checks-unreviewed', `manifest pass on a change to ${file}`, changes('core/a.rs', file)]),
+  ['checks-unreviewed', 'docs-only claim on a changed script', changes('scripts/x.mjs'), () => DOCS_ONLY],
+  ['checks-unreviewed', 'script renamed into docs', (w) => { w.files = [{ filename: 'docs/a.mjs', previous_filename: 'scripts/a.mjs' }]; }],
+  ['files-incomplete', 'file list cut short for a manifest', (w) => { w.pr.changed_files = 2; }],
+  ['wrong-base', 'manifest pass against another branch', (w) => { w.pr.base.ref = 'other'; }],
   ['outside-evidence', 'symlinked evidence', (w) => {
     fs.renameSync(w.file('build.log'), w.file('../elsewhere.log'));
     fs.symlinkSync('../elsewhere.log', w.file('build.log'));
   }],
   ['app-change', 'docs-only claim on an app change', () => {}, () => DOCS_ONLY],
-  ['app-change', 'docs-only claim on an unknown path', (w) => { w.files = [{ filename: 'new-place/readme.md' }]; }, () => DOCS_ONLY],
-  ['app-change', 'app file among documents', (w) => { w.files.unshift({ filename: 'docs/README.md' }); w.pr.changed_files = 2; }, () => DOCS_ONLY],
+  ...['new-place/readme.md', '.gitignore', 'Cargo.lock', 'Cargo.toml', 'core/docs/x.md', 'core/README.md']
+    .map((file) => ['app-change', `docs-only claim on ${file}`, changes('docs/README.md', file), () => DOCS_ONLY]),
   ['app-change', 'app file renamed into docs', (w) => { w.files = [{ filename: 'docs/a.md', previous_filename: 'core/a.md' }]; }, () => DOCS_ONLY],
   ['files-incomplete', 'file list cut short', (w) => { docsChange(w); w.pr.changed_files = 2; }, () => DOCS_ONLY],
   ['wrong-base', 'docs-only claim against another branch', (w) => { docsChange(w); w.pr.base.ref = 'other'; }, () => DOCS_ONLY],
@@ -445,15 +540,22 @@ const MERGE_CASES = [
   ['no-verdict', 'no local record', (w) => fs.rmSync(recordFile(w.io, 7))],
   ['no-verdict', 'record of another pull request', (w) => editRecord(w, { pr: 8 })],
   ['head-moved', 'commit pushed after the verdict', (w) => { w.pr.head.sha = MOVED; }],
-  ['verdict-failed', 'fail after a pass', (w) => run(w.io, ['verdict', '7', '--result', 'fail', '--checks', 'launch'])],
+  ['verdict-failed', 'fail after a pass', (w) => run(w.io, FAIL)],
+  ['not-from-main', 'changed gate', (w) => { w.scripts[0].sha = MOVED; }],
+  ['tampered-evidence', 'evidence changed after the verdict', (w) => fs.writeFileSync(w.file('build.log'), 'Evidence for build.log\n')],
+  ['tampered-evidence', 'manifest changed after the verdict', (w) => fs.appendFileSync(w.file('manifest.json'), '\n')],
+  ['manifest-unreadable', 'evidence removed after the verdict', (w) => fs.rmSync(w.file('manifest.json'))],
+  ['checks-unreviewed', 'script change behind a verdict without it', changes('scripts/x.mjs')],
   ['status-mismatch', 'no posted status', (w) => { w.statuses = []; }],
-  ['status-mismatch', 'status for another manifest', (w) => setStatus(w, { description: `pass, manifest ${'0'.repeat(16)}, checks launch quit` })],
+  ['status-mismatch', 'status for another manifest', (w) => setStatus(w, { description: w.statuses[0].description.replace(/manifest \w+/, `manifest ${'0'.repeat(16)}`) })],
   ['status-mismatch', 'record for another manifest', (w) => editRecord(w, { manifestSha256: '0'.repeat(64) })],
   ['status-mismatch', 'failed status', (w) => setStatus(w, { state: 'failure' })],
   ['check-missing', 'required check without a result', (w) => { w.checkRuns = []; }],
   ['check-missing', 'required check from another app', (w) => { w.checkRuns[0].app.id = 6; }],
   ['check-missing', 'no required checks', (w) => { w.required = []; }],
   ['check-not-green', 'red required check', (w) => { w.checkRuns[0].conclusion = 'failure'; }],
+  ['check-not-green', 'skipped required check', (w) => { w.checkRuns[0].conclusion = 'skipped'; }],
+  ['check-not-green', 'neutral required check', (w) => { w.checkRuns[0].conclusion = 'neutral'; }],
   ['check-not-green', 'red rerun of a green check', (w) => { w.checkRuns.unshift({ ...w.checkRuns[0], id: 11, conclusion: 'failure' }); }],
   ['check-not-green', 'unfinished required check', (w) => Object.assign(w.checkRuns[0], { status: 'in_progress', conclusion: null })],
   ['check-not-green', 'pending required status', (w) => {
@@ -463,7 +565,7 @@ const MERGE_CASES = [
   ['private-text', 'machine path in the title', (w) => { w.pr.title = `fix ${PRIVATE_PATH}`; }],
   ['private-text', 'email address in a commit message', (w) => { w.commits[0].commit.message += `\n${PRIVATE_EMAIL}`; }],
   ['commits-incomplete', 'commit list cut short', (w) => { w.pr.commits = 2; }],
-  ['app-change', 'app change behind a docs-only verdict', (w) => { w.files = [{ filename: 'core/a.rs' }]; }, 'docs'],
+  ['app-change', 'app change behind a docs-only verdict', changes('core/a.rs'), 'docs'],
 ];
 
 function selfTest() {
@@ -509,7 +611,7 @@ function selfTest() {
         plant(world);
         saveManifest(world);
         expectRefusal(world, code, argv(world));
-        expect(!fs.existsSync(world.io.verdicts), 'was refused after writing a record');
+        expect(!fs.existsSync(world.io.root), 'was refused after writing a record');
       });
     }
     for (const [code, name, plant, kind] of MERGE_CASES) {
@@ -523,7 +625,7 @@ function selfTest() {
       test(`accepted ${kind} control`, (world) => {
         accept(world, kind);
         const proof = kind === 'docs' ? 'no app change (documentation)'
-          : `manifest ${sha256(fs.readFileSync(world.file('manifest.json'))).slice(0, 16)}`;
+          : `manifest ${sha256(fs.readFileSync(world.file('manifest.json'))).slice(0, 16)}, screen locked`;
         expectWrites(world, ['api', '--method', 'POST', `repos/o/r/statuses/${HEAD}`,
           '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', `description=pass, ${proof}, checks launch quit`]);
         world.writes = [];
@@ -532,22 +634,74 @@ function selfTest() {
         run(world.io, MERGE);
         expectWrites(world, ['pr', 'merge', '7', '--repo', 'o/r', '--squash', '--match-head-commit', HEAD,
           '--subject', 'test: sample (#7)', '--body', 'Why.']);
+        expect(!world.said.some((line) => line.startsWith('Bootstrap')), 'called this a bootstrap');
+      });
+      const again = (world) => (kind === 'docs' ? DOCS_ONLY : withManifest(world));
+      for (const [name, forget] of [
+        ['fail', () => {}],
+        ['fail that was only recorded', (world) => { world.statuses = []; }],
+        ['fail that was only posted', (world) => fs.rmSync(recordFile(world.io, 7))],
+      ]) {
+        test(`old ${kind} pass after a ${name}`, (world) => {
+          accept(world, kind);
+          run(world.io, FAIL);
+          forget(world);
+          expectRefusal(world, 'fail-stands', again(world));
+          expect(readRecord(world.io, 7)?.result !== 'pass', 'recorded the pass');
+        });
+      }
+      test(`accepted ${kind} pass that replaces a fail`, (world) => {
+        accept(world, kind);
+        run(world.io, FAIL);
+        world.manifest.finishedAt = new Date(Date.now() + 60_000).toISOString();
+        saveManifest(world);
+        run(world.io, [...again(world), ...(kind === 'docs' ? ['--replace-fail'] : [])]);
+        run(world.io, MERGE);
       });
     }
+    test('manifest pass without a finish time after a fail', (world) => {
+      delete world.manifest.finishedAt;
+      saveManifest(world);
+      run(world.io, FAIL);
+      expectRefusal(world, 'fail-stands', withManifest(world));
+    });
+    test('accepted reviewed change to a check', (world) => {
+      changes('core/a.rs', 'scripts/x.mjs')(world);
+      saveManifest(world);
+      run(world.io, ['verdict', '7', '--result', 'pass', '--checks', `journeys,${CHECKS_CHANGED}`, '--manifest', world.file('manifest.json')]);
+      run(world.io, MERGE);
+    });
+    test('accepted bootstrap while main has no gate', (world) => {
+      world.scripts = [{ path: 'check-repository-rules.mjs', sha: MOVED }];
+      accept(world);
+      run(world.io, MERGE);
+      expect(world.said.some((line) => line.startsWith('Bootstrap')), 'did not say so');
+    });
+    test('check IDs with a slash or an underscore', (world) => {
+      for (const id of ['a/b', 'a_b']) {
+        let error;
+        try {
+          run(world.io, ['verdict', '7', '--result', 'fail', '--checks', id]);
+        } catch (thrown) {
+          error = thrown;
+        }
+        expect(error instanceof UsageError, `accepted ${id}`);
+      }
+    });
     test('accepted green rerun of a red check', (world) => {
       accept(world);
       world.checkRuns.unshift({ ...world.checkRuns[0], id: 9, conclusion: 'failure' });
       run(world.io, MERGE);
     });
     test('accepted fail without a manifest', (world) => {
-      run(world.io, ['verdict', '7', '--result', 'fail', '--checks', 'launch']);
+      run(world.io, FAIL);
       expect(world.statuses[0]?.state === 'failure', 'did not post a failure');
     });
     test('accepted dry-run verdict', (world) => {
       saveManifest(world);
       run(world.io, [...withManifest(world), '--dry-run']);
       expectWrites(world);
-      expect(!fs.existsSync(world.io.verdicts), 'wrote a record');
+      expect(!fs.existsSync(world.io.root), 'wrote a record');
     });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

@@ -28,6 +28,8 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | Copied design files match the artifacts | `scripts/design-snapshot.mjs --check` |
 | Merge only with a verdict for the exact head commit, from a clean, full, passing journey run whose evidence still matches | `scripts/merge-gate.mjs merge`, which reads the `verify/mac-local` status |
 | A change skips the journeys only when they cannot observe any changed file | `scripts/merge-gate.mjs verdict --no-app-change`, from a path allowlist |
+| A pull request is judged by the gate on `main`, not by its own copy | `scripts/merge-gate.mjs`, once `main` has it |
+| A changed check gets its own review: `scripts/`, `.github/workflows/`, `apps/macos/Verify/` and `verify.sh` | `scripts/merge-gate.mjs` requires the check ID `checks-changed`. The review itself is judgment. |
 | No private value in a verdict status or squash message | `scripts/merge-gate.mjs`, with the file patterns above |
 | Rust formatting and lints | `cargo fmt`, `cargo clippy` |
 | No subprocess or plain file used to get around the network and store rules | Judgment |
