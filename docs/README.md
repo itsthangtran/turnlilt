@@ -20,3 +20,5 @@ The [v1.2 decisions](design/README.md#v12-decisions) record the accepted experie
 | What may we work on next? | [Delivery plan and sprint reviews](../plans/261215-1455-turnlilt/plan.md) and [coding-agent instructions](../AGENTS.md) |
 
 Keep proposed behavior here and progress in the plan. If a test contradicts a design decision, attach the result to the item and reopen the decision before changing the contract. Add build and deployment instructions only once a signed build demonstrates them.
+
+This line probes the merge gate and is not for merge.
