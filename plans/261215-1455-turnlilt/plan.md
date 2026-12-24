@@ -11,7 +11,7 @@ created: 2026-12-15
 
 # Turnlilt delivery plan
 
-**M1 in progress. [S00 accepted](phase-01-native-meeting.md#s00-review).** No sprint is active. S01 requires separate approval.
+**M1 in progress. [S00 accepted](phase-01-native-meeting.md#s00-review).** Sprint 0 is active under the [approved M1 run](#approved-m1-run). M2 requires separate approval.
 
 [Design guide](../../docs/README.md) · [Acceptance scenarios](../../docs/product-design.md#acceptance-scenarios) · [Evidence rules](../../docs/verification.md)
 
@@ -39,6 +39,8 @@ Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks
 
 ## Validation log
 
+**2026-12-24:** The user approved Sprint 0 and S01–S03 as [one run](#approved-m1-run), made the repository public and accepted starting without a microphone. This does not authorize a release or M2.
+
 **2026-12-24:** Adopt the [v1.2 decisions](../../docs/design/README.md#v12-decisions) from the [accepted proposal](../reports/261224-1246-proposal-docs-design-v1-2.md). Remove docking, Keep Suggestions Floating, the per-meeting Keep Audio choice and the meeting objective. Defer K03, K04, remote screens and questions across a Space or from Library Home. S00 stays accepted: its evidence concerns the core, binding and signed build, not the setting used to prove them. Entries below that mention the removed behavior are history. No sprint is authorized.
 
 **2026-12-18:** The user tested and accepted [S00](phase-01-native-meeting.md#s00-review) and authorized the merge to `main`. This does not authorize a release or another sprint.
@@ -62,6 +64,16 @@ The design review selected [personal speaking preferences](../../docs/product-de
 **Separate product decision, not a sprint:** Evaluate “Phrase my thought” against the existing proactive response using a participant's own short Vietnamese thought. Compare meaning preservation, time to speak and focus disruption. The input would be user-initiated, never automatic speech. Do not add an input surface or backlog commitment without a separate decision.
 
 Timing limits, acceptable interruptions and misses remain calibration decisions before held-out evaluation. Design agreement and plan validation do not authorize implementation.
+
+## Approved M1 run
+
+Approved 2026-12-24. Sprint 0 builds the self-verification environment, then S01, S02 and S03 follow in order. This section overrides the per-sprint approval and acceptance rules below for these items only.
+
+- **Advance.** A sprint closes when CI is green and an independent verifier passes the exact commit to be merged. The next one can then start. Leave its checkbox open until the user accepts M1.
+- **Sprint 0 gate.** Do not start S01 until the verifier drives the real app reliably and catches every planted fault.
+- **Stop at the M1 exit.** The user runs the real-device checklist and accepts M1. Synthetic input is never evidence for real voices or devices.
+- **Approved tools.** Adapted pstack skills for verification, formal verification and correction, pinned to a revision with the MIT notice. A repository-local, pinned TLA+ checker. Local ASR candidates for the S03 comparison.
+- **Ask first.** Raising the minimum macOS version above 14, an irreversible action, spending money, or work outside this scope.
 
 ## Sprint working agreement
 
