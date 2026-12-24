@@ -3,6 +3,8 @@
 /apps/macos/.swiftpm/
 /apps/macos/Generated/
 /.evidence/
+# Pinned downloads.
+/.tools/
 !/AGENTS.md
 !/CLAUDE.md
 !/docs/
@@ -14,9 +16,12 @@
 .env
 .env.*
 
-# Share only the design snapshot skill; other .claude content stays local.
+# Share only these project skills; other .claude content stays local.
 !/.claude/
 /.claude/*
 !/.claude/skills/
 /.claude/skills/*
 !/.claude/skills/design-snapshot/
+!/.claude/skills/verify-turnlilt/
+!/.claude/skills/verify-session-model/
+!/.claude/skills/correct/
