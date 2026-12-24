@@ -1,0 +1,386 @@
+#!/usr/bin/env node
+// Repository rules (AGENTS.md). Checks every file listed by `git ls-files`, as it is in the
+// working tree. Prints file:line, the rule and the supported alternative for each violation.
+//
+//   node scripts/check-repository-rules.mjs              check this repository
+//   node scripts/check-repository-rules.mjs --self-test  plant every violation and require its detection
+//
+// Swift comments and strings are checked like code. No current file needs an exception, and
+// skipping them would hide NSClassFromString("URLSession"). Only the Markdown rule skips code
+// blocks and code spans, because GitHub does not render links there.
+//
+// These are text checks. They do not see a subprocess, a plain file used as a store or a team
+// ID that is split up. Reviewers still judge those.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+// Copied design files. design-snapshot.mjs --check pins each one by SHA-256 and rejects extra
+// files, so images are allowed here. Every other rule still applies to them.
+const DESIGN_COPY = /^docs\/design\/(?:canvas|design-system)\//;
+
+const inMacApp = (file) => file.startsWith('apps/macos/Sources/');
+const inAnyFile = () => true;
+const lineAt = (text, index) => text.slice(0, index).split('\n').length;
+
+/** A pattern for importing any of these Swift modules, with a sample for each module. */
+const importOf = (...modules) => [
+  new RegExp(`\\bimport\\s+(?:(?:class|struct|enum|protocol|func|var|let|typealias)\\s+)?(?:${modules.join('|')})\\b`, 'g'),
+  ...modules.map((m) => `import ${m}`), `@preconcurrency import class ${modules[0]}.Thing`,
+];
+
+/**
+ * A rule made of [pattern, ...samples] rows. Every sample becomes a planted violation, and the
+ * self-test rejects a row without one. `redact` keeps a private value out of public CI logs.
+ */
+function patternRule({ name, instead, applies, plantPath, patterns, clean, redact, allow = () => false }) {
+  return {
+    name,
+    instead,
+    unplanted: patterns.filter((row) => row.length < 2).map(([re]) => String(re)),
+    plants: patterns.flatMap(([re, ...samples], i) =>
+      samples.map((sample, j) => ({ path: plantPath(`${i}-${j}`), text: `first line\n${sample}\n`, line: 2, by: String(re) }))),
+    clean: clean.map((text, i) => ({ path: plantPath(`clean-${i}`), text })),
+    *find(file) {
+      if (!applies(file.path)) return;
+      for (const [re] of patterns) {
+        for (const m of file.text.matchAll(re)) {
+          if (allow(m[0])) continue;
+          yield { line: lineAt(file.text, m.index), by: String(re), what: redact ?? `found ${m[0].replace(/\s+/g, ' ')}` };
+        }
+      }
+    },
+  };
+}
+
+// Samples of private values are assembled here so that this file passes its own check.
+const SAMPLE_TEAM = ['ABCDE', '12345'].join('');
+const SAMPLE_SHA1 = 'AB12'.repeat(10);
+const samplePath = (...parts) => ['', ...parts].join('/');
+const sampleEmail = (user, domain) => [user, domain].join('@');
+
+const ARTIFACT = new RegExp(`\\.(?:${[
+  'wav', 'mp3', 'm4a', 'aac', 'flac', 'caf', 'aiff?', 'ogg', 'opus', 'pcm',
+  '(?:db|sqlite3?)(?:-wal|-shm|-journal)?',
+  'png', 'jpe?g', 'heic', 'gif', 'webp', 'tiff?', 'bmp', 'mov', 'mp4',
+  'log',
+].join('|')})$`, 'i');
+
+const RULES = [
+  patternRule({
+    name: 'no-network-api',
+    instead: 'M1 sends nothing. Do the work locally, or hand the data to the Rust core in process through TurnliltBindings.',
+    applies: inMacApp,
+    plantPath: (id) => `apps/macos/Sources/Plant/network-${id}.swift`,
+    patterns: [
+      importOf('Network', 'CFNetwork', 'NetworkExtension', 'WebKit', 'MultipeerConnectivity', 'CloudKit'),
+      [/\b(?:NS)?URL(?:Session|Connection|Request|Download|Protocol)\w*/g, 'URLSession.shared', 'NSURLConnection()',
+        'URLRequest(url: url)', 'NSURLDownload()', 'class P: URLProtocol {}', 'NSClassFromString("NSURLSession")'],
+      [/\b(?:NW[A-Z]|nw_)\w+/g, 'NWConnection(to: endpoint, using: .tcp)', 'nw_connection_create(e, p)'],
+      [/\b(?:CF(?:HTTP|Socket|Host|NetService|StreamCreatePairWith)|(?:NS)?NetService)\w*/g, 'CFHTTPMessageCreateRequest()',
+        'CFSocketCreate()', 'CFHostCreateWithName()', 'CFNetServiceCreate()', 'CFStreamCreatePairWithSocketToHost()', 'NetServiceBrowser()'],
+      [/\b(?:getaddrinfo|[AP]F_INET6?)\b/g, 'getaddrinfo(host, port, nil, &list)', 'socket(AF_INET, SOCK_STREAM, 0)', 'socket(PF_INET6, 1, 0)'],
+      [/\b(?:WK[A-Z]\w+|AsyncImage)\b/g, 'WKWebView()', 'AsyncImage(url: url)'],
+      [/\bcontentsOf:\s*URL\(string:/g, 'try Data(contentsOf: URL(string: address)!)'],
+    ],
+    clean: ['import AppKit\nimport NetworkFreeModule\nlet url = URL(fileURLWithPath: path)\nlet data = try Data(contentsOf: url)\n'],
+  }),
+  patternRule({
+    name: 'no-second-store',
+    instead: 'Rust owns durable state, including window placement (docs/lld.md). Read and write it through TurnliltCore.',
+    applies: inMacApp,
+    plantPath: (id) => `apps/macos/Sources/Plant/store-${id}.swift`,
+    patterns: [
+      importOf('SQLite3', 'SQLite', 'CSQLite', 'GRDB', 'FMDB', 'CoreData', 'SwiftData', 'RealmSwift'),
+      [/\bsqlite3_\w+/g, 'sqlite3_open(path, &db)'],
+      [/\b(?:(?:NS)?UserDefaults\b|CFPreferences\w+)/g, 'UserDefaults.standard', 'NSUserDefaults()', 'CFPreferencesSetAppValue(k, v, app)'],
+      [/@(?:AppStorage|SceneStorage)\b/g, '@AppStorage("key") var value = false', '@SceneStorage("key") var value = false'],
+      [/\bNSUbiquitousKeyValueStore\b/g, 'NSUbiquitousKeyValueStore.default'],
+      [/\bNS(?:Persistent(?:Container|Store)|ManagedObject)\w*/g, 'NSPersistentContainer(name: "x")', 'NSPersistentStoreCoordinator()',
+        'NSManagedObjectContext()'],
+      // AppKit writes these to UserDefaults.
+      [/\b(?:setFrameAutosaveName|(?:frameA|a)utosaveName)\b/g, 'window.setFrameAutosaveName("panel")', 'window.frameAutosaveName',
+        'item.autosaveName = "status"'],
+    ],
+    clean: ['import TurnliltBindings\nlet saved = try core.preferences()\n'],
+  }),
+  {
+    name: 'no-tracked-artifact',
+    instead: 'Untrack it with git rm --cached, keep it in the ignored .evidence/ directory and record its SHA-256 and sanitized result.',
+    plants: [
+      '.evidence/run/manifest.json', 'apps/macos/.evidence/notes.txt',
+      ...['wav', 'mp3', 'm4a', 'aac', 'flac', 'caf', 'aif', 'aiff', 'ogg', 'opus', 'pcm', 'db', 'db-wal', 'sqlite', 'sqlite3',
+        'sqlite-shm', 'sqlite3-journal', 'png', 'jpg', 'JPEG', 'heic', 'gif', 'webp', 'tif', 'tiff', 'bmp', 'mov', 'mp4', 'log',
+      ].map((ext) => `artifacts/plant.${ext}`),
+      'docs/design/plant.png',
+    ].map((file) => ({ path: file, text: 'x\n', line: 1 })),
+    clean: [{ path: 'docs/design/design-system/assets/plant.png', text: 'x\n' }, { path: 'artifacts/plant.svg', text: '<svg/>\n' }],
+    *find(file) {
+      if (file.path.split('/').includes('.evidence')) yield { line: 1, what: 'evidence file is tracked' };
+      else if (ARTIFACT.test(file.path) && !DESIGN_COPY.test(file.path)) yield { line: 1, what: 'recording, database, image or log is tracked' };
+    },
+  },
+  patternRule({
+    name: 'no-home-path',
+    instead: 'Use a path relative to the repository root, $HOME, mktemp or a placeholder such as <home>.',
+    redact: 'found a path from one machine (not printed)',
+    applies: inAnyFile,
+    plantPath: (id) => `samples/home-${id}.txt`,
+    patterns: [
+      [/\/Users\/\w/g, samplePath('Users', 'someone', 'notes'), `file://${samplePath('Users', 'someone')}`],
+      [/(?<![\w.])\/home\/\w/g, samplePath('home', 'someone', 'notes')],
+      [/[A-Za-z]:\\{1,2}Users\\{1,2}\w/g, ['C:', 'Users', 'someone'].join('\\'), ['C:', 'Users', 'someone'].join('\\\\')],
+      [/\/var\/folders\/\w/g, samplePath('private', 'var', 'folders', 'ab', 'T')],
+    ],
+    clean: ['/Users/<name>/x $HOME/x ~/Library/x https://site.example/home/page\n'],
+  }),
+  patternRule({
+    name: 'no-private-email',
+    instead: 'Use a GitHub noreply address, or example.com for sample data.',
+    redact: 'found an email address (not printed)',
+    applies: inAnyFile,
+    plantPath: (id) => `samples/email-${id}.txt`,
+    patterns: [
+      [/[\w.%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g, sampleEmail('someone', 'mail.com'), sampleEmail('someone', 'example.company.com')],
+    ],
+    // Reserved example domains, GitHub noreply and SSH addresses, and image scale names such as icon@2x.png.
+    allow: (m) => /@(?:[\w-]+\.)*(?:example(?:\.(?:com|net|org))?|test|invalid)$/i.test(m)
+      || /@users\.noreply\.github\.com$|^(?:git|noreply)@github\.com$|@\dx\.\w+$/i.test(m),
+    clean: ['a@example.com b@acme.example 1+c@users.noreply.github.com noreply@github.com git@github.com:o/r icon@2x.png uses: a/b@v7.0.1\n'],
+  }),
+  patternRule({
+    name: 'no-signing-identity',
+    instead: 'Name only the certificate type, such as Apple Development, and pass the identity at run time in TURNLILT_SIGN_IDENTITY. '
+      + 'If this is another ten-character code, lengthen it or use lower case.',
+    redact: 'found a certificate name, team ID or certificate hash (not printed)',
+    applies: inAnyFile,
+    plantPath: (id) => `samples/signing-${id}.txt`,
+    patterns: [
+      [/\b(?:Developer ID (?:Application|Installer)|Apple (?:Development|Distribution)|(?:Mac|iPhone) (?:Developer|Distribution)|3rd Party Mac Developer (?:Application|Installer)): ?[\p{L}\p{N}]/gu,
+        ...['Developer ID Application', 'Apple Development', 'Apple Distribution', 'Mac Developer', '3rd Party Mac Developer Installer']
+          .map((type) => [type, 'Some Person'].join(': '))],
+      // A team ID is ten capitals and digits. One made only of letters needs a label to be recognized.
+      [/\b(?!SHA256SUMS\b)(?=[A-Z]*\d)(?=\d*[A-Z])[A-Z0-9]{10}\b/g, SAMPLE_TEAM, `${SAMPLE_TEAM}.com.example.app`],
+      [/\b(?:TeamIdentifier|DEVELOPMENT_TEAM|[Tt]eam ?ID|subject\.OU\])["'`\s:=]+[A-Z0-9]{10}\b/g,
+        ...['TeamIdentifier=', 'DEVELOPMENT_TEAM = ', 'Team ID: ', 'teamID: "', 'certificate leaf[subject.OU] = '].map((label) => label + 'ABCDEFGHIJ')],
+      // `security` prints certificate hashes in capitals. Git prints commits in lower case.
+      [/\b(?=\d*[A-F])[0-9A-F]{40}\b/g, SAMPLE_SHA1],
+      [/\b(?:[0-9A-Fa-f]{2}:){19}[0-9A-Fa-f]{2}\b/g, SAMPLE_SHA1.match(/../g).join(':')],
+      [/(?:SIGN_IDENTITY|--sign)["'\s=:]+[0-9A-Fa-f]{40}\b/g, `TURNLILT_SIGN_IDENTITY=${SAMPLE_SHA1.toLowerCase()}`,
+        `codesign --sign "${SAMPLE_SHA1.toLowerCase()}"`],
+    ],
+    clean: [`Apple Development signing\ngrep "Apple Development: "\nSHA256SUMS\ncommit ${SAMPLE_SHA1.toLowerCase()}\nTeamIdentifier=not set\n`],
+  }),
+  {
+    name: 'markdown-link',
+    instead: 'Link a tracked file by its path relative to this document, and copy the #anchor GitHub gives the heading.',
+    plants: [
+      ['[a](missing.md)', '[a](missing.md "title")', '[a](<missing file.md>)', '![a](missing.svg)', '[ref]: missing.md', '<a href="missing.md">a</a>',
+        '[a](/missing.md)', '[a](../../outside.md)', '[a](Clean.md)', '[a](#missing)', '[a](clean.md#missing)', '[a](clean.md#repeated-2)',
+        '[a](clean.md#in-a-fence)', '[a](../plant.txt#L9)', '[a](../plant.txt#heading)', '[a](%zz.md)', '[a]()'],
+    ].flat().map((link, i) => ({ path: `docs/link-${i}.md`, text: `# Heading\n${link}\n`, line: 2 })),
+    clean: [
+      { path: 'plant.txt', text: 'one\ntwo\n' },
+      {
+        path: 'docs/clean.md',
+        text: ['---', '# yaml: comment', '---', '# Repeated', '## Repeated', '## A · `code_x` & **bold** [link](clean.md)', '## `Core<T>` _kept_ snake_case ##',
+          '<a id="Custom"></a>', '```md', '# In a fence', '[a](missing.md)', '```', '`[a](missing.md)` and ``[a](` missing.md)``',
+          '[a](#repeated) [a](#repeated-1) [a](#a--code_x--bold-link) [a](#coret-kept-snake_case) [a](#Custom)',
+          '[a](../plant.txt#L1-L2) [a](../docs/) [a](/plant.txt) [a](https://example.com/x.md#y) [a](mailto:a@example.com)', ''].join('\n'),
+      },
+    ],
+    *find(file, repo) {
+      if (!isMarkdown(file.path)) return;
+      const text = maskFences(file.text).replace(CODE_SPAN, blank);
+      for (const re of LINK_FORMS) {
+        for (const m of text.matchAll(re)) {
+          const problem = linkProblem(file.path, m[1].replace(/^<(.*)>$/, '$1'), repo);
+          if (problem) yield { line: lineAt(text, m.index), what: problem };
+        }
+      }
+    },
+  },
+];
+
+// --- Markdown -------------------------------------------------------------------------------
+
+const isMarkdown = (file) => /\.(?:md|markdown)$/i.test(file);
+const blank = (s) => s.replace(/[^\n]/g, ' ');
+// A code span ends at an equally long run of backticks and never crosses a blank line.
+const CODE_SPAN = /(?<![\\`])(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])*?[^`])\1(?!`)/g;
+const DESTINATION = String.raw`(<[^>\n]*>|(?:[^\s()\\]|\\.|\([^\s()]*\))*)`;
+const LINK_FORMS = [
+  new RegExp(String.raw`\]\(\s*${DESTINATION}(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)`, 'g'), // [text](target "title")
+  /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(<[^>\n]*>|\S+)/gm, // [label]: target
+  /<(?:a|img)\b[^>]*?\s(?:href|src)\s*=\s*["']([^"']*)["']/gi,
+];
+
+/** Blanks front matter and fenced code, keeping offsets and line numbers. */
+function maskFences(text) {
+  let fence = null;
+  return text
+    .replace(/^---\r?\n[\s\S]*?\n---[ \t]*(?=\r?\n|$)/, blank)
+    .split('\n')
+    .map((line) => {
+      if (fence) {
+        const close = /^[\s>]*(`{3,}|~{3,})\s*$/.exec(line);
+        if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
+        return blank(line);
+      }
+      const open = /^(?:\s|>|[-*+]\s|\d+[.)]\s)*(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
+      if (!open) return line;
+      fence = open[1];
+      return blank(line);
+    })
+    .join('\n');
+}
+
+/** GitHub's anchor for a heading: rendered text, lower case, punctuation removed, spaces to hyphens. */
+function slug(heading) {
+  const code = [];
+  return heading
+    .replace(CODE_SPAN, (_, ticks, content) => `\uE000${code.push(content) - 1}\uE001`)
+    .replace(/!\[[^\]]*\]\([^)]*\)|<[^>]+>|&\w+;/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(?<![\p{L}\p{N}_])_+([^_]+)_+(?![\p{L}\p{N}_])/gu, '$1')
+    .replace(/\uE000(\d+)\uE001/g, (_, i) => code[i])
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{Nd}\p{Pc}\- ]/gu, '')
+    .replaceAll(' ', '-');
+}
+
+/** Anchors of # headings and explicit HTML ids. Underlined headings are not used here, so links to them fail. */
+function anchorsOf(text) {
+  const visible = maskFences(text);
+  const anchors = new Set([...visible.replace(CODE_SPAN, blank).matchAll(/<\w+\b[^>]*?\s(?:id|name)\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]));
+  const seen = new Map();
+  for (const [, heading] of visible.matchAll(/^ {0,3}(?:> ?)*#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t\r]*$/gm)) {
+    const base = slug(heading);
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    anchors.add(count ? `${base}-${count}` : base);
+  }
+  return anchors;
+}
+
+function linkProblem(from, raw, repo) {
+  if (raw === '') return 'link has no target';
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(raw)) return null; // another site
+  let target, anchor;
+  try {
+    const [, file, fragment] = /^([^?#]*)(?:\?[^#]*)?(?:#(.*))?$/s.exec(raw.replace(/\\([!-/:-@[-`{-~])/g, '$1'));
+    target = decodeURIComponent(file);
+    anchor = decodeURIComponent(fragment ?? '');
+  } catch {
+    return `${raw} is not a valid URL`;
+  }
+  const base = target.startsWith('/') ? '.' : path.posix.dirname(from);
+  const file = target === '' ? from : path.posix.join(base, target).replace(/(?<=.)\/$/, '');
+  if (file === '..' || file.startsWith('../')) return `${raw} leaves the repository`;
+  if (repo.dirs.has(file)) return anchor ? `${raw} has an anchor on a directory` : null;
+  const linked = repo.files.get(file);
+  if (!linked) return `${raw} does not name a tracked file`;
+  if (!anchor) return null;
+  const lines = /^L(\d+)(?:C\d+)?(?:-L(\d+)(?:C\d+)?)?$/.exec(anchor);
+  if (lines && !isMarkdown(file)) {
+    const last = Number(lines[2] ?? lines[1]);
+    return last >= 1 && last <= linked.text.replace(/\n$/, '').split('\n').length ? null : `${raw} is past the end of the file`;
+  }
+  linked.anchors ??= isMarkdown(file) ? anchorsOf(linked.text) : new Set();
+  return linked.anchors.has(anchor) ? null : `${raw} has no matching heading`;
+}
+
+// --- Running --------------------------------------------------------------------------------
+
+/** Runs git in `root` only. A hook's GIT_DIR or GIT_INDEX_FILE would otherwise redirect it. */
+function git(root, ...args) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  return execFileSync('git', args, { cwd: root, env, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'inherit'] });
+}
+
+function readRepository(root) {
+  const files = new Map();
+  const dirs = new Set(['.']);
+  for (const entry of git(root, 'ls-files', '--stage', '-z').split('\0').filter(Boolean)) {
+    const [, mode, name] = /^(\d+) \S+ \d\t(.+)$/s.exec(entry);
+    const full = path.join(root, name);
+    // A symlink is checked as its target text, which could be a home path. Anything unreadable throws.
+    files.set(name, { path: name, text: mode === '120000' ? fs.readlinkSync(full) : fs.readFileSync(full, 'utf8') });
+    for (let dir = path.posix.dirname(name); !dirs.has(dir); dir = path.posix.dirname(dir)) dirs.add(dir);
+  }
+  if (files.size === 0) throw new Error('git ls-files listed nothing');
+  return { files, dirs };
+}
+
+function check(root) {
+  const repo = readRepository(root);
+  const violations = [];
+  for (const rule of RULES) {
+    for (const file of repo.files.values()) {
+      for (const found of rule.find(file, repo)) violations.push({ rule, path: file.path, ...found });
+    }
+  }
+  return { files: repo.files.size, violations };
+}
+
+/** Every sample must be found by its own pattern, on its own line, and no clean file may be reported. */
+function selfTest() {
+  const problems = [];
+  for (const rule of RULES) {
+    if (!rule.plants?.length) problems.push(`${rule.name} has no planted violation`);
+    for (const pattern of rule.unplanted ?? []) problems.push(`${rule.name} has no planted violation for ${pattern}`);
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'turnlilt-rules-'));
+  try {
+    const written = new Set();
+    for (const { path: name, text } of RULES.flatMap((rule) => [...(rule.plants ?? []), ...(rule.clean ?? [])])) {
+      if (written.has(name)) problems.push(`two self-test files are named ${name}`);
+      written.add(name);
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), text);
+    }
+    git(root, 'init', '--quiet');
+    git(root, '-c', 'core.autocrlf=false', 'add', '--force', '--all');
+    const { violations } = check(root);
+    for (const rule of RULES) {
+      const found = violations.filter((v) => v.rule === rule);
+      const plants = rule.plants ?? [];
+      for (const p of plants) {
+        if (!found.some((v) => v.path === p.path && v.line === p.line && v.by === p.by)) {
+          problems.push(`${rule.name} missed ${p.path}:${p.line}: ${p.text.split('\n')[p.line - 1]}`);
+        }
+      }
+      for (const v of found) {
+        if (!plants.some((p) => p.path === v.path && p.line === v.line)) problems.push(`${rule.name} wrongly reported ${v.path}:${v.line}: ${v.what}`);
+      }
+      console.log(`     ${rule.name}: planted=${plants.length}`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  return problems;
+}
+
+const args = process.argv.slice(2);
+if (args.length > 1 || (args[0] && args[0] !== '--self-test')) {
+  console.error('usage: check-repository-rules.mjs [--self-test]');
+  process.exit(2);
+}
+if (args[0] === '--self-test') {
+  const problems = selfTest();
+  for (const p of problems) console.log(`FAIL ${p}`);
+  if (problems.length) process.exit(1);
+  console.log(`Repository rules self-test passed: ${RULES.length} rules.`);
+} else {
+  const { files, violations } = check(ROOT);
+  for (const v of violations) console.log(`${v.path}:${v.line}: ${v.rule.name}: ${v.what}. Instead: ${v.rule.instead}`);
+  if (violations.length) {
+    console.log(`Repository rules failed: ${violations.length} violations.`);
+    process.exit(1);
+  }
+  console.log(`Repository rules passed: ${RULES.length} rules, ${files} files.`);
+}

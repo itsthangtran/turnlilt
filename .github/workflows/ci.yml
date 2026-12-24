@@ -1,11 +1,13 @@
-# S00 evidence (docs/verification.md): dependency gate, core alone on three native OSes with
-# logs and no skipped cases, Rust lint, and the Mac build plus Swift tests.
+# Repository rules (AGENTS.md) and S00 evidence (docs/verification.md): dependency gate, core
+# alone on three native OSes with logs and no skipped cases, Rust lint, and the Mac build plus
+# Swift tests. Job names are required checks on main; do not rename them.
 # The Rust toolchain is pinned by rust-toolchain.toml; actions and runner images are pinned too.
+# Uploaded logs are public. Jobs use no repository secret, sign ad hoc and never print the environment.
 name: CI
 
 on:
   push:
-    branches: [main, s00-core]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -26,6 +28,22 @@ defaults:
     shell: bash
 
 jobs:
+  rules:
+    name: Repository rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Self-test
+        run: node scripts/check-repository-rules.mjs --self-test
+      - name: Check
+        run: node scripts/check-repository-rules.mjs
+      # The rules allow images in the copied design files only because this pins them.
+      - name: Design snapshot
+        run: node scripts/design-snapshot.mjs --check
+
   core:
     name: Core (${{ matrix.os }})
     strategy:
