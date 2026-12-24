@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util';
 import { isPrivate } from './check-repository-rules.mjs';
 
 const USAGE = `usage:
-  merge-gate.mjs verdict <pr> --result pass --manifest <path> --checks <ids> [--dry-run]
+  merge-gate.mjs verdict <pr> --result pass --manifest <path> --checks <ids> [--replace-fail] [--dry-run]
   merge-gate.mjs verdict <pr> --result pass --no-app-change <reason> --checks <ids> [--replace-fail] [--dry-run]
   merge-gate.mjs verdict <pr> --result fail --checks <ids> [--manifest <path>] [--dry-run]
   merge-gate.mjs merge <pr> [--dry-run]
@@ -35,11 +35,12 @@ merge    Squashes the exact commit that has a passing verdict and green required
 
 --checks        Comma-separated IDs of what the verifier checked: letters, digits, dots and hyphens.
                 With a manifest, "journeys" is enough for the full set. A pass must include
-                "checks-changed" when the pull request changes scripts/, .github/workflows/,
+                "checks-changed" when the pull request changes scripts/, formal/, .github/workflows/,
                 apps/macos/Verify/ or verify.sh. It says that the verifier reviewed those changes
                 and that they weaken no check.
---replace-fail  Lets --no-app-change replace a fail on the same commit. A manifest replaces a fail
-                only if its run finished after the fail.
+--replace-fail  Needed for a pass on a commit that has a fail. It says that the verifier resolved the
+                reason for the fail, which a journey run may not cover. With a manifest, the run
+                must also have finished after the fail.
 --dry-run       Checks everything, but posts, records and merges nothing.
 
 What the status proves: the author and the verifier use one GitHub account, so verify/mac-local
@@ -52,6 +53,9 @@ Bootstrap, once:
      time the gate judges itself, so the verifier must review it as such.
   3. Then require verify/mac-local on main with app_id -1 (any source), and keep the existing
      required checks. This script posts it as a user, so a check bound to an app never turns green.
+
+A new manifest version needs two pull requests, because main's gate judges both. First teach this
+script to accept the new version as well as the old one. After that merges, change verify.mjs.
 
 Exit codes: 0 done, 1 refused or stopped, 64 wrong usage.`;
 
@@ -71,7 +75,7 @@ const NOT_OBSERVABLE = [
 ];
 
 // What decides whether a change passes. A pull request that weakens it is judged by the weaker version.
-const CHECKS = /^(?:(?:scripts|\.github\/workflows|apps\/macos\/Verify)\/|apps\/macos\/scripts\/verify\.sh$)/;
+const CHECKS = /^(?:(?:scripts|formal|\.github\/workflows|apps\/macos\/Verify)\/|apps\/macos\/scripts\/verify\.sh$)/;
 
 const REFUSALS = {
   'not-open': 'the pull request is not open',
@@ -89,7 +93,7 @@ const REFUSALS = {
   'files-incomplete': 'GitHub did not list every changed file',
   'app-change': 'the journeys may observe this change; verify it with a manifest',
   'checks-unreviewed': `this changes a check; review that it weakens nothing, then add ${CHECKS_CHANGED} to --checks`,
-  'fail-stands': 'a fail stands on this commit; run verify.sh again, or add --replace-fail to --no-app-change',
+  'fail-stands': 'a fail stands on this commit; resolve it, then add --replace-fail, with a manifest only for a run that finished after the fail',
   'wrong-checkout': 'this is not a clean checkout of the pull request head commit',
   'private-text': 'the text holds a machine path, an email address or a signing identity',
   'raw-text': 'the text has several lines or control characters; post one sanitized line',
@@ -241,8 +245,8 @@ function requireNoStandingFail(io, pr, { proof, replaceFail }) {
     ...(record?.commit === pr.head && record.result !== 'pass' ? [record.recordedAt] : []),
     ...(posted && posted.state !== 'success' ? [posted.created_at] : []),
   ];
-  const replaced = (time) => (proof ? Date.parse(proof.manifest.finishedAt) > Date.parse(time) : replaceFail);
-  if (!fails.every(replaced)) refuse('fail-stands');
+  const finishedAfter = (time) => !proof || Date.parse(proof.manifest.finishedAt) > Date.parse(time);
+  if (fails.length && !(replaceFail && fails.every(finishedAfter))) refuse('fail-stands');
 }
 
 function verdict(io, number, { result, manifest: manifestFile, noAppChange, checks, replaceFail, dryRun }) {
@@ -367,7 +371,7 @@ function run(io, argv) {
     throw new UsageError('a pass needs either --manifest or --no-app-change');
   }
   if (result === 'fail' && noAppChange !== undefined) throw new UsageError('a fail does not take --no-app-change');
-  if (replaceFail && noAppChange === undefined) throw new UsageError('--replace-fail is only for --no-app-change');
+  if (replaceFail && result === 'fail') throw new UsageError('a fail does not take --replace-fail');
   return verdict(io, Number(pr), { result, manifest, noAppChange: noAppChange?.trim(), checks: ids, replaceFail, dryRun });
 }
 
@@ -501,7 +505,7 @@ const VERDICT_CASES = [
   ['tampered-evidence', 'changed evidence of the same size', (w) => fs.writeFileSync(w.file('build.log'), 'Evidence for build.log\n')],
   ['tampered-evidence', 'wrong recorded size', (w) => { w.manifest.files[0].bytes += 1; }],
   ['outside-evidence', 'path outside the run', (w) => { w.manifest.files[0].path = '../run/build.log'; }],
-  ...['scripts/x.mjs', '.github/workflows/ci.yml', 'apps/macos/Verify/journeys.mjs', 'apps/macos/scripts/verify.sh']
+  ...['scripts/x.mjs', 'formal/x.tla', '.github/workflows/ci.yml', 'apps/macos/Verify/journeys.mjs', 'apps/macos/scripts/verify.sh']
     .map((file) => ['checks-unreviewed', `manifest pass on a change to ${file}`, changes('core/a.rs', file)]),
   ['checks-unreviewed', 'docs-only claim on a changed script', changes('scripts/x.mjs'), () => DOCS_ONLY],
   ['checks-unreviewed', 'script renamed into docs', (w) => { w.files = [{ filename: 'docs/a.mjs', previous_filename: 'scripts/a.mjs' }]; }],
@@ -637,33 +641,54 @@ function selfTest() {
         expect(!world.said.some((line) => line.startsWith('Bootstrap')), 'called this a bootstrap');
       });
       const again = (world) => (kind === 'docs' ? DOCS_ONLY : withManifest(world));
+      const finish = (world, time) => {
+        world.manifest.finishedAt = new Date(time).toISOString();
+        saveManifest(world);
+      };
       for (const [name, forget] of [
         ['fail', () => {}],
         ['fail that was only recorded', (world) => { world.statuses = []; }],
         ['fail that was only posted', (world) => fs.rmSync(recordFile(world.io, 7))],
       ]) {
-        test(`old ${kind} pass after a ${name}`, (world) => {
+        test(`${kind} pass without --replace-fail after a ${name}`, (world) => {
           accept(world, kind);
           run(world.io, FAIL);
           forget(world);
+          finish(world, Date.now() + 60_000);
           expectRefusal(world, 'fail-stands', again(world));
           expect(readRecord(world.io, 7)?.result !== 'pass', 'recorded the pass');
+        });
+        if (kind === 'docs') continue;
+        test(`old manifest pass with --replace-fail after a ${name}`, (world) => {
+          accept(world, kind);
+          run(world.io, FAIL);
+          forget(world);
+          expectRefusal(world, 'fail-stands', [...again(world), '--replace-fail']);
         });
       }
       test(`accepted ${kind} pass that replaces a fail`, (world) => {
         accept(world, kind);
         run(world.io, FAIL);
-        world.manifest.finishedAt = new Date(Date.now() + 60_000).toISOString();
-        saveManifest(world);
-        run(world.io, [...again(world), ...(kind === 'docs' ? ['--replace-fail'] : [])]);
+        finish(world, Date.now() + 60_000);
+        run(world.io, [...again(world), '--replace-fail']);
         run(world.io, MERGE);
+      });
+    }
+    for (const [recorded, posted] of [['2021', '2023'], ['2023', '2021']]) {
+      test(`manifest pass between a fail recorded in ${recorded} and posted in ${posted}`, (world) => {
+        world.manifest.finishedAt = '2022-01-01T00:00:00.000Z';
+        saveManifest(world);
+        run(world.io, FAIL);
+        editRecord(world, { recordedAt: `${recorded}-01-01T00:00:00.000Z` });
+        setStatus(world, { created_at: `${posted}-01-01T00:00:00Z` });
+        expectRefusal(world, 'fail-stands', [...withManifest(world), '--replace-fail']);
       });
     }
     test('manifest pass without a finish time after a fail', (world) => {
       delete world.manifest.finishedAt;
       saveManifest(world);
       run(world.io, FAIL);
-      expectRefusal(world, 'fail-stands', withManifest(world));
+      expectRefusal(world, 'fail-stands', [...withManifest(world), '--replace-fail']);
     });
     test('accepted reviewed change to a check', (world) => {
       changes('core/a.rs', 'scripts/x.mjs')(world);
