@@ -8,6 +8,7 @@ pub enum ErrorCode {
     StoreUnavailable,
     StoreInUse,
     StoreIncompatible,
+    StoreMigrationFailed,
     StoreWriteFailed,
     RequestInvalid,
 }
@@ -19,6 +20,7 @@ impl ErrorCode {
             Self::StoreUnavailable => "store.unavailable",
             Self::StoreInUse => "store.in_use",
             Self::StoreIncompatible => "store.incompatible",
+            Self::StoreMigrationFailed => "store.migration_failed",
             Self::StoreWriteFailed => "store.write_failed",
             Self::RequestInvalid => "request.invalid",
         }
