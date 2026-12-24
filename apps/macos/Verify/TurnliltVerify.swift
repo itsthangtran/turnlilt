@@ -48,7 +48,7 @@ struct StepResult: Codable {
     var menu: [Item]?
     /// Whether Turnlilt has a Dock icon.
     var dockIcon: Bool?
-    /// Turnlilt's windows on screen, without the menu bar item and its menu.
+    /// Turnlilt's windows on screen after the menu closed, without the menu bar item.
     var windows: [Window]?
     /// The titles of the windows Turnlilt offers through the Accessibility API.
     var windowTitles: [String]?
@@ -140,19 +140,22 @@ struct StatusMenu {
         return windows?.filter { $0[kCGWindowOwnerPID] as? pid_t == pid } ?? []
     }
 
-    private func windowID() -> CGWindowID? {
-        onScreen().first {
+    /// Windows at the level of an open menu. Any that exist before the menu opens are not the menu.
+    private func menuLevelWindows() -> Set<CGWindowID> {
+        Set(onScreen().compactMap {
             $0[kCGWindowLayer] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow))
-        }?[kCGWindowNumber] as? CGWindowID
+                ? $0[kCGWindowNumber] as? CGWindowID : nil
+        })
     }
 
+    /// Call this while the menu is closed. Some macOS versions give the menu bar item a window of
+    /// its own, which is left out by its level and height.
     func windows() -> [Window] {
-        let menuBar = [CGWindowLevelForKey(.popUpMenuWindow), CGWindowLevelForKey(.statusWindow)].map(Int.init)
-        return onScreen().compactMap {
+        onScreen().compactMap {
             let layer = $0[kCGWindowLayer] as? Int ?? 0
             let bounds = $0[kCGWindowBounds] as? [String: Double] ?? [:]
-            return menuBar.contains(layer) ? nil
-                : Window(layer: layer, width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
+            let window = Window(layer: layer, width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
+            return layer == Int(CGWindowLevelForKey(.statusWindow)) && window.height <= 40 ? nil : window
         }
     }
 
@@ -162,11 +165,12 @@ struct StatusMenu {
 
     func open() throws -> CGWindowID {
         guard let item = try statusItem() else { throw StepError.failed("Turnlilt shows no status item") }
+        let before = menuLevelWindows()
         // The press can return only after the menu closes, so it gets its own thread. The
         // element is immutable and is not used again here.
         nonisolated(unsafe) let target = item
         Thread.detachNewThread { _ = AXUIElementPerformAction(target, kAXPressAction as CFString) }
-        guard let window = poll(patience, windowID) else { throw StepError.failed("the menu did not open") }
+        guard let window = poll(patience, { menuLevelWindows().subtracting(before).first }) else { throw StepError.failed("the menu did not open") }
         return window
     }
 
@@ -178,9 +182,9 @@ struct StatusMenu {
         guard result == .success else { throw StepError.failed("pressing \(name) returned \(result.rawValue)") }
     }
 
-    func close() throws {
+    func close(_ window: CGWindowID) throws {
         if let menu = try menu() { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
-        guard poll(patience, { windowID() == nil ? true : nil }) != nil else {
+        guard poll(patience, { menuLevelWindows().contains(window) ? nil : true }) != nil else {
             throw StepError.failed("the menu did not close")
         }
     }
@@ -282,7 +286,7 @@ struct Step: Sendable {
             result.samples = samples
         case "quit": try menu.press(quitTitle)
         default:
-            try menu.close()
+            try menu.close(window)
             // Last, so that a window which opens a moment after the menu item is seen too.
             result.dockIcon = NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular
             result.windows = menu.windows()

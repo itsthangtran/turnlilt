@@ -97,10 +97,11 @@ export const JOURNEYS = {
       t.check('error-shown', shows(failed.menu, 'Couldn’t save this preference. Try again.'), 'the menu shows the save error');
       t.check('old-value-kept', [...samples.map((sample) => sample.items), failed.menu].every((items) => toggle(items).checked === false),
         'the preference never shows as on');
+      t.checkStoreWhileOpen('failure-not-stored', profile, { value: 0, revision: 0 });
       t.setWritable(profile, true);
       checkChange(t, 'retry-', profile, await t.step(app, 'toggle'));
       await t.quit(app);
-      t.checkStore('only-retry-stored', profile, { value: 1, revision: 1 }); // a stored failure would make it 2
+      t.checkStore('retry-stored', profile, { value: 1, revision: 1 });
     },
   },
 
@@ -174,10 +175,12 @@ export const FAULTS = {
   'on-by-default': { journey: 'launch', check: 'preference-off' },
   'dock-icon': { journey: 'launch', check: 'no-dock-icon' },
   'window-at-launch': { journey: 'launch', check: 'expected-windows' },
+  'window-at-menu-level': { journey: 'launch', check: 'expected-windows' },
   'optimistic-checkmark': { journey: 'toggle', check: 'unchecked-until-saved' },
   'early-checkmark': { journey: 'toggle', check: 'unchecked-until-saved' },
   'preference-not-saved': { journey: 'toggle', check: 'store-saved' },
   'hidden-write-error': { journey: 'write-failure', check: 'error-shown' },
+  'stored-failure': { journey: 'write-failure', check: 'failure-not-stored' },
   'stuck-retry': { journey: 'write-failure', check: 'retry-change-pending' },
   'usable-after-failed-open': { journey: 'profile-unusable', check: 'error-disables-action' },
   'usable-after-failed-read': { journey: 'profile-unreadable', check: 'error-disables-action' },

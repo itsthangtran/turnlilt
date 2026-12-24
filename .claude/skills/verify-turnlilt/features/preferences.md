@@ -22,10 +22,10 @@ Preconditions: the baseline in the [index](README.md).
 - **Change and save.** Run `apps/macos/scripts/verify.sh run toggle`. It prints `ok   toggle`. The store holds value 1 at
   revision 1.
 - **Failed save.** Run `apps/macos/scripts/verify.sh run write-failure`. It prints `ok   write-failure`. The menu shows
-  “Couldn’t save this preference. Try again.” After the second try the store holds value 1 at revision 1. A failed try
-  that reached the store would make it revision 2.
+  “Couldn’t save this preference. Try again.” The store still holds value 0 then. After the second
+  try it holds value 1 at revision 1.
 - **Faults.** Run `apps/macos/scripts/verify.sh faults optimistic-checkmark early-checkmark preference-not-saved` and
-  `apps/macos/scripts/verify.sh faults hidden-write-error stuck-retry`. Each one is caught.
+  `apps/macos/scripts/verify.sh faults hidden-write-error stored-failure stuck-retry`. Each one is caught.
 - **Proof.** `toggle/journey.json` has the menu states with their times. `toggle/03-inspect.png` shows the checkmark and
   `write-failure/04-inspect.png` shows the error.
 

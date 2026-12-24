@@ -1,6 +1,7 @@
 // Starts processes and stops them again, and nothing else. A process is ours only when one of
 // these holds, and a command line that merely names our files is never enough:
 //   - it descends from this runner, or from a process that a killed runner recorded;
+//   - it is in a process group that such a process leads, which covers a child whose parent died;
 //   - it runs Turnlilt or Turnlilt Verify by code signature, on a path inside the session.
 // Once found it is tracked by PID and start time, so a reused PID is never signalled.
 import { spawn, spawnSync } from 'node:child_process';
@@ -31,7 +32,7 @@ export function handleSignals() {
     process.on(signal, () => {
       interrupted ??= Object.assign(new Interrupted(`interrupted by ${signal}`), { exitCode: 128 + SIGNALS[signal] });
       // Every wait on a child then ends and sees `interrupted`. removeSession does the rest.
-      for (const { pid } of descendants(processes(), [process.pid])) kill(pid, 'SIGTERM');
+      terminate();
     });
   }
 }
@@ -50,14 +51,15 @@ export function must(command, args, options) {
 
 /** Every process but the `ps` that lists them. `id` is the PID and start time. */
 export function processes() {
-  const ps = spawnSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,lstart=,command='],
+  const ps = spawnSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,pgid=,lstart=,command='],
     { encoding: 'utf8', maxBuffer: 64 << 20, env: { LC_ALL: 'C' } });
   if (ps.status !== 0) throw new EnvironmentProblem('ps failed');
   return ps.stdout.split('\n').flatMap((line) => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+\S+\s+\d+)\s+(.*)$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+\S+\s+\d+)\s+(.*)$/.exec(line);
     if (!match || Number(match[1]) === ps.pid) return [];
     const pid = Number(match[1]);
-    return [{ pid, ppid: Number(match[2]), command: match[4], id: `${pid} ${match[3].replace(/\s+/g, ' ')}` }];
+    const id = `${pid} ${match[4].replace(/\s+/g, ' ')}`;
+    return [{ pid, ppid: Number(match[2]), pgid: Number(match[3]), command: match[5], id }];
   });
 }
 
@@ -70,6 +72,36 @@ function descendants(all, roots) {
     parents = new Set(next.map(({ pid }) => pid));
   }
   return found;
+}
+
+/** The IDs of every process found to be ours. Remembered, because a parent can die first. */
+const tracked = new Set();
+/** Our process groups: the group's number and the ID of the process that leads it. */
+const groups = new Map();
+
+function track(rows) {
+  for (const { pid, pgid, id } of rows) {
+    tracked.add(id);
+    if (pid === pgid) groups.set(pgid, id);
+  }
+}
+
+/** Finds and remembers our processes, starting from `roots` and everything tracked before. */
+function findOurs(all, roots = []) {
+  // A leader with another ID means that the number was reused for someone else's group.
+  for (const { pid, id } of all) if (groups.has(pid) && groups.get(pid) !== id) groups.delete(pid);
+  track(roots);
+  for (let before = -1; tracked.size + groups.size !== before;) {
+    before = tracked.size + groups.size;
+    const known = all.filter(({ id, pgid }) => tracked.has(id) || groups.has(pgid));
+    track([...known, ...descendants(all, [process.pid, ...known.map(({ pid }) => pid)])]);
+  }
+  return all.filter(({ id }) => tracked.has(id));
+}
+
+/** Asks everything this runner started to stop, and remembers it for removeSession. */
+export function terminate() {
+  for (const { pid } of findOurs(processes())) kill(pid, 'SIGTERM');
 }
 
 function kill(pid, signal) {
@@ -89,7 +121,10 @@ export function start(command, args, options) {
     child.once('exit', (code, signal) => resolve({ code, signal }));
   });
   const row = processes().find(({ pid }) => pid === child.pid);
-  if (row) fs.appendFileSync(RECORDS, `${row.id}\n`);
+  if (row) {
+    track([row]);
+    fs.appendFileSync(RECORDS, `${row.id}\n`);
+  }
   return child;
 }
 
@@ -114,19 +149,18 @@ export function removeDir(dir) {
 /** Stops only what this session, or a killed session before it, started. Then removes its files. */
 export async function removeSession() {
   const recorded = new Set(fs.existsSync(RECORDS) ? fs.readFileSync(RECORDS, 'utf8').split('\n') : []);
-  const tracked = new Set();
   const live = () => {
     const all = processes();
-    const roots = all.filter(({ id }) => recorded.has(id) || tracked.has(id));
-    const ours = [...roots, ...descendants(all, [process.pid, ...roots.map(({ pid }) => pid)]), ...appsInside(SESSION, all)];
-    for (const { id } of ours) tracked.add(id);
-    return all.filter(({ id }) => tracked.has(id));
+    return findOurs(all, [...all.filter(({ id }) => recorded.has(id)), ...appsInside(SESSION, all)]);
   };
   let left = [];
   for (const signal of ['SIGTERM', 'SIGKILL']) {
     const signalled = new Set();
     const deadline = Date.now() + 5000;
-    while ((left = live()).length && Date.now() < deadline) {
+    // Two empty looks in a row, in case a process started another one during the first.
+    for (let empty = 0; empty < 2 && Date.now() < deadline;) {
+      left = live();
+      empty = left.length ? 0 : empty + 1;
       for (const { pid, id } of left) {
         if (!signalled.has(id)) kill(pid, signal);
         signalled.add(id);

@@ -1,0 +1,22 @@
+diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/src/store.rs
+--- a/core/crates/turnlilt-core/src/store.rs
++++ b/core/crates/turnlilt-core/src/store.rs
+@@ -17,6 +17,8 @@ impl Store {
+             .map_err(|_| CoreError::new(ErrorCode::StoreUnavailable))?;
+         let conn = Connection::open(profile_dir.join(DATABASE_FILE)).map_err(open_error)?;
+         // One root core per profile: the first exclusive transaction keeps the file lock until close.
++        conn.pragma_update(None, "journal_mode", "MEMORY")
++            .map_err(open_error)?;
+         conn.pragma_update(None, "locking_mode", "EXCLUSIVE")
+             .map_err(open_error)?;
+         // A held profile is reported at once rather than after rusqlite's 5 s busy wait.
+@@ -97,7 +99,8 @@ impl Store {
+             return Err(CoreError::new(ErrorCode::StoreWriteFailed));
+         }
+         tx.commit().map_err(failed)?;
+-        Ok((state, changed))
++        let _ = (state, changed);
++        Err(CoreError::new(ErrorCode::StoreWriteFailed))
+     }
+ }
+ 

@@ -248,6 +248,14 @@ class Journey {
     return rows;
   }
 
+  /** Copies the store first, because the running app holds the lock on the original. */
+  checkStoreWhileOpen(id, profile, expected) {
+    const copy = this.profile('store-copy');
+    fs.mkdirSync(copy);
+    fs.copyFileSync(path.join(profile, 'turnlilt.sqlite3'), path.join(copy, 'turnlilt.sqlite3'));
+    this.checkStore(id, copy, expected);
+  }
+
   checkStore(id, profile, expected) {
     const rows = this.query(profile, 'SELECT keep_suggestions_floating AS value, revision FROM preferences');
     this.check(id, rows.length === 1 && rows[0].value === expected.value && rows[0].revision === expected.revision,

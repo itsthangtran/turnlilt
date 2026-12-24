@@ -25,7 +25,8 @@ Preconditions: the baseline in the [index](README.md).
 - **Quit.** Run `apps/macos/scripts/verify.sh run quit`. It prints `ok   quit`.
 - **Mismatched parts.** Run `apps/macos/scripts/verify.sh run component-mismatch`. It prints `ok   component-mismatch`. The
   menu shows “Turnlilt components don’t match. Rebuild the app.”
-- **Faults.** Run `apps/macos/scripts/verify.sh faults on-by-default dock-icon window-at-launch` and
+- **Faults.** Run `apps/macos/scripts/verify.sh faults on-by-default dock-icon`,
+  `apps/macos/scripts/verify.sh faults window-at-launch window-at-menu-level` and
   `apps/macos/scripts/verify.sh faults ignored-quit accepts-mismatched-core`. Each one is caught.
 - **Proof.** `launch/01-inspect.png` shows the first menu and `component-mismatch/01-inspect.png` shows the problem.
 

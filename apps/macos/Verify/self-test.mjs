@@ -2,10 +2,11 @@
 // empty captures are rejected, and that every journey has a planted fault.
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { deflateSync } from 'node:zlib';
 
 import { FAULTS, JOURNEYS } from './journeys.mjs';
-import { SESSION, must, processes, removeSession } from './processes.mjs';
+import { SESSION, must, processes, removeSession, start, terminate } from './processes.mjs';
 import { hasContent } from './screenshot.mjs';
 
 /** A PNG without checksums, which screenshot.mjs does not read. `color` returns [r, g, b, a]. */
@@ -50,6 +51,26 @@ function orphan(command, ...args) {
 }
 
 const isRunning = ({ id }) => processes().some((row) => row.id === id);
+
+/** After an interrupt the shell that ran a build dies first, and its children are on their own. */
+async function testInterrupt(report) {
+  // One child takes three seconds to stop. The other leaves a new process behind as it stops.
+  start('/bin/sh', ['-c', `
+    (trap '/bin/sleep 3; exit' TERM; while :; do /bin/sleep 0.1; done; : slow-child) &
+    (trap '/bin/sleep 6117 & exit' TERM; while :; do /bin/sleep 0.1; done; : late-child) &
+    wait`]);
+  await sleep(500);
+  const running = () => processes().filter(({ command }) => /slow-child|^\/bin\/sleep 6117$/.test(command));
+  const parents = new Set(running().map(({ pid }) => pid));
+  report('the slow build runs before the interrupt', parents.size === 3);
+  terminate();
+  await sleep(500);
+  report('a slow child outlives the shell that started it', running().some(({ ppid }) => !parents.has(ppid)));
+  await removeSession();
+  const left = running();
+  report('cleanup waits for a slow child and stops one started during the interrupt', left.length === 0);
+  for (const { pid } of left) process.kill(pid, 'SIGKILL');
+}
 
 async function testCleanup(report, turnlilt) {
   const near = `${SESSION}-notes`;
@@ -100,6 +121,8 @@ export async function selfTest(turnlilt) {
     report(`${id} has a planted fault`, Object.values(FAULTS).some(({ journey }) => journey === id));
   }
   testCaptures(report);
+  await testInterrupt(report);
+  fs.mkdirSync(SESSION, { mode: 0o700 });
   await testCleanup(report, turnlilt);
   return passed;
 }

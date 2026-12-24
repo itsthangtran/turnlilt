@@ -92,7 +92,7 @@ Post only results that the manifest holds. Never post the other files.
 
 Every run stops what it started and removes its profile, patched sources and lock, also after an error, Ctrl-C, SIGTERM or
 SIGHUP. Evidence stays. Nothing can clean up after SIGKILL, so the next command except `doctor` removes what a killed run
-left.
+left. The lock is held until every process has ended.
 
 Cleanup stops a process only if this or a killed run started it, or if it runs one of our two apps by code signature on a
 path inside the session. A program that merely names a session file is left alone. Never stop Turnlilt by name.
