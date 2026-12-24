@@ -67,7 +67,7 @@ Timing limits, acceptable interruptions and misses remain calibration decisions 
 
 ## Approved M1 run
 
-Approved 2026-12-24. Sprint 0 builds the self-verification environment, then S01, S02 and S03 follow in order. This section overrides the per-sprint approval, acceptance and device-readiness rules below for these items only.
+Approved 2026-12-24. [Sprint 0](phase-00-self-verification.md) builds the self-verification environment, then S01, S02 and S03 follow in order. This section overrides the per-sprint approval, acceptance and device-readiness rules below for these items only.
 
 - **Advance.** A sprint closes when CI is green and an independent verifier passes the exact commit to be merged. The agent then merges it without asking, and the next one can start. Leave its checkbox open until the user accepts M1.
 - **Sprint 0 gate.** Do not start S01 until the verifier drives the real app reliably and catches every planted fault.

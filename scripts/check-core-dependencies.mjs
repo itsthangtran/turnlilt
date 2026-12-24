@@ -3,11 +3,13 @@
 // transitive normal and build edges plus the core's own dev edges, for the host and each
 // supported target under every feature set. Fails closed: any package outside the reviewed
 // list, any forbidden package and any output it cannot parse fails, reporting the path.
+// The bindings graph is linked into the app, so network crates are rejected there too.
 //
 //   node scripts/check-core-dependencies.mjs
 import { execFileSync } from 'node:child_process';
 
 const CORE = 'turnlilt-core';
+const BINDINGS = 'turnlilt-bindings';
 // The three CI runner targets. `null` is the host default, i.e. no --target.
 const TARGETS = [null, 'aarch64-apple-darwin', 'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'];
 const FEATURE_SETS = { default: [], 'no-default-features': ['--no-default-features'], 'all-features': ['--all-features'] };
@@ -34,13 +36,40 @@ const FORBIDDEN = [
   /^eframe$/, /^iced/, /^slint/, /^druid$/, /^fltk/, /^qt/, /^xcb/, /^x11/, /^wayland-/, /^sdl2/,
 ];
 
+// Network clients, servers, transports and TLS. M1 sends nothing.
+const NETWORK = [
+  /^reqwest/, /^hyper($|-)/, /^ureq/, /^curl/, /^isahc$/, /^surf$/, /^attohttpc$/, /^minreq$/, /^https?($|-)/, /^httparse$/,
+  /^h[23]($|-)/, /^axum/, /^actix/, /^warp$/, /^rocket/, /^tiny_http$/, /^tonic/, /^tower-http$/, /tungstenite$/, /^websocket/,
+  /^(tokio-|futures-|hyper-|async-)?(rustls|native-tls|openssl)/, /^boring/, /^s2n-/, /^quinn/, /^quiche$/, /^libp2p/,
+  /^mio$/, /^socket2$/, /^hickory-/, /^trust-dns/, /^ssh2$/, /^russh/, /^lettre$/,
+];
+
+// Each must be rejected as forbidden by the negative control below.
+const NETWORK_SAMPLES = [
+  'reqwest', 'hyper', 'hyper-util', 'ureq', 'curl', 'curl-sys', 'http', 'http-body', 'h2', 'h3-quinn', 'axum', 'tonic',
+  'tungstenite', 'tokio-tungstenite', 'rustls', 'tokio-rustls', 'hyper-rustls', 'native-tls', 'openssl-sys', 'quinn', 'mio', 'socket2',
+];
+
+const INSTEAD = {
+  'network-crate': 'M1 sends nothing. Remove the crate, or the feature that pulls it in, and keep the work local.',
+  'forbidden-crate': 'Keep bindings, GUI and platform code in turnlilt-bindings or the native app (docs/architecture/platform-boundary.md).',
+  'unreviewed-crate': 'Use the standard library or a reviewed crate, or add the name to REVIEWED in scripts/check-core-dependencies.mjs for review.',
+  'unresolved-graph': 'Make cargo tree --locked succeed for this package, and commit Cargo.lock.',
+};
+const manifestOf = (pkg) => `core/crates/${pkg}/Cargo.toml`;
+const describe = (v) => `${v.manifest}: ${v.rule}: ${v.path}. Instead: ${INSTEAD[v.rule]}`;
+
 const LINE = /^(\d+)(\S+) v\S+(?: \(.*\))?$/;
 
-/** Returns violations for one resolved graph; throws on anything it cannot interpret. */
+/** Resolves one graph with cargo and inspects it. */
 function check(pkg, target, featureArgs) {
   const args = ['tree', '--locked', '-p', pkg, '-e', 'normal,build,dev', '--prefix', 'depth', '-f', '{p}',
     '--charset', 'ascii', ...featureArgs, ...(target ? ['--target', target] : [])];
-  const out = execFileSync('cargo', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  return inspect(pkg, execFileSync('cargo', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }));
+}
+
+/** Returns violations for one `cargo tree` listing; throws on anything it cannot interpret. */
+function inspect(pkg, out) {
   const lines = out.split(/\r?\n/).filter(Boolean);
   const stack = [];
   const violations = new Map();
@@ -60,9 +89,12 @@ function check(pkg, target, featureArgs) {
       continue;
     }
     packages.add(name);
-    const forbidden = FORBIDDEN.some((re) => re.test(name));
-    if ((forbidden || !REVIEWED.has(name)) && !violations.has(name)) {
-      violations.set(name, `${forbidden ? 'forbidden' : 'unreviewed'} ${name}: ${stack.join(' -> ')}`);
+    const matches = (list) => list.some((re) => re.test(name));
+    const rule = matches(NETWORK) ? 'network-crate' : matches(FORBIDDEN) ? 'forbidden-crate' : REVIEWED.has(name) ? null : 'unreviewed-crate';
+    if (rule && !violations.has(name)) {
+      // The nearest workspace crate above it is the one whose manifest brings it in.
+      const owner = stack.slice(0, -1).findLast((parent) => parent.startsWith('turnlilt-'));
+      violations.set(name, { rule, name, manifest: manifestOf(owner), path: stack.join(' -> ') });
     }
   }
   if (stack.length === 0) throw new Error(`cargo tree printed no graph for ${pkg}`);
@@ -70,29 +102,32 @@ function check(pkg, target, featureArgs) {
 }
 
 let failed = false;
-for (const target of TARGETS) {
-  for (const [features, featureArgs] of Object.entries(FEATURE_SETS)) {
-    const label = `target=${target ?? 'host'} features=${features}`;
-    try {
-      const { packages, violations } = check(CORE, target, featureArgs);
-      if (violations.length) {
+for (const pkg of [CORE, BINDINGS]) {
+  for (const target of TARGETS) {
+    for (const [features, featureArgs] of Object.entries(FEATURE_SETS)) {
+      const label = `${pkg} target=${target ?? 'host'} features=${features}`;
+      try {
+        const { packages, violations } = check(pkg, target, featureArgs);
+        const rejected = pkg === CORE ? violations : violations.filter((v) => v.rule === 'network-crate');
+        if (rejected.length) {
+          failed = true;
+          console.log(`FAIL ${label}`);
+          for (const v of rejected) console.log(`  ${describe(v)}`);
+        } else {
+          console.log(`ok   ${label} packages=${packages}`);
+        }
+      } catch (err) {
         failed = true;
-        console.log(`FAIL ${label}`);
-        for (const v of violations) console.log(`  ${v}`);
-      } else {
-        console.log(`ok   ${label} packages=${packages}`);
+        console.log(`FAIL ${label}\n  ${describe({ manifest: manifestOf(pkg), rule: 'unresolved-graph', path: err.message })}`);
       }
-    } catch (err) {
-      failed = true;
-      console.log(`FAIL ${label}: ${err.message}`);
     }
   }
 }
 
 // Negative control: the bindings graph must be rejected, or the gate is not detecting anything.
 try {
-  const { violations } = check('turnlilt-bindings', null, []);
-  if (violations.some((v) => v.startsWith('forbidden uniffi'))) {
+  const { violations } = check(BINDINGS, null, []);
+  if (violations.some((v) => v.rule === 'forbidden-crate' && v.name === 'uniffi')) {
     console.log('ok   negative control: turnlilt-bindings graph is rejected');
   } else {
     failed = true;
@@ -101,6 +136,20 @@ try {
 } catch (err) {
   failed = true;
   console.log(`FAIL negative control: ${err.message}`);
+}
+
+// Negative control: a network crate below a reviewed one must be rejected in both graphs, with
+// the manifest, the rule and its path.
+const missed = NETWORK_SAMPLES.filter((name) => [CORE, BINDINGS].some((pkg) => {
+  const { violations } = inspect(pkg, `0${pkg} v0.1.0\n1rusqlite v0.1.0\n2${name} v0.1.0\n`);
+  return violations.length !== 1
+    || !describe(violations[0]).startsWith(`${manifestOf(pkg)}: network-crate: ${pkg} -> rusqlite -> ${name}. Instead: M1`);
+}));
+if (missed.length) {
+  failed = true;
+  console.log(`FAIL negative control: network crates were not rejected: ${missed.join(', ')}`);
+} else {
+  console.log(`ok   negative control: ${NETWORK_SAMPLES.length} network crates are rejected`);
 }
 
 if (failed) {
