@@ -18,7 +18,8 @@ session start, save or switch. Changes to wording, layout, inference or disclosu
 
 ## Run it
 
-Needs Node 22 and Java 17 or later. The first run downloads `tla2tools.jar` into `.tools/` and checks its SHA-256.
+Needs Node 22 and Java 17 or later. The first run downloads `tla2tools.jar` from the TLA+ release v1.7.4 into `.tools/` and
+checks its SHA-256. The whole check takes about two minutes.
 
 ```sh
 ak host gate -- node scripts/check-formal.mjs
@@ -34,14 +35,15 @@ The run passes only if all of these hold:
 2. Each fault is rejected for its own property, and every other property still holds under that fault.
 3. Each `Never...` claim is refuted, so the interesting situations are reachable.
 
-If the checksum fails, the script deletes the jar and stops. The project can replace files in the v1.8.0 release. Review the
-new file before changing the pin. Never skip the check.
+If the checksum fails, the script deletes the jar and stops. Review the new file before changing the pin. Never skip the
+check. Do not move the pin to v1.8.0: that project replaces the jar in place when it builds.
 
 ## What is checked
 
 | Property | Rule | Harm if broken | Faults that must fail |
 | --- | --- | --- | --- |
-| `OneCapture` | At most one session has an input open in the OS, late handles included. | Two meetings record at once. | `CompetingStartAdmitted`, `LateOpenNotAwaited` |
+| `OneCapture` | At most one session has an input that is or may be open, late handles included. | Two meetings record at once. | `LateOpenNotAwaited`, `UnconfirmedCloseIgnored` |
+| `StartWaitsForCurrent` | Start and Resume are ignored until the current session ends and no switch is pending. | A second session starts by accident. | `CompetingStartAdmitted` |
 | `NoFrameAfterCutoff` | A source accepts no frame past its frozen offset. | Speech after Stop is kept. | `FrameAfterCutoff` |
 | `DestinationWaitsForSave` | A switch opens no input until the previous inputs are closed and the save is complete. | The old meeting is lost or mixed with the new one. | `SwitchBeforeSave`, `SwitchAfterPartialSave` |
 | `StopCancelsPendingStart` | After a user Stop, nothing starts until a new user action. | The app records after the user said stop. | `StopIgnoredWhileSaving` |
@@ -49,34 +51,37 @@ new file before changing the pin. Never skip the check.
 | `SavedIsComplete` | Saved appears only when the store holds every accepted frame. | The user trusts an incomplete note. | `PartialShownAsSaved` |
 | `FreshIdentity` | Each session has its own ID and the right note. | Old results land in a new session. | `ResumeReusesSession`, `SwitchKeepsNote` |
 | `NoInheritedGrant` | A session never uses a text grant given to another. | Text leaves the Mac without consent. | `GrantInherited` |
-| `BlockedSwitchKeepsRecording` | Only a ready destination, a user Stop or a fault ends a recording. | A failed switch loses the meeting. | `BlockedSwitchStops`, `StaleCheckAccepted` |
+| `BlockedSwitchKeepsRecording` | Only a ready destination, a user Stop or a fault ends a recording. This includes a Folder switch. | A failed switch loses the meeting. | `BlockedSwitchStops`, `StaleCheckAccepted`, `FolderSwitchUnchecked` |
+| `CheckOnlyWhileRecording` | A switch is ignored while Preparing, and a capture fault cancels its check. | A switch acts on a meeting that is not recording. | `SwitchWhilePreparing`, `FaultKeepsSwitch` |
 | `DestinationRechecked` | A switch starts only a destination that is still valid. | The app records into the wrong place. | `RecheckSkipped` |
-| `StopTerminates` | Stopping always reaches Cancelled, Saved, Recoverable or Failed. | Saving never ends. | `NoDrainDeadline` |
-| `InputsEventuallyClose` | Once a session stops preparing or recording, each input that opened is closed. | The microphone stays on. | `LateOpenLeaked` |
+| `SwitchNeedsEveryInput` | A switch destination records only if every selected input opened. | The app records with a setup the user did not confirm. | `SwitchStartsPartly` |
+| `StartUsesRemainingInput` | Start and Resume give up only when no input is left. | One bad device loses the meeting. | `StartGivesUpOnOneInput` |
+| `GapIsNotIncomplete` | Losing one of several inputs does not make the meeting incomplete. | A good note looks damaged and blocks a switch. | `GapMarksIncomplete` |
+| `IndicatorStaysOn` | The capture indicator stays on while an input the core opened is or may be open. | The user thinks the microphone is off. | `IndicatorOffAtDeadline` |
+| `StopTerminates` | Stopping always reaches Cancelled, Saved, Recoverable or Failed, even if a device never answers. | Saving never ends. | `NoDrainDeadline`, `StopWaitsForClose` |
+| `InputsEventuallyClose` | Once a session stops preparing or recording, each input that opened is closed, or reported as possibly open while the OS does not confirm. | The microphone stays on without notice. | `LateOpenLeaked` |
 
-`TypeOK` only guards against mistakes in the model.
+`TypeOK` only guards against mistakes in the model. `IndicatorStaysOn` compares the indicator rule with the input states. It
+does not model the interface.
 
 ## Bounds and assumptions
 
-- `pair`: two inputs, two sessions. `chain`: one input, three sessions. Faults use one input and two sessions. One accepted
-  frame per input. A pass says nothing about larger numbers.
+- `pair`: two inputs, two sessions. `chain`: one input, three sessions. Each fault uses the smallest bound that shows it. One
+  accepted frame per input. A pass says nothing about larger numbers.
 - One action in the model is one indivisible step of the coordinator, store or adapter. S02 must keep these steps atomic or
   split them in the model.
-- The last two properties need fairness: the core handles a result that has arrived, the adapter reports each requested
-  close, the drain deadline fires, and the store reports an outcome. The model does not assume that the OS answers an open,
-  that the drain finishes or that the user acts.
+- `StopTerminates` and `InputsEventuallyClose` need fairness: the core handles a result that has arrived, the close and drain
+  deadlines fire, and the store reports an outcome. The model does not assume that the OS answers an open or confirms a
+  close, that the drain finishes or that the user acts. Only the second half of `InputsEventuallyClose` adds that the OS
+  confirms closes. It then requires every input to close.
 - Repeated actions that the design ignores are guards, because they change nothing.
-- These readings fill gaps in the documents. If the documents settle one differently, change the model:
-  - A new session requests its inputs only after every earlier open has been answered and its handle closed. It waits in
-    Preparing, where Stop still works. `LateOpenNotAwaited` shows the overlap without this rule.
+- These readings fill small gaps in the documents. If the documents settle one differently, change the model:
   - Cancelled does not wait for an open that the OS has not answered.
-  - A Folder switch uses the same check, finish and recheck steps as Switch Meeting.
-  - A switch is accepted only while recording, and any start is ignored until the current session ends.
-  - A capture fault while the destination is being checked drops the switch.
-  - If one of two inputs fails during preparation, both failing and continuing are allowed. If one is lost while recording,
-    both a complete and an incomplete result are allowed.
+  - An input lost during preparation counts as one that failed to open.
+  - A meeting can be Saved while an input may still be open, because Saved describes the committed data.
+  - The destination check is blocked while an earlier input may still be open, so the current meeting keeps recording.
 
-**Not covered:** Rust or Swift code, the audio path and its buffers, timing, process crash and recovery, app quit, grant
+**Not covered:** Rust or Swift code, the audio path and its buffers, timing, process crash and recovery, app quit or restart, grant
 revocation, ASR revisions, live replies, summaries, retention, panel visibility, how setup is resolved, and matching an event
 to its occurrence. A late setup commit after Stop is not modeled as a separate reply.
 
@@ -99,7 +104,9 @@ property changed meaning. Fix either before trusting a pass.
 
 ## Coverage
 
-Confirmed against the documents at commit `27e85b2`. Look for later changes with:
+Confirmed against the documents at commit `27e85b2` plus the lifecycle rules added together with this model: the wait for
+earlier opens, the close deadline, partial inputs, ignored actions, the Folder switch steps and the fault during a check.
+Expect only those in this output until the commit moves:
 
 ```sh
 git diff 27e85b2 -- docs/architecture/session-lifecycle.md docs/architecture/platform-boundary.md docs/lld.md docs/product-design.md
@@ -110,16 +117,17 @@ Move this commit forward only after you compare each changed rule with its actio
 | Model action | Defined in |
 | --- | --- |
 | `Start`, `SetupCommitted`, `SetupBlocked` | [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting), [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules) |
-| `OpenInputs`, `CaptureReady` | [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting). The wait for earlier opens is an assumption. |
+| `OpenInputs`, `CaptureReady` | [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting), [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules) |
+| `CloseTimeout`, `WaitingStartBlocked` | [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules), close deadline |
 | `OsOpens`, `OsOpenFails` | [State and effects](../../../docs/architecture/platform-boundary.md#state-and-effects), platform effect and result |
 | `OpenResult`, `CloseDone` | [Threading, ownership and shutdown](../../../docs/architecture/platform-boundary.md#threading-ownership-and-shutdown), [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules) |
-| `AbortPreparation`, `NotStarted` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), step 4 |
+| `AbortPreparation`, `NotStarted` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), step 4, [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting) |
 | `Stop`, `AttemptCancelled` | [Stop and finalization](../../../docs/architecture/session-lifecycle.md#stop-and-finalization), [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules) |
 | `AcceptFrame` | [Audio data path](../../../docs/architecture/platform-boundary.md#audio-data-path) |
 | `LoseInput` | [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting), UX-08 in [Acceptance scenarios](../../../docs/product-design.md#acceptance-scenarios) |
 | `CommitFrame`, `DrainTimeout`, `Finalize`, `ShowOutcome` | [Stop and finalization](../../../docs/architecture/session-lifecycle.md#stop-and-finalization) |
 | `WriteFails` | [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules), retention off |
-| `Resume` | [Continuation](../../../docs/architecture/session-lifecycle.md#continuation), UX-04 |
+| `Resume`, and when `Start` is ignored | [Continuation](../../../docs/architecture/session-lifecycle.md#continuation), UX-04 |
 | `RequestSwitch`, `CancelSwitch`, `PreflightBlocked`, `PreflightReady` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), steps 1 and 2, UX-19, UX-20. Folder switch: [Continuation](../../../docs/architecture/session-lifecycle.md#continuation), UX-13 |
 | `DestinationLost`, `RecheckBlocked`, `RecheckReady` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), steps 3 and 4 |
 | `StaleCheckReply` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), late callbacks |

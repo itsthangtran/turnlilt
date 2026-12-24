@@ -45,14 +45,17 @@ NoCut    == -1
 Terminal == {"Cancelled", "Saved", "Recoverable", "Failed"}
 Live     == {"Preparing", "Recording"}
 Kept     == {"Saved", "Recoverable"}
+Switched == {"folder", "meeting"}
 
 (* Handle states:                                                          *)
 (*   none     never requested       opening  requested, no result yet      *)
 (*   opened   open in the OS, result not yet seen by the core              *)
 (*   open     result accepted       closing  core asked the OS to close    *)
 (*   closed   released              failed   the open failed               *)
-HandleStates == {"none", "opening", "opened", "open", "closing", "closed", "failed"}
-OsOpen       == {"opened", "open", "closing"}
+(*   unconfirmed  the close deadline passed, so the input may still be open *)
+HandleStates == {"none", "opening", "opened", "open", "closing", "unconfirmed", "closed",
+                 "failed"}
+OsOpen       == {"opened", "open", "closing", "unconfirmed"}
 Unresolved   == OsOpen \cup {"opening"}
 
 TypeOK ==
@@ -70,7 +73,7 @@ TypeOK ==
   /\ save \in [Sessions -> {"none", "pending", "expired", "complete", "partial", "failed"}]
   /\ bad \in [Sessions -> BOOLEAN]
   /\ sw \in {"none", "preflight", "finish", "recheck"}
-  /\ swKind \in {"none", "folder", "meeting"}
+  /\ swKind \in {"none"} \cup Switched
   /\ destOk \in BOOLEAN
   /\ stale \in BOOLEAN
   /\ userStop \in BOOLEAN
@@ -103,8 +106,17 @@ idVars     == <<n, kind, sid, note, grant>>
 
 Active == n > 0 /\ st[n] \notin Terminal
 
-\* No input that the core knows to be open is still open.
-KnownInputsClosed(s) == \A i \in Inputs : dev[s][i] \notin {"open", "closing"}
+\* Every input that the core knows about is closed or has passed its close deadline.
+InputsSettled(s) == \A i \in Inputs : dev[s][i] \notin {"open", "closing"}
+
+\* An input may still be open after its close deadline. No new session may start.
+MayStillBeOpen == \E s \in Sessions, i \in Inputs : dev[s][i] = "unconfirmed"
+
+\* What the capture indicator shows.
+IndicatorOn ==
+  \E s \in Sessions, i \in Inputs :
+    dev[s][i] \in {"open", "closing"}
+      \cup (IF Fault = "IndicatorOffAtDeadline" THEN {} ELSE {"unconfirmed"})
 
 \* No earlier session has an input that is open or could still open.
 EarlierInputsResolved(s) ==
@@ -152,8 +164,9 @@ Begin(k, noteId) ==
 (* design ignores changes nothing, so it appears here as a guard.          *)
 
 MayStart ==
-  \/ ~Active /\ sw = "none"
-  \/ Fault = "CompetingStartAdmitted" /\ sw = "none" /\ Active /\ st[n] = "Recording"
+  /\ sw = "none"
+  /\ ~Active \/ (Fault = "CompetingStartAdmitted" /\ n > 0 /\ st[n] # "Preparing")
+  /\ ~MayStillBeOpen \/ Fault = "UnconfirmedCloseIgnored"
 
 Start ==
   /\ MayStart
@@ -162,17 +175,18 @@ Start ==
   /\ UNCHANGED switchVars
 
 Resume ==
-  /\ ~Active /\ sw = "none"
+  /\ MayStart
   /\ \E t \in 1..n : st[t] \in Kept /\ Begin("resume", note[t])
   /\ userStop' = FALSE
   /\ UNCHANGED switchVars
 
 \* Switch Meeting or a Folder switch. The destination may already be blocked.
 RequestSwitch ==
-  /\ n > 0 /\ st[n] = "Recording" /\ sw = "none"
+  /\ n > 0 /\ sw = "none"
+  /\ st[n] = "Recording" \/ (Fault = "SwitchWhilePreparing" /\ st[n] = "Preparing")
   /\ n < MaxSessions
   /\ sw' = "preflight"
-  /\ swKind' \in {"folder", "meeting"}
+  /\ swKind' \in Switched
   /\ destOk' \in BOOLEAN
   /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, save, bad, stale, userStop>>
 
@@ -211,16 +225,25 @@ SetupBlocked(s) ==
   /\ st' = [st EXCEPT ![s] = "Failed"]
   /\ UNCHANGED <<idVars, setup, dev, acc, cut, com, save, bad, switchVars, userStop>>
 
-\* The guard on earlier inputs is an assumption. The documents do not state it for a
-\* Start that follows a cancelled one. The fault LateOpenNotAwaited shows why it is needed.
+\* Wait in Preparing until every earlier open is answered and its handle closed.
 OpenInputs(s) ==
   /\ st[s] = "Preparing" /\ setup[s] /\ ~bad[s]
   /\ \A i \in Inputs : dev[s][i] = "none"
   /\ \/ EarlierInputsResolved(s)
-     \/ Fault = "CompetingStartAdmitted"
-     \/ Fault = "LateOpenNotAwaited" /\ \A t \in 1..(s - 1) : KnownInputsClosed(t)
+     \/ /\ Fault = "LateOpenNotAwaited" /\ ~MayStillBeOpen
+        /\ \A t \in 1..(s - 1) : InputsSettled(t)
+     \/ /\ Fault = "UnconfirmedCloseIgnored"
+        /\ \A t \in 1..(s - 1), i \in Inputs : dev[t][i] \notin Unresolved \ {"unconfirmed"}
   /\ dev' = [dev EXCEPT ![s] = [i \in Inputs |-> "opening"]]
   /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, bad, switchVars, userStop>>
+
+\* An earlier input may still be open, so a session that waits for it ends.
+WaitingStartBlocked(s) ==
+  /\ st[s] = "Preparing" /\ MayStillBeOpen
+  /\ Fault # "UnconfirmedCloseIgnored"
+  /\ \A i \in Inputs : dev[s][i] = "none"
+  /\ st' = [st EXCEPT ![s] = "Failed"]
+  /\ UNCHANGED <<idVars, setup, dev, acc, cut, com, save, bad, switchVars, userStop>>
 
 \* The OS answers an open request, at any time or never.
 OsOpens(s, i) ==
@@ -243,18 +266,33 @@ OpenResult(s, i) ==
   /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, bad, switchVars, userStop>>
 
 \* The second case never arises in the design. It lets the fault LateOpenAccepted clean up.
+AwaitsClose(s, i) ==
+  \/ dev[s][i] = "closing"
+  \/ dev[s][i] = "open" /\ st[s] \notin Live
+
+\* The OS confirms a close, in time, late or never.
 CloseDone(s, i) ==
-  /\ \/ dev[s][i] = "closing"
-     \/ dev[s][i] = "open" /\ st[s] \notin Live
+  /\ AwaitsClose(s, i) \/ dev[s][i] = "unconfirmed"
   /\ dev' = [dev EXCEPT ![s][i] = "closed"]
   /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, bad, switchVars, userStop>>
 
-\* Every request is answered and at least one input is open. Whether one failed input ends
-\* preparation or leaves a gap is unclear in the documents, so the model allows both.
+CloseTimeout(s, i) ==
+  /\ AwaitsClose(s, i)
+  /\ dev' = [dev EXCEPT ![s][i] = "unconfirmed"]
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, bad, switchVars, userStop>>
+
+\* Start and Resume go on without a failed input. A switch needs every selected input,
+\* because the user confirmed the displayed setup.
+NeedsEveryInput(s) ==
+  \/ kind[s] \in Switched /\ Fault # "SwitchStartsPartly"
+  \/ kind[s] \notin Switched /\ Fault = "StartGivesUpOnOneInput"
+
+\* Every request is answered and enough inputs are open.
 CaptureReady(s) ==
   /\ st[s] = "Preparing" /\ setup[s] /\ ~bad[s]
   /\ \A i \in Inputs : dev[s][i] \notin {"none", "opening", "opened"}
   /\ \E i \in Inputs : dev[s][i] = "open"
+  /\ NeedsEveryInput(s) => \A i \in Inputs : dev[s][i] = "open"
   /\ st' = [st EXCEPT ![s] = "Recording"]
   /\ save' = [save EXCEPT ![s] = "pending"]
   /\ cut' = [cut EXCEPT ![s] = [i \in Inputs |-> IF dev[s][i] = "open" THEN NoCut ELSE 0]]
@@ -262,23 +300,24 @@ CaptureReady(s) ==
 
 AbortPreparation(s) ==
   /\ st[s] = "Preparing" /\ ~bad[s]
-  /\ \E i \in Inputs : dev[s][i] \in {"failed", "closing", "closed"}
+  /\ LET lost == {i \in Inputs : dev[s][i] \in {"failed", "closing", "unconfirmed", "closed"}}
+     IN lost = Inputs \/ (lost # {} /\ NeedsEveryInput(s))
   /\ bad' = [bad EXCEPT ![s] = TRUE]
   /\ CloseOpenInputs(s)
   /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, switchVars, userStop>>
 
 NotStarted(s) ==
-  /\ st[s] = "Preparing" /\ bad[s] /\ KnownInputsClosed(s)
+  /\ st[s] = "Preparing" /\ bad[s] /\ InputsSettled(s)
   /\ st' = [st EXCEPT ![s] = "Failed"]
   /\ UNCHANGED <<idVars, setup, dev, acc, cut, com, save, bad, switchVars, userStop>>
 
 ---------------------------------------------------------------------------
 (* Recording *)
 
-\* A frame reaches the core, also from an input that is closing. Frames that the gate
-\* rejects change nothing.
+\* A frame reaches the core, also from an input that should have closed. Frames that the
+\* gate rejects change nothing.
 AcceptFrame(s, i) ==
-  /\ dev[s][i] \in {"open", "closing"}
+  /\ dev[s][i] \in {"open", "closing", "unconfirmed"}
   /\ save[s] = "pending"
   /\ acc[s][i] < MaxFrames
   /\ cut[s][i] = NoCut \/ Fault = "FrameAfterCutoff"
@@ -290,10 +329,10 @@ EndCapture(s) ==
   /\ st' = [st EXCEPT ![s] = "Stopping"]
   /\ bad' = [bad EXCEPT ![s] = TRUE]
   /\ FreezeOffsets(s)
-  /\ IF sw = "preflight" THEN DropSwitch ELSE UNCHANGED switchVars
+  /\ IF sw = "preflight" /\ Fault # "FaultKeepsSwitch" THEN DropSwitch ELSE UNCHANGED switchVars
 
-\* An input ends by itself. Losing the last one ends the capture. After losing one of two,
-\* the documents do not say whether the meeting still counts as complete: allow both.
+\* An input ends by itself. Losing one leaves a gap and the meeting can still be Saved.
+\* Losing the last one ends the capture as incomplete.
 LoseInput(s, i) ==
   /\ st[s] \in Live /\ dev[s][i] = "open"
   /\ dev' = [dev EXCEPT ![s][i] = "closing"]
@@ -301,7 +340,7 @@ LoseInput(s, i) ==
      THEN UNCHANGED <<st, cut, bad, switchVars>>
      ELSE IF \E j \in Inputs \ {i} : dev[s][j] = "open"
           THEN /\ cut' = [cut EXCEPT ![s][i] = acc[s][i]]
-               /\ \E b \in BOOLEAN : bad' = [bad EXCEPT ![s] = @ \/ b]
+               /\ bad' = [bad EXCEPT ![s] = Fault = "GapMarksIncomplete"]
                /\ UNCHANGED <<st, switchVars>>
           ELSE EndCapture(s)
   /\ UNCHANGED <<idVars, setup, acc, com, save, userStop>>
@@ -331,16 +370,19 @@ DrainTimeout(s) ==
   /\ bad' = [bad EXCEPT ![s] = TRUE]
   /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, switchVars, userStop>>
 
-\* The store finishes the transcript and media status in one transaction.
+\* The store finishes the transcript and media status in one transaction. An unconfirmed
+\* close does not hold it up.
 Finalize(s) ==
-  /\ st[s] = "Stopping" /\ KnownInputsClosed(s)
+  /\ st[s] = "Stopping" /\ InputsSettled(s)
+  /\ Fault = "StopWaitsForClose" => \A i \in Inputs : dev[s][i] # "unconfirmed"
   /\ save[s] = "expired" \/ (save[s] = "pending" /\ com[s] = acc[s])
   /\ save' = [save EXCEPT ![s] =
        IF save[s] = "pending" /\ ~bad[s] THEN "complete"
        ELSE IF \E i \in Inputs : com[s][i] > 0 THEN "partial" ELSE "failed"]
   /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, bad, switchVars, userStop>>
 
-\* The session receives the outcome. A pending switch goes on only after a complete save.
+\* The session receives the outcome. A pending switch goes on only after a complete save
+\* with every input closed.
 ShowOutcome(s) ==
   /\ st[s] = "Stopping" /\ save[s] \in {"complete", "partial", "failed"}
   /\ st' = [st EXCEPT ![s] =
@@ -348,7 +390,8 @@ ShowOutcome(s) ==
        THEN "Saved"
        ELSE IF save[s] = "partial" THEN "Recoverable" ELSE "Failed"]
   /\ IF s = n /\ sw = "finish"
-     THEN IF save[s] = "complete" \/ (Fault = "SwitchAfterPartialSave" /\ save[s] = "partial")
+     THEN IF /\ ~MayStillBeOpen
+             /\ save[s] = "complete" \/ (Fault = "SwitchAfterPartialSave" /\ save[s] = "partial")
           THEN sw' = "recheck" /\ UNCHANGED <<swKind, destOk, stale>>
           ELSE DropSwitch
      ELSE UNCHANGED switchVars
@@ -356,7 +399,7 @@ ShowOutcome(s) ==
 
 \* Stopped before capture. Opens without an answer do not hold up the user.
 AttemptCancelled(s) ==
-  /\ st[s] = "Stopping" /\ save[s] = "none" /\ KnownInputsClosed(s)
+  /\ st[s] = "Stopping" /\ save[s] = "none" /\ InputsSettled(s)
   /\ st' = [st EXCEPT ![s] = "Cancelled"]
   /\ UNCHANGED <<idVars, setup, dev, acc, cut, com, save, bad, switchVars, userStop>>
 
@@ -370,14 +413,18 @@ DestinationLost ==
   /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, save, bad, sw, swKind, stale, userStop>>
 
 PreflightBlocked ==
-  /\ sw = "preflight" /\ ~destOk
+  /\ sw = "preflight"
+  /\ ~destOk \/ MayStillBeOpen
   /\ SwitchAnswered
   /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, save, bad, userStop>>
 
 \* The destination is ready: apply the normal Stop cutoff to the current session.
 PreflightReady ==
-  /\ sw = "preflight"
-  /\ destOk \/ Fault = "BlockedSwitchStops" \/ (Fault = "StaleCheckAccepted" /\ stale)
+  /\ sw = "preflight" /\ st[n] = "Recording"
+  /\ \/ destOk /\ ~MayStillBeOpen
+     \/ Fault = "BlockedSwitchStops"
+     \/ Fault = "StaleCheckAccepted" /\ stale
+     \/ Fault = "FolderSwitchUnchecked" /\ swKind = "folder"
   /\ sw' = "finish"
   /\ st' = [st EXCEPT ![n] = "Stopping"]
   /\ CloseOpenInputs(n)
@@ -397,7 +444,7 @@ RecheckBlocked ==
 
 RecheckReady ==
   /\ \/ sw = "recheck"
-     \/ Fault = "SwitchBeforeSave" /\ sw = "finish" /\ KnownInputsClosed(n)
+     \/ Fault = "SwitchBeforeSave" /\ sw = "finish" /\ InputsSettled(n)
   /\ destOk \/ Fault = "RecheckSkipped"
   /\ Begin(swKind, IF swKind = "folder" \/ Fault = "SwitchKeepsNote" THEN note[n] ELSE n + 1)
   /\ SwitchAnswered
@@ -405,35 +452,35 @@ RecheckReady ==
 
 ---------------------------------------------------------------------------
 
-\* Steps that Turnlilt and its adapters must take once they are possible.
+\* Steps that Turnlilt itself must take once they are possible.
 Progress ==
   \E s \in Sessions :
-    \/ NotStarted(s) \/ AttemptCancelled(s)
+    \/ NotStarted(s) \/ AttemptCancelled(s) \/ WaitingStartBlocked(s)
     \/ DrainTimeout(s) \/ Finalize(s) \/ ShowOutcome(s)
-    \/ \E i \in Inputs : OpenResult(s, i) \/ CloseDone(s, i)
+    \/ \E i \in Inputs : OpenResult(s, i) \/ CloseTimeout(s, i)
 
 Next ==
   \/ Start \/ Resume \/ RequestSwitch \/ CancelSwitch \/ Stop
   \/ DestinationLost \/ PreflightBlocked \/ PreflightReady
   \/ StaleCheckReply \/ RecheckBlocked \/ RecheckReady
   \/ \E s \in Sessions :
-       \/ SetupCommitted(s) \/ SetupBlocked(s) \/ OpenInputs(s)
+       \/ SetupCommitted(s) \/ SetupBlocked(s) \/ OpenInputs(s) \/ WaitingStartBlocked(s)
        \/ CaptureReady(s) \/ AbortPreparation(s) \/ NotStarted(s)
        \/ WriteFails(s) \/ DrainTimeout(s) \/ Finalize(s)
        \/ ShowOutcome(s) \/ AttemptCancelled(s)
        \/ \E i \in Inputs :
             \/ OsOpens(s, i) \/ OsOpenFails(s, i) \/ OpenResult(s, i)
-            \/ CloseDone(s, i) \/ AcceptFrame(s, i) \/ LoseInput(s, i)
+            \/ CloseDone(s, i) \/ CloseTimeout(s, i) \/ AcceptFrame(s, i) \/ LoseInput(s, i)
             \/ CommitFrame(s, i)
 
-\* Not assumed: that the OS ever answers an open, that the drain ever finishes, or that the
-\* user does anything.
+\* Not assumed: that the OS ever answers an open or confirms a close, that the drain ever
+\* finishes, or that the user does anything.
 Spec == Init /\ [][Next]_vars /\ WF_vars(Progress)
 
 ---------------------------------------------------------------------------
 (* Safety *)
 
-\* At most one session has an input open in the OS, late handles included.
+\* At most one session has an input that is or may be open in the OS, late handles included.
 OneCapture ==
   Cardinality({s \in Sessions : \E i \in Inputs : dev[s][i] \in OsOpen}) <= 1
 
@@ -445,7 +492,7 @@ NoFrameAfterCutoff ==
 \* and the store has a complete save.
 DestinationWaitsForSave ==
   \A s \in 2..MaxSessions :
-    (kind[s] \in {"folder", "meeting"} /\ \E i \in Inputs : dev[s][i] # "none")
+    (kind[s] \in Switched /\ \E i \in Inputs : dev[s][i] # "none")
       => save[s - 1] = "complete" /\ \A i \in Inputs : dev[s - 1][i] \notin Unresolved
 
 \* After a user Stop nothing is pending, preparing or recording until a new user action.
@@ -473,14 +520,45 @@ FreshIdentity ==
 NoInheritedGrant ==
   \A s \in Sessions : grant[s] \in {0, s}
 
-\* Without a user Stop or a capture fault, only a ready destination ends a recording.
+\* The capture indicator stays on while an input that the core opened is or may be open.
+IndicatorStaysOn ==
+  (\E s \in Sessions, i \in Inputs : dev[s][i] \in OsOpen \ {"opened"}) => IndicatorOn
+
+\* Losing one of several inputs leaves a gap. It does not make the meeting incomplete.
+GapIsNotIncomplete ==
+  \A s \in Sessions : st[s] = "Recording" => ~bad[s]
+
+\* A destination is checked only while the current meeting records. A switch is ignored
+\* while Preparing and a capture fault cancels it.
+CheckOnlyWhileRecording ==
+  sw = "preflight" => st[n] = "Recording"
+
+\* A switch ends a recording only when its destination is ready. A Folder switch is no
+\* exception. Without a user Stop or a switch, only a fault ends a recording.
 BlockedSwitchKeepsRecording ==
-  [][ (n > 0 /\ st[n] = "Recording" /\ st'[n] = "Stopping" /\ ~userStop' /\ ~bad'[n])
-        => sw = "preflight" /\ destOk ]_vars
+  [][ (n > 0 /\ st[n] = "Recording" /\ st'[n] = "Stopping" /\ ~userStop')
+        => \/ bad'[n]
+           \/ sw = "preflight" /\ destOk /\ ~MayStillBeOpen ]_vars
 
 \* A switch creates its session only while the destination is still valid.
 DestinationRechecked ==
-  [][ (n' = n + 1 /\ kind'[n'] \in {"folder", "meeting"}) => destOk ]_vars
+  [][ (n' = n + 1 /\ kind'[n'] \in Switched) => destOk ]_vars
+
+\* Start and Resume are ignored until the current session ends and no switch is pending.
+StartWaitsForCurrent ==
+  [][ (n' = n + 1 /\ kind'[n'] \notin Switched) => ~Active /\ sw = "none" ]_vars
+
+\* A switch destination records only if every selected input opened.
+SwitchNeedsEveryInput ==
+  [][ \A s \in Sessions :
+        (kind[s] \in Switched /\ st[s] = "Preparing" /\ st'[s] = "Recording")
+          => \A i \in Inputs : dev[s][i] = "open" ]_vars
+
+\* Start and Resume give up only when no input is left.
+StartUsesRemainingInput ==
+  [][ \A s \in Sessions :
+        (kind[s] \notin Switched /\ st[s] = "Preparing" /\ ~bad[s] /\ bad'[s])
+          => \A i \in Inputs : dev[s][i] \notin {"opening", "opened", "open"} ]_vars
 
 ---------------------------------------------------------------------------
 (* Liveness, under the fairness in Spec *)
@@ -488,10 +566,17 @@ DestinationRechecked ==
 StopTerminates ==
   \A s \in Sessions : (st[s] = "Stopping") ~> (st[s] \in Terminal)
 
-\* Once its session no longer prepares or records, every input that opened is closed.
+\* The OS confirms every close, even if it is late. Only the next property uses this.
+OsConfirmsCloses == WF_vars(\E s \in Sessions, i \in Inputs : CloseDone(s, i))
+
+\* Once its session no longer prepares or records, every input that opened is closed. If the
+\* OS never confirms the close, the user is told that the input may still be open.
 InputsEventuallyClose ==
-  \A s \in Sessions, i \in Inputs :
-    (dev[s][i] \in OsOpen /\ st[s] \notin Live) ~> (dev[s][i] = "closed")
+  /\ \A s \in Sessions, i \in Inputs :
+       (dev[s][i] \in OsOpen /\ st[s] \notin Live) ~> (dev[s][i] \in {"closed", "unconfirmed"})
+  /\ OsConfirmsCloses =>
+       \A s \in Sessions, i \in Inputs :
+         (dev[s][i] \in OsOpen /\ st[s] \notin Live) ~> (dev[s][i] = "closed")
 
 ---------------------------------------------------------------------------
 (* Reachability. Each claim says that a situation never happens. The       *)
@@ -509,6 +594,26 @@ NeverRecordingAfterResume ==
   ~ (n > 1 /\ kind[n] = "resume" /\ st[n] = "Recording")
 NeverRecordingOnOneInput ==
   ~ (n > 0 /\ st[n] = "Recording" /\ \E i \in Inputs : dev[n][i] = "closed")
+NeverStartWithoutFailedInput ==
+  ~ (n > 0 /\ st[n] = "Recording" /\ \E i \in Inputs : dev[n][i] = "failed")
+NeverPartialDestinationClosed ==
+  ~ \E s \in Sessions : /\ kind[s] = "meeting" /\ st[s] = "Failed"
+                        /\ \E i, j \in Inputs : dev[s][i] = "closed" /\ dev[s][j] = "failed"
+NeverSavedWithGap ==
+  [][ ~ \E s \in Sessions, i \in Inputs :
+          /\ st[s] = "Stopping" /\ st'[s] = "Saved"
+          /\ dev[s][i] = "failed" ]_vars
+NeverSavedWithInputMaybeOpen ==
+  ~ \E s \in Sessions, i \in Inputs : st[s] = "Saved" /\ dev[s][i] = "unconfirmed"
+NeverStartAfterLateClose ==
+  [][ ~(MayStillBeOpen /\ ~MayStillBeOpen' /\ ~Active /\ n > 0 /\ n < MaxSessions) ]_vars
+NeverWaitingStartBlocked ==
+  ~ (n > 1 /\ st[n] = "Failed" /\ setup[n] /\ MayStillBeOpen /\ \A i \in Inputs : dev[n][i] = "none")
+NeverStopWhileWaitingForLateOpen ==
+  [][ ~(n > 1 /\ st[n] = "Preparing" /\ setup[n] /\ ~EarlierInputsResolved(n)
+        /\ ~userStop /\ userStop') ]_vars
+NeverFaultDuringCheck ==
+  [][ ~(sw = "preflight" /\ sw' = "none" /\ st[n] = "Recording" /\ bad'[n]) ]_vars
 NeverRecoverable ==
   ~ \E s \in Sessions : st[s] = "Recoverable"
 NeverFailedAfterCapture ==
@@ -526,5 +631,7 @@ NeverPreflightBlocked ==
 NeverRecheckBlocked ==
   [][ ~(sw = "recheck" /\ sw' = "none" /\ ~userStop' /\ n' = n) ]_vars
 NeverSwitchDroppedAfterBadSave ==
-  [][ ~(sw = "finish" /\ sw' = "none" /\ ~userStop') ]_vars
+  [][ ~(sw = "finish" /\ sw' = "none" /\ ~userStop' /\ save[n] # "complete") ]_vars
+NeverSwitchDroppedForInputMaybeOpen ==
+  [][ ~(sw = "finish" /\ sw' = "none" /\ ~userStop' /\ save[n] = "complete") ]_vars
 =============================================================================

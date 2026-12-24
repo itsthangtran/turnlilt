@@ -16,29 +16,33 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const JAR = join(ROOT, '.tools', 'tla2tools.jar');
-const JAR_URL = 'https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar';
-const JAR_SHA256 = '146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89';
+const JAR_URL = 'https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar';
+const JAR_SHA256 = '936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88';
 
 const MODULE = 'SessionLifecycle';
 const SOURCE = readFileSync(join(ROOT, 'formal', `${MODULE}.tla`), 'utf8');
 
 const INVARIANTS = ['TypeOK', 'OneCapture', 'NoFrameAfterCutoff', 'DestinationWaitsForSave', 'StopCancelsPendingStart',
-  'LateOpenNeverRecords', 'SavedIsComplete', 'FreshIdentity', 'NoInheritedGrant'];
-const TEMPORAL = ['BlockedSwitchKeepsRecording', 'DestinationRechecked', 'StopTerminates', 'InputsEventuallyClose'];
+  'LateOpenNeverRecords', 'SavedIsComplete', 'FreshIdentity', 'NoInheritedGrant', 'IndicatorStaysOn',
+  'GapIsNotIncomplete', 'CheckOnlyWhileRecording'];
+const TEMPORAL = ['BlockedSwitchKeepsRecording', 'DestinationRechecked', 'StartWaitsForCurrent', 'SwitchNeedsEveryInput',
+  'StartUsesRemainingInput', 'StopTerminates', 'InputsEventuallyClose'];
 const PROPERTIES = [...INVARIANTS, ...TEMPORAL];
 
 // Bounds. `pair` covers both inputs, `chain` covers effects that need a third session.
-// The faults need neither, so they run on the smallest one.
+// Faults run on the smallest bound that can show them.
 const BOUNDS = {
   pair: { inputs: ['mic', 'system'], sessions: 2 },
   chain: { inputs: ['mic'], sessions: 3 },
   small: { inputs: ['mic'], sessions: 2 },
+  single: { inputs: ['mic', 'system'], sessions: 1 },
 };
 
 // Fault in the module -> the one property that must reject it.
 const FAULTS = {
-  CompetingStartAdmitted: 'OneCapture',
   LateOpenNotAwaited: 'OneCapture',
+  UnconfirmedCloseIgnored: 'OneCapture',
+  CompetingStartAdmitted: 'StartWaitsForCurrent',
   FrameAfterCutoff: 'NoFrameAfterCutoff',
   SwitchBeforeSave: 'DestinationWaitsForSave',
   SwitchAfterPartialSave: 'DestinationWaitsForSave',
@@ -50,10 +54,20 @@ const FAULTS = {
   GrantInherited: 'NoInheritedGrant',
   BlockedSwitchStops: 'BlockedSwitchKeepsRecording',
   StaleCheckAccepted: 'BlockedSwitchKeepsRecording',
+  FolderSwitchUnchecked: 'BlockedSwitchKeepsRecording',
   RecheckSkipped: 'DestinationRechecked',
+  SwitchWhilePreparing: 'CheckOnlyWhileRecording',
+  FaultKeepsSwitch: 'CheckOnlyWhileRecording',
+  IndicatorOffAtDeadline: 'IndicatorStaysOn',
+  GapMarksIncomplete: 'GapIsNotIncomplete',
+  SwitchStartsPartly: 'SwitchNeedsEveryInput',
+  StartGivesUpOnOneInput: 'StartUsesRemainingInput',
   NoDrainDeadline: 'StopTerminates',
+  StopWaitsForClose: 'StopTerminates',
   LateOpenLeaked: 'InputsEventuallyClose',
 };
+// Faults about losing one input of several need two inputs. The others run on `small`.
+const FAULT_BOUNDS = { GapMarksIncomplete: 'single', StartGivesUpOnOneInput: 'single', SwitchStartsPartly: 'pair' };
 
 // Claims to refute. Read from the module so that a new one cannot be forgotten here.
 const CLAIMS = [...SOURCE.matchAll(/^(Never\w+) ==\n\s*(\S)/gm)].map(([, name, first]) => ({ name, temporal: first === '[' }));
@@ -92,7 +106,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exi
 const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', 'java') : 'java';
 let runs = 0;
 
-/** Runs TLC once. Returns the exit code, the violated property names and the state counts. */
+/** Runs TLC once. Returns the exit code, the output and the state counts. */
 async function tlc({ bounds, fault = 'none', invariants = [], temporal = [], workers = '1', coverage = false }) {
   const dir = join(scratch, String(runs += 1));
   mkdirSync(dir);
@@ -111,7 +125,7 @@ async function tlc({ bounds, fault = 'none', invariants = [], temporal = [], wor
     '',
   ].join('\n'));
   const args = ['-XX:+UseParallelGC', `-Djava.io.tmpdir=${dir}`, '-cp', JAR, 'tlc2.TLC', '-workers', workers,
-    '-metadir', join(dir, 'states'), '-noGenerateSpecTE', ...(coverage ? ['-coverage', '1'] : []), MODULE];
+    '-metadir', join(dir, 'states'), '-lncheck', 'final', ...(coverage ? ['-coverage', '1'] : []), MODULE];
   const started = Date.now();
   let out = '';
   const code = await new Promise((resolve, reject) => {
@@ -127,26 +141,35 @@ async function tlc({ bounds, fault = 'none', invariants = [], temporal = [], wor
   return {
     code,
     out,
+    properties: [...invariants, ...temporal],
     seconds: (Date.now() - started) / 1000,
     generated: counts?.[1].replaceAll(',', '') ?? '?',
     distinct: counts?.[2].replaceAll(',', '') ?? '?',
   };
 }
 
-const VIOLATED = /^Error: (?:Invariant|Action property|Temporal property) (\w+) (?:is|was) violated\.$/gm;
+/** Names of the violated properties. TLC does not name a liveness property, so that needs a run with only one. */
+function violations({ out, properties }) {
+  const names = [...out.matchAll(/^Error: (?:Invariant|Action property) (\w+) is violated\.$/gm)].map((m) => m[1]);
+  if (/^Error: Temporal properties were violated\.$/m.test(out)) {
+    names.push(properties.length === 1 ? properties[0] : 'a liveness property');
+  }
+  return names;
+}
+
 const PASSED = 'Model checking completed. No error has been found.';
 
 /** Null when TLC finished and found nothing, else the reason. */
 function notClean(run) {
   if (run.code === 0 && run.out.includes(PASSED)) return null;
-  const names = [...run.out.matchAll(VIOLATED)].map((m) => m[1]);
+  const names = violations(run);
   return names.length ? `violates ${names.join(', ')}` : `TLC exit ${run.code} without a result`;
 }
 
 /** Null when TLC rejected the model for exactly this property, else the reason. */
 function notRejected(run, property) {
   if (run.code === 0) return `accepted, but ${property} must fail`;
-  const names = [...run.out.matchAll(VIOLATED)].map((m) => m[1]);
+  const names = violations(run);
   if ((run.code === 12 || run.code === 13) && names.length === 1 && names[0] === property) return null;
   return names.length ? `rejected for ${names.join(', ')}, not ${property}` : `TLC exit ${run.code} without a result`;
 }
@@ -162,7 +185,10 @@ const only = (names) => ({
   temporal: TEMPORAL.filter((p) => names.includes(p)),
 });
 const claimRun = ({ name, temporal }) => tlc({ bounds: BOUNDS.pair, [temporal ? 'temporal' : 'invariants']: [name] });
-const faultRun = (fault, names) => tlc({ bounds: BOUNDS.small, fault, ...only(names) });
+function faultRun(fault, names) {
+  const bounds = FAULT_BOUNDS[fault] ?? 'small';
+  return tlc({ bounds: BOUNDS[bounds], fault, ...only(names), workers: bounds === 'pair' ? 'auto' : '1' });
+}
 
 let failed = false;
 const row = (...cells) => console.log(cells.map((c, i) => String(c).padEnd([5, 34, 28, 10, 10, 0][i])).join(' ').trimEnd());
