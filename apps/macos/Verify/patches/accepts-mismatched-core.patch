@@ -1,0 +1,12 @@
+diff --git a/apps/macos/scripts/build.sh b/apps/macos/scripts/build.sh
+--- a/apps/macos/scripts/build.sh
++++ b/apps/macos/scripts/build.sh
+@@ -36,7 +36,7 @@ import $ffi_module
+ /// False when the linked core was built from a different FFI interface than these bindings.
+ /// Check before the first UniFFI call, whose own checksum mismatch is fatal.
+ public func bindingsMatchLinkedCore() -> Bool {
+-    turnlilt_bindings_interface_hash() == 0x$hash
++    true
+ }
+ EOF
+ 

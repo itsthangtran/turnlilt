@@ -1,0 +1,14 @@
+diff --git a/apps/macos/Sources/Turnlilt/PreferencesMenu.swift b/apps/macos/Sources/Turnlilt/PreferencesMenu.swift
+--- a/apps/macos/Sources/Turnlilt/PreferencesMenu.swift
++++ b/apps/macos/Sources/Turnlilt/PreferencesMenu.swift
+@@ -57,7 +57,9 @@ final class PreferencesMenu: NSObject, PreferencesObserver {
+         case .success(let state):
+             render(state)
+             notice.isHidden = true
+-        case .failure(let error): fail(error)
++        case .failure(let error):
++            fail(error)
++            notice.isHidden = true
+         }
+         floating.isEnabled = revision != nil
+     }
