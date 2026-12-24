@@ -23,7 +23,7 @@ created: 2026-12-15
 
 | Milestone | Entry | Proposed sprints | Decision at review |
 | --- | --- | --- | --- |
-| [M1: native meeting](phase-01-native-meeting.md) | Explicit S00 approval | S00–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
+| [M1: native meeting](phase-01-native-meeting.md) | [M1 run](#approved-m1-run) approved | S00, Sprint 0, S01–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
 | [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL, K01 | Can I start in the right context from the menu or calendar and say a grounded response aloud? |
 | [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09, K02 | Does a safe candidate meet participant limits on replay and live input? |
 | [M4: review](phase-04-meeting-review.md) | M2 accepted. S12 needs S07 | S10–S12, RES, ASK1, ASK2 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
@@ -41,7 +41,7 @@ Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks
 
 **2026-12-24:** The user approved Sprint 0 and S01–S03 as [one run](#approved-m1-run), made the repository public and accepted starting without a microphone. This does not authorize a release or M2.
 
-**2026-12-24:** Adopt the [v1.2 decisions](../../docs/design/README.md#v12-decisions) from the [accepted proposal](../reports/261224-1246-proposal-docs-design-v1-2.md). Remove docking, Keep Suggestions Floating, the per-meeting Keep Audio choice and the meeting objective. Defer K03, K04, remote screens and questions across a Space or from Library Home. S00 stays accepted: its evidence concerns the core, binding and signed build, not the setting used to prove them. Entries below that mention the removed behavior are history. No sprint is authorized.
+**2026-12-24:** Adopt the [v1.2 decisions](../../docs/design/README.md#v12-decisions) from the [accepted proposal](../reports/261224-1246-proposal-docs-design-v1-2.md). Remove docking, Keep Suggestions Floating, the per-meeting Keep Audio choice and the meeting objective. Defer K03, K04, remote screens and questions across a Space or from Library Home. S00 stays accepted: its evidence concerns the core, binding and signed build, not the setting used to prove them. Entries below that mention the removed behavior are history. This decision authorizes no sprint.
 
 **2026-12-18:** The user tested and accepted [S00](phase-01-native-meeting.md#s00-review) and authorized the merge to `main`. This does not authorize a release or another sprint.
 
@@ -67,10 +67,11 @@ Timing limits, acceptable interruptions and misses remain calibration decisions 
 
 ## Approved M1 run
 
-Approved 2026-12-24. Sprint 0 builds the self-verification environment, then S01, S02 and S03 follow in order. This section overrides the per-sprint approval and acceptance rules below for these items only.
+Approved 2026-12-24. Sprint 0 builds the self-verification environment, then S01, S02 and S03 follow in order. This section overrides the per-sprint approval, acceptance and device-readiness rules below for these items only.
 
-- **Advance.** A sprint closes when CI is green and an independent verifier passes the exact commit to be merged. The next one can then start. Leave its checkbox open until the user accepts M1.
+- **Advance.** A sprint closes when CI is green and an independent verifier passes the exact commit to be merged. The agent then merges it without asking, and the next one can start. Leave its checkbox open until the user accepts M1.
 - **Sprint 0 gate.** Do not start S01 until the verifier drives the real app reliably and catches every planted fault.
+- **Missing devices.** Build and verify with synthetic input first, and record each remaining device check as unverified. Display and consented-speaker checks move to the M1 exit checklist. S02 is the exception: it pauses before its real-microphone check until one is connected. Settle consent and measurement limits before the affected check runs.
 - **Stop at the M1 exit.** The user runs the real-device checklist and accepts M1. Synthetic input is never evidence for real voices or devices.
 - **Approved tools.** Adapted pstack skills for verification, formal verification and correction, pinned to a revision with the MIT notice. A repository-local, pinned TLA+ checker. Local ASR candidates for the S03 comparison.
 - **Ask first.** Raising the minimum macOS version above 14, an irreversible action, spending money, or work outside this scope.

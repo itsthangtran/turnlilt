@@ -9,7 +9,7 @@ dependencies: []
 
 # M1: Native meeting
 
-**Entry:** Sprint 0 and S01–S03 are approved as [one run](plan.md#approved-m1-run). Each sprint starts after an independent verifier passes the previous one at the commit being merged. Stop at the M1 exit for user acceptance. Build the actual macOS app in an isolated profile. Use synthetic or consented inputs. The verification app is maintained project tooling, not a throwaway harness. The only approved model comparison is local ASR in S03, with rejection criteria recorded here before the first run. No cloud, calendar dependency, live-suggestion model or summary.
+**Entry:** Sprint 0 and S01–S03 are approved as [one run](plan.md#approved-m1-run). Each sprint starts after CI is green and an independent verifier passes the previous one at the commit being merged. Stop at the M1 exit for user acceptance. Build the actual macOS app in an isolated profile. Use synthetic or consented inputs. The verification app is maintained project tooling, not a throwaway harness. The only approved model comparison is local ASR in S03, with rejection criteria recorded here before the first run. No cloud, calendar dependency, live-suggestion model or summary.
 
 - [ ] **Sprint 0 · Let the agent prove its work.** Provide one command that starts the app in a temporary profile, drives its real menu, captures evidence and cleans up. Turn existing written rules into checks that run locally and in CI, and show each one failing. Bind the verifier's verdict to the commit and require it before merge. Model Start, Stop and Switch from the [session lifecycle](../../docs/architecture/session-lifecycle.md).
 
