@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Asks before suggestions are shown during a share. An NSAlert would have to run modally, which
 /// would block Stop and the menu during a call. This one takes the keyboard, because the user
@@ -53,7 +54,7 @@ private final class WarningPanel: NSPanel {
             "People watching your screen may see them. This lasts until you stop sharing.")
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         let show = NSButton(title: "Show", target: self, action: #selector(confirm))
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelOperation))
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel))
         cancel.keyEquivalent = "\r"
         let stack = NSStackView(views: [heading, detail, show, cancel])
         stack.orientation = .vertical
@@ -70,8 +71,14 @@ private final class WarningPanel: NSPanel {
         initialFirstResponder = cancel
     }
 
+    /// Escape does not reach `cancelOperation` while a button has the focus.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.keyCode == kVK_Escape else { return super.performKeyEquivalent(with: event) }
+        answer(false)
+        return true
+    }
+
     @objc private func confirm() { answer(true) }
 
-    /// Cancel, Return and Escape.
-    @objc override func cancelOperation(_ sender: Any?) { answer(false) }
+    @objc private func cancel() { answer(false) }
 }

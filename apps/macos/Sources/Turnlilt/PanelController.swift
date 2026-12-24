@@ -16,6 +16,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     var stop: () -> Void = {}
 
     private var isPlacing = false
+    private var closed = false
+    var isMouseDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     private var settling: Task<Void, Never>?
 
     init(core: TurnliltCore, preferences: PreferencesClient) {
@@ -30,6 +32,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func send(_ event: PanelEvent) {
+        guard !closed else { return }
         let state = core.panelEvent(event: event)
         presentation = state.presentation
         update()
@@ -54,12 +57,14 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// Puts the panel where it belongs, or takes it off the screen.
     private func update() {
-        guard presentation == .visible,
+        guard !closed, presentation == .visible,
               let frame = core.panelFrame(displays: displays.current(), width: LivePanelView.width,
                   height: panel.content.fittingHeight) else {
             settling?.cancel()
             settling = nil
             panel.makeFirstResponder(nil)
+            // A fade would leave the reply in the first frames that others see.
+            if presentation == .hiddenForSharing { panel.animationBehavior = .none }
             panel.orderOut(nil)
             return
         }
@@ -85,9 +90,9 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// A move counts as the user's only while the primary button is down.
     func windowDidMove(_ notification: Notification) {
-        guard !isPlacing, settling == nil, NSEvent.pressedMouseButtons & 1 != 0 else { return }
+        guard !isPlacing, settling == nil, isMouseDown() else { return }
         settling = Task { [weak self] in
-            while NSEvent.pressedMouseButtons & 1 != 0 {
+            while self?.isMouseDown() == true {
                 try? await Task.sleep(for: .milliseconds(20))
                 if Task.isCancelled { return }
             }
@@ -102,7 +107,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         preferences.savePanelPlacement()
     }
 
+    /// Takes everything off the screen for good, whatever is still reported.
     func close() {
+        closed = true
         settling?.cancel()
         warning.close()
         panel.orderOut(nil)

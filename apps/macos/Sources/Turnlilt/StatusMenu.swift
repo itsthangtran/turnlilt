@@ -27,6 +27,7 @@ final class StatusMenu {
         show = ActionItem("Show Suggestions")
         menu.autoenablesItems = false
         for item in [notice, sampleHeader] { item.isEnabled = false }
+        notice.setAccessibilityEnabled(false) // its view would make VoiceOver announce an action
         settings.isEnabled = false
         let quit = NSMenuItem(title: "Quit Turnlilt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         for item in [sampleHeader, notice, stop, hide, show, separators[0], sample, separators[1], settings,
@@ -59,7 +60,22 @@ final class StatusMenu {
     private func showProblem() {
         let message = Problem.allCases.lazy.compactMap { self.problems[$0] }.first
         notice.title = message ?? ""
+        notice.view = message.map(Self.line)
         notice.isHidden = message == nil
+    }
+
+    /// AppKit dims the text of an item that does nothing, whatever its color. A view keeps the
+    /// contrast of ordinary text and never highlights, so it does not look like an action.
+    private static func line(_ message: String) -> NSView {
+        let label = NSTextField(labelWithString: message)
+        label.font = .menuFont(ofSize: 0)
+        label.sizeToFit()
+        label.setFrameOrigin(NSPoint(x: 14, y: 3)) // lines up with the items below
+        label.setAccessibilityElement(false)
+        label.cell?.setAccessibilityElement(false) // the item already has the text as its title
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: label.frame.width + 26, height: label.frame.height + 6))
+        view.addSubview(label)
+        return view
     }
 
     /// Nil when a retry worked.

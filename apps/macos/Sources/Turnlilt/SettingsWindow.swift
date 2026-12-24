@@ -4,12 +4,14 @@ import TurnliltBindings
 /// The one setting so far: the shortcut for Hide Suggestions. The controls show the value the core
 /// holds, never the value the user just asked for.
 @MainActor
-final class SettingsWindow: NSObject {
+final class SettingsWindow: NSObject, NSWindowDelegate {
     private let preferences: PreferencesClient
     let modifiers = NSPopUpButton()
     let key = NSPopUpButton()
     private let problem = NSTextField(wrappingLabelWithString: "")
     private(set) lazy var window = makeWindow()
+    /// The app that had the keyboard when the user opened Settings, usually the call.
+    private var previous: NSRunningApplication?
 
     /// Every combination with Control or Command, simplest first. Index 0 of the menu is Off.
     static let combinations: [Shortcut] = (1..<16).map { bits in
@@ -50,6 +52,7 @@ final class SettingsWindow: NSObject {
         window.title = "Turnlilt Settings"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
+        window.delegate = self
         let content = NSView()
         content.addSubview(grid)
         NSLayoutConstraint.activate([
@@ -64,8 +67,16 @@ final class SettingsWindow: NSObject {
 
     func show() {
         if !window.isVisible { window.center() }
+        if let front = NSWorkspace.shared.frontmostApplication, front != .current { previous = front }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Gives the keyboard back. macOS would leave it with Turnlilt, which has no other window.
+    func windowWillClose(_ notification: Notification) {
+        guard NSApp.isActive, let previous, !previous.isTerminated else { return }
+        NSApp.yieldActivation(to: previous)
+        previous.activate(from: .current)
     }
 
     @objc private func choose() {

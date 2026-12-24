@@ -102,6 +102,130 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(controller.panel.frame.height, controller.panel.content.fittingHeight)
     }
 
+    func testNothingReturnsAfterClose() async throws {
+        let (controller, preferences, _) = try await controller()
+        defer { preferences.close() }
+        controller.send(.meetingStarted(meeting: "a"))
+        XCTAssertTrue(controller.panel.isVisible)
+        controller.close()
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        XCTAssertFalse(controller.panel.isVisible)
+        controller.send(.hide)
+        controller.send(.show)
+        controller.show(SampleMeeting.contents[1])
+        XCTAssertFalse(controller.panel.isVisible)
+    }
+
+    func testSharingHidesWithoutAFade() async throws {
+        let (controller, preferences, _) = try await controller()
+        defer { controller.close(); preferences.close() }
+        controller.send(.meetingStarted(meeting: "a"))
+        controller.panel.animationBehavior = .utilityWindow
+        controller.send(.sharingStarted(share: "s"))
+        XCTAssertFalse(controller.panel.isVisible)
+        XCTAssertEqual(controller.panel.animationBehavior, .none)
+    }
+
+    private func key(_ code: Int, _ character: String, in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: character, charactersIgnoringModifiers: character,
+            isARepeat: false, keyCode: UInt16(code)))
+    }
+
+    func testReturnAndEscapeCancelTheWarning() async throws {
+        let (controller, preferences, _) = try await controller()
+        defer { controller.close(); preferences.close() }
+        controller.send(.meetingStarted(meeting: "a"))
+        controller.send(.sharingStarted(share: "s"))
+        let warning = { NSApp.windows.first { $0.isVisible && $0.level == .modalPanel } }
+        for (code, character) in [(kVK_Return, "\r"), (kVK_Escape, "\u{1b}")] {
+            controller.send(.show)
+            let window = try XCTUnwrap(warning())
+            let event = try key(code, character, in: window)
+            // AppKit offers a key to the buttons first and then to the focused view.
+            if !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
+            XCTAssertNil(warning(), character.debugDescription)
+            XCTAssertEqual(controller.presentation, .hiddenForSharing)
+            XCTAssertFalse(controller.panel.isVisible)
+        }
+    }
+
+    func testAMouseDragIsSavedOnceWhenTheButtonIsReleased() async throws {
+        let (controller, preferences, core) = try await controller()
+        defer { controller.close(); preferences.close() }
+        controller.show(SampleMeeting.contents[3])
+        controller.send(.meetingStarted(meeting: "a"))
+        // AppKit starts a drag from any view that allows it, so the text must not get in the way.
+        XCTAssertTrue(controller.panel.isMovableByWindowBackground)
+        let content = controller.panel.content
+        content.layoutSubtreeIfNeeded()
+        for y in stride(from: 4, to: content.bounds.height, by: 12) {
+            let hit = try XCTUnwrap(content.hitTest(NSPoint(x: 120, y: y)))
+            XCTAssertTrue(hit.mouseDownCanMoveWindow, "\(type(of: hit)) at \(y)")
+        }
+        var isDown = true
+        controller.isMouseDown = { isDown }
+        let start = controller.panel.frame.origin
+        for step in 1...3 {
+            controller.panel.setFrameOrigin(NSPoint(x: start.x - CGFloat(step * 20), y: start.y - 30))
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertEqual(try core.preferences().revision, 0, "nothing is saved during the drag")
+        isDown = false
+        for _ in 0..<100 where preferences.pending == nil || preferences.state?.revision == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(try core.preferences().revision, 1)
+        XCTAssertEqual(controller.panel.frame.origin, NSPoint(x: start.x - 60, y: start.y - 30))
+    }
+
+    /// The whole app with a made-up meeting, as main.swift starts it.
+    private func application() async throws -> (Application, PanelController) {
+        let options = try LaunchOptions(arguments: ["Turnlilt", "--sample-meeting", "--profile", profile.path])
+        let application = Application(options: options)
+        application.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        for _ in 0..<500 where application.panel == nil { try await Task.sleep(for: .milliseconds(10)) }
+        return (application, try XCTUnwrap(application.panel))
+    }
+
+    func testTheShortcutOnlyEverHides() async throws {
+        let (application, panel) = try await application()
+        let press = {
+            var event: EventRef?
+            CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event)
+            SendEventToEventTarget(event, GetApplicationEventTarget())
+        }
+        XCTAssertEqual(panel.presentation, .visible)
+        for _ in 0..<3 {
+            press()
+            XCTAssertEqual(panel.presentation, .hiddenByUser)
+            XCTAssertFalse(panel.panel.isVisible)
+        }
+        application.close()
+        await application.finish()
+    }
+
+    func testQuitWaitsForSavesInProgress() async throws {
+        do { _ = try TurnliltCore.open(profileDir: profile.path) }
+        try slowDownSaves(in: profile)
+        let (application, _) = try await application()
+        let new = Shortcut(key: "K", control: true, alt: false, shift: true, command: true)
+        application.preferences.setHideShortcut(new)
+        application.close()
+        await application.finish()
+        let saved = try TurnliltCore.open(profileDir: profile.path).preferences()
+        XCTAssertEqual(saved.hideShortcut, new)
+    }
+
+    func testMenuProblemsAreNotActions() {
+        let menu = StatusMenu {}
+        menu.set(.profile, "Problem")
+        XCTAssertFalse(menu.notice.isEnabled)
+        XCTAssertNil(menu.notice.action)
+        XCTAssertEqual(menu.notice.title, "Problem")
+        XCTAssertNotNil(menu.notice.view)
+        menu.set(.profile, nil)
+        XCTAssertNil(menu.notice.view)
+    }
+
     func testOnlyAUserMoveIsSaved() async throws {
         let (controller, preferences, core) = try await controller()
         defer { controller.close(); preferences.close() }
@@ -144,8 +268,14 @@ final class PanelTests: XCTestCase {
         let buttons = tree(controller.panel).filter { $0.accessibilityRole() == .button }
         XCTAssertEqual(buttons.map { $0.accessibilityLabel() }, ["Hide Suggestions", "Stop Meeting"])
         XCTAssertFalse(controller.panel.content.controlsShown)
+        // The verification app sees the buttons appear by the shorter line beside them.
+        let line = { self.tree(controller.panel).first { $0.accessibilityRole() == .staticText }?.accessibilityFrame().width ?? 0 }
+        controller.panel.content.layoutSubtreeIfNeeded()
+        let before = line()
         buttons[0].setAccessibilityFocused(true)
         XCTAssertTrue(controller.panel.content.controlsShown)
+        controller.panel.content.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(line(), before - 60)
         var stopped = false
         controller.stop = { stopped = true }
         XCTAssertTrue(buttons[1].accessibilityPerformPress())

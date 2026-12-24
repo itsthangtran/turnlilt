@@ -8,11 +8,11 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var status: NSStatusItem?
     private var core: TurnliltCore?
     private var startup: Task<TurnliltCore, Error>?
-    private let preferences = PreferencesClient()
+    let preferences = PreferencesClient()
     private let shortcut = HideShortcut()
     private lazy var settings = SettingsWindow(preferences: preferences)
     private lazy var menu = StatusMenu { [weak self] in self?.settings.show() }
-    private var panel: PanelController?
+    private(set) var panel: PanelController?
     private var sample: SampleMeeting?
 
     init(options: LaunchOptions) {
@@ -107,26 +107,37 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        close()
+        Task {
+            await finish()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    /// Takes everything off the screen and accepts nothing new.
+    func close() {
         startup?.cancel()
         preferences.close()
         shortcut.close()
         panel?.close()
         settings.close()
-        Task {
-            _ = await startup?.result
-            await preferences.pending?.value
-            sample = nil
-            panel = nil
-            core = nil
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
+    }
+
+    /// Waits for saves that were already accepted, then releases the profile.
+    func finish() async {
+        _ = await startup?.result
+        await preferences.pending?.value
+        sample = nil
+        panel = nil
+        core = nil
     }
 }
 
 let options: LaunchOptions
 do {
     options = try LaunchOptions(arguments: CommandLine.arguments)
+    if options.sampleMeeting, let profile = options.profile { try LaunchOptions.prepareSampleProfile(profile) }
 } catch let error as LaunchOptions.Invalid {
     FileHandle.standardError.write(Data("Turnlilt: \(error.message)\n".utf8))
     exit(64)

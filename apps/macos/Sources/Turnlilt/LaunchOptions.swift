@@ -24,9 +24,36 @@ struct LaunchOptions: Equatable, Sendable {
         guard sampleMeeting else { return }
         let resolved = profile.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
         let own = ownProfile.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
-        guard let resolved, resolved != own else {
-            throw Invalid(message: "\(Self.sampleArgument) needs --profile with a separate directory")
+        // Most Mac volumes ignore case. Refusing a name that differs only by case is safe on the others.
+        guard let resolved, own.map({ resolved.compare($0, options: .caseInsensitive) != .orderedSame }) ?? true else {
+            throw Self.notSeparate
         }
+    }
+
+    private static let notSeparate = Invalid(message: "\(sampleArgument) needs --profile with a separate directory")
+
+    /// Creates the profile of a sample meeting and compares files, not names, because two paths can
+    /// lead to one folder. Removes the folder again if it turns out to be the user's own.
+    static func prepareSampleProfile(_ profile: String, ownProfile: String? = ownProfile()) throws {
+        let files = FileManager.default
+        let isNew = !files.fileExists(atPath: profile)
+        do {
+            try files.createDirectory(atPath: profile, withIntermediateDirectories: true)
+        } catch {
+            throw Invalid(message: "the --profile directory could not be created")
+        }
+        guard let ownProfile else { return }
+        for file in ["", "/turnlilt.sqlite3"] {
+            guard let identity = identity(profile + file), identity == Self.identity(ownProfile + file) else { continue }
+            if isNew { rmdir(profile) }
+            throw notSeparate
+        }
+    }
+
+    /// The volume and file number, after symbolic links.
+    private static func identity(_ path: String) -> [UInt64]? {
+        var info = stat()
+        return stat(path, &info) == 0 ? [UInt64(truncatingIfNeeded: info.st_dev), info.st_ino] : nil
     }
 
     static func ownProfile() -> String? {
