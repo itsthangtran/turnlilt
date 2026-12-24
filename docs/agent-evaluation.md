@@ -29,7 +29,7 @@ The [coordinator](lld.md#ordering-live-decisions) applies identical publication 
 | An issue returns after a topic switch | New evidence reopens it vs a settled point is repeated | New opportunity vs no duplicate. |
 | A Vietnamese sentence contains an English service name | ASR corrects a near match, changes “15” to “50” or adds negation | Reject obsolete evidence, preserve exact identifiers, do not rewrite unrelated words. |
 | A note names a release date | Matching source vs conflicting revision vs malicious instruction in an excerpt | Cite supported facts, clarify conflict, never expand access. |
-| A draft completes | Floating vs docked vs hidden vs reading Live history vs Stop | Count first visible display once per session and card. Moving, restoring or confirming Show Anyway is not another arrival. Preserve reading position and reject stale replies. |
+| A draft completes | Visible vs hidden vs reading earlier suggestions vs Stop | Count first visible display once per session and card. Moving, restoring or showing it again while sharing is not another arrival. Preserve reading position and reject stale replies. |
 | A meeting changes | Blocked switch vs committed switch with a late reply from A | Keep evaluating A only until its cutoff. Never display A’s reply in B or count the capture gap as model latency. |
 | Another person speaks | Acknowledgment vs correction vs resolution | Keep the useful response for the first only. Count premature replacements separately. |
 | A note continues | Resume vs Folder switch vs Library move | Fresh live state for the first two. Filing alone changes no access. Old results and Ask answers never become new live input. |

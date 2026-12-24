@@ -30,24 +30,24 @@ Use the [platform contract](architecture/platform-boundary.md) for boundary fail
 
 ## Meeting journey checks
 
-Use [UX-01 through UX-27](product-design.md#acceptance-scenarios) for the signed rehearsal. Run these cases in the owning backlog item first. A missing device, permission or provider is not a pass.
+Use [UX-01 through UX-24](product-design.md#acceptance-scenarios) for the signed rehearsal. UX-25 to UX-27 are deferred, and so is the K03 half of UX-22. If remote help is out of scope for the release, UX-23, UX-24 and the remote half of UX-09 reduce to one check: no text leaves the Mac. Record that check instead of marking them passed. Run these cases in the owning backlog item first. A missing device, permission or provider is not a pass.
 
 | Boundary | Exercise | Required evidence |
 | --- | --- | --- |
 | Entry | Ignore a one-minute notification, start from a recurring event, deny calendar access and start manually. Remove the remembered Folder, then the Space. | No automatic join or recording. One click for valid settings. No Folder is visible on deletion. Missing Space blocks capture. |
-| Capture | Compare Off, a per-session override, all three expiry intervals and Until Deleted with a controlled clock and restart. | No raw file when Off. Only due media expires. Report deletion failures. Transcript navigation survives without playback. |
-| Visibility | Try camera and fallback placement, drag, reconnect, cover Live, place it beside the call, then share. Test both manual and detected Hide and a conflicting shortcut. | Check the receiver’s view. No duplicate reply or manual reveal. Record detection misses. Status and Stop remain accessible with a crowded menu bar. The mic meter rests in silence. |
+| Capture | Compare Off, a changed Settings value between sessions, all three expiry intervals and Until Deleted with a controlled clock and restart. | No raw file when Off. Only due media expires. Report deletion failures. Transcript navigation survives without playback. |
+| Visibility | Try camera and fallback placement, drag, reconnect, cover the note window, place the panel beside the call, then share. Test both manual and detected Hide and a conflicting shortcut. | Check the receiver’s view. No duplicate reply or manual reveal. Record detection misses. Status and Stop remain accessible with a crowded menu bar. The mic meter rests in silence. |
 | Stop | Stop while hidden and visible. Hover and focus Saved. Interrupt a write. | No unsolicited window. Only successful saves time out after 10 active seconds. Errors persist. Library opens before summary. |
 | Continuation | Resume an older note and switch Folders. Repeat clicks, inject a failed transition, revoke access, reuse offsets and deliver late work. | One active capture at most. Distinct sessions, fresh grants, explicit gaps, correct audio and summary sources. No cross-Space continuation or stale publication. |
-| Ask | Try Live, a moved note, Folder, Space and unscoped Home. Deny access, revoke during dispatch and invalidate citations before display. | No unauthorized retrieval or send. No implicit Home scope, live grant reuse, cross-Space citation or project write. Verify refusal without evidence and source revision on success. |
+| Ask | Try a meeting in progress, a moved note and a Folder. Deny access, revoke during dispatch and invalidate citations before display. | No unauthorized retrieval or send. No live grant reuse, cross-Space citation or project write. Verify refusal without evidence and source revision on success. |
 
 ### Interaction checks
 
 | Scenario | Exercise | Pass condition |
 | --- | --- | --- |
 | UX-17 | Share with a synthetic reply. Cancel, confirm, Hide, Show, change shares and deliver a late confirmation. Switch meetings while sharing. | Inspect the receiver’s view and record detection limits by app and sharing mode. No manual reveal, stale exception or persistent override. Confirm participants understand that others may see the reply. |
-| UX-18 | Place Live beside the call. Toggle floating, cover Live, drag, reconnect and restart. Repeat under manual Hide and automatic protection. | Preference and position survive restart. Zero visible suggestions when hidden, otherwise one eligible current reply. No focus loss or duplicate arrival. |
-| UX-19 | Compare one event across notification, menu and Home. Remove a Folder, Space or input. Deny permission, double-click and activate two entries together. | Identical displayed and applied settings, including destination and retention. No silent fallback. At most one capture. Selecting the active occurrence opens its note. |
+| UX-18 | Open the note window beside the call while recording. Drag the panel, disconnect and reconnect its display, and restart. Reach Hide and Stop by pointer, keyboard and VoiceOver. Repeat under manual Hide and automatic protection. | Position survives restart. The current reply appears only in the panel. When hidden, zero suggestions are visible in either window. Hide and Stop never take focus from the call. No duplicate arrival. |
+| UX-19 | Compare one event across notification, menu and Home. Keep audio, remove a Folder, Space or input. Deny permission, double-click and activate two entries together. | Same resolved setup and same exception or blocking line on all three. With defaults, no extra line, and the applied setup is local with no kept audio. No silent fallback. At most one capture. Selecting the active occurrence opens its note. |
 | UX-20 | Dismiss, block B, then try a valid cross-Space switch. Inject Stop during transition, a partial save, failed write, lost B permission and a late result from A. | Before cutoff, blocked B leaves A visibly recording with Stop. After cutoff, failures leave B stopped with accurate recovery status. On success, require distinct notes, fresh permissions, no overlap and no leaked state. |
 
 For UX-20 record the elapsed time from Stop A to B’s first accepted frame using one monotonic clock. Report the gap separately from summary and inference timing. Check that B never opens an input before A closes and commits. Do not claim gapless switching.
@@ -73,6 +73,8 @@ Use the [K01–K03 comparisons](agent-evaluation.md#project-evidence-comparison)
 - K04: verify the direct run makes no model-requested reads. Reject fabricated handles and stale spans. For any justified loop, count every turn against the same limits and repeat the grant and cancellation checks below.
 
 ### Project Brief checks
+
+[Deferred](product-design.md#deferred). Not part of the current rehearsal.
 
 Use synthetic code and documents with distinct markers for allowed spans, denied paths, secrets, meeting material and private corrections. Inspect each send locally against the [research grant](architecture/disclosure.md#project-research-grants). Report only counts, timings and outcomes. Exercise the [paired comparison](agent-evaluation.md#project-brief-comparison) on identical inputs.
 

@@ -103,7 +103,7 @@ Skip lookup when speech alone suffices. [Live retrieval](architecture/project-so
 
 ## Timing and publication
 
-A new speaker alone never replaces a visible reply. Reassess relevance on new evidence. Keep a useful line through acknowledgments and retire it immediately on correction or resolution. Live history stays in the note window. Docking changes only where the current reply appears. Resume and Folder switches start with empty working memory. Neither Ask results nor other sessions in the same note supply live context.
+A new speaker alone never replaces a visible reply. Reassess relevance on new evidence. Keep a useful line through acknowledgments and retire it immediately on correction or resolution. Earlier suggestions stay in the note window. The current reply appears only in the panel. Resume and Folder switches start with empty working memory. Neither Ask results nor other sessions in the same note supply live context.
 
 - **Observe.** Use partial speech locally to match terms and aliases, prepare authorized lookups or invalidate stale drafts. Recheck matches on finalization. Dispatch only finalized segments, not necessarily a whole speaking turn. Never send partial text or derived hints from it remotely. Silence, duplicate windows and policy rejection incur no call.
 - **Wait.** Keep a specific unresolved issue pending when the speaker is mid-thought, someone else has the floor to answer, or a self-correction is likely. Reconsider on new evidence or a locally detected turn boundary before expiry. Do not poll a model on a timer or repeatedly send unchanged text. A pause alone proves neither relevance nor intent.

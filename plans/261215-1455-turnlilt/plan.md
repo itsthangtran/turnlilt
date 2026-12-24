@@ -25,17 +25,21 @@ created: 2026-12-15
 | --- | --- | --- | --- |
 | [M1: native meeting](phase-01-native-meeting.md) | Explicit S00 approval | S00–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
 | [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL, K01 | Can I start in the right context from the menu or calendar and say a grounded response aloud? |
-| [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09, K02, K04 | Does a safe candidate meet participant limits on replay and live input? |
-| [M4: review](phase-04-meeting-review.md) | M2 accepted. S12 needs S07 and K03 needs K02 | S10–S12, RES, ASK1, ASK2, K03 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
-| [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-27 on a signed build? |
+| [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09, K02 | Does a safe candidate meet participant limits on replay and live input? |
+| [M4: review](phase-04-meeting-review.md) | M2 accepted. S12 needs S07 | S10–S12, RES, ASK1, ASK2 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
+| [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-24 on a signed build? |
 
 ### Project evidence track
+
+**Deferred until after the first release:** K04 with [Project Brief](../../docs/product-design.md#deferred), and K03, which builds on the same research. Their text stays in the phase files. The order below applies when they return.
 
 Each K item needs its own approval and review. K01 follows S05. K02 follows K01 and S07. K03 follows K02 and ASK1. K04 follows K01 and the S08 authorization checks. It is a separate M3 review, not a prerequisite for K02 or K03. Compare each with and without the Brief once available. M4 review work independent of K02 can proceed under its own entry rules. S13 covers all [source and disclosure cases](../../docs/verification.md#sources-and-disclosure). See the [domain guide](../../docs/README.md) for contract owners.
 
 Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks) at each K review. Accept capabilities on evidence, not adoption of a named tool. No new sprint, user setting or installation requirement follows from an experiment.
 
 ## Validation log
+
+**2026-12-24:** Adopt the [v1.2 decisions](../../docs/design/README.md#v12-decisions) from the [accepted proposal](../reports/261224-1246-proposal-docs-design-v1-2.md). Remove docking, Keep Suggestions Floating, the per-meeting Keep Audio choice and the meeting objective. Defer K03, K04, remote screens and questions across a Space or from Library Home. S00 stays accepted: its evidence concerns the core, binding and signed build, not the setting used to prove them. Entries below that mention the removed behavior are history. No sprint is authorized.
 
 **2026-12-18:** The user tested and accepted [S00](phase-01-native-meeting.md#s00-review) and authorized the merge to `main`. This does not authorize a release or another sprint.
 

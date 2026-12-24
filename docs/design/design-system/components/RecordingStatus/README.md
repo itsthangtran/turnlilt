@@ -1,44 +1,39 @@
 # RecordingStatus
 
-How Turnlilt shows that it is recording, separate from the logo: a status glyph beside the menu bar mark, and the recording capsule with its live microphone level.
+How Turnlilt says that it is recording, and what happened after Stop: a glyph beside the menu bar mark, a microphone level, and one line of words.
 
-## Menu bar status item
-One status item: the template mark (`turnlilt-mark-template.svg`, never recolored or animated), followed while a meeting is active by one SF Symbol as a template image. **A circle means capture is open.**
+## Menu bar
+The template mark, never recolored or animated, followed by at most one SF Symbol as a template image.
 
-| State | Glyph after the mark | Accessible label |
+| State | Glyph | Accessible label |
 |---|---|---|
 | Idle | none | “Turnlilt” |
-| Preparing | `circle.dotted` | “Turnlilt, preparing to record” |
 | Recording | `record.circle` | “Turnlilt, recording” |
-| Recording with a lost input | `exclamationmark.circle` | “Turnlilt, recording, microphone disconnected” (names the input) |
-| Stopping | `stop.circle` | “Turnlilt, stopping the recording” |
-| Saving | `square.and.arrow.down` | “Turnlilt, saving the note” |
-| Incomplete Recording | `exclamationmark.triangle` | “Turnlilt, recording incomplete” |
-| Save Failed | `xmark.octagon` | “Turnlilt, save failed” |
+| Recording with a problem | `exclamationmark.circle` | “Turnlilt, recording, microphone disconnected” (names the problem) |
+| Needs attention | `exclamationmark.triangle` | “Turnlilt, microphone access is off” or “Turnlilt, a meeting couldn’t be saved” |
 
-- Shown whenever capture is on, including with suggestions hidden and every Turnlilt window closed or minimized.
-- Incomplete Recording and Save Failed stay until the user opens the note, retries or dismisses them in the menu; Saved returns to Idle at once (the menu header offers **Open Note**).
-- No elapsed time, text or color in the menu bar by default. The menu (*NativeMenus*) carries the words: “Recording · Payments Platform · 12 min”, any problem as an InlineMessage row, then **Stop Meeting**.
-- Glyph changes are instant; nothing blinks or pulses.
+A circle means recording is on. The glyph shows whenever recording is on, also with the panel hidden and every window closed. After Stop it stays until every input has closed.
 
-## Inputs
-- **Before Start:** a selected input whose access is denied blocks capture; Start stays disabled until it is fixed or deselected (*MeetingLifecycle*).
-- **During capture:** losing one input marks a gap in the transcript and continues only on a remaining authorized input: “Microphone disconnected. Recording continues with system audio.” The glyph becomes `exclamationmark.circle`.
-- **Last input lost:** capture ends as Incomplete Recording.
-- **Silence is not loss:** the level rests at its floor; no warning.
+## Microphone level
+Four 2.5pt bars in `state-listening`, in the panel’s top line, the note window and Settings › Microphone. It reports the real microphone only. In silence the bars rest at 3pt and stay still. It never idles or pretends, and it never stands for other people’s audio. With Reduce Motion it updates in steps, at most four a second.
 
-## Recording capsule
-A 28pt capsule (`bg-subtle`, `radius-full`) in the floating panel’s context line and the note window’s toolbar row: the microphone level and a chevron (the meeting menu), a hairline, then **Stop Meeting** (a neutral 9pt square, never red).
+## After Stop
+One line, in the panel; if the panel is hidden, as the first row of the menu.
 
-**Microphone level:** four 2.5pt bars in `state-listening`, `radius-full`.
-- Reports the actual microphone input; at silence every bar rests at its 3pt floor and stays still. It never idles, breathes or simulates activity, and it is not a waveform.
-- Microphone only: it never stands for system audio. A lost system source is said in words beside it. A disconnected microphone turns the level into a static `mic.slash`.
-- Level unavailable (preparing, device switching): a static `mic` glyph in the same place.
-- Reduce Motion: stepped updates, at most four a second, no easing.
-- Accessibility: the meeting menu button is “Microphone on, [device]”; level changes are not announced. It is never the only sign of recording.
+| Result | Words | Button |
+|---|---|---|
+| Saving | “Saving…” | — |
+| Saved | “Saved · 42 min” | **Open Note** |
+| Saved, but incomplete | “Stopped at 31:02. Everything before that is saved.” | **Open Note** |
+| Not saved | “This meeting couldn’t be saved.” | **Recover Note**, only when recoverable data was verified |
+
+Saved closes by itself. The other two stay until the user acts. Never “Saved” before the note is on disk.
+
+## Losing an input
+One input lost: recording continues with the other and the transcript marks the gap. The last input lost: recording ends as incomplete. Silence is not a lost input.
 
 ## Don’t
-Recolor, animate, badge or replace the mark; use a red dot; show a timer or warning text in the menu bar by default; put the level anywhere but the capsule and the meeting menu; build an audio dashboard.
+Use a red dot, pulse or blink, put time or text in the menu bar, or show “Preparing” or “Stopping” as separate states.
 
 ## Validation
-Native: the glyph beside the mark in a crowded menu bar and behind the notch, and what remains visible when macOS hides status items for space; level smoothing. Participants: whether the glyph is noticed without searching for it.
+Native: the glyph in a crowded menu bar and behind the notch; smoothing of the level; what can really be recovered. Participants: whether the glyph is noticed without looking for it.

@@ -1,6 +1,6 @@
 # Platform boundary
 
-[ADR-010](../decisions/README.md#adr-010-shared-rust-core-with-native-applications) and [ADR-011](../decisions/README.md#adr-011-typed-in-process-native-integration) define the target. S00 implements the preference path only. The Rust core must run headless on macOS, Windows and Linux. Only the Mac application is in scope.
+[ADR-010](../decisions/README.md#adr-010-shared-rust-core-with-native-applications) and [ADR-011](../decisions/README.md#adr-011-typed-in-process-native-integration) define the target. S00 implements the preference path only, using Keep Suggestions Floating. That setting is [no longer in the product](../design/README.md#v12-decisions), but the path it proved stays. The Rust core must run headless on macOS, Windows and Linux. Only the Mac application is in scope.
 
 ## Monorepo layout
 
@@ -18,7 +18,7 @@ At launch the native host opens one root core for its isolated app profile and r
 
 ## State and effects
 
-Rust owns durable preferences, meeting records, migrations, retention and recovery. Its session coordinator alone admits capture and publishes live replies. Rust owns evidence validation, disclosure, inference routing and the decision to hide, float or dock. The native app owns transient selection, focus, window geometry, accessibility and OS interactions. It reports observations and displays core state, never writes the domain database or independently approves a send.
+Rust owns durable preferences, meeting records, migrations, retention and recovery. Its session coordinator alone admits capture and publishes live replies. Rust owns evidence validation, disclosure, inference routing and the decision to hide or show the panel. The native app owns transient selection, focus, window geometry, accessibility and OS interactions. It reports observations and displays core state, never writes the domain database or independently approves a send.
 
 ```mermaid
 sequenceDiagram
@@ -26,13 +26,13 @@ sequenceDiagram
   participant UI as Mac menu
   participant Bridge as Typed bridge
   participant Core as Rust core
-  User->>UI: Toggle Keep Suggestions Floating
+  User->>UI: Change a preference
   UI->>Bridge: Request explicit value
   Bridge->>Core: Set preference with request ID
   Core->>Core: Validate and persist
   alt Committed
     Core-->>Bridge: Updated state and revision
-    Bridge-->>UI: Render checkmark
+    Bridge-->>UI: Render the new value
   else Write failed
     Core-->>Bridge: Error and unchanged state
     Bridge-->>UI: Keep old value and explain
@@ -72,7 +72,7 @@ Report actual availability, OS permission and later loss separately. Unknown is 
 | Native responsibility | Core response to absence or failure |
 | --- | --- |
 | Mic, system audio and local acceleration | Block invalid selected inputs before Start. During capture follow the [loss rules](session-lifecycle.md#ordering-and-failure-rules). Never silently change device or use remote inference. |
-| Overlay, display, Live visibility and sharing signals | Use [presentation precedence](../lld.md#persistence-and-placement). Report unavailable surfaces. Preserve manual Hide and Stop. Never promise reliable sharing detection. |
+| Overlay, display and sharing signals | Use [presentation precedence](../lld.md#persistence-and-placement). Report unavailable surfaces. Preserve manual Hide and Stop. Never promise reliable sharing detection. |
 | Global shortcut, calendar and notifications | Expose conflicts or unavailable automation. Keep menu controls and manual entry. |
 | File picker, authorized locations and change notifications | Keep platform handles native. Enforce [source scope](project-sources.md#source-scope) on every read. Report lost access and reconcile missed changes. |
 | Private app directory and credential store | Supply approved storage locations and scoped credential access. A missing key disables affected remote work, not local review. Do not fall back to plaintext. |

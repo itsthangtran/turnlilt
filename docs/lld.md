@@ -12,11 +12,11 @@ Resolve locally at Start. Snapshot effective values and permitted source version
 
 | Input | Resolution rule |
 | --- | --- |
-| Personal speaking preferences | Default to simple, natural spoken English. Apply Folder overrides per setting. Resetting an override restores the personal value. No global identity is required. |
-| Space | Optional display name, aliases, role, shared context and glossary. Match names locally as audience hints, not proof. Never infer identity from a device or import a roster. |
-| Folder | Project description, responsibilities, instructions, approved references, glossary and active decisions. A specific project role takes precedence over the shared role. Without a Folder, omit all project-only data. |
+| Personal speaking preferences | Default to simple, natural spoken English. A Folder can replace the style only. Without one it follows the personal style. No global identity is required. |
+| Space | Optional display name, aliases, shared context and glossary. Match names locally as audience hints, not proof. Never infer identity from a device or import a roster. |
+| Folder | Project description, responsibilities, instructions, approved references, glossary and active decisions. Without a Folder, omit all project-only data. |
 | Vocabulary | Merge relevant names and aliases with Space and Folder terms. Deduplicate normalized spellings, preferring Folder labels. Keep identity hints separate from the words used to bias recognition. |
-| Meeting | Optional objective, selected inputs, retention and current disclosure grant. An objective can focus attention but cannot change facts or broaden permissions. |
+| Meeting | Selected inputs, retention from the app setting and current disclosure grant. |
 
 ## Shared domain model
 
@@ -73,15 +73,14 @@ Rust owns all writes, including placement preferences. Native code reports user 
 
 Only the store writes meetings. Put SQLite and audio under the new app identity. Foreign keys and session-scoped queries prevent accidental cross-session joins. Use transactions for session state with related persisted rows. Close or safely finalize media before marking it playable. Reconcile interrupted writes at restart. An audio-free session must not leave retained raw audio behind. Preserve stable session and evidence IDs across summary regeneration.
 
-Use the [first placement rule](product-design.md#during-the-meeting) only without a user preference. Store the chosen display and relative bounds per display on explicit drag. Recompute visible bounds on display changes. Return from temporary fallback on reconnect. Keep status and Stop independent of both surfaces.
+Use the [first placement rule](product-design.md#during-the-meeting) only without a user preference. Store the chosen display and relative bounds per display on explicit drag. Recompute visible bounds on display changes. Return from temporary fallback on reconnect. Keep status and Stop independent of the panel.
 
 For an active meeting, evaluate the first matching rule on every change, before rendering:
 
 | Condition | Presentation |
 | --- | --- |
-| Manual Hide | Hidden, including earlier suggestions in Live. Only explicit Show clears this state. |
+| Manual Hide | Hidden, including earlier suggestions in the note window. Only explicit Show clears this state. |
 | Detected sharing without a confirmed exception for this share and meeting | Hidden. Show alone cannot bypass the warning. |
-| Keep Suggestions Floating or no visible active Live view | Floating only. |
-| Otherwise | Docked only. |
+| Otherwise | Panel only. The note window never shows the current reply. |
 
-Persist Keep Suggestions Floating as a personal preference, initially off. Keep manual Hide in memory across direct switches. Never persist Show Anyway. Bind its confirmation to the current meeting and sharing event. Invalidate it on manual Hide, share end or replacement, meeting end or switch. Ignore stale confirmations. Recheck reply validity before restoring visibility. Verify focus and fullscreen on a signed build, including clicks on controls.
+Keep manual Hide in memory across direct switches. Never persist a sharing exception. Bind its confirmation to the current meeting and sharing event. Invalidate it on manual Hide, share end or replacement, meeting end or switch. Ignore stale confirmations. Recheck reply validity before restoring visibility. Verify focus and fullscreen on a signed build, including clicks on controls.

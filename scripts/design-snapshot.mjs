@@ -13,22 +13,15 @@ const design = path.join(root, 'docs/design')
 // Artboard family -> the contract it must satisfy and the backlog item that would build it.
 const SPEC_MAP = {
   Main: { spec: 'product-design.md', items: 'all' },
-  Flows: { spec: 'product-design.md', items: 'all' },
   Decisions: { spec: 'product-design.md', items: 'all' },
-  Specs: { spec: 'lld.md#persistence-and-placement', items: 'S01' },
   Journey: { spec: 'product-design.md', items: 'all' },
-  Interaction: { spec: 'product-design.md#acceptance-scenarios', items: 'all' },
-  InteractionExamples: { spec: 'product-design.md#acceptance-scenarios', items: 'all' },
+  Start: { spec: 'product-design.md#before-the-meeting', items: 'S01, S02, CAL' },
   LivePanel: { spec: 'product-design.md#what-changes-on-the-panel', items: 'S01, S04, S07' },
-  PanelRules: { spec: 'product-design.md#what-changes-on-the-panel', items: 'S01, S07' },
-  ReplyRelevance: { spec: 'product-design.md#what-changes-on-the-panel', items: 'S07' },
   MenuBarMenu: { spec: 'product-design.md#during-the-meeting', items: 'S01, S02, S05, S08' },
-  MeetingLive: { spec: 'product-design.md#during-the-meeting', items: 'S03, S07, ASK1' },
-  MeetingNote: { spec: 'product-design.md#after-the-meeting', items: 'S10, S11, S12, RES, ASK1' },
+  MeetingNote: { spec: 'product-design.md#after-the-meeting', items: 'S03, S10, S11, S12, RES, ASK1' },
   Library: { spec: 'product-design.md#before-the-meeting', items: 'S05, S10, ASK2' },
   Settings: { spec: 'product-design.md#speaking-preferences', items: 'S02, S05, CAL' },
   MeetingNotification: { spec: 'product-design.md#before-the-meeting', items: 'CAL' },
-  Ask: { spec: 'product-design.md#ask', items: 'ASK1, ASK2' },
 }
 
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(design, rel), 'utf8'))

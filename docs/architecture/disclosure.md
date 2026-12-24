@@ -23,13 +23,15 @@ flowchart TD
 | Final transcript | Relevant finalized spans of this recording only | Reviewed spans from each named, authorized source session |
 | Question and follow-ups | Not an Ask channel | The reviewed question only. A follow-up needs a new review. |
 | Documentation and confirmed project decisions | Only relevant approved excerpts within the pinned project and disclosed scope | Only individually reviewed, permitted excerpts in the question’s scope |
-| Language, speaking style preset and response length | List effective values before opt-in | No inherited speaking settings |
-| Profile fields, aliases, role, hotword lists, meeting objective and free-text instructions | Local only | Local only |
+| Language and speaking style preset | List effective values before opt-in | No inherited speaking settings |
+| Profile fields, aliases, hotword lists and free-text instructions | Local only | Local only |
 | Code, raw files, config, recordings, partial speech and index data | Never send | Never send |
 
 Exclude credentials, unrelated projects and out-of-scope history entirely. Approved excerpts can themselves contain names. Do not promise anonymity. Enforce restrictions on derived prompts, summaries, search terms, embeddings and cached results as well as literal fields. If an answer needs private evidence, finish locally or abstain. Never send a model’s paraphrase of excluded code. No automatic remote fallback on a local failure. Logs contain timing, status, model and sizes, not request bodies, file contents, credentials or raw evidence.
 
 ## Project Research grants
+
+[Deferred](../product-design.md#deferred). These rules apply when that work starts.
 
 **D24.** A user configures their provider, endpoint, model and API key in Settings. Keep keys in system credential storage, never in the project, index, application database, logs or prompts. A connection check uses no user content. A shared provider or model does not share grants. Disconnecting cancels dependent jobs and disables future sends without deleting local notes.
 

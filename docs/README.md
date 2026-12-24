@@ -1,6 +1,6 @@
 # Turnlilt design guide
 
-The [Main flow reconciliation](design/README.md#main-flow-decisions) records the accepted experience and remaining artifact changes. Runtime behavior still needs evidence. Start with the decision you need to make.
+The [v1.2 decisions](design/README.md#v12-decisions) record the accepted experience. [Open differences](design/README.md#open-differences) lists what the screens do not show yet. Runtime behavior still needs evidence. Start with the decision you need to make.
 
 | Question | Authority |
 | --- | --- |
@@ -11,7 +11,7 @@ The [Main flow reconciliation](design/README.md#main-flow-decisions) records the
 | Who owns a request, window or write? | [Architecture](hla.md) and [shared records and presentation](lld.md) |
 | What belongs in Rust, Swift or the bridge? | [Platform boundary and repository layout](architecture/platform-boundary.md) and [cross-platform evidence](verification.md#portable-core-and-native-evidence) |
 | When do inputs open, close or switch? | [Session lifecycle](architecture/session-lifecycle.md) |
-| How does a Folder get a Project Brief? | [Research and corrections](architecture/project-sources.md#project-brief) and [permission and cost limits](architecture/disclosure.md#project-research-grants) |
+| How would a Folder get a Project Brief? (deferred) | [Research and corrections](architecture/project-sources.md#project-brief) and [permission and cost limits](architecture/disclosure.md#project-research-grants) |
 | Which project sources can support a reply? | [Project sources](architecture/project-sources.md) |
 | What can leave this Mac, and what does cancellation mean? | [Disclosure and request control](architecture/disclosure.md) |
 | Who should respond, and when should the panel stay quiet? | [Conversation intelligence](conversation-intelligence.md) defines the proposed policy for timing, context and evidence. |

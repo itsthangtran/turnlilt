@@ -79,6 +79,8 @@ Removal or loss of permission immediately blocks reads, sends and display of dep
 
 ## Project Brief
 
+[Deferred](../product-design.md#deferred). These rules apply when that work starts.
+
 **D22.** The map is usable without a Brief. After offline preparation, an independent background job may run only under a [Project Research grant](disclosure.md#project-research-grants). It uses selected project evidence, never an active call or a participant’s question. No key, network or remaining budget means no new remote work. Keep the map available and show the reason separately from source readiness. Never delay Start, Stop, ASR or a Live lookup. Defer background work under contention.
 
 ```mermaid

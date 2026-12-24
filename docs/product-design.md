@@ -6,16 +6,16 @@
 
 ## Before the meeting
 
-Use a local profile with optional name, aliases and role. Set up permissions and defaults on first use. The Library is the main window’s collapsible native sidebar. It groups project Folders under work environments called Spaces. Show the Space selector only when needed. A meeting can belong to a Space without a Folder.
+Use a local profile with an optional name and aliases. Set up permissions and defaults on first use. The Library is the main window’s collapsible native sidebar. It groups project Folders under work environments called Spaces. Show Spaces only when there are two or more. Link each calendar account to a Space when it is connected, so a missing Space is rare. A meeting can belong to a Space without a Folder.
 
 - **Scheduled:** With optional calendar access, offer Start Meeting one minute before the event. Use its title and calendar Space. Prefer the recurring series’ Folder, otherwise the last Folder in that Space. Never infer identity from attendees.
 - **Ad hoc:** Start Meeting in the menu bar works without calendar access. Use the last selected Space and its last Folder. A missing Folder means visible **No Folder**, never a substitute project. If the Space is missing or ambiguous, ask before recording.
 - **Library Home:** Offer Start Meeting on the upcoming event, using its calendar mapping. Selecting a Library item never changes an active recording. A finished note offers Resume instead.
-- **All three entries:** The notification, menu and Library show the resolved Space and Folder, selected inputs, retention and processing destination before activation. One click starts a valid configuration without a setup window. It never joins the call or opens the note. No click means no recording. Use the menu to change inputs or retention and inspect vocabulary, project settings or an optional meeting objective.
-- **Processing:** Default to on-device processing. Before Start, remote suggestions require explicit approval for this session’s destination, purpose and text fields, including excerpts. Provider setup alone grants nothing. Offer local-only Start instead. Revoke from the menu bar without losing local capture, transcript or Stop.
-- **Keep Audio:** Default Off. Settings also offers 7, 30 or 90 days, or Until Deleted. Allow an override before each Start. Off leaves no raw recording on disk. Explain the playback trade-off before selection. Notes and transcripts stay local until deleted, independently of audio expiry.
+- **All three entries:** The notification, menu and Library show the meeting and its Folder. Add one line only when a setting differs from the default, such as kept audio. No extra line means on-device processing, no kept audio and both inputs available. One click starts a valid configuration without a setup window. It never joins the call or opens the note. No click means no recording. When Start is blocked, show the first blocking problem and one action that fixes it.
+- **Processing:** Default to on-device processing. Before Start, remote suggestions require explicit approval for this session’s destination, purpose and text fields, including excerpts. Provider setup alone grants nothing. Offer local-only Start instead. Revoke from the menu bar without losing local capture, transcript or Stop. The remote review has no v1.2 design. See [Deferred](#deferred).
+- **Keep Audio:** Default Off. Settings also offers 7, 30 or 90 days, or Until Deleted. The value applies to new recordings and never changes earlier ones. There is no override per meeting. When audio will be kept, say so before Start. Off leaves no raw recording on disk. Explain the playback trade-off in Settings. Notes and transcripts stay local until deleted, independently of audio expiry.
 
-Edit shared hotwords on the Space page and project terms on the Folder page. Show the merged result on demand. Folder spelling wins duplicates. Changing a glossary affects the next session, not the current one.
+Edit the Folder’s description, hotwords and speaking style in **Folder Settings**. Shared Space hotwords stay in the data model but have no editing surface yet. When they exist, merge them and let the Folder spelling win duplicates. Changing a glossary affects the next session, not the current one.
 
 ### Project sources
 
@@ -23,31 +23,21 @@ In a project Folder, choose **Add Source**, select a local document, directory o
 
 Why This identifies the file, passage and version behind a claim or says the source is unavailable. A checkout does not prove production behavior. Remove Source stops its use without touching the original. Neither attachment nor local processing grants permission to share.
 
-### Project Brief
-
-**D22 · Background research.** Open a Folder’s Overview to see sources, last update and the optional [Project Brief](architecture/project-sources.md#project-brief). Show what the project does, how its parts interact and what remains uncertain. Distinguish observations from inferences. View Sources opens the cited version and passage or explains why it is unavailable. A user can start a meeting even if the Brief has never run.
-
-**D23 · User control.** Keep the generated text read-only. Use Correct on a claim, Exclude from Suggestions to keep it out of Live, or Project Context for manual additions. Label user corrections separately. A disputed claim stops influencing suggestions immediately. When supporting code changes, preserve the edit and offer [review against new evidence](architecture/project-sources.md#brief-refresh-and-corrections). Do not promote edits into confirmed decisions.
-
-**D24 · Optional provider.** Configure a provider, model and personal API key once under AI & Processing. In the Folder, review [source access and spending limits](architecture/disclosure.md#project-research-grants) before choosing Enable Project Research. Keep Local Only leaves offline search available. After approval, research runs in the background and refreshes affected sections within the approved scope. Show pending, running, paused, budget exhausted, offline and failed states with usage and relevant Pause, Cancel, Refresh or Revoke actions. Never make recording wait for a provider.
-
 ## Speaking preferences
 
-Default to **Simple & Natural** without setup. Offer **Professional** and **Casual** alongside it. Show how each would phrase the same example. Personal settings cover preferred response language, style, brevity and optional instructions such as “Use short sentences and keep the technical terms.” A project may override these settings without changing other projects. Show inherited values and let the participant restore them.
+Default to **Simple & Natural** without setup. Offer **Professional** and **Casual** alongside it. Show how each would phrase the same example. Settings holds the style, one optional instruction such as “Use short sentences and keep the technical terms” and the reading size. Replies are in English.
 
-Settings holds personal defaults. Each Folder starts with **Use Personal Settings** and can override individual values. There is no Space-level style override.
+A Folder can use a different style. Otherwise it follows Settings. The instruction and reading size apply everywhere. There is no Space-level style.
 
 Keep “how I speak” distinct from project instructions such as “Explain rollback risks first.” Neither is a system prompt editor. Style may change phrasing, never facts, certainty, commitments, access or timing safeguards. See [context resolution](lld.md#context-resolution).
 
 ## During the meeting
 
-Start in Listening. By default, float the current reply unless the active note’s Live view is visible. Dock it there even when the call has focus beside Live. Float again when Live is covered, minimized or closed. Never take focus or replay an arrival when changing surfaces.
-
-**Keep Suggestions Floating** is a personal menu preference, off by default. Remember it across restarts, Spaces and Folders. When enabled, keep the current reply near the chosen display position even with Live visible. Live retains the transcript and earlier replies, newest first, without duplicating the current one. Neither mode bypasses Hide.
+The live panel is the only place for the current reply. Never take focus or replay an arrival when the panel moves or returns. The note window keeps the transcript and earlier suggestions, newest first, and never repeats the current reply. The panel can cover the note window. The participant can move it.
 
 On first use, place the panel at top center on the camera display if identifiable without camera access. Otherwise use the current display. A manual move takes precedence. Remember position per display and restore the preferred display after reconnect unless the user moved the panel elsewhere.
 
-**Hide Suggestions** removes suggestions from both surfaces without stopping capture. Provide it in the panel, menu and a configurable global shortcut. A collapsed status line is not Hide. Keep an accessible capture indicator separate from the unchanged menu bar mark, with Show and Stop available even when hidden. A microphone meter follows real input and stays still in silence. Use a static mic if levels are unavailable.
+**Hide Suggestions** closes the panel and hides earlier suggestions in the note window, without stopping capture. Provide it in the panel, menu and a configurable global shortcut. In the panel, Hide and Stop appear on hover and keyboard focus and are always exposed to VoiceOver. Both are always in the menu. A collapsed status line is not Hide. Keep an accessible capture indicator separate from the unchanged menu bar mark, with Show and Stop available even when hidden. A microphone meter follows real input and stays still in silence. Use a static mic if levels are unavailable.
 
 Changing the active Folder within a Space ends the old session and starts a fresh one in the same note after scope checks. Explain the boundary before switching. Moving a saved note only changes filing. Changing Space requires Stop and a new note.
 
@@ -65,17 +55,17 @@ Example: a teammate says “We can roll this out everywhere. Rollback should wor
 
 ### Sharing a screen
 
-When sharing is detected, hide suggestions in both surfaces. Report the reason in the menu, not a floating strip. Recording and transcription continue. Keep manual Hide available before sharing because detection and capture exclusion are not guaranteed. Hiding suggestions does not hide a shared transcript or note window.
+When sharing is detected, close the panel and hide earlier suggestions in the note window. Leave no strip on screen. Recording and transcription continue. Keep manual Hide available before sharing because detection and capture exclusion are not guaranteed. Hiding suggestions does not hide a shared transcript or note window.
 
-For an automatic hide, **Show Anyway…** warns that others may see suggestions. Cancel keeps them hidden. Confirmation applies only to this share in this meeting. Never offer an always-allow setting. Manual Hide cancels the exception and survives docking, reconnecting and the end of sharing. Explicit Show clears manual Hide but still requires confirmation if sharing continues. On share end, clear automatic protection and the exception, then respect manual Hide and the preferred placement.
+The menu then offers the same **Show Suggestions** item. While sharing, it first warns that others may see suggestions. Cancel is the default and keeps them hidden. Confirmation applies only to this share in this meeting. Never offer an always-allow setting. Manual Hide cancels the exception and survives reconnecting and the end of sharing. Show clears manual Hide but still requires confirmation if sharing continues. On share end, clear automatic protection and the exception, then respect manual Hide.
 
 ### Switching meetings
 
-If the chosen event is already recording, offer **Open Meeting Note**. For a different event, name both meetings and show the next configuration. Explain that **Switch Meeting** stops and saves the current meeting before recording into a new note. **Keep Recording** or dismissal leaves the current meeting alone. Calendar time alone never switches, stops or joins a call.
+If the chosen event is already recording, offer **Open Note**. For a different event, ask once, naming both meetings: **Stop and Start** saves the current meeting before recording into a new note. **Keep Recording** is the default, and dismissal also leaves the current meeting alone. Calendar time alone never switches, stops or joins a call.
 
 Check the destination before stopping. If blocked, say which meeting is still recording and offer **Stop Current Meeting** alongside the fix. After Stop, a failed or incomplete save blocks the switch. Show what can be recovered and state that the next meeting did not start. If the next setup fails after saving, distinguish “Previous meeting saved” from “Next meeting not started.” Retry only on explicit action. A switch can leave a gap.
 
-Switch Meeting can cross Spaces. It never transfers project data or permissions. Carry manual Hide across a direct switch, but discard Show Anyway and reassess sharing. A separate later Start uses normal visibility rules.
+Switch Meeting can cross Spaces. It never transfers project data or permissions. Carry manual Hide across a direct switch, but discard a sharing exception and reassess sharing. A separate later Start uses normal visibility rules.
 
 See [one conversation with different outcomes](conversation-intelligence.md#one-conversation-different-outcomes). A suggestion may be relevant to the subject but inappropriate for this participant or already answered. In those cases the panel stays quiet.
 
@@ -83,36 +73,53 @@ See [one conversation with different outcomes](conversation-intelligence.md#one-
 
 | Event | What the participant sees |
 | --- | --- |
-| Start is pending | Show requested sources and Stop. On denial, identify the missing permission and return to the entry point without recording or substituting sources. |
+| Start is pending | Keep Stop available. On denial, identify the missing permission and return to the entry point without recording or substituting sources. |
 | A useful suggestion arrives | Show the complete response without taking focus or animating individual tokens. Do not replace a relevant response mid-read for a routine update. A correction, resolution or topic change retires obsolete advice immediately. Never queue replies. |
 | Another speaker takes a turn | Keep a relevant reply through acknowledgments. A speaker change or timer alone never replaces it. |
-| The participant reads history in Live | Preserve reading position as new replies arrive. Returning to the current reply shows only the latest relevant one. The floating panel has no history controls. |
+| The participant reads the transcript or earlier suggestions | Preserve reading position as new ones arrive. The panel has no history controls. |
 | Panel hidden or preferred display lost | Keep recording status, Show and Stop in the menu bar. Use a visible fallback for an open panel. Restore the preferred display on reconnect unless the participant dragged the panel elsewhere. Never unhide it on arrival of a card. |
 | A source fails or the live provider goes offline | Identify the missing source or unavailable suggestions separately from the card. Keep recording granted sources. If none remain, end capture and mark the meeting incomplete. |
-| Stop pressed | Disable suggestions immediately. Show “Stopping” until capture ends, then saving progress or a recovery message. Never label a partial save complete. |
+| Stop pressed | Disable suggestions immediately. Show “Saving…” until the note is committed, then the result or a recovery message. Keep the recording indicator until every input has closed. Never label a partial save complete. |
 
 ## After the meeting
 
-Stop Meeting from the panel, note or menu. After capture ends, show Saving, then **Saved · Open Note** only after a successful commit. Never open a window automatically. If hidden, report status in the menu without revealing the panel. Close the Saved panel on Open Note or after 10 seconds, pausing the countdown for hover or keyboard interaction. Failures and incomplete saves stay visible until acknowledged.
+Stop Meeting from the panel, note or menu. Show Saving, then Saved with **Open Note** only after a successful commit. If recording ended early, say when it stopped and that everything before is saved. Never open a window automatically. If hidden, report status in the menu without revealing the panel. Close the Saved panel on Open Note or after 10 seconds, pausing the countdown for hover or keyboard interaction. Failures and incomplete saves stay visible until acknowledged.
 
-Open Note and Library work before summary completion. Show summary status, the last complete sections and decisions first. Each timestamp opens the transcript and seeks only when its own audio exists. Explain unavailable playback. Put optional **Useful / Incorrect** feedback under Why This and in review, never on the spoken text. Keep marks local to the original reply.
+Open Note and Library work before summary completion. Show summary status, the last complete sections and decisions first. Each timestamp opens the transcript and seeks only when its own audio exists. A time beside a line counts from the start of its recording. Clock times appear only in the note’s heading and in gap markers. Without kept audio, show no player. Explain playback only when kept audio is missing or expired. List the meeting’s suggestions in a closed **What Turnlilt suggested** section. Put optional **Useful / Incorrect** feedback under Why This during the meeting, never on the spoken text. Keep marks local to the original reply.
 
-**Resume** on any finished note starts a new session in that note, regardless of date. Show the effective scope and retention again. Do not reuse a remote grant. Distinguish sessions and gaps in the transcript, playback and sourced summary sections.
+**Resume** on any finished note starts a new session in that note, regardless of date. Resume is one click, with the same checks and the same one-line rule as Start. Do not reuse a remote grant. Distinguish sessions and gaps in the transcript, playback and sourced summary sections.
 
 Offer to pin a proposed decision directly from the note. Show its source and timestamp. Allow edit, confirm or dismiss. If it changes an earlier decision, show which decision it replaces. Closing the note requires no action and changes no project knowledge. Moving a meeting changes its Library location, not the context it used or the audience for its evidence.
 
 ## Ask
 
-Ask runs only on an explicit question. In Live, use authorized content of this meeting. In a note, limit answers to that note. Folder and Space questions cover only authorized sources in the selected scope. Library Home requires a scope before searching multiple projects. Never search across Spaces.
+Ask runs only on an explicit question. The page is the scope: this meeting, during or after it, or the selected Folder. There is no scope menu. A Folder question covers only authorized meetings in that Folder. Never search across Spaces. Questions across a whole Space or from Library Home are [deferred](#deferred).
 
 Cite the transcript or approved evidence at its original revision. When support is missing, say so. Ask has [separate permissions](architecture/disclosure.md#ask-and-note-review), never silently uses a remote service and cannot update project knowledge or feed proactive suggestions.
 
-In a project, explicitly ask to investigate linked documentation, code or tests. Distinguish local defaults from deployment and cite supporting versions. Questions about a meeting do not automatically search a repository. Stop waiting at any time without ending recording.
+Investigating linked documentation, code or tests from Ask is [deferred](#deferred) with Project Brief. When it returns, distinguish local defaults from deployment and cite supporting versions. Questions about a meeting do not automatically search a repository. Stop waiting at any time without ending recording.
 
 ## Remote review
 
 - **D20:** Cancel before sending or stop waiting afterwards. Turnlilt distinguishes an unsent request, a confirmed send and uncertain delivery. A timeout is not proof that nothing left the Mac. See [message rules](architecture/disclosure.md#cancellation-and-delivery).
 - **D21:** Review what may leave this Mac before allowing remote assistance. Live approval covers one recording. Each remote question has its own review, including follow-ups. Only a separate Project Research grant can allow selected code excerpts. It never authorizes meeting content. Show the [effective fields and exclusions](architecture/disclosure.md#permitted-fields), not an unconditional list. Keep on-device processing as the default. Revoking remote help does not stop recording.
+
+## Deferred
+
+Not part of the first release. The rules stay so that later work starts from them.
+
+- **Remote suggestions and remote Ask.** Keep [D20 and D21](#remote-review). Draw the review and its states only after M3 shows whether on-device replies are good enough.
+- **Project questions in Ask.** Tracing linked documentation, code and tests follows Project Brief research. Live can still cite a pinned passage.
+- **Questions across a Space or from Library Home.** They need an explicit scope choice and their own design.
+- **Meeting objective.** Removed. If a test shows value, put it in the note, not in a menu.
+
+### Project Brief
+
+**D22 · Background research.** Open a Folder’s Overview to see sources, last update and the optional [Project Brief](architecture/project-sources.md#project-brief). Show what the project does, how its parts interact and what remains uncertain. Distinguish observations from inferences. View Sources opens the cited version and passage or explains why it is unavailable. A user can start a meeting even if the Brief has never run.
+
+**D23 · User control.** Keep the generated text read-only. Use Correct on a claim, Exclude from Suggestions to keep it out of Live, or Project Context for manual additions. Label user corrections separately. A disputed claim stops influencing suggestions immediately. When supporting code changes, preserve the edit and offer [review against new evidence](architecture/project-sources.md#brief-refresh-and-corrections). Do not promote edits into confirmed decisions.
+
+**D24 · Optional provider.** Configure a provider, model and personal API key once under AI & Processing. In the Folder, review [source access and spending limits](architecture/disclosure.md#project-research-grants) before choosing Enable Project Research. Keep Local Only leaves offline search available. After approval, research runs in the background and refreshes affected sections within the approved scope. Show pending, running, paused, budget exhausted, offline and failed states with usage and relevant Pause, Cancel, Refresh or Revoke actions. Never make recording wait for a provider.
 
 ## Acceptance scenarios
 
@@ -124,7 +131,7 @@ In a project, explicitly ask to investigate linked documentation, code or tests.
 | UX-04 | A ready Start takes one click. Ignoring a prompt never starts or joins a call. Stop blocks late cards. Resume keeps the note but starts a fresh session without inherited grants. |
 | UX-05 | History reopens the correct summary, transcript and cards. A timestamp seeks to the correct retained audio; a session without audio has no working seek control. |
 | UX-06 | An EN/VI code-switched meeting uses scoped hotwords without changing unrelated ordinary words. |
-| UX-07 | Live history holds its reading position. Returning skips superseded replies. Docking never duplicates a reply. Manual Hide survives sharing, reconnection and docking. |
+| UX-07 | Transcript and earlier suggestions hold their reading position as new ones arrive. The current reply appears only in the panel. Manual Hide survives sharing and reconnection. |
 | UX-08 | Denied permission starts no recording. Losing a source mid-call shows a gap; provider loss does not stop capture. Losing the last source saves an incomplete meeting. |
 | UX-09 | Revoking remote access stops further sends and drops pending suggestions. Local transcript and Stop still work. |
 | UX-10 | A question to another person produces no direct reply. A later invitation to the group can elicit a neutral clarification. |
@@ -133,18 +140,18 @@ In a project, explicitly ask to investigate linked documentation, code or tests.
 | UX-13 | A returning participant starts in the displayed project. A missing Folder shows No Folder. A missing Space blocks Start until selected. A live Folder switch never reuses old context. |
 | UX-14 | A simple question gets at most one spoken sentence. A multi-part question can get up to three, readable without scrolling. Switching style preserves numbers, negation, uncertainty and technical terms. |
 | UX-15 | The next call in the same Folder can cite a confirmed decision. Dismissed, superseded and other projects’ decisions do not appear. Moving the original call grants no new access. |
-| UX-16 | Saved never opens a note unasked. Review works without pinning or a successful summary. Transcript, replies, feedback and earlier decisions survive. Ask cites permitted sources or reports insufficient evidence. |
-| UX-17 | Show Anyway needs a warning and confirmation. A new share or meeting hides suggestions again while sharing. Manual Hide always wins. |
-| UX-18 | Keep Suggestions Floating survives restart. With Live visible, show one eligible current reply in the panel or dock, never both. Hide suppresses both. |
-| UX-19 | Notification, menu and Library show and enforce the same effective setup for the same meeting. Concurrent actions start at most one session. |
+| UX-16 | Saved never opens a note unasked. Review works without a confirmed decision or a successful summary. Transcript, suggestions, feedback and earlier decisions survive. Ask cites permitted sources or reports insufficient evidence. |
+| UX-17 | Showing suggestions while sharing needs a warning and confirmation. A new share or meeting hides suggestions again while sharing. Manual Hide always wins. |
+| UX-18 | The panel’s position survives restart and reconnection. The current reply is never shown in two places. Hide removes the panel and earlier suggestions in the note. |
+| UX-19 | Notification, menu and Library resolve the same setup for the same meeting and show the same exception or blocking problem. Concurrent actions start at most one session. |
 | UX-20 | A blocked switch leaves the current meeting recording until Stop. Once stopped, it must save successfully before a fresh check and a new note. No overlapping capture, inherited grant or silent failure. |
 | UX-21 | Attach multiple sources offline without settings. Start during preparation. Revoking one source prevents its use without interrupting the meeting or modifying files. |
-| UX-22 | Live cites the pinned passage or asks for clarification. An explicit project question can trace related evidence. Neither substitutes a newer revision nor claims to know production from local code. |
+| UX-22 | Live cites the pinned passage or asks for clarification. It never substitutes a newer revision or claims to know production from local code. The same holds for project questions in Ask once they return from [Deferred](#deferred). |
 | UX-23 | Cancel, Stop, timeout and revocation report only known transmission facts. Late results never appear. |
 | UX-24 | Review lists every permitted category. Excluded text cannot leak through derived content. A follow-up never reuses a question or recording grant. |
-| UX-25 | Without a key, preparing files and starting a meeting still work. A configured key alone sends nothing. Only approved project excerpts reach the selected research destination within the limits. |
-| UX-26 | The Folder shows an attributable Brief. A corrected or excluded claim stops affecting Live immediately. Refresh preserves edits, flags changed evidence and never rewrites confirmed decisions. |
-| UX-27 | Cancellation, revocation, changed scope or exhausted budget blocks further research sends and late publication. Live and Ask work from the map alone without inheriting research permissions. |
+| UX-25 | *Deferred.* Without a key, preparing files and starting a meeting still work. A configured key alone sends nothing. Only approved project excerpts reach the selected research destination within the limits. |
+| UX-26 | *Deferred.* The Folder shows an attributable Brief. A corrected or excluded claim stops affecting Live immediately. Refresh preserves edits, flags changed evidence and never rewrites confirmed decisions. |
+| UX-27 | *Deferred.* Cancellation, revocation, changed scope or exhausted budget blocks further research sends and late publication. Live and Ask work from the map alone without inheriting research permissions. |
 
 ## Non-goals
 
