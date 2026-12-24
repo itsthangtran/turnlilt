@@ -44,6 +44,9 @@ const key = (title) => ({ do: 'key', title });
 const waitFor = (title) => ({ do: 'waitFor', title });
 const picture = (title) => ({ do: 'capture', title });
 const shortcut = (title) => ({ do: 'shortcut', title });
+const switchTo = (title) => ({ do: 'switchTo', title });
+const activate = { do: 'activate' };
+const closeSettings = { do: 'closeSettings' };
 const keyboard = (title) => ({ do: 'keyboard', title });
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -555,17 +558,24 @@ export const JOURNEYS = {
   },
 
   'focus-returns': {
-    summary: 'The keyboard goes back to a fullscreen call when the warning or Settings closes.',
+    summary: 'The keyboard goes back to the app the user was in last when the warning or Settings closes, and the panel stays.',
     unlocked: true,
     async run(t) {
-      const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
-        keyboard('here'), menu(SETTINGS), keyboard('away'), { do: 'closeSettings' }, keyboard('here'));
-      const reached = (index) => seen.actions[index].reached === true;
-      t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
-      t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
-      t.check('settings-have-keyboard', reached(6), 'Settings takes the keyboard');
-      t.check('back-after-settings', reached(8), 'the call has the keyboard again after Settings');
-      await t.quit(seen.app);
+      await t.whileOtherAppRuns(async () => {
+        const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
+          keyboard('here'), menu('End Sharing'), menu(SETTINGS), keyboard('away'), closeSettings, keyboard('here'),
+          switchTo('other'), keyboard('away'), menu(SETTINGS), switchTo('call'), keyboard('here'), activate, keyboard('away'),
+          closeSettings, keyboard('here'));
+        const reached = (index) => seen.actions[index].reached === true;
+        t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
+        t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
+        t.check('settings-have-keyboard', reached(7), 'Settings takes the keyboard');
+        t.check('back-after-settings', reached(9), 'the call has the keyboard again after Settings');
+        t.check('switched', [11, 14, 16].every(reached), 'the user opens Settings from another app, goes to the call and comes back');
+        t.check('back-to-last-app', reached(18), 'the call gets the keyboard, not the app from which Settings was opened');
+        t.check('panel-stays', seen.after.slice(5).every((state) => state.panel), 'the panel stays on the screen all the time');
+        await t.quit(seen.app);
+      });
     },
   },
 };
@@ -625,5 +635,6 @@ export const FAULTS = {
   'show-is-default': { journey: 'sharing-warning', check: 'cancel-is-default' },
   'retry-looks-idle': { journey: 'write-failure', check: 'retry-change-pending' },
   'setting-reveals': { journey: 'shortcut-change', check: 'stays-hidden' },
+  'panel-hides-with-settings': { journey: 'focus-returns', check: 'panel-stays' },
   'settings-keep-keyboard': { journey: 'focus-returns', check: 'back-after-settings' },
 };

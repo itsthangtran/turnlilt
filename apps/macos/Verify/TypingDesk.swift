@@ -62,6 +62,20 @@ final class TypingDesk {
     var hasKeyboard: Bool { NSApp.isActive && window.isKeyWindow && window.firstResponder === field }
     var isReady: Bool { entered && hasKeyboard }
 
+    /// Goes to the front, as when the user clicks the call.
+    func takeFront() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Lets the second copy of this app go to the front, as when the user switches to another app.
+    func giveFront() -> Bool {
+        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+        guard let other = copies.first(where: { $0 != .current }) else { return false }
+        NSApp.yieldActivation(to: other)
+        return other.activate(from: .current)
+    }
+
     func watch(_ pid: pid_t) { app = TurnliltApp(pid: pid) }
 
     func start() {

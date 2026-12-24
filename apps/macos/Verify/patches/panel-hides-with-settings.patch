@@ -1,0 +1,11 @@
+diff --git a/apps/macos/Sources/Turnlilt/LivePanel.swift b/apps/macos/Sources/Turnlilt/LivePanel.swift
+--- a/apps/macos/Sources/Turnlilt/LivePanel.swift
++++ b/apps/macos/Sources/Turnlilt/LivePanel.swift
+@@ -27,7 +27,6 @@ final class LivePanel: NSPanel {
+         level = .floating
+         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+         hidesOnDeactivate = false
+-        canHide = false // Settings hides the app when it closes
+         isReleasedWhenClosed = false
+         isRestorable = false
+         isMovableByWindowBackground = true

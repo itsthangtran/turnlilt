@@ -10,6 +10,7 @@
 //   focus    the same, behind a fullscreen window of its own that is being typed in. Writes
 //            ready.json when the typing has started and waits for app.json with Turnlilt's PID,
 //            so that the launch itself is covered. Needs an unlocked screen.
+//   other    is another app with an ordinary window until <step dir>/release exists
 //   hold     holds a global shortcut until <step dir>/release exists
 //   quit     opens the menu, has it captured and chooses Quit
 //
@@ -167,6 +168,20 @@ struct Step: Sendable {
             // proves that the grant covers Turnlilt.
             result.trusted = AXIsProcessTrusted()
             return
+        case "other":
+            let window = onMain {
+                let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 400, height: 200), styleMask: [.titled],
+                    backing: .buffered, defer: false)
+                window.title = "Turnlilt Verify other app"
+                window.isReleasedWhenClosed = false
+                NSApp.setActivationPolicy(.regular)
+                window.makeKeyAndOrderFront(nil)
+                return window
+            }
+            defer { onMain { window.orderOut(nil) } }
+            try write(["ready"], to: "holding.json")
+            while !exists("release") { Thread.sleep(forTimeInterval: 0.02) }
+            return
         case "hold":
             guard let action = try actions().first, let letter = action.title,
                   onMain({ Shortcuts.take(letter, keep: true) }) == true else {
@@ -254,6 +269,14 @@ struct Step: Sendable {
             case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)
             case "answer": try app.answerWarning(title)
             case "closeSettings": try app.closeSettings()
+            case "activate": try app.activate()
+            case "switchTo": // `title` is `call` or `other`
+                guard let desk else { throw StepError.environment("only the focus step has a call") }
+                if title == "call" {
+                    onMain { desk.takeFront() }
+                } else if !onMain({ desk.giveFront() }) {
+                    throw StepError.environment("the second test app could not come to the front")
+                }
             case "keyboard": // `title` is `here` or `away`
                 guard let desk else { throw StepError.environment("only the focus step has a call") }
                 done.reached = poll(reaction / 3) { onMain { desk.hasKeyboard } == (title == "here") ? true : nil } ?? false

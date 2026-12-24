@@ -30,7 +30,8 @@ identity; with several, set `TURNLILT_SIGN_IDENTITY` to the certificate SHA-1. N
 **The lock matters.** Behind the lock macOS shows the driver the menu and the size of each window, but not what is in a
 window, and no app can have the keyboard. Journeys that need either are in the group `@unlocked`. If one of them is
 requested while the screen is locked, `run` exits 2 before the first journey. Never keep the Mac awake or change its lock
-settings to get around this. Ask the owner to unlock it, then run the group in one go.
+settings to get around this. Ask the owner to unlock it, then run the group in one go. If the owner
+agrees to leave the Mac unlocked, `caffeinate -d -i` may keep the screen on for that one command.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -96,7 +97,8 @@ Each run writes `.evidence/<commit>/<run-id>/`:
 A proof for a commit needs `kind: "run"`, `outcome: "pass"`, `cleanTree: true` and `fullSet: true` at that commit. A
 `faults` manifest is never a proof of the app: it runs some journeys only, and has `allFaults` instead of `fullSet`. Name
 the lock state from `environment.screen` with the result, because a locked screen proves nothing about an unlocked one. A
-run of one group has `fullSet: false`: list the other group as not run.
+run of one group has `fullSet: false`: list the other group as not run. If `environment.screen` is `changed`, the screen was
+locked or unlocked during the run, and the unlocked journeys count as not run.
 Post only results that the manifest holds. Never post the other files.
 
 ## Cleanup

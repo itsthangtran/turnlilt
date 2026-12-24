@@ -31,7 +31,8 @@ Unlocked screen:
 - `position-write-failure` proves the message for a position that cannot be saved, and that the next move saves it.
 - `focus` proves that a fullscreen call stays active and keeps the keyboard while Turnlilt starts and its panel changes,
   moves, hides, shows and stops.
-- `focus-returns` proves that the call gets the keyboard back when the warning or Settings closes.
+- `focus-returns` proves that the call gets the keyboard back when the warning or Settings closes, also when Settings was
+  opened from another app, and that the panel stays.
 
 ## How to get to it (user POV)
 

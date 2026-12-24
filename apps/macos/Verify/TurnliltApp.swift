@@ -372,6 +372,12 @@ struct TurnliltApp {
         try perform(kAXPressAction, on: target, button)
     }
 
+    /// Brings Turnlilt to the front without choosing anything in it, like a click on Settings.
+    func activate() throws {
+        let result = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        guard result == .success else { throw StepError.failed("activating Turnlilt returned \(result.rawValue)") }
+    }
+
     func closeSettings() throws {
         guard let window = try window(Self.settingsTitle), let button = try attribute(window, kAXCloseButtonAttribute) else {
             throw StepError.failed("Settings is not open")

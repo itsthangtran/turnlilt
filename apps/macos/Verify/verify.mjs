@@ -289,17 +289,23 @@ class Journey {
   }
 
   /** Another app holds Control-Shift-Command with this letter until `body` ends. */
-  async whileHolding(letter, body) {
-    const dir = path.join(this.dir, `hold-${letter}`);
+  whileHolding(letter, body) { return this.#during('hold', [{ do: 'hold', title: letter }], body); }
+
+  /** Another app with a window runs until `body` ends. */
+  whileOtherAppRuns(body) { return this.#during('other', [], body); }
+
+  async #during(name, actions, body) {
+    const dir = path.join(this.dir, name);
     let held;
     const holding = new Promise((resolve) => { held = resolve; });
-    const step = drive('hold', dir, { actions: [{ do: 'hold', title: letter }], ready: 'holding.json', whenReady: held });
+    const step = drive(name, dir, { actions, ready: 'holding.json', whenReady: held });
     await Promise.race([holding, step]);
     try {
       return await body();
     } finally {
       fs.writeFileSync(path.join(dir, 'release'), '');
       await step;
+      removeDir(dir);
     }
   }
 
