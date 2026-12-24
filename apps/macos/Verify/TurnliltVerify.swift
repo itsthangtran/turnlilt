@@ -11,6 +11,8 @@ import ApplicationServices
 
 let toggleTitle = "Keep Suggestions Floating"
 let quitTitle = "Quit Turnlilt"
+/// Only catches a hang. The slow writes that journeys plant take many times longer on a busy Mac.
+let patience = 120.0
 
 struct Item: Codable, Equatable {
     var title: String
@@ -64,13 +66,22 @@ struct StatusMenu {
         AXUIElementSetMessagingTimeout(application, 2)
     }
 
-    /// Nil while the attribute is missing or Turnlilt does not answer yet.
+    /// Nil when the element does not have the attribute. Waits while Turnlilt is too busy to
+    /// answer, so that a missing answer is never read as an unchecked or disabled item.
     private func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {
         var value: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
+        let answer = try poll(patience) { () throws -> AXError? in
+            guard kill(pid, 0) == 0 else { throw StepError.failed("Turnlilt ended by itself") }
+            let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+            return result == .cannotComplete ? nil : result
+        }
+        switch answer {
         case .success: return value
+        case .noValue, .attributeUnsupported, .invalidUIElement: return nil
         case .apiDisabled: throw StepError.environment("macOS refused control of Turnlilt")
-        default: return nil
+        case nil: throw StepError.failed("Turnlilt does not answer")
+        case let error?:
+            throw StepError.environment("reading the menu returned the unexpected error \(error.rawValue)")
         }
     }
 
@@ -121,7 +132,7 @@ struct StatusMenu {
         // element is immutable and is not used again here.
         nonisolated(unsafe) let target = item
         Thread.detachNewThread { _ = AXUIElementPerformAction(target, kAXPressAction as CFString) }
-        guard let window = poll(5, windowID) else { throw StepError.failed("the menu did not open") }
+        guard let window = poll(patience, windowID) else { throw StepError.failed("the menu did not open") }
         return window
     }
 
@@ -135,7 +146,7 @@ struct StatusMenu {
 
     func close() throws {
         if let menu = try menu() { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
-        guard poll(5, { windowID() == nil ? true : nil }) != nil else {
+        guard poll(patience, { windowID() == nil ? true : nil }) != nil else {
             throw StepError.failed("the menu did not close")
         }
     }
@@ -208,12 +219,12 @@ struct Step: Sendable {
             throw StepError.environment("unknown step or missing --pid")
         }
         let menu = StatusMenu(pid: pid)
-        result.settled = try poll(10) { Self.hasStarted(try menu.items()) ? true : nil } ?? false
+        result.settled = try poll(patience) { Self.hasStarted(try menu.items()) ? true : nil } ?? false
         let window = try menu.open()
         result.statusTitle = try menu.statusTitle()
         result.menu = try menu.items()
         try write(["windowID": window], to: "window.json")
-        guard poll(10, { exists("captured") ? true : nil }) != nil else {
+        guard poll(patience, { exists("captured") ? true : nil }) != nil else {
             throw StepError.environment("the runner took no screenshot")
         }
         switch name {
@@ -222,7 +233,7 @@ struct Step: Sendable {
             try menu.press(toggleTitle)
             var samples: [Sample] = []
             var pending = false
-            result.settled = try poll(10) {
+            result.settled = try poll(patience) {
                 let items = try menu.items()
                 guard let toggle = items.first(where: { $0.title == toggleTitle }) else { return nil }
                 if samples.last?.items != items {

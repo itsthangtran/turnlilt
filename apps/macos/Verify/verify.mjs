@@ -28,6 +28,9 @@ const PASS = 0;
 const FAIL = 1;
 const ENVIRONMENT = 2;
 const USAGE = 64;
+// Deadlines only catch a hang. A busy Mac can be ten times slower, and no journey checks speed.
+const QUIT_SECONDS = 60;
+const STEP_SECONDS = 600;
 const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 
 /** Its message goes into the manifest, so it must not hold a path, a name or signing data. */
@@ -113,7 +116,7 @@ const git = (...args) => must('/usr/bin/git', ['-C', ROOT, ...args]);
 
 function sourceFiles() {
   return git('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...INPUTS)
-    .split('\0').filter((file) => file && fs.existsSync(path.join(ROOT, file)));
+    .split('\0').filter((file) => file && fs.existsSync(path.join(ROOT, file))).sort();
 }
 
 function sourceHash() {
@@ -209,7 +212,7 @@ async function drive(step, dir, pid, screenshot) {
   const args = ['-W', '-n', DRIVER, '--args', '--step', step, '--dir', dir, '--owner', String(process.pid)];
   let running = true;
   start('/usr/bin/open', pid ? [...args, '--pid', String(pid)] : args).done.then(() => { running = false; });
-  const deadline = Date.now() + 60_000;
+  const deadline = Date.now() + STEP_SECONDS * 1000;
   const window = path.join(dir, 'window.json');
   let captured = false;
   while (running) {
@@ -281,11 +284,11 @@ class Journey {
   /** Quits from the menu. A crash, a signal or a hang is a failure. */
   async quit(app) {
     await this.step(app, 'quit');
-    const exit = await Promise.race([app.done, sleep(5000, null, { ref: false })]);
+    const exit = await Promise.race([app.done, sleep(QUIT_SECONDS * 1000, null, { ref: false })]);
     throwIfInterrupted();
     this.log.push({ exit });
     this.check(`${String(this.steps).padStart(2, '0')}-process-ended`, exit?.code === 0,
-      'the process ends normally within 5 seconds');
+      `the process ends normally within ${QUIT_SECONDS} seconds`);
   }
 
   plant(profile, sql) {

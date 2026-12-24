@@ -4,11 +4,11 @@
 const TOGGLE = 'Keep Suggestions Floating';
 const QUIT = 'Quit Turnlilt';
 
-// With SLOW_VIEW planted, a write takes well over this long. Any state seen sooner after the
-// change starts is from before the core confirmed.
+// With SLOW_VIEW planted, a write takes over two seconds, and longer on a busy Mac. Any state seen
+// sooner than this after the change starts is from before the core confirmed.
 const UNCONFIRMED_MS = 500;
 const SLOW_VIEW = `CREATE VIEW verify_slow AS WITH RECURSIVE c(n) AS
-  (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 10000000) SELECT count(*) AS n FROM c;`;
+  (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 20000000) SELECT count(*) AS n FROM c;`;
 const SLOW_WRITE = `${SLOW_VIEW}
   CREATE TRIGGER verify_write BEFORE UPDATE ON preferences BEGIN SELECT n FROM verify_slow; END;`;
 const FAILED_WRITE = `${SLOW_VIEW}

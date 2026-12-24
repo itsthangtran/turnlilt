@@ -29,6 +29,7 @@ Preconditions: the baseline in the [index](README.md).
 
 ## Gotchas
 
-- A normal save is too fast to see the waiting state. Both journeys plant a trigger that makes the save take over a second.
+- A normal save is too fast to see the waiting state. Both journeys plant a trigger that makes the save take over two
+  seconds, and longer on a busy Mac.
 - The menu closes when the item is chosen, so no screenshot shows the waiting state. The timed states do.
 - Turning the preference off again is not covered.
