@@ -2,6 +2,7 @@
 /apps/macos/.build/
 /apps/macos/.swiftpm/
 /apps/macos/Generated/
+/.evidence/
 !/AGENTS.md
 !/CLAUDE.md
 !/docs/
