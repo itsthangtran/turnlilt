@@ -1,0 +1,13 @@
+diff --git a/apps/macos/Sources/Turnlilt/PanelController.swift b/apps/macos/Sources/Turnlilt/PanelController.swift
+--- a/apps/macos/Sources/Turnlilt/PanelController.swift
++++ b/apps/macos/Sources/Turnlilt/PanelController.swift
+@@ -66,7 +66,8 @@ final class PanelController: NSObject, NSWindowDelegate {
+         // Leaves a panel alone while the user holds it.
+         if settling == nil, panel.frame != frame.frame {
+             isPlacing = true
+-            panel.setFrame(frame.frame, display: true)
++            let start = panel.isVisible ? panel.frame.origin : frame.frame.origin
++            panel.setFrame(NSRect(origin: start, size: frame.frame.size), display: true)
+             isPlacing = false
+         }
+         panel.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow

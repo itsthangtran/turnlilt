@@ -1,0 +1,12 @@
+diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
+--- a/apps/macos/Sources/Turnlilt/main.swift
++++ b/apps/macos/Sources/Turnlilt/main.swift
+@@ -65,7 +65,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
+         menu.hide.run = { [weak panel] in panel?.send(.hide) }
+         menu.show.run = { [weak panel] in panel?.send(.show) }
+         menu.stop.run = { [weak panel] in panel?.stop() }
+-        if options.sampleMeeting {
++        if true {
+             let sample = SampleMeeting(panel: panel)
+             self.sample = sample
+             menu.addSample(sample.makeMenu())

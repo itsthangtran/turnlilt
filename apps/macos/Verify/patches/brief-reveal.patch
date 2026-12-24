@@ -1,0 +1,18 @@
+diff --git a/apps/macos/Sources/Turnlilt/PanelController.swift b/apps/macos/Sources/Turnlilt/PanelController.swift
+--- a/apps/macos/Sources/Turnlilt/PanelController.swift
++++ b/apps/macos/Sources/Turnlilt/PanelController.swift
+@@ -32,6 +32,14 @@ final class PanelController: NSObject, NSWindowDelegate {
+     func send(_ event: PanelEvent) {
+         let state = core.panelEvent(event: event)
+         presentation = state.presentation
++        if case .sharingEnded = event {
++            panel.orderFrontRegardless()
++            Task {
++                try? await Task.sleep(for: .milliseconds(300))
++                update()
++            }
++            return
++        }
+         update()
+         warning.update(state.warning) { [weak self] id, show in
+             self?.send(show ? .confirmShow(warning: id) : .cancelShow(warning: id))

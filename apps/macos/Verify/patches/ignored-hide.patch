@@ -1,0 +1,11 @@
+diff --git a/core/crates/turnlilt-core/src/visibility.rs b/core/crates/turnlilt-core/src/visibility.rs
+--- a/core/crates/turnlilt-core/src/visibility.rs
++++ b/core/crates/turnlilt-core/src/visibility.rs
+@@ -148,7 +148,6 @@ impl Visibility {
+                 if self.meeting.is_none() || (self.hidden_by_user && self.warning.is_none()) {
+                     return false;
+                 }
+-                self.hidden_by_user = true;
+                 self.withdraw_permission();
+             }
+             PanelEvent::Show => return self.show(),

@@ -1,0 +1,11 @@
+diff --git a/core/crates/turnlilt-core/src/visibility.rs b/core/crates/turnlilt-core/src/visibility.rs
+--- a/core/crates/turnlilt-core/src/visibility.rs
++++ b/core/crates/turnlilt-core/src/visibility.rs
+@@ -164,6 +164,7 @@ impl Visibility {
+             }
+             // Leaves everything as it was before Show, including a manual Hide.
+             PanelEvent::CancelShow { warning } => {
++                self.exception = self.scope();
+                 return self.warning.take_if(|(id, _)| *id == warning).is_some();
+             }
+         }

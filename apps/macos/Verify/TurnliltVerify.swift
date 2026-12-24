@@ -1,37 +1,42 @@
-// Turnlilt Verify drives one Turnlilt process through its real status menu, one step per launch.
-// It observes and acts only. journeys.mjs decides whether what it saw is correct.
+// Turnlilt Verify drives one Turnlilt process, one step per launch. It observes and acts only.
+// journeys.mjs decides whether what it saw is correct.
 //
 //   open -W -n "Turnlilt Verify.app" --args --step <name> --dir <step dir> --owner <pid> [--pid <pid>]
 //
-// Steps: doctor, inspect, toggle, quit. The result is <step dir>/result.json. While the menu is
-// open it writes window.json and waits for `captured`, so the runner can take a screenshot.
-// It exits early when the runner removes the step directory or dies.
+// Steps:
+//   doctor   reports the permission and the lock state
+//   inspect  opens the menu, has it captured and closes it
+//   act      runs the actions in <step dir>/actions.json and records what each one led to
+//   focus    the same, behind a fullscreen window of its own that is being typed in. Writes
+//            ready.json when the typing has started and waits for app.json with Turnlilt's PID,
+//            so that the launch itself is covered. Needs an unlocked screen.
+//   hold     holds a global shortcut until <step dir>/release exists
+//   quit     opens the menu, has it captured and chooses Quit
+//
+// The result is <step dir>/result.json. For a picture it writes capture.json and waits until the
+// runner removes that file. It exits early when the runner removes the step directory or dies.
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
-let toggleTitle = "Keep Suggestions Floating"
-let quitTitle = "Quit Turnlilt"
-/// Only catches a hang. The slow writes that journeys plant take many times longer on a busy Mac.
-let patience = 120.0
-/// How long a chosen action may take to show any effect before it counts as ignored.
-let reaction = 30.0
-
-struct Item: Codable, Equatable {
-    var title: String
-    var enabled: Bool
-    var checked: Bool
+struct Action: Codable {
+    /// What to do. `Step.act` lists the names.
+    var `do`: String
+    /// The item, button, value or message.
+    var title: String?
+    var x: Double?
+    var y: Double?
 }
 
-struct Window: Codable {
-    var layer: Int
-    var width: Double
-    var height: Double
-}
-
-struct Sample: Codable {
-    /// Read no later than this many milliseconds after the press.
-    var ms: Int
-    var items: [Item]
+struct ActionResult: Codable {
+    var action: Action
+    var startedAt: Int
+    /// False when the state never settled, or the awaited message never came.
+    var settled: Bool
+    /// Every distinct state after the action. The last one is where it settled.
+    var samples: [Sample]
+    /// For shortcut: whether another app holds it.
+    var taken: Bool?
 }
 
 struct StepResult: Codable {
@@ -41,10 +46,10 @@ struct StepResult: Codable {
     var reason: String?
     var trusted: Bool?
     var screenLocked: Bool?
-    var statusTitle: String?
-    /// False when Turnlilt did not finish starting, or the change, in time.
+    /// False when Turnlilt did not finish starting in time.
     var settled: Bool?
-    /// The open menu, before any action.
+    var statusTitle: String?
+    /// The open menu.
     var menu: [Item]?
     /// Whether Turnlilt has a Dock icon.
     var dockIcon: Bool?
@@ -52,140 +57,31 @@ struct StepResult: Codable {
     var windows: [Window]?
     /// The titles of the windows Turnlilt offers through the Accessibility API.
     var windowTitles: [String]?
-    /// When the toggle was pressed, in milliseconds since 1970.
-    var pressedAt: Int?
-    /// Each distinct menu state after the press.
-    var samples: [Sample]?
+    /// The usable area of the display where the panel first belongs, from the top left corner.
+    var display: Box?
+    var before: Snapshot?
+    var actions: [ActionResult]?
+    var typing: Typing?
 }
 
-enum StepError: Error {
-    case failed(String)
-    case environment(String)
-}
+/// The test shortcut for `hold` and `shortcut`: Control-Shift-Command with this letter.
+@MainActor
+enum Shortcuts {
+    private static let codes = ["H": kVK_ANSI_H, "J": kVK_ANSI_J]
+    private static var held: EventHotKeyRef?
 
-/// Polls until `body` returns a value or the time is up.
-func poll<T>(_ seconds: Double, _ body: () throws -> T?) rethrows -> T? {
-    let deadline = Date().addingTimeInterval(seconds)
-    repeat {
-        if let value = try body() { return value }
-        Thread.sleep(forTimeInterval: 0.02)
-    } while Date() < deadline
-    return nil
-}
-
-struct StatusMenu {
-    private let pid: pid_t
-    private let application: AXUIElement
-
-    init(pid: pid_t) {
-        self.pid = pid
-        application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, 2)
-    }
-
-    /// Nil when the element does not have the attribute. Waits while Turnlilt is too busy to
-    /// answer, so that a missing answer is never read as an unchecked or disabled item.
-    private func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {
-        var value: CFTypeRef?
-        let answer = try poll(patience) { () throws -> AXError? in
-            guard kill(pid, 0) == 0 else { throw StepError.failed("Turnlilt ended by itself") }
-            let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
-            return result == .cannotComplete ? nil : result
-        }
-        switch answer {
-        case .success: return value
-        case .noValue, .attributeUnsupported, .invalidUIElement: return nil
-        case .apiDisabled: throw StepError.environment("macOS refused control of Turnlilt")
-        case nil: throw StepError.failed("Turnlilt does not answer")
-        case let error?:
-            throw StepError.environment("reading the menu returned the unexpected error \(error.rawValue)")
-        }
-    }
-
-    private func children(_ element: AXUIElement) throws -> [AXUIElement] {
-        try attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
-    }
-
-    private func title(_ element: AXUIElement) throws -> String {
-        try attribute(element, kAXTitleAttribute) as? String ?? ""
-    }
-
-    private func statusItem() throws -> AXUIElement? {
-        guard let bar = try attribute(application, "AXExtrasMenuBar") else { return nil }
-        return try children(bar as! AXUIElement).first // The attribute's only type is an element.
-    }
-
-    private func menu() throws -> AXUIElement? {
-        try statusItem().flatMap { try children($0).first }
-    }
-
-    func statusTitle() throws -> String? {
-        try statusItem().map(title)
-    }
-
-    /// Separators have no title and are left out.
-    func items() throws -> [Item] {
-        guard let menu = try menu() else { return [] }
-        return try children(menu).compactMap { element in
-            let title = try title(element)
-            guard !title.isEmpty else { return nil }
-            return Item(title: title,
-                enabled: try attribute(element, kAXEnabledAttribute) as? Bool ?? false,
-                checked: !(try attribute(element, kAXMenuItemMarkCharAttribute) as? String ?? "").isEmpty)
-        }
-    }
-
-    private func onScreen() -> [[CFString: Any]] {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]]
-        return windows?.filter { $0[kCGWindowOwnerPID] as? pid_t == pid } ?? []
-    }
-
-    /// Windows at the level of an open menu. Any that exist before the menu opens are not the menu.
-    private func menuLevelWindows() -> Set<CGWindowID> {
-        Set(onScreen().compactMap {
-            $0[kCGWindowLayer] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow))
-                ? $0[kCGWindowNumber] as? CGWindowID : nil
-        })
-    }
-
-    /// Call this while the menu is closed. Some macOS versions give the menu bar item a window of
-    /// its own, which is left out by its level and height.
-    func windows() -> [Window] {
-        onScreen().compactMap {
-            let layer = $0[kCGWindowLayer] as? Int ?? 0
-            let bounds = $0[kCGWindowBounds] as? [String: Double] ?? [:]
-            let window = Window(layer: layer, width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
-            return layer == Int(CGWindowLevelForKey(.statusWindow)) && window.height <= 40 ? nil : window
-        }
-    }
-
-    func windowTitles() throws -> [String] {
-        try (attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []).map(title)
-    }
-
-    func open() throws -> CGWindowID {
-        guard let item = try statusItem() else { throw StepError.failed("Turnlilt shows no status item") }
-        let before = menuLevelWindows()
-        // The press can return only after the menu closes, so it gets its own thread. The
-        // element is immutable and is not used again here.
-        nonisolated(unsafe) let target = item
-        Thread.detachNewThread { _ = AXUIElementPerformAction(target, kAXPressAction as CFString) }
-        guard let window = poll(patience, { menuLevelWindows().subtracting(before).first }) else { throw StepError.failed("the menu did not open") }
-        return window
-    }
-
-    func press(_ name: String) throws {
-        guard let menu = try menu(), let item = try children(menu).first(where: { try title($0) == name }) else {
-            throw StepError.failed("the menu has no item named \(name)")
-        }
-        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
-        guard result == .success else { throw StepError.failed("pressing \(name) returned \(result.rawValue)") }
-    }
-
-    func close(_ window: CGWindowID) throws {
-        if let menu = try menu() { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
-        guard poll(patience, { menuLevelWindows().contains(window) ? nil : true }) != nil else {
-            throw StepError.failed("the menu did not close")
+    /// False when another app holds it. Keeps it only when asked to.
+    static func take(_ letter: String, keep: Bool) -> Bool? {
+        guard let code = codes[letter] else { return nil }
+        var hotKey: EventHotKeyRef?
+        let result = RegisterEventHotKey(UInt32(code), UInt32(controlKey | shiftKey | cmdKey),
+            EventHotKeyID(signature: 0x546C_5666, id: 1), GetApplicationEventTarget(),
+            OptionBits(kEventHotKeyExclusive), &hotKey)
+        if keep { held = hotKey } else if let hotKey { UnregisterEventHotKey(hotKey) }
+        switch Int(result) {
+        case Int(noErr): return true
+        case eventHotKeyExistsErr: return false
+        default: return nil
         }
     }
 }
@@ -238,65 +134,145 @@ struct Step: Sendable {
             result.reason = reason
         } catch {
             result.outcome = "environment"
-            result.reason = "Turnlilt Verify could not write to the step directory"
+            result.reason = "Turnlilt Verify could not use the step directory"
         }
         // The runner treats a missing result as an environment problem.
         exit((try? write(result, to: "result.json")) == nil ? 1 : 0)
     }
 
+    /// Has the runner take a picture of one window.
+    private func capture(_ window: CGWindowID?, _ name: String) throws {
+        guard let window else { throw StepError.failed("there is no window to capture for \(name)") }
+        struct Request: Encodable {
+            var windowID: CGWindowID
+            var name: String
+        }
+        try write(Request(windowID: window, name: name), to: "capture.json")
+        guard poll(patience, { exists("capture.json") ? nil : true }) != nil else {
+            throw StepError.environment("the runner took no picture")
+        }
+    }
+
+    static func isLocked() -> Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
+
     private func perform(_ result: inout StepResult) throws {
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        result.screenLocked = session?["CGSSessionScreenIsLocked"] as? Bool ?? false
-        if name == "doctor" {
+        result.screenLocked = Self.isLocked()
+        switch name {
+        case "doctor":
             // Never prompts. True means this app holds a grant; only a step against Turnlilt
             // proves that the grant covers Turnlilt.
             result.trusted = AXIsProcessTrusted()
             return
+        case "hold":
+            guard let action = try actions().first, let letter = action.title,
+                  onMain({ Shortcuts.take(letter, keep: true) }) == true else {
+                throw StepError.environment("another app already holds the test shortcut")
+            }
+            try write([letter], to: "holding.json")
+            while !exists("release") { Thread.sleep(forTimeInterval: 0.02) }
+            return
+        default: break
         }
-        guard ["inspect", "toggle", "quit"].contains(name), let pid else {
-            throw StepError.environment("unknown step or missing --pid")
-        }
-        let menu = StatusMenu(pid: pid)
-        result.settled = try poll(patience) { Self.hasStarted(try menu.items()) ? true : nil } ?? false
-        let window = try menu.open()
-        result.statusTitle = try menu.statusTitle()
-        result.menu = try menu.items()
-        try write(["windowID": window], to: "window.json")
-        guard poll(patience, { exists("captured") ? true : nil }) != nil else {
-            throw StepError.environment("the runner took no screenshot")
-        }
+        if name == "focus" { return try focus(&result) }
+        guard let pid else { throw StepError.environment("missing --pid") }
+        let app = TurnliltApp(pid: pid)
+        result.settled = try app.waitForStart()
         switch name {
-        case "toggle":
-            let start = Date()
-            result.pressedAt = Int(start.timeIntervalSince1970 * 1000)
-            try menu.press(toggleTitle)
-            var samples: [Sample] = []
-            var pending = false
-            result.settled = try poll(patience) {
-                let items = try menu.items()
-                guard let toggle = items.first(where: { $0.title == toggleTitle }) else { return nil }
-                let elapsed = Date().timeIntervalSince(start)
-                if samples.last?.items != items {
-                    samples.append(Sample(ms: Int(elapsed * 1000) + 1, items: items))
-                }
-                pending = pending || !toggle.enabled
-                if pending { return toggle.enabled ? true : nil }
-                return elapsed > reaction ? false : nil
-            } ?? false
-            result.samples = samples
-        case "quit": try menu.press(quitTitle)
-        default:
-            try menu.close(window)
+        case "inspect", "quit":
+            let window = try app.openMenu()
+            result.statusTitle = try app.statusTitle()
+            result.menu = try app.items()
+            try capture(window, "menu")
+            if name == "quit" { return try app.choose(TurnliltApp.quitItem) }
+            try app.closeMenu(window)
             // Last, so that a window which opens a moment after the menu item is seen too.
             result.dockIcon = NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular
-            result.windows = menu.windows()
-            result.windowTitles = try menu.windowTitles()
+            result.windows = app.windows()
+            result.windowTitles = try app.windowTitles()
+        case "act":
+            try act(app, &result)
+        default: throw StepError.environment("unknown step")
         }
     }
 
-    /// Startup is over when the action is usable or the menu shows a problem.
-    private static func hasStarted(_ items: [Item]) -> Bool {
-        items.contains { $0.title == toggleTitle ? $0.enabled : $0.title != quitTitle }
+    private func focus(_ result: inout StepResult) throws {
+        guard !Self.isLocked() else {
+            throw StepError.environment("the screen is locked, and no window can have the keyboard behind the lock")
+        }
+        let desk = onMain { TypingDesk() }
+        guard poll(20, { onMain { desk.isReady } ? true : nil }) != nil else {
+            throw StepError.environment("the test window did not get the keyboard in fullscreen")
+        }
+        onMain { desk.start() }
+        try write(["typing"], to: "ready.json")
+        guard poll(patience, { exists("app.json") ? true : nil }) != nil else {
+            throw StepError.environment("the runner did not start Turnlilt")
+        }
+        let app = TurnliltApp(pid: try JSONDecoder().decode([pid_t].self,
+            from: Data(contentsOf: dir.appendingPathComponent("app.json")))[0])
+        let pid = app.pid
+        onMain { desk.watch(pid) }
+        defer { result.typing = onMain { desk.stop() } }
+        result.settled = try app.waitForStart()
+        try act(app, &result)
+    }
+
+    private func onMain<T: Sendable>(_ body: @MainActor () -> T) -> T {
+        DispatchQueue.main.sync { MainActor.assumeIsolated(body) }
+    }
+
+    private func actions() throws -> [Action] {
+        try JSONDecoder().decode([Action].self, from: Data(contentsOf: dir.appendingPathComponent("actions.json")))
+    }
+
+    private func act(_ app: TurnliltApp, _ result: inout StepResult) throws {
+        // Where the panel first belongs: the built-in display, or else the current one.
+        result.display = onMain {
+            let screens = NSScreen.screens
+            let builtIn = screens.first {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID).map(CGDisplayIsBuiltin) == 1
+            }
+            return (builtIn ?? NSScreen.main).map { screen in
+                Box(x: screen.visibleFrame.minX, y: screens[0].frame.maxY - screen.visibleFrame.maxY,
+                    width: screen.visibleFrame.width, height: screen.visibleFrame.height)
+            }
+        }
+        result.before = try app.settle().samples.last?.state
+        result.actions = []
+        for action in try actions() {
+            var done = ActionResult(action: action, startedAt: Int(Date().timeIntervalSince1970 * 1000), settled: true, samples: [])
+            let title = action.title ?? ""
+            var awaited: ((Snapshot) -> Bool)?
+            switch action.do {
+            case "menu": try app.choose(title)
+            case "button": try app.pressPanelButton(title)
+            case "focusButton": try app.focusPanelButton(title)
+            case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)
+            case "answer": try app.answerWarning(title)
+            case "modifiers": try app.chooseSetting(0, title)
+            case "key": try app.chooseSetting(1, title)
+            case "waitFor": awaited = { $0.menu.contains { $0.title == title } }
+            case "capture":
+                try capture(app.panelID, title)
+            case "captureSettings":
+                try capture(app.windowID(layer: 0), title)
+            case "captureWarning":
+                try capture(app.windowID(layer: warningLayer), title)
+            case "shortcut":
+                let free = onMain { Shortcuts.take(title, keep: false) }
+                guard let free else { throw StepError.environment("the test shortcut could not be tried") }
+                done.taken = !free
+            default: throw StepError.environment("unknown action \(action.do)")
+            }
+            (done.samples, done.settled) = try app.settle(until: awaited)
+            result.actions!.append(done)
+        }
+        // What was read before and after the change does not fit together.
+        if Self.isLocked() != result.screenLocked {
+            throw StepError.environment("the screen was locked or unlocked during the step")
+        }
     }
 }
 

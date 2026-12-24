@@ -1,0 +1,12 @@
+diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
+--- a/apps/macos/Sources/Turnlilt/main.swift
++++ b/apps/macos/Sources/Turnlilt/main.swift
+@@ -81,7 +81,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
+         let conflict = shortcut.status == .unavailable
+             ? shortcut.shortcut.map { "\($0.symbols)\($0.key) is used by macOS or another app. Choose another shortcut in Settings." }
+             : nil
+-        menu.set(.shortcutConflict, conflict)
++        menu.set(.shortcutConflict, conflict.flatMap { _ in nil })
+         menu.render(panel?.presentation ?? .noMeeting,
+             shortcut: shortcut.status == .active ? shortcut.shortcut : nil)
+         settings.render(problem: menu.notice.isHidden ? nil : menu.notice.title)

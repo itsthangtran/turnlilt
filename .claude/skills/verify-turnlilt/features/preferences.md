@@ -1,40 +1,49 @@
 # Preferences
 
-**Keep Suggestions Floating** is a menu item with a checkmark. Choosing it saves the opposite value. The checkmark changes
-only after the core has saved it, and it is still there after a relaunch. If the save fails, the menu says so and the
-checkmark does not change.
+Turnlilt keeps two preferences: where the user put the panel, and the global shortcut that hides it. **Settings…** in the
+menu changes the shortcut or turns it off. A new value shows only after the core has saved it. If the save fails, the menu
+and Settings say so and keep the old value. A profile from the first version is backed up and updated when it opens.
 
 ## Sub-features
 
-- `toggle` proves that the item is disabled while saving, stays unchecked until the store has the change, is then checked,
-  and is still checked after quit and relaunch.
-- `write-failure` proves that a failed save shows an error and keeps the old value, and that a second try in the same
-  process saves the change and removes the error.
+Any screen:
+
+- `shortcut-restored` proves that Turnlilt holds the default or saved shortcut from the start, and none when it is off.
+- `shortcut-conflict` proves the message for a shortcut that another app holds, that the menu still hides the panel, and
+  that Turnlilt takes the shortcut once it is free.
+- `migration` proves that a profile from version 1 opens, keeps its revision and has a readable backup.
+- `migration-failure` proves that a profile that cannot be backed up is reported and not changed, and opens later.
+
+Unlocked screen:
+
+- `shortcut-change` proves that the controls are disabled while saving, show the old key until the store has the new one,
+  and that the new shortcut replaces the old one, fixes a conflict and can be turned off.
+- `write-failure` proves that a failed save shows an error and keeps the old value, and that a second try works.
+
+`drag-and-relaunch` and `position-write-failure` cover the position. See [Suggestions panel](panel.md).
 
 ## How to get to it (user POV)
 
-- Choose **Turnlilt** in the menu bar, then **Keep Suggestions Floating**.
+- Choose **Turnlilt** in the menu bar, then **Settings…**.
+- The default shortcut is Control-Shift-Command-H. It hides the panel and never shows it.
 
 ## Driving it with verify.sh
 
 Preconditions: the baseline in the [index](README.md).
 
-- **Change and save.** Run `apps/macos/scripts/verify.sh run toggle`. It prints `ok   toggle`. The store holds value 1 at
-  revision 1.
-- **Failed save.** Run `apps/macos/scripts/verify.sh run write-failure`. It prints `ok   write-failure`. The menu shows
-  “Couldn’t save this preference. Try again.” The store still holds value 0 then. After the second
-  try it holds value 1 at revision 1.
-- **Faults.** Run `apps/macos/scripts/verify.sh faults optimistic-checkmark early-checkmark preference-not-saved` and
-  `apps/macos/scripts/verify.sh faults hidden-write-error stored-failure stuck-retry`. Each one is caught.
-- **Proof.** `toggle/journey.json` has the menu states with their times. `toggle/03-inspect.png` shows the checkmark and
-  `write-failure/04-inspect.png` shows the error.
+- **Shortcut.** Run `apps/macos/scripts/verify.sh run shortcut-restored shortcut-conflict`.
+- **Older profile.** Run `apps/macos/scripts/verify.sh run migration migration-failure`. The second one shows “Couldn’t
+  update this profile. Your data is unchanged.”
+- **Changes.** On an unlocked screen, run `apps/macos/scripts/verify.sh run shortcut-change write-failure`.
+- **Faults.** Run `apps/macos/scripts/verify.sh faults shortcut-restored shortcut-conflict migration migration-failure`.
+- **Proof.** `shortcut-conflict` has a picture of Settings with the message.
 
 ## Gotchas
 
-- A normal save is too fast to see the waiting state. Both journeys plant a trigger that makes the save take over two
-  seconds, and longer on a busy Mac.
-- The save fails because the journey makes the profile folder read-only after the app has opened it. It then restores the
-  folder for the second try.
-- The check for an early checkmark compares its time with the time the store file changed.
-- The menu closes when the item is chosen, so no screenshot shows the waiting state. The timed states do.
-- Turning the preference off again is not covered.
+- The journeys ask macOS who holds the shortcut. Nobody presses it, so the press itself is not covered.
+- macOS reports a conflict only when both apps claim the shortcut exclusively. Turnlilt cannot see an app that does not,
+  and takes the shortcut from it.
+- A normal save is too fast to see the waiting state. Both unlocked journeys plant a trigger that makes the save take over
+  two seconds, and longer on a busy Mac.
+- A save fails because the journey makes the profile folder read-only after the app has opened it.
+- The check for a value shown too early compares its time with the time the store file changed.

@@ -1,0 +1,12 @@
+diff --git a/apps/macos/Sources/Turnlilt/LivePanel.swift b/apps/macos/Sources/Turnlilt/LivePanel.swift
+--- a/apps/macos/Sources/Turnlilt/LivePanel.swift
++++ b/apps/macos/Sources/Turnlilt/LivePanel.swift
+@@ -215,7 +215,7 @@ final class LivePanelView: NSView {
+     }
+ 
+     @objc private func updatePalette() {
+-        palette = .current(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
++        palette = .current(dark: true,
+             contrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+     }
+ 

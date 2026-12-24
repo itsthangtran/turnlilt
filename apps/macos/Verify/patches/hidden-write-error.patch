@@ -1,14 +1,12 @@
-diff --git a/apps/macos/Sources/Turnlilt/PreferencesMenu.swift b/apps/macos/Sources/Turnlilt/PreferencesMenu.swift
---- a/apps/macos/Sources/Turnlilt/PreferencesMenu.swift
-+++ b/apps/macos/Sources/Turnlilt/PreferencesMenu.swift
-@@ -57,7 +57,9 @@ final class PreferencesMenu: NSObject, PreferencesObserver {
-         case .success(let state):
-             render(state)
-             notice.isHidden = true
--        case .failure(let error): fail(error)
-+        case .failure(let error):
-+            fail(error)
-+            notice.isHidden = true
+diff --git a/apps/macos/Sources/Turnlilt/StatusMenu.swift b/apps/macos/Sources/Turnlilt/StatusMenu.swift
+--- a/apps/macos/Sources/Turnlilt/StatusMenu.swift
++++ b/apps/macos/Sources/Turnlilt/StatusMenu.swift
+@@ -66,7 +66,7 @@ final class StatusMenu {
+     func finished(_ request: PreferencesClient.Request, _ error: Error?) {
+         switch request {
+         case .read: set(.profile, error.map(Self.message))
+-        case .shortcut: set(.shortcutSave, error.map { _ in "Couldn’t save the shortcut. Try again." })
++        case .shortcut: break
+         case .placement:
+             set(.placementSave, error.map { _ in "Couldn’t save the panel position. Move the panel to try again." })
          }
-         floating.isEnabled = revision != nil
-     }

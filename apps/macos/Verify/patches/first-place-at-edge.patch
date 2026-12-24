@@ -1,0 +1,12 @@
+diff --git a/core/crates/turnlilt-core/src/placement.rs b/core/crates/turnlilt-core/src/placement.rs
+--- a/core/crates/turnlilt-core/src/placement.rs
++++ b/core/crates/turnlilt-core/src/placement.rs
+@@ -204,7 +204,7 @@ fn position(area: &Rect, saved: Option<&RelativeBounds>, width: f64, height: f64
+             let share = if free > 0.0 { bounds.left / free } else { 0.0 };
+             (share * (area.width - width), bounds.top * area.height)
+         }
+-        None => ((area.width - width) / 2.0, TOP_MARGIN),
++        None => (0.0, TOP_MARGIN),
+     };
+     let frame = Rect {
+         x: (area.x + left).round(),

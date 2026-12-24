@@ -1,4 +1,4 @@
-// Tells a real menu capture from an empty one. Decodes the one PNG format that screencapture
+// Tells a real window capture from an empty one, and a dark window from a light one. Decodes the one PNG format that screencapture
 // writes here (8-bit RGB or RGBA, not interlaced) and rejects any other.
 import { inflateSync } from 'node:zlib';
 
@@ -45,8 +45,8 @@ function decode(png) {
   return { width, height, channels, pixels };
 }
 
-/** The share of pixels inside the window that differ from its most common color. */
-export function contentShare(png) {
+/** The most common color inside the window, and the share of its pixels that differ from it. */
+function analyze(png) {
   const { width, height, channels, pixels } = decode(png);
   const visible = (x, y) => channels === 3 || pixels[(y * width + x) * channels + 3] > 200;
   let [left, right, top, bottom] = [width, -1, height, -1];
@@ -69,10 +69,16 @@ export function contentShare(png) {
       counts.set(color, (counts.get(color) ?? 0) + 1);
     }
   }
-  if (!inside.length) return 0;
+  if (!inside.length) return { common: 0, share: 0 };
   const [common] = [...counts].reduce((best, entry) => (entry[1] > best[1] ? entry : best));
   const differs = (color) => [16, 8, 0].some((shift) => Math.abs(((color >> shift) & 255) - ((common >> shift) & 255)) > DIFFERENT);
-  return inside.filter(differs).length / inside.length;
+  return { common, share: inside.filter(differs).length / inside.length };
 }
 
-export const hasContent = (png) => contentShare(png) >= MIN_CONTENT;
+export const hasContent = (png) => analyze(png).share >= MIN_CONTENT;
+
+/** Whether the window has a dark background. */
+export function isDark(png) {
+  const { common } = analyze(png);
+  return ((common >> 16) & 255) + ((common >> 8) & 255) + (common & 255) < 3 * 128;
+}

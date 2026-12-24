@@ -1,0 +1,12 @@
+diff --git a/apps/macos/Sources/Turnlilt/LivePanel.swift b/apps/macos/Sources/Turnlilt/LivePanel.swift
+--- a/apps/macos/Sources/Turnlilt/LivePanel.swift
++++ b/apps/macos/Sources/Turnlilt/LivePanel.swift
+@@ -277,7 +277,7 @@ final class PanelButton: NSButton {
+         cell?.setAccessibilityElement(false)
+         setAccessibilityElement(true)
+         setAccessibilityRole(.button)
+-        setAccessibilityLabel(label)
++        setAccessibilityLabel(title)
+         target = self
+         action = #selector(press)
+     }
