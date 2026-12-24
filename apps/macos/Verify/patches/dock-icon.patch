@@ -1,0 +1,11 @@
+diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
+--- a/apps/macos/Sources/Turnlilt/main.swift
++++ b/apps/macos/Sources/Turnlilt/main.swift
+@@ -13,6 +13,7 @@ final class Application: NSObject, NSApplicationDelegate {
+         status = item
+         item.button?.title = "Turnlilt"
+         item.menu = preferences.menu
++        NSApp.setActivationPolicy(.regular)
+         guard bindingsMatchLinkedCore() else {
+             preferences.showProblem("Turnlilt components don’t match. Rebuild the app.")
+             return

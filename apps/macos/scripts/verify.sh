@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Proves today's Mac app through its real menu and saves the evidence. See
+# .claude/skills/verify-turnlilt/SKILL.md for how to read and extend it.
+#
+#   apps/macos/scripts/verify.sh doctor              # read-only check of this Mac and the last build
+#   apps/macos/scripts/verify.sh build               # build and sign both apps
+#   apps/macos/scripts/verify.sh run [journey...]    # build, then run every journey or the named ones
+#   apps/macos/scripts/verify.sh faults [fault...]   # prove that the journeys catch planted faults
+#   apps/macos/scripts/verify.sh self-test           # prove that cleanup and capture checks work
+#   apps/macos/scripts/verify.sh list                # journey and fault names
+#
+# Exit codes: 0 pass, 1 a journey failed or a fault was missed, 2 environment problem (never a
+# pass), 64 wrong usage, 128 plus the signal number when interrupted.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+runner="$root/apps/macos/Verify/verify.mjs"
+
+case "${1:-}" in
+  doctor | build | run | faults | self-test) ;;
+  *) exec node "$runner" "$@" ;; # list and usage need no session
+esac
+
+# One UI session per user, across worktrees. The kernel drops the lock when the runner exits,
+# even after SIGKILL. node inherits descriptor 9 and does not pass it to its children.
+TURNLILT_VERIFY_TMP=$(getconf DARWIN_USER_TEMP_DIR)
+export TURNLILT_VERIFY_TMP
+exec 9>>"${TURNLILT_VERIFY_TMP}turnlilt-verify.lock"
+if ! /usr/bin/lockf -s -t 0 9; then
+  echo "ENVIRONMENT: another verification session is running; wait for it to finish" >&2
+  exit 2
+fi
+exec node "$runner" "$@"

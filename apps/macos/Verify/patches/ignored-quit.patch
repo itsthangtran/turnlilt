@@ -1,0 +1,12 @@
+diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
+--- a/apps/macos/Sources/Turnlilt/main.swift
++++ b/apps/macos/Sources/Turnlilt/main.swift
+@@ -46,7 +46,7 @@ final class Application: NSObject, NSApplicationDelegate {
+     }
+ 
+     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+-        startup?.cancel()
++        return .terminateCancel
+         preferences.close()
+         Task {
+             _ = await startup?.result

@@ -1,0 +1,12 @@
+diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/src/store.rs
+--- a/core/crates/turnlilt-core/src/store.rs
++++ b/core/crates/turnlilt-core/src/store.rs
+@@ -96,7 +96,7 @@ impl Store {
+         if state.keep_suggestions_floating != value {
+             return Err(CoreError::new(ErrorCode::StoreWriteFailed));
+         }
+-        tx.commit().map_err(failed)?;
++        tx.rollback().map_err(failed)?;
+         Ok((state, changed))
+     }
+ }
