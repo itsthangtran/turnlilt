@@ -150,13 +150,70 @@ fn full_disk_during_migration_changes_nothing() {
 #[test]
 fn migration_needs_a_backup() {
     let profile = v1_store();
-    // A directory in the way stops the final rename on every OS.
-    let obstacle = profile.path().join(V1_BACKUP_FILE);
+    // A directory in the way stops the copy on every OS.
+    let obstacle = profile.path().join(PARTIAL_BACKUP_FILE);
     fs::create_dir(&obstacle).unwrap();
     fs::write(obstacle.join("x"), b"").unwrap();
     assert_migration_fails(&profile, &|_, _| {});
     fs::remove_dir_all(obstacle).unwrap();
     assert_migrates(&profile);
+}
+
+#[test]
+fn a_backup_with_the_wrong_version_or_content_stops_the_migration() {
+    // Offsets in the SQLite file header: the last byte of the user version, and of the number of
+    // unused pages, which only the integrity check reads.
+    for damaged in [63, 39] {
+        let profile = v1_store();
+        let partial = profile.path().join(PARTIAL_BACKUP_FILE);
+        assert_migration_fails(&profile, &|stage, _| {
+            if stage == Stage::BackupWritten {
+                let mut bytes = fs::read(&partial).unwrap();
+                bytes[damaged] = 9;
+                fs::write(&partial, bytes).unwrap();
+            }
+        });
+        assert!(!profile.path().join(V1_BACKUP_FILE).exists(), "{damaged}");
+        assert_migrates(&profile);
+    }
+}
+
+#[test]
+fn an_existing_file_with_the_backup_name_is_kept() {
+    let profile = v1_store();
+    let second = profile.path().join(format!("{V1_BACKUP_FILE}-2"));
+    let third = profile.path().join(format!("{V1_BACKUP_FILE}-3"));
+    fs::write(profile.path().join(V1_BACKUP_FILE), b"mine").unwrap();
+    fs::create_dir(&second).unwrap();
+    drop(Store::open(profile.path()).unwrap());
+    assert_eq!(
+        fs::read(profile.path().join(V1_BACKUP_FILE)).unwrap(),
+        b"mine"
+    );
+    assert!(second.is_dir());
+    assert_eq!(v1_row(third), (1, 1, 7));
+}
+
+#[test]
+fn an_older_backup_is_kept_and_a_repeated_one_is_not_copied_again() {
+    let profile = v1_store();
+    let second = profile.path().join(format!("{V1_BACKUP_FILE}-2"));
+    // Fails after the backup each time, as on a full disk.
+    for _ in 0..3 {
+        assert_migration_fails(&profile, &|stage, conn| {
+            if stage == Stage::BackupReady {
+                conn.pragma_update(None, "query_only", true).unwrap();
+            }
+        });
+        assert!(profile.path().join(V1_BACKUP_FILE).exists());
+        assert!(!second.exists());
+    }
+    raw(&profile)
+        .execute_batch("UPDATE preferences SET revision = 8;")
+        .unwrap();
+    drop(Store::open(profile.path()).unwrap());
+    assert_eq!(v1_row(profile.path().join(V1_BACKUP_FILE)), (1, 1, 7));
+    assert_eq!(v1_row(second), (1, 1, 8));
 }
 
 #[cfg(unix)]

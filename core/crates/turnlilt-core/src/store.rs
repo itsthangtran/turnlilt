@@ -7,6 +7,7 @@ use crate::{CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, S
 
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// The store as it was before the version 2 migration. Kept for recovery, never read by the app.
+/// When the name is taken by something else, a number follows it: `.v1-backup-2`.
 pub const V1_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup";
 const PARTIAL_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup.partial";
 const SCHEMA_VERSION: i64 = 2;
@@ -120,7 +121,7 @@ impl Store {
         self.exclusive().and_then(migrate).map_err(|_| failed())
     }
 
-    /// Writes and checks a copy, and only then gives it its final name.
+    /// Writes and checks a copy, and only then gives it its final name. Never replaces a file.
     fn back_up(&self, dir: &Path, reached: Reached) -> Option<()> {
         let partial = dir.join(PARTIAL_BACKUP_FILE);
         match fs::remove_file(&partial) {
@@ -147,7 +148,27 @@ impl Store {
             .open(&partial)
             .and_then(|file| file.sync_all())
             .ok()?;
-        fs::rename(&partial, dir.join(V1_BACKUP_FILE)).ok()?;
+        let content = fs::read(&partial).ok()?;
+        for number in 1.. {
+            let name = match number {
+                1 => dir.join(V1_BACKUP_FILE),
+                n => dir.join(format!("{V1_BACKUP_FILE}-{n}")),
+            };
+            // The profile lock keeps other copies of the app from taking the name meanwhile.
+            match fs::symlink_metadata(&name) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    fs::rename(&partial, name).ok()?;
+                    break;
+                }
+                Err(_) => return None,
+                // An interrupted migration left the same backup. Repeating it adds no second one.
+                Ok(file) if file.is_file() && fs::read(&name).is_ok_and(|old| old == content) => {
+                    fs::remove_file(&partial).ok()?;
+                    break;
+                }
+                Ok(_) => {}
+            }
+        }
         // Makes the new name durable. Windows cannot open a directory as a file.
         #[cfg(unix)]
         fs::File::open(dir).and_then(|dir| dir.sync_all()).ok()?;
