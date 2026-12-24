@@ -1,0 +1,31 @@
+# Profile errors
+
+Turnlilt keeps its data in a profile folder. If it cannot open the folder, or another copy is using it, the menu says so
+and the preference cannot be changed. Quit still works.
+
+## Sub-features
+
+- `profile-unusable` proves the message, the disabled preference and that the file in the way is unchanged.
+- `profile-in-use` proves the message in the second copy and that the first copy still works.
+
+## How to get to it (user POV)
+
+- Open Turnlilt when its profile folder cannot be read or created.
+- Open a second copy of Turnlilt while the first one is running.
+
+## Driving it with verify.sh
+
+Preconditions: the baseline in the [index](README.md).
+
+- **Unusable profile.** Run `apps/macos/scripts/verify.sh run profile-unusable`. It prints `ok   profile-unusable`. The menu
+  shows “Turnlilt couldn’t read this profile.”
+- **Profile in use.** Run `apps/macos/scripts/verify.sh run profile-in-use`. It prints `ok   profile-in-use`. The second
+  menu shows “Another copy of Turnlilt is using this profile.”
+- **Proof.** `profile-unusable/01-inspect.png` and `profile-in-use/02-inspect.png` show the messages.
+
+## Gotchas
+
+- The unusable profile is a file where the folder should be. A folder without permission and a damaged store are not
+  covered.
+- A profile from a newer version of Turnlilt has its own message and is not covered.
+- No planted fault targets these two journeys yet.
