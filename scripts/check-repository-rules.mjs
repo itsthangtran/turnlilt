@@ -9,8 +9,11 @@
 // skipping them would hide NSClassFromString("URLSession"). Only the Markdown rule skips code
 // blocks and code spans, because GitHub does not render links there.
 //
-// These are text checks. They do not see a subprocess, a plain file used as a store or a team
-// ID that is split up. Reviewers still judge those.
+// These are text checks. They do not see a subprocess, a plain file used as a store, a URL or
+// team ID that is split up, or a load from a URL built elsewhere. Reviewers still judge those.
+//
+// CI logs are public. Only say() prints, and describe() formats every violation. Both withhold
+// private values, whatever a rule returns.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,22 +38,33 @@ const importOf = (...modules) => [
 
 /**
  * A rule made of [pattern, ...samples] rows. Every sample becomes a planted violation, and the
- * self-test rejects a row without one. `redact` keeps a private value out of public CI logs.
+ * self-test rejects a row without one. `privateValue` names what a privacy rule looks for. Such a
+ * rule also checks file paths, and everything it matches is withheld from all output.
  */
-function patternRule({ name, instead, applies, plantPath, patterns, clean, redact, allow = () => false }) {
+function patternRule({ name, instead, applies, plantPath, patterns, clean, privateValue, privatePaths = [], allow = () => false }) {
+  const matches = (text) => patterns.some(([re]) => [...text.matchAll(re)].some((m) => !allow(m[0])));
   return {
     name,
     instead,
-    unplanted: patterns.filter((row) => row.length < 2).map(([re]) => String(re)),
-    plants: patterns.flatMap(([re, ...samples], i) =>
-      samples.map((sample, j) => ({ path: plantPath(`${i}-${j}`), text: `first line\n${sample}\n`, line: 2, by: String(re) }))),
+    privateValue,
+    matches,
+    unplanted: [
+      ...patterns.filter((row) => row.length < 2).map(([re]) => String(re)),
+      ...(privateValue && !privatePaths.length ? ['file paths'] : []),
+    ],
+    plants: [
+      ...patterns.flatMap(([re, ...samples], i) =>
+        samples.map((sample, j) => ({ path: plantPath(`${i}-${j}`), text: `first line\n${sample}\n`, line: 2, by: String(re) }))),
+      ...privatePaths.map((file) => ({ path: file, text: 'x\n', line: 1, by: 'path' })),
+    ],
     clean: clean.map((text, i) => ({ path: plantPath(`clean-${i}`), text })),
     *find(file) {
       if (!applies(file.path)) return;
+      if (privateValue && matches(`/${file.path}`)) yield { line: 1, by: 'path' };
       for (const [re] of patterns) {
         for (const m of file.text.matchAll(re)) {
           if (allow(m[0])) continue;
-          yield { line: lineAt(file.text, m.index), by: String(re), what: redact ?? `found ${m[0].replace(/\s+/g, ' ')}` };
+          yield { line: lineAt(file.text, m.index), by: String(re), what: `found ${m[0].replace(/\s+/g, ' ')}` };
         }
       }
     },
@@ -62,13 +76,15 @@ const SAMPLE_TEAM = ['ABCDE', '12345'].join('');
 const SAMPLE_SHA1 = 'AB12'.repeat(10);
 const samplePath = (...parts) => ['', ...parts].join('/');
 const sampleEmail = (user, domain) => [user, domain].join('@');
+// Every private sample contains one of these, and none may appear in the self-test's output.
+const PRIVATE_MARKERS = ['someone', 'Some Person', 'runner2', 'runner-two', 'ABCDEFGHIJ', SAMPLE_TEAM, SAMPLE_SHA1, SAMPLE_SHA1.match(/../g).join(':')];
 
 const ARTIFACT = new RegExp(`\\.(?:${[
   'wav', 'mp3', 'm4a', 'aac', 'flac', 'caf', 'aiff?', 'ogg', 'opus', 'pcm',
-  '(?:db|sqlite3?)(?:-wal|-shm|-journal)?',
-  'png', 'jpe?g', 'heic', 'gif', 'webp', 'tiff?', 'bmp', 'mov', 'mp4',
+  '(?:db3?|sqlite3?)(?:-wal|-shm|-journal)?',
+  'png', 'jpe?g', 'heic', 'gif', 'webp', 'tiff?', 'bmp', 'mov', 'mp4', 'm4v', 'webm', 'mkv',
   'log',
-].join('|')})$`, 'i');
+].join('|')})$|\\.xcresult/`, 'i');
 
 const RULES = [
   patternRule({
@@ -85,10 +101,41 @@ const RULES = [
         'CFSocketCreate()', 'CFHostCreateWithName()', 'CFNetServiceCreate()', 'CFStreamCreatePairWithSocketToHost()', 'NetServiceBrowser()'],
       [/\b(?:getaddrinfo|[AP]F_INET6?)\b/g, 'getaddrinfo(host, port, nil, &list)', 'socket(AF_INET, SOCK_STREAM, 0)', 'socket(PF_INET6, 1, 0)'],
       [/\b(?:WK[A-Z]\w+|AsyncImage)\b/g, 'WKWebView()', 'AsyncImage(url: url)'],
-      [/\bcontentsOf:\s*URL\(string:/g, 'try Data(contentsOf: URL(string: address)!)'],
+      [/\bcontentsOf\s*:\s*URL\s*\(\s*string\s*:/g, 'try Data(contentsOf: URL(string: address)!)', 'Data(contentsOf:\n    URL(\n        string: address)!)'],
+      [/\b(?:https?|wss?):\/\//gi, 'URL(string: "https://example.com")!.lines', 'AVPlayer(url: URL(string: "http://example.com")!)',
+        'let a = "wss://example.com"', 'let a = "ws://example.com"'],
     ],
     clean: ['import AppKit\nimport NetworkFreeModule\nlet url = URL(fileURLWithPath: path)\nlet data = try Data(contentsOf: url)\n'],
   }),
+  patternRule({
+    name: 'no-remote-package',
+    instead: 'Use system frameworks, code in this repository or a package with a local path: argument.',
+    applies: (file) => /^apps\/macos\/Package(?:@swift-[\w.-]+)?\.swift$/.test(file),
+    plantPath: (id) => `apps/macos/Package@swift-${id}.swift`,
+    patterns: [
+      [/\burl\s*:/g, '.package(url: "git", from: "1.0.0")', '.package(name: "x", url: address, from: "1.0.0")', '.binaryTarget(name: "x", url: address, checksum: sum)'],
+      [/\.package\s*\(\s*id\s*:/g, '.package(id: "scope.name", from: "1.0.0")'],
+    ],
+    clean: ['.package(path: "../x"), .binaryTarget(name: "x", path: "Generated/x.xcframework"), .product(name: "x", package: "x")\n'],
+  }),
+  {
+    name: 'core-forbids-unsafe',
+    instead: 'Put unsafe_code = "forbid" under [lints.rust] in this manifest. It covers the library, tests, examples and build script.',
+    plants: ['', '[lints.rust]\nunsafe_code = "deny"\n', '[lints.rust]\n# unsafe_code = "forbid"\n', '[lints.clippy]\nunsafe_code = "forbid"\n',
+      '[lints.rust]\n[dependencies]\nunsafe_code = "forbid"\n', '[lints]\nworkspace = true\n',
+    ].map((lints, i) => ({ path: `core/unsafe-${i}/Cargo.toml`, text: `[package]\nname = "turnlilt-core"\n${lints}`, line: 2 })),
+    clean: [
+      { path: 'core/safe/Cargo.toml', text: '[package]\nname = "turnlilt-core"\n\n[lints.rust]\nunused = "warn"\nunsafe_code = "forbid"\n' },
+      { path: 'core/other/Cargo.toml', text: '[package]\nname = "turnlilt-bindings"\n' },
+    ],
+    // Finds the manifest by package name, so moving the crate does not switch the rule off.
+    *find(file) {
+      if (path.posix.basename(file.path) !== 'Cargo.toml') return;
+      const name = /^name\s*=\s*"turnlilt-core"/m.exec(file.text);
+      if (!name || /^\[lints\.rust\][^\n]*\n(?:(?!\[).*\n)*?unsafe_code\s*=\s*"forbid"/m.test(file.text)) return;
+      yield { line: lineAt(file.text, name.index), what: 'the core does not forbid unsafe code in every target' };
+    },
+  },
   patternRule({
     name: 'no-server-speech',
     instead: 'Apple may process this audio on a server. Use on-device SpeechAnalyzer or a local model, as chosen in S03.',
@@ -137,6 +184,7 @@ const RULES = [
       '.evidence/run/manifest.json', 'apps/macos/.evidence/notes.txt',
       ...['wav', 'mp3', 'm4a', 'aac', 'flac', 'caf', 'aif', 'aiff', 'ogg', 'opus', 'pcm', 'db', 'db-wal', 'sqlite', 'sqlite3',
         'sqlite-shm', 'sqlite3-journal', 'png', 'jpg', 'JPEG', 'heic', 'gif', 'webp', 'tif', 'tiff', 'bmp', 'mov', 'mp4', 'log',
+        'db3', 'm4v', 'webm', 'mkv', 'xcresult/Info.plist',
       ].map((ext) => `artifacts/plant.${ext}`),
       'docs/design/plant.png',
     ].map((file) => ({ path: file, text: 'x\n', line: 1 })),
@@ -149,7 +197,8 @@ const RULES = [
   patternRule({
     name: 'no-home-path',
     instead: 'Use a path relative to the repository root, $HOME, mktemp or a placeholder such as <home>.',
-    redact: 'found a path from one machine (not printed)',
+    privateValue: 'a path from one machine',
+    privatePaths: [`samples${samplePath('Users', 'someone', 'notes.txt')}`, `samples/${['', 'Users', 'someone', 'notes'].join('-')}/x.txt`],
     applies: inAnyFile,
     plantPath: (id) => `samples/home-${id}.txt`,
     patterns: [
@@ -157,29 +206,35 @@ const RULES = [
       [/\/Users\/(?!runner(?![\w.-]))\w/g, samplePath('Users', 'someone', 'notes'), `file://${samplePath('Users', 'someone')}`, samplePath('Users', 'runner-two')],
       [/(?<![\w.])\/home\/(?!runner(?![\w.-]))\w/g, samplePath('home', 'someone', 'notes'), samplePath('home', 'runner2')],
       [/[A-Za-z]:\\{1,2}Users\\{1,2}\w/g, ['C:', 'Users', 'someone'].join('\\'), ['C:', 'Users', 'someone'].join('\\\\')],
-      [/\/var\/folders\/\w/g, samplePath('private', 'var', 'folders', 'ab', 'T')],
+      [/\/var\/folders\/\w/g, samplePath('private', 'var', 'folders', 'someone', 'T')],
+      [/\/Volumes\/\w/g, samplePath('Volumes', 'someone', 'x')],
+      // Tools that name a directory after a path replace its slashes with dashes.
+      [/(?<!\w)-Users-(?!runner(?!\w))\w/g, ['', 'Users', 'someone', 'x'].join('-'), `projects/${['', 'Users', 'runner2'].join('-')}`],
     ],
-    clean: ['/Users/<name>/x $HOME/x ~/Library/x https://site.example/home/page /Users/runner/work `/home/runner`\n'],
+    clean: ['/Users/<name>/x /Volumes/<name>/x All-Users-Guide $HOME/x ~/Library/x https://site.example/home/page /Users/runner/work `/home/runner`\n'],
   }),
   patternRule({
     name: 'no-private-email',
     instead: 'Use a GitHub noreply address, or example.com for sample data.',
-    redact: 'found an email address (not printed)',
+    privateValue: 'an email address',
+    privatePaths: [`samples/${sampleEmail('someone', 'corp.com')}.md`],
     applies: inAnyFile,
     plantPath: (id) => `samples/email-${id}.txt`,
     patterns: [
       [/[\w.%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g, sampleEmail('someone', 'mail.com'), sampleEmail('someone', 'example.company.com')],
     ],
-    // Reserved example domains, GitHub noreply and SSH addresses, and image scale names such as icon@2x.png.
+    // Reserved example domains, GitHub noreply and SSH addresses, image scale names such as icon@2x.png
+    // and versioned Swift manifests such as Package@swift-6.0.swift.
     allow: (m) => /@(?:[\w-]+\.)*(?:example(?:\.(?:com|net|org))?|test|invalid)$/i.test(m)
-      || /@users\.noreply\.github\.com$|^(?:git|noreply)@github\.com$|@\dx\.\w+$/i.test(m),
+      || /@users\.noreply\.github\.com$|^(?:git|noreply)@github\.com$|@\dx\.\w+$|^Package@swift-[\w.-]+\.swift$/i.test(m),
     clean: ['a@example.com b@acme.example 1+c@users.noreply.github.com noreply@github.com git@github.com:o/r icon@2x.png uses: a/b@v7.0.1\n'],
   }),
   patternRule({
     name: 'no-signing-identity',
     instead: 'Name only the certificate type, such as Apple Development, and pass the identity at run time in TURNLILT_SIGN_IDENTITY. '
       + 'If this is another ten-character code, lengthen it or use lower case.',
-    redact: 'found a certificate name, team ID or certificate hash (not printed)',
+    privateValue: 'a certificate name, team ID or certificate hash',
+    privatePaths: [`samples/${SAMPLE_TEAM}.txt`],
     applies: inAnyFile,
     plantPath: (id) => `samples/signing-${id}.txt`,
     patterns: [
@@ -202,10 +257,16 @@ const RULES = [
     name: 'markdown-link',
     instead: 'Link a tracked file by its path relative to this document, and copy the #anchor GitHub gives the heading.',
     plants: [
-      ['[a](missing.md)', '[a](missing.md "title")', '[a](<missing file.md>)', '![a](missing.svg)', '[ref]: missing.md', '<a href="missing.md">a</a>',
+      // Broken links on a line, or in a file, that also holds a private value.
+      { path: 'docs/private-0.md', text: `# Heading\n[a](${samplePath('Users', 'someone', 'notes.md')})\n`, line: 2, also: 'no-home-path' },
+      { path: 'docs/private-1.md', text: `# Heading\n[a](${sampleEmail('someone', 'corp.com')})\n`, line: 2, also: 'no-private-email' },
+      { path: 'docs/private-2.md', text: `# Heading\n[a](clean.md#${SAMPLE_TEAM})\n`, line: 2, also: 'no-signing-identity' },
+      { path: `docs/${sampleEmail('someone', 'corp.com')}.md`, text: '# Heading\n[a](missing.md)\n', line: 2, also: 'no-private-email' },
+      ...['[a](missing.md)', '[a](missing.md "title")', '[a](<missing file.md>)', '![a](missing.svg)', '[ref]: missing.md', '<a href="missing.md">a</a>',
         '[a](/missing.md)', '[a](../../outside.md)', '[a](Clean.md)', '[a](#missing)', '[a](clean.md#missing)', '[a](clean.md#repeated-2)',
-        '[a](clean.md#in-a-fence)', '[a](../plant.txt#L9)', '[a](../plant.txt#heading)', '[a](%zz.md)', '[a]()'],
-    ].flat().map((link, i) => ({ path: `docs/link-${i}.md`, text: `# Heading\n${link}\n`, line: 2 })),
+        '[a](clean.md#in-a-fence)', '[a](../plant.txt#L9)', '[a](../plant.txt#heading)', '[a](%zz.md)', '[a]()',
+      ].map((link, i) => ({ path: `docs/link-${i}.md`, text: `# Heading\n${link}\n`, line: 2 })),
+    ],
     clean: [
       { path: 'plant.txt', text: 'one\ntwo\n' },
       {
@@ -291,6 +352,7 @@ function anchorsOf(text) {
   return anchors;
 }
 
+/** Says what is wrong with a link, without its target: the line is enough to find it. */
 function linkProblem(from, raw, repo) {
   if (raw === '') return 'link has no target';
   if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(raw)) return null; // another site
@@ -300,22 +362,42 @@ function linkProblem(from, raw, repo) {
     target = decodeURIComponent(file);
     anchor = decodeURIComponent(fragment ?? '');
   } catch {
-    return `${raw} is not a valid URL`;
+    return 'link is not a valid URL';
   }
   const base = target.startsWith('/') ? '.' : path.posix.dirname(from);
   const file = target === '' ? from : path.posix.join(base, target).replace(/(?<=.)\/$/, '');
-  if (file === '..' || file.startsWith('../')) return `${raw} leaves the repository`;
-  if (repo.dirs.has(file)) return anchor ? `${raw} has an anchor on a directory` : null;
+  if (file === '..' || file.startsWith('../')) return 'link leaves the repository';
+  if (repo.dirs.has(file)) return anchor ? 'link has an anchor on a directory' : null;
   const linked = repo.files.get(file);
-  if (!linked) return `${raw} does not name a tracked file`;
+  if (!linked) return 'link does not name a tracked file';
   if (!anchor) return null;
   const lines = /^L(\d+)(?:C\d+)?(?:-L(\d+)(?:C\d+)?)?$/.exec(anchor);
   if (lines && !isMarkdown(file)) {
     const last = Number(lines[2] ?? lines[1]);
-    return last >= 1 && last <= linked.text.replace(/\n$/, '').split('\n').length ? null : `${raw} is past the end of the file`;
+    return last >= 1 && last <= linked.text.replace(/\n$/, '').split('\n').length ? null : 'link points past the end of the file';
   }
   linked.anchors ??= isMarkdown(file) ? anchorsOf(linked.text) : new Set();
-  return linked.anchors.has(anchor) ? null : `${raw} has no matching heading`;
+  return linked.anchors.has(anchor) ? null : 'link anchor matches no heading';
+}
+
+// --- Output ---------------------------------------------------------------------------------
+
+const isPrivate = (text) => RULES.some((rule) => rule.privateValue && rule.matches(text));
+
+/** The only function that prints. */
+function say(line) {
+  console.log(isPrivate(line) ? 'A message was withheld because it contains a private value.' : line);
+}
+
+/** A tracked path, or its position in `git ls-files` when the path itself is private. */
+const shownPath = (file) => (isPrivate(`/${file.path}`) ? `<private path, entry ${file.entry} of git ls-files>` : file.path);
+
+/** Formats a violation. A detail is withheld when it, or the line it is about, holds a private value. */
+function describe({ rule, file, line, what }) {
+  let detail = what;
+  if (rule.privateValue) detail = `found ${rule.privateValue} (not printed)`;
+  else if (isPrivate(what) || isPrivate(file.text.split('\n')[line - 1] ?? '')) detail = 'details withheld because this line holds a private value';
+  return `${shownPath(file)}:${line}: ${rule.name}: ${detail}. Instead: ${rule.instead}`;
 }
 
 // --- Running --------------------------------------------------------------------------------
@@ -332,8 +414,14 @@ function readRepository(root) {
   for (const entry of git(root, 'ls-files', '--stage', '-z').split('\0').filter(Boolean)) {
     const [, mode, name] = /^(\d+) \S+ \d\t(.+)$/s.exec(entry);
     const full = path.join(root, name);
-    // A symlink is checked as its target text, which could be a home path. Anything unreadable throws.
-    files.set(name, { path: name, text: mode === '120000' ? fs.readlinkSync(full) : fs.readFileSync(full, 'utf8') });
+    const file = { path: name, entry: files.size + 1, text: '' };
+    // A symlink is checked as its target text, which could be a home path.
+    try {
+      file.text = mode === '120000' ? fs.readlinkSync(full) : fs.readFileSync(full, 'utf8');
+    } catch (err) {
+      throw new Error(`${shownPath(file)}: cannot read this tracked file (${err.code}). Restore it or commit its removal.`);
+    }
+    files.set(name, file);
     for (let dir = path.posix.dirname(name); !dirs.has(dir); dir = path.posix.dirname(dir)) dirs.add(dir);
   }
   if (files.size === 0) throw new Error('git ls-files listed nothing');
@@ -345,13 +433,16 @@ function check(root) {
   const violations = [];
   for (const rule of RULES) {
     for (const file of repo.files.values()) {
-      for (const found of rule.find(file, repo)) violations.push({ rule, path: file.path, ...found });
+      for (const found of rule.find(file, repo)) violations.push({ rule, file, ...found });
     }
   }
   return { files: repo.files.size, violations };
 }
 
-/** Every sample must be found by its own pattern, on its own line, and no clean file may be reported. */
+/**
+ * Every sample must be found by its own pattern, on its own line. No clean file may be reported,
+ * and no private sample may appear in the output, even from a rule that returns it.
+ */
 function selfTest() {
   const problems = [];
   for (const rule of RULES) {
@@ -370,18 +461,31 @@ function selfTest() {
     git(root, 'init', '--quiet');
     git(root, '-c', 'core.autocrlf=false', 'add', '--force', '--all');
     const { violations } = check(root);
+    const leaks = (v) => PRIVATE_MARKERS.some((marker) => describe(v).toLowerCase().includes(marker.toLowerCase()));
+    for (const v of violations) {
+      if (leaks(v)) problems.push(`${v.rule.name} printed a private value`);
+      if (!v.rule.privateValue || v.by === 'path') continue;
+      const line = v.file.text.split('\n')[v.line - 1];
+      if (!PRIVATE_MARKERS.some((marker) => line.toLowerCase().includes(marker.toLowerCase()))) problems.push(`${v.rule.name} has a sample without a private marker`);
+      const careless = { name: 'careless-rule', instead: 'x' };
+      if (leaks({ rule: careless, file: v.file, line: v.line, what: line.replace(/\W+/g, ' ') }) || leaks({ rule: careless, file: v.file, line: 1, what: line })) {
+        problems.push(`a rule can print a private value that ${v.rule.name} finds with ${v.by}`);
+      }
+    }
     for (const rule of RULES) {
       const found = violations.filter((v) => v.rule === rule);
       const plants = rule.plants ?? [];
       for (const p of plants) {
-        if (!found.some((v) => v.path === p.path && v.line === p.line && v.by === p.by)) {
-          problems.push(`${rule.name} missed ${p.path}:${p.line}: ${p.text.split('\n')[p.line - 1]}`);
+        if (!found.some((v) => v.file.path === p.path && v.line === p.line && v.by === p.by)) {
+          problems.push(`${rule.name} missed planted case ${plants.indexOf(p) + 1}: ${p.by ?? p.text.split('\n')[p.line - 1]}`);
         }
       }
       for (const v of found) {
-        if (!plants.some((p) => p.path === v.path && p.line === v.line)) problems.push(`${rule.name} wrongly reported ${v.path}:${v.line}: ${v.what}`);
+        const planted = plants.some((p) => p.path === v.file.path && p.line === v.line)
+          || RULES.some((other) => other.plants?.some((p) => p.path === v.file.path && p.also === rule.name));
+        if (!planted) problems.push(`wrongly reported ${describe(v)}`);
       }
-      console.log(`     ${rule.name}: planted=${plants.length}`);
+      say(`     ${rule.name}: planted=${plants.length}`);
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -394,17 +498,23 @@ if (args.length > 1 || (args[0] && args[0] !== '--self-test')) {
   console.error('usage: check-repository-rules.mjs [--self-test]');
   process.exit(2);
 }
-if (args[0] === '--self-test') {
-  const problems = selfTest();
-  for (const p of problems) console.log(`FAIL ${p}`);
-  if (problems.length) process.exit(1);
-  console.log(`Repository rules self-test passed: ${RULES.length} rules.`);
-} else {
-  const { files, violations } = check(ROOT);
-  for (const v of violations) console.log(`${v.path}:${v.line}: ${v.rule.name}: ${v.what}. Instead: ${v.rule.instead}`);
-  if (violations.length) {
-    console.log(`Repository rules failed: ${violations.length} violations.`);
-    process.exit(1);
+try {
+  if (args[0] === '--self-test') {
+    const problems = selfTest();
+    for (const p of problems) say(`FAIL ${p}`);
+    if (problems.length) process.exit(1);
+    say(`Repository rules self-test passed: ${RULES.length} rules.`);
+  } else {
+    const { files, violations } = check(ROOT);
+    for (const v of violations) say(describe(v));
+    if (violations.length) {
+      say(`Repository rules failed: ${violations.length} violations.`);
+      process.exit(1);
+    }
+    say(`Repository rules passed: ${RULES.length} rules, ${files} files.`);
   }
-  console.log(`Repository rules passed: ${RULES.length} rules, ${files} files.`);
+} catch (err) {
+  // An uncaught error would print a stack with machine paths.
+  say(`Repository rules stopped: ${err.message}`);
+  process.exit(1);
 }
