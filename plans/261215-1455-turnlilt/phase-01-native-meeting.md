@@ -62,3 +62,38 @@ The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers de
 | Thin C ABI | 2 | 1352 | 121422 |
 
 [Decision](../../docs/architecture/platform-boundary.md#binding-decision-and-delivery): use UniFFI for control messages. Keep the audio decision separate for S02.
+
+## S01 review
+
+**2026-12-25: author's record, not accepted.** The screen was locked, so no run below shows that the panel leaves the keyboard to a call. S01 stays open until the unlocked journeys and the device checks pass and an independent verifier confirms the commit. All replies, meetings and sharing signals were made up. Nothing was recorded or sent.
+
+Runs at `22017ff` on macOS 27.3 (26C62), Xcode 27.3 (27C47), Swift 6.4.4, Rust 1.100.1, arm64, one external 1920 × 1080 display:
+
+| Check | Outcome | Manifest SHA-256 (first 16) |
+| --- | --- | --- |
+| `verify.sh run @any-screen` | Pass, three runs in a row with 16 journeys and 164 checks each | `a6ee89f24d689063`, `1410cc23e6861767`, `92bc1ddf163c2012` |
+| `verify.sh faults @any-screen` | 28 of 28 planted faults caught, each at its named check | `2660fc00491228b6` |
+| `verify.sh run @unlocked` | **Not run:** 9 journeys, `focus` among them | |
+| `verify.sh faults @unlocked` | **Not run:** 11 planted faults. They apply and compile. | |
+| Core and Swift tests | 52 and 16 passed | |
+
+Behind the lock macOS shows the verification app the menu and the size of each window, but not what is in a window. That is why buttons in the panel, reading by VoiceOver, moves, answers to the warning and changes in Settings are in the unlocked group. The Swift tests cover the same code inside the app's process, which is weaker evidence.
+
+**Device checks, not run:**
+
+- Real typing in a fullscreen call while the panel changes, with real clicks and a mouse drag. The `focus` journey uses synthetic letters and accessibility actions.
+- Pressing the Hide shortcut in another app.
+- Unplugging and reconnecting a second display while the panel is visible and hidden, and a Mac with a camera display. Display choice is tested with made-up display lists only.
+- VoiceOver and Full Keyboard Access, and Increase Contrast, Reduce Motion and Reduce Transparency switched on in the system.
+- What a participant sees in a real screen share. Turnlilt does not detect sharing yet.
+- Reading the samples at normal distance.
+
+**Limits found:**
+
+- macOS reports a shortcut conflict only when both apps claim the shortcut exclusively. Turnlilt cannot see an app that does not, and takes the shortcut from it.
+- An external camera cannot be matched to a display without opening the camera. Only a built-in display counts as a camera display.
+
+**Questions for the owner:**
+
+- Cancel in the sharing warning leaves an earlier manual Hide in place. The [product requirements](../../docs/product-design.md#sharing-a-screen) say that Show clears it, but not what Cancel does.
+- When sharing ends, a panel that only sharing had hidden comes back by itself, as the [contracts](../../docs/lld.md#persistence-and-placement) describe. Is that wanted, or should every hidden panel wait for Show?
