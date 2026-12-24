@@ -32,15 +32,30 @@ const FORBIDDEN = [
   /^pyo3/, /^wasm-bindgen/, /^objc/, /^block2$/, /^icrate$/, /^cocoa/, /^core-(foundation|graphics|text|audio)/,
   /^coreaudio/, /^cpal$/, /^windows$/, /^winit$/, /^tao$/, /^wry$/, /^tauri/, /^gtk/, /^gdk/, /^glib/, /^egui/,
   /^eframe$/, /^iced/, /^slint/, /^druid$/, /^fltk/, /^qt/, /^xcb/, /^x11/, /^wayland-/, /^sdl2/,
+  // Network clients, servers, transports and TLS. M1 sends nothing.
+  /^reqwest/, /^hyper($|-)/, /^ureq/, /^curl/, /^isahc$/, /^surf$/, /^attohttpc$/, /^minreq$/, /^https?($|-)/, /^httparse$/,
+  /^h[23]($|-)/, /^axum/, /^actix/, /^warp$/, /^rocket/, /^tiny_http$/, /^tonic/, /^tower-http$/, /tungstenite$/, /^websocket/,
+  /^(tokio-|futures-|hyper-|async-)?(rustls|native-tls|openssl)/, /^boring/, /^s2n-/, /^quinn/, /^quiche$/, /^libp2p/,
+  /^mio$/, /^socket2$/, /^hickory-/, /^trust-dns/, /^ssh2$/, /^russh/, /^lettre$/,
+];
+
+// Each must be rejected as forbidden by the negative control below.
+const NETWORK_SAMPLES = [
+  'reqwest', 'hyper', 'hyper-util', 'ureq', 'curl', 'curl-sys', 'http', 'http-body', 'h2', 'h3-quinn', 'axum', 'tonic',
+  'tungstenite', 'tokio-tungstenite', 'rustls', 'tokio-rustls', 'hyper-rustls', 'native-tls', 'openssl-sys', 'quinn', 'mio', 'socket2',
 ];
 
 const LINE = /^(\d+)(\S+) v\S+(?: \(.*\))?$/;
 
-/** Returns violations for one resolved graph; throws on anything it cannot interpret. */
+/** Resolves one graph with cargo and inspects it. */
 function check(pkg, target, featureArgs) {
   const args = ['tree', '--locked', '-p', pkg, '-e', 'normal,build,dev', '--prefix', 'depth', '-f', '{p}',
     '--charset', 'ascii', ...featureArgs, ...(target ? ['--target', target] : [])];
-  const out = execFileSync('cargo', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  return inspect(pkg, execFileSync('cargo', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }));
+}
+
+/** Returns violations for one `cargo tree` listing; throws on anything it cannot interpret. */
+function inspect(pkg, out) {
   const lines = out.split(/\r?\n/).filter(Boolean);
   const stack = [];
   const violations = new Map();
@@ -101,6 +116,18 @@ try {
 } catch (err) {
   failed = true;
   console.log(`FAIL negative control: ${err.message}`);
+}
+
+// Negative control: a network crate below a reviewed one must be forbidden, with its path.
+const missed = NETWORK_SAMPLES.filter((name) => {
+  const { violations } = inspect(CORE, `0${CORE} v0.1.0\n1rusqlite v0.1.0\n2${name} v0.1.0\n`);
+  return violations.length !== 1 || violations[0] !== `forbidden ${name}: ${CORE} -> rusqlite -> ${name}`;
+});
+if (missed.length) {
+  failed = true;
+  console.log(`FAIL negative control: network crates were not rejected: ${missed.join(', ')}`);
+} else {
+  console.log(`ok   negative control: ${NETWORK_SAMPLES.length} network crates are rejected`);
 }
 
 if (failed) {
