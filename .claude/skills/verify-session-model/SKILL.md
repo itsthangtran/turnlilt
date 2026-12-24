@@ -1,0 +1,171 @@
+---
+name: verify-session-model
+description: Check the TLA+ design model of the Turnlilt session coordinator (Start, Stop, Resume, Folder switch and Switch Meeting). Use before and after changing docs/architecture/session-lifecycle.md, the platform effect rules, UX-04, UX-08, UX-13, UX-19 or UX-20, or formal/, and when planning or reviewing the S02 session coordinator. Checks the documented design, not Rust code.
+---
+
+# verify-session-model
+
+`formal/SessionLifecycle.tla` describes the session coordinator as the documents define it. TLC, the TLA+ checker, tries
+every order of events within small bounds.
+
+**The coordinator does not exist in Rust yet.** A pass means that the documented rules agree with each other within the
+bounds. It is not evidence that any code works. Never cite it as such.
+
+## Does your change touch it?
+
+Yes if it changes a rule in the [coverage table](#coverage), a session state, when an input opens or closes, or what lets a
+session start, save or switch. Changes to wording, layout, inference or disclosure content do not.
+
+## Run it
+
+Needs Node 22 and Java 17 or later. The first run downloads `tla2tools.jar` into `.tools/` and checks its SHA-256.
+
+```sh
+ak host gate -- node scripts/check-formal.mjs
+node scripts/check-formal.mjs --trace LateOpenNotAwaited
+```
+
+The first command runs everything and prints one row per check with its state counts. Without `ak`, run the script directly.
+The second prints the shortest event sequence for one fault or one `Never...` claim.
+
+The run passes only if all of these hold:
+
+1. The design satisfies every property at both bounds, and every action in the model is taken.
+2. Each fault is rejected for its own property, and every other property still holds under that fault.
+3. Each `Never...` claim is refuted, so the interesting situations are reachable.
+
+If the checksum fails, the script deletes the jar and stops. The project can replace files in the v1.8.0 release. Review the
+new file before changing the pin. Never skip the check.
+
+## What is checked
+
+| Property | Rule | Harm if broken | Faults that must fail |
+| --- | --- | --- | --- |
+| `OneCapture` | At most one session has an input open in the OS, late handles included. | Two meetings record at once. | `CompetingStartAdmitted`, `LateOpenNotAwaited` |
+| `NoFrameAfterCutoff` | A source accepts no frame past its frozen offset. | Speech after Stop is kept. | `FrameAfterCutoff` |
+| `DestinationWaitsForSave` | A switch opens no input until the previous inputs are closed and the save is complete. | The old meeting is lost or mixed with the new one. | `SwitchBeforeSave`, `SwitchAfterPartialSave` |
+| `StopCancelsPendingStart` | After a user Stop, nothing starts until a new user action. | The app records after the user said stop. | `StopIgnoredWhileSaving` |
+| `LateOpenNeverRecords` | An input that opens after cancellation is never accepted for capture. | A cancelled start records. | `LateOpenAccepted` |
+| `SavedIsComplete` | Saved appears only when the store holds every accepted frame. | The user trusts an incomplete note. | `PartialShownAsSaved` |
+| `FreshIdentity` | Each session has its own ID and the right note. | Old results land in a new session. | `ResumeReusesSession`, `SwitchKeepsNote` |
+| `NoInheritedGrant` | A session never uses a text grant given to another. | Text leaves the Mac without consent. | `GrantInherited` |
+| `BlockedSwitchKeepsRecording` | Only a ready destination, a user Stop or a fault ends a recording. | A failed switch loses the meeting. | `BlockedSwitchStops`, `StaleCheckAccepted` |
+| `DestinationRechecked` | A switch starts only a destination that is still valid. | The app records into the wrong place. | `RecheckSkipped` |
+| `StopTerminates` | Stopping always reaches Cancelled, Saved, Recoverable or Failed. | Saving never ends. | `NoDrainDeadline` |
+| `InputsEventuallyClose` | Once a session stops preparing or recording, each input that opened is closed. | The microphone stays on. | `LateOpenLeaked` |
+
+`TypeOK` only guards against mistakes in the model.
+
+## Bounds and assumptions
+
+- `pair`: two inputs, two sessions. `chain`: one input, three sessions. Faults use one input and two sessions. One accepted
+  frame per input. A pass says nothing about larger numbers.
+- One action in the model is one indivisible step of the coordinator, store or adapter. S02 must keep these steps atomic or
+  split them in the model.
+- The last two properties need fairness: the core handles a result that has arrived, the adapter reports each requested
+  close, the drain deadline fires, and the store reports an outcome. The model does not assume that the OS answers an open,
+  that the drain finishes or that the user acts.
+- Repeated actions that the design ignores are guards, because they change nothing.
+- These readings fill gaps in the documents. If the documents settle one differently, change the model:
+  - A new session requests its inputs only after every earlier open has been answered and its handle closed. It waits in
+    Preparing, where Stop still works. `LateOpenNotAwaited` shows the overlap without this rule.
+  - Cancelled does not wait for an open that the OS has not answered.
+  - A Folder switch uses the same check, finish and recheck steps as Switch Meeting.
+  - A switch is accepted only while recording, and any start is ignored until the current session ends.
+  - A capture fault while the destination is being checked drops the switch.
+  - If one of two inputs fails during preparation, both failing and continuing are allowed. If one is lost while recording,
+    both a complete and an incomplete result are allowed.
+
+**Not covered:** Rust or Swift code, the audio path and its buffers, timing, process crash and recovery, app quit, grant
+revocation, ASR revisions, live replies, summaries, retention, panel visibility, how setup is resolved, and matching an event
+to its occurrence. A late setup commit after Stop is not modeled as a separate reply.
+
+## Read a failure
+
+`TLC exit ... without a result` is an error in the module or the setup, never a finding. Read the message and fix that first.
+
+For a violated property, run the trace or read the one printed. Rewrite it as a short list in the documents' words, for
+example "Start A, Stop before the microphone answers, Start B, A's microphone opens". Then open the section from the
+[coverage table](#coverage) for each step:
+
+- **Model error:** a step does something that its section forbids, or a guard from that section is missing. Fix the model and
+  name the sentence that supports the fix.
+- **Design problem:** every step is allowed by its section, or no section covers it. Report the sequence and the smallest
+  document change that settles it. Do not weaken the property, add a guard without a source or change product documents
+  unless asked.
+
+A fault that is accepted means the check lost its power. A fault rejected for another property means that the fault or the
+property changed meaning. Fix either before trusting a pass.
+
+## Coverage
+
+Confirmed against the documents at commit `27e85b2`. Look for later changes with:
+
+```sh
+git diff 27e85b2 -- docs/architecture/session-lifecycle.md docs/architecture/platform-boundary.md docs/lld.md docs/product-design.md
+```
+
+Move this commit forward only after you compare each changed rule with its action.
+
+| Model action | Defined in |
+| --- | --- |
+| `Start`, `SetupCommitted`, `SetupBlocked` | [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting), [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules) |
+| `OpenInputs`, `CaptureReady` | [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting). The wait for earlier opens is an assumption. |
+| `OsOpens`, `OsOpenFails` | [State and effects](../../../docs/architecture/platform-boundary.md#state-and-effects), platform effect and result |
+| `OpenResult`, `CloseDone` | [Threading, ownership and shutdown](../../../docs/architecture/platform-boundary.md#threading-ownership-and-shutdown), [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules) |
+| `AbortPreparation`, `NotStarted` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), step 4 |
+| `Stop`, `AttemptCancelled` | [Stop and finalization](../../../docs/architecture/session-lifecycle.md#stop-and-finalization), [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules) |
+| `AcceptFrame` | [Audio data path](../../../docs/architecture/platform-boundary.md#audio-data-path) |
+| `LoseInput` | [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting), UX-08 in [Acceptance scenarios](../../../docs/product-design.md#acceptance-scenarios) |
+| `CommitFrame`, `DrainTimeout`, `Finalize`, `ShowOutcome` | [Stop and finalization](../../../docs/architecture/session-lifecycle.md#stop-and-finalization) |
+| `WriteFails` | [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules), retention off |
+| `Resume` | [Continuation](../../../docs/architecture/session-lifecycle.md#continuation), UX-04 |
+| `RequestSwitch`, `CancelSwitch`, `PreflightBlocked`, `PreflightReady` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), steps 1 and 2, UX-19, UX-20. Folder switch: [Continuation](../../../docs/architecture/session-lifecycle.md#continuation), UX-13 |
+| `DestinationLost`, `RecheckBlocked`, `RecheckReady` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), steps 3 and 4 |
+| `StaleCheckReply` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), late callbacks |
+| Session IDs, notes and grants | [Records and contracts](../../../docs/lld.md#records-and-contracts) |
+
+## Change the model
+
+Keep document words in names. Add a fault for each new property and a `Never...` claim for each new situation. The script
+fails if a property has no fault or if its fault table differs from the module. Run the whole check after the last edit.
+
+## What S02 must add
+
+When the Rust coordinator exists:
+
+1. Add a column to the coverage table with the Rust function for each action, and the commit at which it was compared.
+2. Compare atomic steps. Where the code releases the coordinator between two effects, split the action.
+3. Test the real coordinator with generated event orders: repeated and competing actions, late and failed opens, lost
+   inputs, timeouts, failed writes and old replies. Assert the properties above after each event.
+4. Turn each fault into a code mutation or planted defect, and show that those tests catch it.
+5. Replace the statement at the top of this file, and list these files under "Does your change touch it?".
+
+## Source
+
+Adapted from `create-formal-verification-skill` in [pstack](https://github.com/cursor/plugins/tree/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack)
+at revision `3f7f415a493a0d5d42c8a178469f0146e8e7f6a1`, under this license:
+
+```text
+MIT License
+
+Copyright (c) 2026 Lauren Tan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
