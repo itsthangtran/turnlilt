@@ -40,6 +40,8 @@ jobs:
         run: node scripts/check-repository-rules.mjs --self-test
       - name: Check
         run: node scripts/check-repository-rules.mjs
+      - name: Merge gate self-test
+        run: node scripts/merge-gate.mjs --self-test
       # The rules allow images in the copied design files only because this pins them.
       - name: Design snapshot
         run: node scripts/design-snapshot.mjs --check
