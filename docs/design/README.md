@@ -26,7 +26,7 @@ Accepted 2026-12-24, for the product documents and the design, not as sprint app
 
 **Principle:** show only what is unusual. No text means on-device processing, no kept audio and both inputs available. The core still checks everything before Start.
 
-- The current reply is only in the live panel. Automatic docking and Keep Suggestions Floating are removed.
+- The current reply is only in the live panel. It never docks, so no setting for that is needed.
 - Keep Audio is set only in Settings.
 - One note window serves the meeting during and after recording.
 - Ask uses the page as its scope.

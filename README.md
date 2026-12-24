@@ -2,7 +2,7 @@
 
 Turnlilt is a proposed macOS meeting prompter for people working in English as a second language. It follows a conversation and suggests a response the participant can say aloud. The transcript supports evidence and review, not the main live interface.
 
-**Status:** S00 implements one menu preference, not meeting capture. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer or migration tool.
+**Status:** The app has the live panel, but no meetings, recording or suggestions yet. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer.
 
 ## Build the menu app
 
@@ -15,7 +15,15 @@ profile=$(mktemp -d)
 open -n apps/macos/.build/Turnlilt.app --args --profile "$profile"
 ```
 
-Choose **Turnlilt > Keep Suggestions Floating**, then reopen the menu to check the result. Quit Turnlilt and repeat the `open` command with the same profile. The checkmark should persist. The app does not show suggestions yet.
+The menu bar shows **Turnlilt** with **Settings…** and **Quit Turnlilt**. To try the panel, quit and open the app again with made-up replies. This records nothing and needs a separate profile:
+
+```sh
+open -n apps/macos/.build/Turnlilt.app --args --profile "$profile" --sample-meeting
+```
+
+Choose **Turnlilt > Sample Data > Next Reply** to change the reply. Drag the panel, quit, and repeat the command with the same profile. The panel should return to the same place. Control-Shift-Command-H hides it from any app, and **Turnlilt > Show Suggestions** brings it back. Change the shortcut in Settings.
+
+When this version opens a profile from the first one, it keeps a copy of the old data beside the new data, in `turnlilt.sqlite3.v1-backup`.
 
 ## Check the portable core
 

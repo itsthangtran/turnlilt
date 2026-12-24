@@ -44,7 +44,7 @@ dependencies: []
 | Ubuntu 24.04 | x64 | 10 | 0 | 0 |
 | Windows Server 2025 | x64 | 10 | 0 | 0 |
 
-The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers default, reopen, repeat, rollback, invalid requests, exclusive ownership, incompatible or unavailable stores, observer isolation, ordered drain and cancellation during delivery. The dependency gate also rejected the bindings graph. All three [Swift tests](../../apps/macos/Tests/TurnliltTests/PreferencesMenuTests.swift) passed:
+The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers default, reopen, repeat, rollback, invalid requests, exclusive ownership, incompatible or unavailable stores, observer isolation, ordered drain and cancellation during delivery. The dependency gate also rejected the bindings graph. All three [Swift tests](https://github.com/itsthangtran/turnlilt/blob/c250db2/apps/macos/Tests/TurnliltTests/PreferencesMenuTests.swift) passed:
 
 - `testTwoMenusAndDetachedObserver` checked that a click alone did not set the checkmark. Two menus observed one root. Closing the first left the second functional. Revision 1 could not overwrite revision 2.
 - `testCloseWhilePendingInvalidatesQueuedCallback` closed the menu with a request pending and a callback queued. The task was cancelled, the weak target was released and the detached item stayed disabled and unchecked.
