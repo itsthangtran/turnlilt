@@ -13,6 +13,7 @@ import {
   removeSession, start, throwIfInterrupted,
 } from './processes.mjs';
 import { firstLineContrast, hasContent, isDark } from './screenshot.mjs';
+import { pointerInTheWay } from './pointer.mjs';
 import { selfTest } from './self-test.mjs';
 
 const VERIFY = path.dirname(fileURLToPath(import.meta.url));
@@ -413,8 +414,12 @@ function checkOtherCopies() {
   return 'no other Turnlilt is running';
 }
 
+/** Whether the user's pointer rests where the panel appears, which would show its buttons. */
+let pointerBlocks = false;
+
 async function checkPermission() {
-  const { trusted } = await drive('doctor', path.join(SESSION, 'doctor'));
+  const { trusted, pointer, display } = await drive('doctor', path.join(SESSION, 'doctor'));
+  pointerBlocks = pointerInTheWay(pointer, display);
   if (!trusted) throw new EnvironmentProblem('Turnlilt Verify may not control Turnlilt; ask the owner to grant it');
   return 'Turnlilt Verify holds a control permission';
 }
@@ -444,6 +449,7 @@ async function doctor() {
     console.log(screen() === 'locked'
       ? `info blocked until the screen is unlocked: ${names}. Then run: apps/macos/scripts/verify.sh run @unlocked`
       : `info needs the screen to stay unlocked: ${names}`);
+    if (pointerBlocks) console.log('info the pointer rests where the panel appears; move it away before you run @unlocked');
   }
   return status;
 }
@@ -507,6 +513,9 @@ function checkScreen(ids) {
   const blocked = ids.filter((id) => JOURNEYS[id].unlocked);
   if (blocked.length && screen() !== 'unlocked') {
     throw new EnvironmentProblem(`the screen is locked, which blocks: ${blocked.join(', ')}. The others run with: verify.sh run @any-screen`);
+  }
+  if (blocked.length && pointerBlocks) {
+    throw new EnvironmentProblem('the pointer rests at the top center of the screen, where the panel appears; move it away and run this again');
   }
 }
 

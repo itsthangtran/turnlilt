@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { deflateSync } from 'node:zlib';
 
 import { FAULTS, JOURNEYS } from './journeys.mjs';
+import { pointerInTheWay } from './pointer.mjs';
 import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
 import { hasContent } from './screenshot.mjs';
 
@@ -36,6 +37,17 @@ function testPatches(report) {
     report(`${id}.patch applies`, capture('/usr/bin/git', ['apply', '--check', path.join(patches, `${id}.patch`)],
       { cwd: path.join(import.meta.dirname, '../../..') }) !== null);
   }
+}
+
+function testPointer(report) {
+  const display = { x: 100, y: 30, width: 1920, height: 1050 };
+  for (const [name, pointer, expected] of [
+    ['on the panel', { x: 1060, y: 60 }, true],
+    ['on the lower edge of a long reply', { x: 850, y: 330 }, true],
+    ['at an unknown place', undefined, true],
+    ['beside the panel', { x: 700, y: 60 }, false],
+    ['below the panel', { x: 1060, y: 500 }, false],
+  ]) report(`a pointer ${name} ${expected ? 'stops' : 'allows'} an unlocked run`, pointerInTheWay(pointer, display) === expected);
 }
 
 function testCaptures(report) {
@@ -133,6 +145,7 @@ export async function selfTest(turnlilt) {
     report(`${id} has a planted fault`, Object.values(FAULTS).some(({ journey }) => journey === id));
   }
   testPatches(report);
+  testPointer(report);
   testCaptures(report);
   await testInterrupt(report);
   fs.mkdirSync(SESSION, { mode: 0o700 });

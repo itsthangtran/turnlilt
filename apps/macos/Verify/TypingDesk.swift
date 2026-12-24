@@ -69,11 +69,13 @@ final class TypingDesk {
     }
 
     /// Lets the second copy of this app go to the front, as when the user switches to another app.
-    func giveFront() -> Bool {
+    /// Returns its PID. macOS can still refuse.
+    func giveFront() -> pid_t? {
         let copies = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-        guard let other = copies.first(where: { $0 != .current }) else { return false }
+        guard let other = copies.first(where: { $0 != .current }) else { return nil }
         NSApp.yieldActivation(to: other)
-        return other.activate(from: .current)
+        other.activate(from: .current)
+        return other.processIdentifier
     }
 
     func watch(_ pid: pid_t) { app = TurnliltApp(pid: pid) }

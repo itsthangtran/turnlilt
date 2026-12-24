@@ -29,6 +29,11 @@ struct Action: Codable {
     var y: Double?
 }
 
+struct Point: Codable {
+    var x: Double
+    var y: Double
+}
+
 struct ActionResult: Codable {
     var action: Action
     var startedAt: Int
@@ -48,6 +53,8 @@ struct StepResult: Codable {
     var outcome = "done"
     var reason: String?
     var trusted: Bool?
+    /// Where the user's pointer is, from the top left corner of the first screen.
+    var pointer: Point?
     var screenLocked: Bool?
     /// False when Turnlilt did not finish starting in time.
     var settled: Bool?
@@ -167,6 +174,10 @@ struct Step: Sendable {
             // Never prompts. True means this app holds a grant; only a step against Turnlilt
             // proves that the grant covers Turnlilt.
             result.trusted = AXIsProcessTrusted()
+            result.display = firstDisplay()
+            result.pointer = onMain {
+                Point(x: NSEvent.mouseLocation.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - NSEvent.mouseLocation.y)
+            }
             return
         case "other":
             let window = onMain {
@@ -244,9 +255,9 @@ struct Step: Sendable {
         try JSONDecoder().decode([Action].self, from: Data(contentsOf: dir.appendingPathComponent("actions.json")))
     }
 
-    private func act(_ app: TurnliltApp, _ result: inout StepResult, _ desk: TypingDesk? = nil) throws {
-        // Where the panel first belongs: the built-in display, or else the current one.
-        result.display = onMain {
+    /// Where the panel first belongs: the built-in display, or else the current one.
+    private func firstDisplay() -> Box? {
+        onMain {
             let screens = NSScreen.screens
             let builtIn = screens.first {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID).map(CGDisplayIsBuiltin) == 1
@@ -256,6 +267,22 @@ struct Step: Sendable {
                     width: screen.visibleFrame.width, height: screen.visibleFrame.height)
             }
         }
+    }
+
+    /// For moves between apps that this harness makes and macOS can refuse. They say nothing about
+    /// Turnlilt, so a refusal ends the run and is neither a pass nor a failure of the journey.
+    private func require(_ problem: String, _ holds: () -> Bool) throws {
+        guard poll(reaction / 3, { holds() ? true : nil }) != nil else { throw StepError.environment(problem) }
+    }
+
+    /// An accessibility press is not a real click, so macOS can refuse to activate Turnlilt for it.
+    private func settingsInFront(_ app: TurnliltApp, _ desk: TypingDesk?) throws {
+        guard let desk else { throw StepError.environment("only the focus step has a call") }
+        try require("macOS did not let Turnlilt Settings come to the front") { app.isActive && !onMain { desk.hasKeyboard } }
+    }
+
+    private func act(_ app: TurnliltApp, _ result: inout StepResult, _ desk: TypingDesk? = nil) throws {
+        result.display = firstDisplay()
         result.before = try app.settle().samples.last?.state
         result.actions = []
         for action in try actions() {
@@ -269,13 +296,21 @@ struct Step: Sendable {
             case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)
             case "answer": try app.answerWarning(title)
             case "closeSettings": try app.closeSettings()
-            case "activate": try app.activate()
+            case "activate":
+                try app.activate()
+                try settingsInFront(app, desk)
+            case "settingsInFront": try settingsInFront(app, desk)
             case "switchTo": // `title` is `call` or `other`
                 guard let desk else { throw StepError.environment("only the focus step has a call") }
                 if title == "call" {
                     onMain { desk.takeFront() }
-                } else if !onMain({ desk.giveFront() }) {
-                    throw StepError.environment("the second test app could not come to the front")
+                    try require("macOS did not let the test call come to the front") { onMain { desk.hasKeyboard } }
+                } else {
+                    let other = onMain { desk.giveFront() }
+                    try require("macOS did not let the second test app come to the front") {
+                        !onMain { desk.hasKeyboard }
+                            && other.flatMap(NSRunningApplication.init(processIdentifier:))?.isActive == true
+                    }
                 }
             case "keyboard": // `title` is `here` or `away`
                 guard let desk else { throw StepError.environment("only the focus step has a call") }
@@ -297,6 +332,8 @@ struct Step: Sendable {
             }
             (done.samples, done.settled) = try app.settle(until: awaited)
             result.actions!.append(done)
+            // The journey fails here. Going on could end in an environment problem that hides it.
+            if done.reached == false { return }
         }
         // What was read before and after the change does not fit together.
         if Self.isLocked() != result.screenLocked {

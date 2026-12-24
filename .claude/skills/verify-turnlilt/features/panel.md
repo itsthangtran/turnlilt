@@ -55,6 +55,10 @@ Preconditions: the baseline in the [index](README.md).
 ## Gotchas
 
 - Behind the lock no app can become active, so `never-active` proves something only on an unlocked screen.
+- Move the pointer away from the top center of the screen before an unlocked run. Over the panel it would show the
+  buttons, so the run exits 2 instead of starting.
+- macOS can refuse when the harness switches between its own apps or brings Settings to the front. That exits 2 and says
+  nothing about Turnlilt.
 - `focus` sends letters to whichever window of the call has the keyboard. They are not real key presses, which need a
   permission that Turnlilt Verify does not have.
 - Return and Escape in the warning are pressed in a Swift test only.

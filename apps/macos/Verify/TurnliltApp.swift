@@ -314,7 +314,7 @@ struct TurnliltApp {
     func snapshot() throws -> Snapshot {
         let readable = try readableWindows() != nil
         return Snapshot(menu: try items(), panel: try panel(readable: readable), warning: try warning(readable: readable),
-            settings: readable ? try settings() : nil, active: NSRunningApplication(processIdentifier: pid)?.isActive ?? false)
+            settings: readable ? try settings() : nil, active: isActive)
     }
 
     /// Every distinct state until nothing changes any more, or until `done` holds.
@@ -372,6 +372,8 @@ struct TurnliltApp {
         try perform(kAXPressAction, on: target, button)
     }
 
+    var isActive: Bool { NSRunningApplication(processIdentifier: pid)?.isActive ?? false }
+
     /// Brings Turnlilt to the front without choosing anything in it, like a click on Settings.
     func activate() throws {
         let result = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
@@ -379,7 +381,9 @@ struct TurnliltApp {
     }
 
     func closeSettings() throws {
-        guard let window = try window(Self.settingsTitle), let button = try attribute(window, kAXCloseButtonAttribute) else {
+        // macOS lists the window only after it has finished leaving a fullscreen Space.
+        let button = try poll(reaction) { try window(Self.settingsTitle).flatMap { try attribute($0, kAXCloseButtonAttribute) } }
+        guard let button else {
             throw StepError.failed("Settings is not open")
         }
         try perform(kAXPressAction, on: button as! AXUIElement, "the close button")
