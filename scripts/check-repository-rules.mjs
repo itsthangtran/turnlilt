@@ -382,7 +382,8 @@ function linkProblem(from, raw, repo) {
 
 // --- Output ---------------------------------------------------------------------------------
 
-const isPrivate = (text) => RULES.some((rule) => rule.privateValue && rule.matches(text));
+/** Whether text holds a private value. merge-gate.mjs also applies this to everything it posts. */
+export const isPrivate = (text) => RULES.some((rule) => rule.privateValue && rule.matches(text));
 
 /** The only function that prints. */
 function say(line) {
@@ -493,28 +494,32 @@ function selfTest() {
   return problems;
 }
 
-const args = process.argv.slice(2);
-if (args.length > 1 || (args[0] && args[0] !== '--self-test')) {
-  console.error('usage: check-repository-rules.mjs [--self-test]');
-  process.exit(2);
-}
-try {
-  if (args[0] === '--self-test') {
-    const problems = selfTest();
-    for (const p of problems) say(`FAIL ${p}`);
-    if (problems.length) process.exit(1);
-    say(`Repository rules self-test passed: ${RULES.length} rules.`);
-  } else {
-    const { files, violations } = check(ROOT);
-    for (const v of violations) say(describe(v));
-    if (violations.length) {
-      say(`Repository rules failed: ${violations.length} violations.`);
-      process.exit(1);
-    }
-    say(`Repository rules passed: ${RULES.length} rules, ${files} files.`);
+function main(args) {
+  if (args.length > 1 || (args[0] && args[0] !== '--self-test')) {
+    console.error('usage: check-repository-rules.mjs [--self-test]');
+    process.exit(2);
   }
-} catch (err) {
-  // An uncaught error would print a stack with machine paths.
-  say(`Repository rules stopped: ${err.message}`);
-  process.exit(1);
+  try {
+    if (args[0] === '--self-test') {
+      const problems = selfTest();
+      for (const p of problems) say(`FAIL ${p}`);
+      if (problems.length) process.exit(1);
+      say(`Repository rules self-test passed: ${RULES.length} rules.`);
+    } else {
+      const { files, violations } = check(ROOT);
+      for (const v of violations) say(describe(v));
+      if (violations.length) {
+        say(`Repository rules failed: ${violations.length} violations.`);
+        process.exit(1);
+      }
+      say(`Repository rules passed: ${RULES.length} rules, ${files} files.`);
+    }
+  } catch (err) {
+    // An uncaught error would print a stack with machine paths.
+    say(`Repository rules stopped: ${err.message}`);
+    process.exit(1);
+  }
 }
+
+// Run as a command, not when imported.
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === import.meta.filename) main(process.argv.slice(2));

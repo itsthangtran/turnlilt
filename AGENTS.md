@@ -26,6 +26,11 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | No home path, private email address or signing identity in a tracked file or its name | Same script: `no-home-path`, `no-private-email`, `no-signing-identity` |
 | Relative Markdown links and anchors resolve | Same script: `markdown-link` |
 | Copied design files match the artifacts | `scripts/design-snapshot.mjs --check` |
+| Merge only with a verdict for the exact head commit, from a clean, full, passing journey run whose evidence still matches | `scripts/merge-gate.mjs merge`, which reads the `verify/mac-local` status |
+| A change skips the journeys only when they cannot observe any changed file | `scripts/merge-gate.mjs verdict --no-app-change`, from a path allowlist |
+| A pull request is judged by the gate on `main`, not by its own copy | `scripts/merge-gate.mjs`, once `main` has it |
+| A changed check gets its own review: `scripts/`, `formal/`, `.github/workflows/`, `apps/macos/Verify/` and `verify.sh` | `scripts/merge-gate.mjs` requires the check ID `checks-changed`. The review itself is judgment. |
+| No private value in a verdict status or squash message | `scripts/merge-gate.mjs`, with the file patterns above |
 | Rust formatting and lints | `cargo fmt`, `cargo clippy` |
 | No subprocess or plain file used to get around the network and store rules | Judgment |
 | No load from a URL built elsewhere, such as `Data(contentsOf: url)` with a remote address | Judgment |
@@ -34,7 +39,7 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | Capture Turnlilt windows and menus only | Judgment |
 | Scope, sprint order, approvals and session grants | Judgment |
 | External checkouts, apps and data stay untouched | Judgment |
-| The author never verifies the change | Judgment |
+| The author never verifies the change | Judgment. Both use one GitHub account, so `verify/mac-local` proves the commit and evidence, not who verified. |
 | Missing evidence is reported as unverified | Judgment |
 
 After you add a rule, plant a violation in the script's self-test. The self-test fails for a rule without one.

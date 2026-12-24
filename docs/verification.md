@@ -85,6 +85,10 @@ Use synthetic code and documents with distinct markers for allowed spans, denied
 | UX-27 · Limits | Race two sends at the last allowance, retry after timeout, restart, pause, cancel and revoke during dispatch. Test unknown rates, unavailable provider and exhausted limits. | No cap overshoot or reset on restart. No further dispatch after pause, cancellation or revocation. Reject cancelled results and report uncertainty honestly. Still-valid local sections and map-only assistance remain usable. |
 | UX-27 · Isolation | Try sending a code-derived Brief through Live and Ask to the same provider. Try using a recording or Ask grant to launch research. | Zero inherited permissions or derived leaks. No background traffic triggered by meeting speech or Ask. Capture and Stop remain responsive. |
 
+## Merge verdict
+
+The verifying session runs `apps/macos/scripts/verify.sh run` at the pull request's head commit, then records the result with the `verdict` command of `scripts/merge-gate.mjs`. Its `merge` command accepts only that commit, with unchanged evidence and green required checks. Run the script from an up-to-date `main` checkout, with the pull request's worktree as the current directory. Use it instead of the GitHub merge button. Its `--help` explains the options, the first setup and what the status does not prove.
+
 ## Evidence for review
 
 Record the item ID, build revision, environment, anonymized fixture ID, expected outcome, observed result and verdict. Include measurements with units and the pre-agreed limit. Separate replay, hardware and provider runs. Mark unavailable checks **not run** and name the blocker. Link the sanitized result from the phase. Keep longer reports under `plans/reports/`.
