@@ -37,6 +37,8 @@ struct ActionResult: Codable {
     var samples: [Sample]
     /// For shortcut: whether another app holds it.
     var taken: Bool?
+    /// For keyboard: whether the call had it, or had lost it, in time.
+    var reached: Bool?
 }
 
 struct StepResult: Codable {
@@ -216,7 +218,7 @@ struct Step: Sendable {
         onMain { desk.watch(pid) }
         defer { result.typing = onMain { desk.stop() } }
         result.settled = try app.waitForStart()
-        try act(app, &result)
+        try act(app, &result, desk)
     }
 
     private func onMain<T: Sendable>(_ body: @MainActor () -> T) -> T {
@@ -227,7 +229,7 @@ struct Step: Sendable {
         try JSONDecoder().decode([Action].self, from: Data(contentsOf: dir.appendingPathComponent("actions.json")))
     }
 
-    private func act(_ app: TurnliltApp, _ result: inout StepResult) throws {
+    private func act(_ app: TurnliltApp, _ result: inout StepResult, _ desk: TypingDesk? = nil) throws {
         // Where the panel first belongs: the built-in display, or else the current one.
         result.display = onMain {
             let screens = NSScreen.screens
@@ -251,6 +253,10 @@ struct Step: Sendable {
             case "focusButton": try app.focusPanelButton(title)
             case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)
             case "answer": try app.answerWarning(title)
+            case "closeSettings": try app.closeSettings()
+            case "keyboard": // `title` is `here` or `away`
+                guard let desk else { throw StepError.environment("only the focus step has a call") }
+                done.reached = poll(reaction / 3) { onMain { desk.hasKeyboard } == (title == "here") ? true : nil } ?? false
             case "modifiers": try app.chooseSetting(0, title)
             case "key": try app.chooseSetting(1, title)
             case "waitFor": awaited = { $0.menu.contains { $0.title == title } }

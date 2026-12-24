@@ -44,6 +44,7 @@ const key = (title) => ({ do: 'key', title });
 const waitFor = (title) => ({ do: 'waitFor', title });
 const picture = (title) => ({ do: 'capture', title });
 const shortcut = (title) => ({ do: 'shortcut', title });
+const keyboard = (title) => ({ do: 'keyboard', title });
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const titles = (items) => items.map((item) => item.title);
@@ -56,6 +57,8 @@ const place = ({ x, y }) => ({ x, y });
 
 function checkProblem(t, id, seen, message) {
   t.check(`${id}-shown`, same(notices(seen.menu), [message]), `the menu shows "${message}"`);
+  t.check(`${id}-not-an-action`, enabled(seen.menu, message) === false, 'the message is not offered as an action');
+  t.check(`${id}-readable`, seen.captured.menu.firstLineContrast >= 7, 'the message, which is the first line, has a contrast of at least 7:1');
   t.check(`${id}-disables-action`, enabled(seen.menu, SETTINGS) === false, 'Settings cannot be used');
 }
 
@@ -194,6 +197,8 @@ export const JOURNEYS = {
       const app = t.launch(profile, { sample: true });
       const sharing = await t.act(app, menu('Start Sharing'));
       t.check('hidden-by-sharing', !sharing.now.panel, 'the panel leaves the screen when sharing starts');
+      t.check('hidden-at-once', sharing.seen.every((state) => !state.panel || titles(state.menu).includes(HIDE)),
+        'the panel does not fade: it is gone as soon as the menu offers Show');
       const asked = await t.act(app, menu(SHOW));
       t.check('show-asks', Boolean(asked.now.warning), 'Show opens the warning');
       t.check('show-alone-hidden', asked.actions.every(hiddenThroughout), 'the panel stays hidden while the warning shows');
@@ -281,14 +286,14 @@ export const JOURNEYS = {
     summary: 'A store that cannot be backed up is reported and left exactly as it was, and opens once the cause is gone.',
     async run(t) {
       const profile = t.profile('profile');
-      t.makeDir(`${profile}/${V1_BACKUP}/in-the-way`);
+      t.makeDir(`${profile}/${V1_BACKUP}.partial/in-the-way`);
       t.plant(profile, V1_STORE);
       const before = t.hash(profile);
       const app = t.launch(profile);
       checkProblem(t, 'error', await t.step(app, 'inspect'), 'Couldn’t update this profile. Your data is unchanged.');
       await t.quit(app);
       t.check('store-untouched', t.hash(profile) === before, 'the store file has not changed by a single byte');
-      t.removeDir(`${profile}/${V1_BACKUP}`);
+      t.removeDir(`${profile}/${V1_BACKUP}.partial`);
       const again = t.launch(profile);
       checkUsable(t, 'usable-later', await t.step(again, 'inspect'));
       await t.quit(again);
@@ -370,6 +375,7 @@ export const JOURNEYS = {
       const { now: reply } = await t.act(app, menu('Next Reply'));
       t.check('controls-exposed', same(reply.panel.buttons, [HIDE, STOP]), 'the panel has Hide Suggestions and Stop Meeting');
       const seen = await t.act(app, focusButton(HIDE), picture('controls'), button(HIDE), menu(SHOW), button(STOP));
+      t.check('focus-reveals', seen.after[0].panel.lineWidth < reply.panel.lineWidth - 60, 'the line beside the buttons makes room for them on focus');
       t.check('hidden', !seen.after[2].panel && titles(seen.after[2].menu).includes(SHOW), 'Hide in the panel removes it');
       t.check('same-panel-back', same(seen.after[3].panel, reply.panel), 'Show brings back the same reply in the same place');
       t.check('stopped', !seen.now.panel && same(titles(seen.now.menu), [SAMPLE, SETTINGS, QUIT]), 'Stop in the panel ends the sample meeting');
@@ -427,6 +433,7 @@ export const JOURNEYS = {
       const asking = await t.act(app, menu('Start Sharing'), menu(SHOW), answer('Cancel'));
       const [, asked, cancelled] = asking.after;
       t.check('warning-shown', same(asked.warning?.buttons, ['Show', 'Cancel']), 'Show asks first');
+      t.check('cancel-is-default', asked.warning.defaultButton === 'Cancel', 'Return presses Cancel');
       t.check('cancel-keeps-hidden', !cancelled.warning && asking.actions.slice(1).every(hiddenThroughout), 'Cancel keeps it hidden');
       const seen = await t.act(app, menu(SHOW), answer('Show'), button(HIDE), menu('End Sharing'), menu(SHOW));
       const [, confirmed, hidden, ended, shown] = seen.after;
@@ -476,7 +483,7 @@ export const JOURNEYS = {
         const fixed = await t.act(again, menu(HIDE), menu(SETTINGS), key('H'), shortcut('H'), { do: 'modifiers', title: 'Off' }, shortcut('H'));
         t.check('conflict-in-settings', fixed.after[1].settings?.texts.includes(conflict('J')) === true, `Settings shows "${conflict('J')}"`);
         t.check('conflict-fixed', !fixed.after[2].settings.texts.includes(conflict('J')) && fixed.actions[3].taken === true, 'another shortcut fixes it');
-        t.check('stays-hidden', fixed.actions.every(hiddenThroughout), 'a changed setting never reveals a hidden panel');
+        t.check('stays-hidden', fixed.actions.slice(1).every(hiddenThroughout), 'a changed setting never reveals a hidden panel');
         t.check('off-released', fixed.actions[5].taken === false && fixed.now.settings.modifiers === 'Off', 'Off releases the shortcut');
         await t.quit(again);
       });
@@ -546,6 +553,21 @@ export const JOURNEYS = {
       await t.quit(seen.app);
     },
   },
+
+  'focus-returns': {
+    summary: 'The keyboard goes back to a fullscreen call when the warning or Settings closes.',
+    unlocked: true,
+    async run(t) {
+      const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
+        keyboard('here'), menu(SETTINGS), keyboard('away'), { do: 'closeSettings' }, keyboard('here'));
+      const reached = (index) => seen.actions[index].reached === true;
+      t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
+      t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
+      t.check('settings-have-keyboard', reached(6), 'Settings takes the keyboard');
+      t.check('back-after-settings', reached(8), 'the call has the keyboard again after Settings');
+      await t.quit(seen.app);
+    },
+  },
 };
 
 const idsWhere = (test) => Object.keys(JOURNEYS).filter((id) => test(JOURNEYS[id]));
@@ -574,6 +596,7 @@ export const FAULTS = {
   'show-without-asking': { journey: 'sharing-hides', check: 'show-asks' },
   'stale-warning': { journey: 'sharing-hides', check: 'stale-warning-closes' },
   'one-share-ends-all': { journey: 'sharing-hides', check: 'one-share-left-hides' },
+  'faded-share': { journey: 'sharing-hides', check: 'hidden-at-once' },
   'saved-stand-in': { journey: 'display-gone', check: 'choice-kept' },
   'ignored-saved-shortcut': { journey: 'shortcut-restored', check: 'saved-held' },
   'silent-conflict': { journey: 'shortcut-conflict', check: 'conflict-shown' },
@@ -582,6 +605,7 @@ export const FAULTS = {
   'revision-starts-over': { journey: 'migration', check: 'store-updated' },
   'ignored-backup-failure': { journey: 'migration-failure', check: 'error-shown' },
   'usable-after-failed-open': { journey: 'profile-unusable', check: 'error-disables-action' },
+  'dim-problem': { journey: 'profile-unusable', check: 'error-readable' },
   'damaged-store-replaced': { journey: 'profile-unreadable', check: 'error-shown' },
   'shared-profile': { journey: 'profile-in-use', check: 'in-use-shown' },
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
@@ -597,4 +621,9 @@ export const FAULTS = {
   'stored-failure': { journey: 'write-failure', check: 'failure-not-stored' },
   'hidden-position-error': { journey: 'position-write-failure', check: 'error-shown' },
   'panel-takes-keyboard': { journey: 'focus', check: 'no-resign-key' },
+  'focus-shows-nothing': { journey: 'panel-controls', check: 'focus-reveals' },
+  'show-is-default': { journey: 'sharing-warning', check: 'cancel-is-default' },
+  'retry-looks-idle': { journey: 'write-failure', check: 'retry-change-pending' },
+  'setting-reveals': { journey: 'shortcut-change', check: 'stays-hidden' },
+  'settings-keep-keyboard': { journey: 'focus-returns', check: 'back-after-settings' },
 };

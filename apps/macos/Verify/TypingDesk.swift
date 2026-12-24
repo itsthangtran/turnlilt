@@ -59,7 +59,7 @@ final class TypingDesk {
         window.toggleFullScreen(nil)
     }
 
-    private var hasKeyboard: Bool { NSApp.isActive && window.isKeyWindow && window.firstResponder === field }
+    var hasKeyboard: Bool { NSApp.isActive && window.isKeyWindow && window.firstResponder === field }
     var isReady: Bool { entered && hasKeyboard }
 
     func watch(_ pid: pid_t) { app = TurnliltApp(pid: pid) }

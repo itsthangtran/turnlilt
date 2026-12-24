@@ -12,7 +12,7 @@ import {
   EnvironmentProblem, Interrupted, LOCK, SESSION, appsInside, capture, handleSignals, must, processes, removeDir,
   removeSession, start, throwIfInterrupted,
 } from './processes.mjs';
-import { hasContent, isDark } from './screenshot.mjs';
+import { firstLineContrast, hasContent, isDark } from './screenshot.mjs';
 import { selfTest } from './self-test.mjs';
 
 const VERIFY = path.dirname(fileURLToPath(import.meta.url));
@@ -187,7 +187,9 @@ async function drive(step, dir, { pid, actions, pictures, ready, whenReady } = {
       captured[name] = { shareable: isShareable(windowID) };
       if (captured[name].shareable) { // macOS refuses to capture one that is not
         await captureWindow(windowID, picture);
-        captured[name].dark = isDark(fs.readFileSync(picture));
+        const png = fs.readFileSync(picture);
+        captured[name].dark = isDark(png);
+        captured[name].firstLineContrast = Number(firstLineContrast(png).toFixed(1));
       }
       fs.rmSync(request);
     }
@@ -605,19 +607,19 @@ function list() {
 function main([command, ...names]) {
   const known = { run: JOURNEYS, faults: FAULTS }[command];
   if (known) {
-    const unknown = names.filter((name) => !Object.hasOwn(known, name) && !Object.hasOwn(GROUPS, name));
+    const unknown = names.filter((name) => ![known, JOURNEYS, GROUPS].some((names) => Object.hasOwn(names, name)));
     if (unknown.length) {
       console.error(`unknown name: ${unknown.join(', ')}; see: verify.sh list`);
       return USAGE;
     }
     const wanted = names.flatMap((name) => GROUPS[name] ?? [name]);
-    // A group names journeys. For `faults` it means the faults of those journeys.
+    // For `faults`, a journey or group stands for the faults of those journeys.
     const ids = Object.keys(known).filter((id) => !names.length || names.includes(id) || wanted.includes(known[id].journey ?? id));
     return session(command, () => (command === 'run' ? run(ids) : faults(ids)));
   }
   const body = { doctor, build: buildOnly, 'self-test': testHarness, list }[command];
   if (!body || names.length) {
-    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault or group...] | self-test | list');
+    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, journey or group...] | self-test | list');
     return USAGE;
   }
   return command === 'list' ? list() : session(command, body);

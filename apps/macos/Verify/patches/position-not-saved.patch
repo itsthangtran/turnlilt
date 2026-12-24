@@ -1,11 +1,11 @@
 diff --git a/apps/macos/Sources/Turnlilt/PanelController.swift b/apps/macos/Sources/Turnlilt/PanelController.swift
 --- a/apps/macos/Sources/Turnlilt/PanelController.swift
 +++ b/apps/macos/Sources/Turnlilt/PanelController.swift
-@@ -99,7 +99,6 @@ final class PanelController: NSObject, NSWindowDelegate {
+@@ -104,7 +104,6 @@ final class PanelController: NSObject, NSWindowDelegate {
      func userMoved() {
          guard core.panelMoved(displays: displays.current(), frame: Rect(panel.frame)) else { return }
          update() // brings a panel that was dropped partly off the screen back into view
 -        preferences.savePanelPlacement()
      }
  
-     func close() {
+     /// Takes everything off the screen for good, whatever is still reported.

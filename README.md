@@ -23,7 +23,7 @@ open -n apps/macos/.build/Turnlilt.app --args --profile "$profile" --sample-meet
 
 Choose **Turnlilt > Sample Data > Next Reply** to change the reply. Drag the panel, quit, and repeat the command with the same profile. The panel should return to the same place. Control-Shift-Command-H hides it from any app, and **Turnlilt > Show Suggestions** brings it back. Change the shortcut in Settings.
 
-When this version opens a profile from the first one, it keeps a copy of the old data beside the new data, in `turnlilt.sqlite3.v1-backup`.
+When this version opens a profile from the first one, it keeps a copy of the old data beside the new data, in `turnlilt.sqlite3.v1-backup`. It never replaces an existing file. If the name is taken, a number follows it, as in `turnlilt.sqlite3.v1-backup-2`.
 
 ## Check the portable core
 

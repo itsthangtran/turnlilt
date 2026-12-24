@@ -32,6 +32,7 @@ Preconditions: the baseline in the [index](README.md).
 
 ## Gotchas
 
+- The contrast of a message is measured in the picture of the menu, because AppKit dims disabled items by itself.
 - The unusable profile is a file where the folder should be. The damaged store has no preferences table. A folder without
   permission and a file that is not a store are not covered.
 - A profile from a newer version of Turnlilt has its own message and is not covered.

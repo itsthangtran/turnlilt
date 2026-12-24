@@ -34,12 +34,16 @@ struct Panel: Codable, Equatable {
     var texts: [String]?
     /// The accessibility names of the buttons.
     var buttons: [String]?
+    /// The width of the first text. It makes room while Hide and Stop show.
+    var lineWidth: Double?
 }
 
 /// The warning about sharing while it is on screen.
 struct Warning: Codable, Equatable {
     /// Can be read only on an unlocked screen.
     var buttons: [String]?
+    /// The button that Return presses.
+    var defaultButton: String?
 }
 
 struct Settings: Codable, Equatable {
@@ -194,7 +198,7 @@ struct TurnliltApp {
     func waitForStart() throws -> Bool {
         try poll(patience) {
             let items = try items()
-            let problem = items.contains { !$0.enabled && $0.title != Self.settingsItem }
+            let problem = items.contains { ![Self.settingsItem, Self.quitItem].contains($0.title) }
             return problem || items.contains { $0.title == Self.settingsItem && $0.enabled } ? true : nil
         } ?? false
     }
@@ -281,14 +285,21 @@ struct TurnliltApp {
         var panel = Panel(box: box(info))
         guard readable, let window = try window(Self.panelTitle) else { return panel }
         panel.buttons = try elements(in: window, role: kAXButtonRole).map(name)
-        panel.texts = try elements(in: window, role: kAXStaticTextRole).map { try text($0, kAXValueAttribute) }
+        let texts = try elements(in: window, role: kAXStaticTextRole)
+        panel.texts = try texts.map { try text($0, kAXValueAttribute) }
+        if let value = try texts.first.flatMap({ try attribute($0, kAXSizeAttribute) }) {
+            var size = CGSize.zero
+            AXValueGetValue(value as! AXValue, .cgSize, &size) // The attribute's only type.
+            panel.lineWidth = size.width
+        }
         return panel
     }
 
     private func warning(readable: Bool) throws -> Warning? {
         guard windowID(layer: warningLayer) != nil else { return nil }
         guard readable, let window = try window(Self.warningTitle) else { return Warning() }
-        return Warning(buttons: try elements(in: window, role: kAXButtonRole).map(name).filter { !$0.isEmpty })
+        return Warning(buttons: try elements(in: window, role: kAXButtonRole).map(name).filter { !$0.isEmpty },
+            defaultButton: try attribute(window, kAXDefaultButtonAttribute).map { try name($0 as! AXUIElement) })
     }
 
     private func settings() throws -> Settings? {
@@ -359,6 +370,13 @@ struct TurnliltApp {
             throw StepError.failed("the warning has no button named \(button)")
         }
         try perform(kAXPressAction, on: target, button)
+    }
+
+    func closeSettings() throws {
+        guard let window = try window(Self.settingsTitle), let button = try attribute(window, kAXCloseButtonAttribute) else {
+            throw StepError.failed("Settings is not open")
+        }
+        try perform(kAXPressAction, on: button as! AXUIElement, "the close button")
     }
 
     /// Chooses a value in one of the two pop-up buttons in Settings.

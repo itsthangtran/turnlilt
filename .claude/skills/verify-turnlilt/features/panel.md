@@ -15,21 +15,23 @@ Any screen:
 - `hide-and-show` proves Hide, Show and Stop in the menu, and that Hide ends with the meeting.
 - `no-surprise-reveal` proves that a panel the user hid stays off the screen through replies, sharing, a meeting switch and
   opening Settings.
-- `sharing-hides` proves that sharing hides the panel, Show only asks, a warning that no longer applies closes, and the
+- `sharing-hides` proves that sharing hides the panel without a fade, Show only asks, a warning that no longer applies closes, and the
   panel returns after the last share only if the user did not hide it.
 - `display-gone` proves that a panel whose display is not connected shows in full on another one, and that the choice stays.
 
 Unlocked screen:
 
-- `panel-controls` proves the names of Hide and Stop for VoiceOver, and that both work in the panel.
+- `panel-controls` proves the names of Hide and Stop for VoiceOver, that focus reveals them, and that both work in the
+  panel.
 - `readable-samples` proves that VoiceOver reads every sentence whole and in order.
 - `drag-and-relaunch` proves that a moved panel stays, is saved, comes back after a relaunch and never ends up off the
   screen.
-- `sharing-warning` proves Cancel, Show and that Hide outranks a confirmation.
+- `sharing-warning` proves that Cancel is the default, and Cancel, Show and that Hide outranks a confirmation.
 - `second-share` proves that a confirmation ends with its share or meeting.
 - `position-write-failure` proves the message for a position that cannot be saved, and that the next move saves it.
 - `focus` proves that a fullscreen call stays active and keeps the keyboard while Turnlilt starts and its panel changes,
   moves, hides, shows and stops.
+- `focus-returns` proves that the call gets the keyboard back when the warning or Settings closes.
 
 ## How to get to it (user POV)
 
@@ -44,7 +46,7 @@ Preconditions: the baseline in the [index](README.md).
 - **Panel.** Run `apps/macos/scripts/verify.sh run first-placement panel-grows hide-and-show`.
 - **Hiding.** Run `apps/macos/scripts/verify.sh run no-surprise-reveal sharing-hides display-gone`.
 - **Unlocked screen.** Run `apps/macos/scripts/verify.sh run @unlocked` and leave the Mac alone until it ends. The `focus`
-  journey fills the screen for a few seconds.
+  journeys fill the screen for a few seconds.
 - **Faults.** Run `apps/macos/scripts/verify.sh faults first-placement panel-grows hide-and-show no-surprise-reveal` and
   `apps/macos/scripts/verify.sh faults sharing-hides display-gone`. A journey name stands for all of its faults.
 - **Proof.** `panel-grows` has pictures of every reply in Light and Dark. `sharing-hides` has one of the warning.
@@ -54,6 +56,7 @@ Preconditions: the baseline in the [index](README.md).
 - Behind the lock no app can become active, so `never-active` proves something only on an unlocked screen.
 - `focus` sends letters to whichever window of the call has the keyboard. They are not real key presses, which need a
   permission that Turnlilt Verify does not have.
+- Return and Escape in the warning are pressed in a Swift test only.
 - A move is made through the Accessibility API, not with a mouse. A press is not a mouse click.
 - Not covered: a real screen share, unplugging a display, a camera display, VoiceOver itself, Full Keyboard Access, and
   Increase Contrast, Reduce Motion and Reduce Transparency switched on in the system.

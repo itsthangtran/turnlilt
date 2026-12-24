@@ -5,8 +5,8 @@ diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlil
      }
  
      func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
--        startup?.cancel()
+-        close()
 +        return .terminateCancel
-         preferences.close()
-         shortcut.close()
-         panel?.close()
+         Task {
+             await finish()
+             sender.reply(toApplicationShouldTerminate: true)
