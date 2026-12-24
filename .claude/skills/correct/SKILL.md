@@ -19,7 +19,8 @@ not by file. Act once a class has happened **twice**. The first time, fix only t
    that cannot hold the bad state, derive lists from one source, and delete the old way an agent would copy.
 2. **Add a lint or check with a planted violation.** Text rules go in `scripts/check-repository-rules.mjs`, dependency
    rules in `scripts/check-core-dependencies.mjs`. The error names the file, the rule and what to do instead. Plant the
-   past mistake in the script's self-test.
+   past mistake in the self-test of the rules script. The dependency script has no self-test, so add the forbidden
+   dependency, show the script failing, then remove it.
 3. **Add a test of the behavior.** For the Mac app, add a journey and a fault with
    [verify-turnlilt](../verify-turnlilt/SKILL.md). Fix or delete a test that still passes when the behavior breaks.
 4. **Write a rule last,** only for a judgment call. Nothing fails when an agent skips it.
