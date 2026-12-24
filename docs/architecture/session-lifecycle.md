@@ -15,7 +15,7 @@ stateDiagram-v2
   Stopping --> Failed: no recoverable data
 ```
 
-Saving is the user-visible part of Stopping after inputs close. Saved requires a complete local commit. An interrupted or incomplete capture with committed data is Recoverable, not a clean save. A crash with no committed data cannot promise recovery. Stop never reopens the same session.
+Saving is the user-visible part of Stopping after inputs close or their [close deadline](#ordering-and-failure-rules) passes. Saved requires a complete local commit. An interrupted or incomplete capture with committed data is Recoverable, not a clean save. A crash with no committed data cannot promise recovery. Stop never reopens the same session.
 
 ## Start Meeting
 
@@ -40,7 +40,7 @@ sequenceDiagram
   end
 ```
 
-Use the [shared records](../lld.md#records-and-contracts) for identity and clocks. `Start` allocates a session ID and persists the resolved Space/Folder, language preferences, disclosure policy and retention setting before recording. A per-session serial coordinator owns state transitions. Capture can report `available`, `silence`, `unavailable` or `ended` per source. Silence keeps the session alive. If one input fails, disclose the gap and continue on the remaining input only if that source was already granted. If the last input is lost, finish with a visible incomplete-recording status. The panel is a projection of state and never becomes a second session owner.
+Use the [shared records](../lld.md#records-and-contracts) for identity and clocks. `Start` allocates a session ID and persists the resolved Space/Folder, language preferences, disclosure policy and retention setting before recording. A per-session serial coordinator owns state transitions. Capture can report `available`, `silence`, `unavailable` or `ended` per source. Silence keeps the session alive. If one input fails to open or is lost, disclose the gap and continue on the remaining input only if that source was already granted. The meeting can still be Saved when all accepted data is committed. A switch destination instead needs [every selected input](#switch-meeting) to open. If no input opens, report that recording did not start. If the last input is lost, finish with a visible incomplete-recording status. The panel is a projection of state and never becomes a second session owner.
 
 ## Stop and finalization
 
@@ -66,8 +66,8 @@ Cancel pending work at the cutoff and reject late completions by session ID and 
 ## Continuation
 
 - **Resume:** Accept any finished note. Resolve the proposed scope again and require explicit Start through Resume. Never infer permission from the note’s location. A missing Space blocks capture. Reject a different Space and require a new note.
-- **Switch active Folder:** Confirm the target within the same Space. Close the old session through Stop, discard live memory and cancel pending work. Start the next session only after successful close and fresh checks. Never carry transcript, recommendations or grants into the new live context. If the transition fails, show the interruption and preserve prior data. Never silently restart.
-- **Duplicate action:** Serialize Start, Resume and switches. Ignore repeated activation while preparing or recording the requested session. A move in Library never triggers a switch.
+- **Switch active Folder:** Confirm the target within the same Space. Follow [Switch Meeting](#switch-meeting) steps 1 to 3, then start a new session in the same note. As in step 4, every selected input must open. Close the old session through Stop, discard live memory and cancel pending work. Never carry transcript, recommendations or grants into the new live context. If the transition fails, show the interruption and preserve prior data. Never silently restart.
+- **Duplicate action:** Serialize Start, Resume and switches. Ignore repeated activation while preparing or recording the requested session. Ignore a switch while Preparing. Ignore Start and Resume while another session is Preparing, Recording, Stopping or Saving. Only Switch Meeting or a Folder switch replaces a recording session. A move in Library never triggers a switch.
 
 ## Switch Meeting
 
@@ -94,15 +94,15 @@ sequenceDiagram
   end
 ```
 
-1. **Check B while A records.** Bind the explicit switch to A and the displayed destination B. Validate Space, Folder, inputs, permissions, retention and processing choice locally. Do not open B’s inputs, send text or change A. Cancellation or a blocked check leaves A recording with Stop available. Require a fresh action after a blocked attempt.
-2. **Finish A.** Apply the normal Stop cutoff, close inputs, drain within the deadline and commit locally. Do not wait for inference, summary or provider responses. Never admit B on timeout, partial save or failure. Preserve committed data and offer recovery only when possible. A separate Start requires an informed action after protecting recoverable data.
+1. **Check B while A records.** Bind the explicit switch to A and the displayed destination B. Validate Space, Folder, inputs, permissions, retention and processing choice locally. Do not open B’s inputs, send text or change A. Cancellation or a blocked check leaves A recording with Stop available. Require a fresh action after a blocked attempt. A capture fault in A during the check cancels the switch and follows the ordinary fault path.
+2. **Finish A.** Apply the normal Stop cutoff, close inputs, drain within the deadline and commit locally. Do not wait for inference, summary or provider responses. Never admit B on timeout, partial save, failure or an unconfirmed input close. Preserve committed data and offer recovery only when possible. A separate Start requires an informed action after protecting recoverable data.
 3. **Recheck B.** After a successful save, validate the displayed setup and any fresh authorization again. A changed destination, lost input or invalid grant blocks admission. Show the change for explicit review rather than substituting a source or project. A stays saved. Never restart it automatically.
-4. **Start B.** Use ordinary preparation with a new note and session, including across Spaces. Resolve vocabulary and project overrides afresh. Do not reuse A’s memory, transcript, suggestions, Ask results or grants. Only personal preferences and a pending manual Hide carry over. Reassess sharing before rendering. If opening B fails, close partial inputs and report B as not started.
+4. **Start B.** Use ordinary preparation with a new note and session, including across Spaces. Resolve vocabulary and project overrides afresh. Do not reuse A’s memory, transcript, suggestions, Ask results or grants. Only personal preferences and a pending manual Hide carry over. Reassess sharing before rendering. If any selected input fails to open, the displayed setup has changed: close partial inputs and report B as not started.
 
 ## Ordering and failure rules
 
-- Allow one active capture. Persist setup before opening inputs. Check all selected permissions first. Denial or a failed setup write ends preparation without recording. Stop during preparation invalidates pending opens. Close late handles and discard an empty attempt rather than creating a meeting.
-- Serialize Stop, revocation, send and publication decisions. At Stop, freeze the last accepted frame offset per source. Reject later frames, even if their timestamps are earlier. Keep the capture indicator until all inputs close. Bound the drain by a deadline fixed before the run. On timeout mark the missing tail incomplete. Never wait for a provider.
+- Allow one active capture. Persist setup before opening inputs. Check all selected permissions first. Denial or a failed setup write ends preparation without recording. Stop during preparation invalidates pending opens. Close late handles and discard an empty attempt rather than creating a meeting. Do not open inputs for a new session until every earlier open has been answered and its handle closed. While waiting, stay in Preparing with Stop available. Bound each open by a deadline fixed before the run. At the deadline, treat the input as failed to open. It counts as possibly open until the OS answers, with the same indicator, message and block on new sessions as an unconfirmed close. Close it if it opens late.
+- Serialize Stop, revocation, send and publication decisions. At Stop, freeze the last accepted frame offset per source. Reject later frames, even if their timestamps are earlier. Keep the capture indicator until all inputs close. Bound each input close by a deadline fixed before the run. If a close is not confirmed in time, save what was accepted, keep the indicator on and say that the input may still be open. Block any new session, including one waiting in Preparing, until the input closes or the app restarts. Bound the drain by a deadline fixed before the run. On timeout mark the missing tail incomplete. Never wait for a provider.
 - Enforce [live disclosure](disclosure.md#live-grants) before sending.
 - Accept only newer revisions of the same segment. If a supporting revision changes, invalidate pending results and retire the affected live card. Keep its original evidence revision in history. Do not resolve a saved citation through the latest Folder contents.
 - With retention off, keep raw frames in memory only. On a write failure, stop capture, preserve the last committed prefix and report any missing tail. If nothing was committed, report a failed save rather than promising recovery.
