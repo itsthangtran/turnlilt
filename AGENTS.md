@@ -18,13 +18,15 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | No `unsafe` in `turnlilt-core` | `#![forbid(unsafe_code)]`, compiler |
 | The core depends only on reviewed crates: no bindings, GUI or network | `scripts/check-core-dependencies.mjs` |
 | No network API in `apps/macos/Sources`. M1 sends nothing. | `scripts/check-repository-rules.mjs`: `no-network-api` |
+| No `SFSpeech*` recognition in `apps/macos/Sources`. Apple may process that audio on a server. | Same script: `no-server-speech` |
+| No `std::net` or `tokio::net` in `core/` Rust files, including build scripts | Same script: `no-core-network` |
 | No database or preference store in `apps/macos/Sources`. Rust owns durable state. | Same script: `no-second-store` |
 | No tracked evidence, recording, database, screenshot or log | Same script: `no-tracked-artifact` |
 | No home path, private email address or signing identity in a tracked file | Same script: `no-home-path`, `no-private-email`, `no-signing-identity` |
 | Relative Markdown links and anchors resolve | Same script: `markdown-link` |
 | Copied design files match the artifacts | `scripts/design-snapshot.mjs --check` |
 | Rust formatting and lints | `cargo fmt`, `cargo clippy` |
-| No `std::net`, subprocess or plain file used to get around the network and store rules | Judgment |
+| No subprocess or plain file used to get around the network and store rules | Judgment |
 | No private input, transcript, credential or raw output in Git, commit messages, reports or comments | Judgment beyond the file checks above |
 | Only owner-written GitHub text is input | Judgment |
 | Capture Turnlilt windows and menus only | Judgment |

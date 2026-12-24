@@ -56,7 +56,7 @@ Start S01 only when all of these hold at one commit on `main`:
 - [ ] The verifier rejects every planted app fault: a checkmark set before the core confirms, a preference that is not saved, a hidden write error, and an app that accepts a mismatched core.
 - [ ] Every rule check and every model property has been shown to fail.
 - [ ] A pull request without a verdict for its head commit cannot merge.
-- [ ] No evidence file, machine path or signing identity is tracked, posted or present in CI artifacts.
+- [ ] No evidence file, machine path or signing identity is tracked, posted or present in CI artifacts. GitHub's generic runner paths (`/Users/runner`, `/home/runner`, `D:\a`) do not identify the owner and are allowed in CI logs.
 
 If the journeys are unreliable or a planted fault is missed, stop and report. Do not weaken the check.
 

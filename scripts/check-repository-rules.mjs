@@ -5,7 +5,7 @@
 //   node scripts/check-repository-rules.mjs              check this repository
 //   node scripts/check-repository-rules.mjs --self-test  plant every violation and require its detection
 //
-// Swift comments and strings are checked like code. No current file needs an exception, and
+// Swift and Rust comments and strings are checked like code. No current file needs an exception, and
 // skipping them would hide NSClassFromString("URLSession"). Only the Markdown rule skips code
 // blocks and code spans, because GitHub does not render links there.
 //
@@ -23,6 +23,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const DESIGN_COPY = /^docs\/design\/(?:canvas|design-system)\//;
 
 const inMacApp = (file) => file.startsWith('apps/macos/Sources/');
+const inCoreRust = (file) => file.startsWith('core/') && file.endsWith('.rs');
 const inAnyFile = () => true;
 const lineAt = (text, index) => text.slice(0, index).split('\n').length;
 
@@ -89,6 +90,28 @@ const RULES = [
     clean: ['import AppKit\nimport NetworkFreeModule\nlet url = URL(fileURLWithPath: path)\nlet data = try Data(contentsOf: url)\n'],
   }),
   patternRule({
+    name: 'no-server-speech',
+    instead: 'Apple may process this audio on a server. Use on-device SpeechAnalyzer or a local model, as chosen in S03.',
+    applies: inMacApp,
+    plantPath: (id) => `apps/macos/Sources/Plant/speech-${id}.swift`,
+    patterns: [
+      [/\bSFSpeech\w*/g, 'SFSpeechRecognizer(locale: locale)', 'SFSpeechAudioBufferRecognitionRequest()', 'SFSpeechURLRecognitionRequest(url: url)'],
+    ],
+    clean: ['import Speech\nlet a = SpeechAnalyzer(modules: [SpeechTranscriber(locale: l), DictationTranscriber(locale: l)])\n'],
+  }),
+  patternRule({
+    name: 'no-core-network',
+    instead: 'M1 sends nothing. Keep the work in process and exchange data with the native app through turnlilt-bindings.',
+    applies: inCoreRust,
+    plantPath: (id) => `core/crates/plant-${id}/build.rs`,
+    patterns: [
+      [/\b(?:std|tokio)::net\b/g, 'use std::net::TcpStream;', 'let s = ::std::net::UdpSocket::bind(a);', 'use tokio::net::TcpListener;'],
+      // Grouped imports, which may span lines.
+      [/\b(?:std|tokio)::\{(?:[^;]*?[{,\s])?net\b/g, 'use std::{net::TcpStream, io};', 'use std::{io::{self, Read}, net};', 'use tokio::{\n    io, net::TcpStream,\n};'],
+    ],
+    clean: ['use std::{io, path::Path};\nlet net = 1;\n'],
+  }),
+  patternRule({
     name: 'no-second-store',
     instead: 'Rust owns durable state, including window placement (docs/lld.md). Read and write it through TurnliltCore.',
     applies: inMacApp,
@@ -130,12 +153,13 @@ const RULES = [
     applies: inAnyFile,
     plantPath: (id) => `samples/home-${id}.txt`,
     patterns: [
-      [/\/Users\/\w/g, samplePath('Users', 'someone', 'notes'), `file://${samplePath('Users', 'someone')}`],
-      [/(?<![\w.])\/home\/\w/g, samplePath('home', 'someone', 'notes')],
+      // GitHub's hosted runner account identifies nobody.
+      [/\/Users\/(?!runner(?![\w.-]))\w/g, samplePath('Users', 'someone', 'notes'), `file://${samplePath('Users', 'someone')}`, samplePath('Users', 'runner-two')],
+      [/(?<![\w.])\/home\/(?!runner(?![\w.-]))\w/g, samplePath('home', 'someone', 'notes'), samplePath('home', 'runner2')],
       [/[A-Za-z]:\\{1,2}Users\\{1,2}\w/g, ['C:', 'Users', 'someone'].join('\\'), ['C:', 'Users', 'someone'].join('\\\\')],
       [/\/var\/folders\/\w/g, samplePath('private', 'var', 'folders', 'ab', 'T')],
     ],
-    clean: ['/Users/<name>/x $HOME/x ~/Library/x https://site.example/home/page\n'],
+    clean: ['/Users/<name>/x $HOME/x ~/Library/x https://site.example/home/page /Users/runner/work `/home/runner`\n'],
   }),
   patternRule({
     name: 'no-private-email',
