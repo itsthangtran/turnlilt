@@ -10,8 +10,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     let key = NSPopUpButton()
     private let problem = NSTextField(wrappingLabelWithString: "")
     private(set) lazy var window = makeWindow()
-    /// The app that had the keyboard when the user opened Settings, usually the call.
-    private var previous: NSRunningApplication?
+    var isActive: () -> Bool = { NSApp.isActive }
 
     /// Every combination with Control or Command, simplest first. Index 0 of the menu is Off.
     static let combinations: [Shortcut] = (1..<16).map { bits in
@@ -67,16 +66,14 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     func show() {
         if !window.isVisible { window.center() }
-        if let front = NSWorkspace.shared.frontmostApplication, front != .current { previous = front }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// Gives the keyboard back. macOS would leave it with Turnlilt, which has no other window.
+    /// Gives the keyboard back to the app that the user was in last, which macOS knows best. The
+    /// live panel and the warning stay on the screen, because they cannot be hidden this way.
     func windowWillClose(_ notification: Notification) {
-        guard NSApp.isActive, let previous, !previous.isTerminated else { return }
-        NSApp.yieldActivation(to: previous)
-        previous.activate(from: .current)
+        if isActive() { NSApp.hide(nil) }
     }
 
     @objc private func choose() {

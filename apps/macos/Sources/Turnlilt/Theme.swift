@@ -26,14 +26,24 @@ enum Theme {
             case (true, true): darkContrast
             }
         }
-
-        private static func rgb(_ value: UInt32) -> NSColor {
-            NSColor(srgbRed: CGFloat(value >> 16 & 255) / 255, green: CGFloat(value >> 8 & 255) / 255,
-                blue: CGFloat(value & 255) / 255, alpha: 1)
-        }
     }
 
     static let radius: CGFloat = 12
+
+    static let warning = NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return switch (isDark, NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast) {
+        case (false, false): rgb(0x8F4E0E)
+        case (true, false): rgb(0xE9A55A)
+        case (false, true): rgb(0x6E3A00)
+        case (true, true): rgb(0xFFC07A)
+        }
+    }
+
+    fileprivate static func rgb(_ value: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat(value >> 16 & 255) / 255, green: CGFloat(value >> 8 & 255) / 255,
+            blue: CGFloat(value & 255) / 255, alpha: 1)
+    }
 
     struct TextStyle {
         var size: CGFloat

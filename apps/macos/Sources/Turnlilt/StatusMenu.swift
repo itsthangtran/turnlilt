@@ -65,16 +65,24 @@ final class StatusMenu {
     }
 
     /// AppKit dims the text of an item that does nothing, whatever its color. A view keeps the
-    /// contrast of ordinary text and never highlights, so it does not look like an action.
+    /// contrast of ordinary text and never highlights. The icon tells it from an action.
     private static func line(_ message: String) -> NSView {
         let label = NSTextField(labelWithString: message)
         label.font = .menuFont(ofSize: 0)
         label.sizeToFit()
-        label.setFrameOrigin(NSPoint(x: 14, y: 3)) // lines up with the items below
+        let symbol = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: NSFont.systemFontSize, weight: .regular))
+        let icon = NSImageView(image: symbol ?? NSImage())
+        icon.contentTintColor = Theme.warning
+        icon.sizeToFit()
+        icon.setAccessibilityElement(false)
+        icon.cell?.setAccessibilityElement(false)
+        label.setFrameOrigin(NSPoint(x: 14 + icon.frame.width + 4, y: 3)) // the icon lines up with the items below
+        icon.setFrameOrigin(NSPoint(x: 14, y: 3 + (label.frame.height - icon.frame.height) / 2))
         label.setAccessibilityElement(false)
         label.cell?.setAccessibilityElement(false) // the item already has the text as its title
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: label.frame.width + 26, height: label.frame.height + 6))
-        view.addSubview(label)
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: label.frame.maxX + 12, height: label.frame.height + 6))
+        [icon, label].forEach(view.addSubview)
         return view
     }
 

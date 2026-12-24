@@ -116,6 +116,36 @@ final class PanelTests: XCTestCase {
         XCTAssertFalse(controller.panel.isVisible)
     }
 
+    func testClosingSettingsHidesTheAppButNeverThePanel() async throws {
+        let (controller, preferences, _) = try await controller()
+        defer { controller.close(); preferences.close(); NSApp.unhideWithoutActivation() }
+        let settings = SettingsWindow(preferences: preferences)
+        // Asks macOS, because isVisible also says so for a window that went away with the app.
+        let onScreen = { (window: NSWindow) in
+            (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]] ?? [])
+                .contains { $0[kCGWindowNumber] as? Int == window.windowNumber }
+        }
+        controller.send(.meetingStarted(meeting: "a"))
+        for active in [false, true] {
+            settings.isActive = { active }
+            settings.window.orderFrontRegardless()
+            settings.window.close()
+            for _ in 0..<50 where NSApp.isHidden != active { try await Task.sleep(for: .milliseconds(20)) }
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(NSApp.isHidden, active, "only an active app has a keyboard to give back")
+            XCTAssertTrue(onScreen(controller.panel))
+        }
+        controller.send(.sharingStarted(share: "s"))
+        controller.send(.show)
+        let warning = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.level == .modalPanel })
+        XCTAssertFalse(warning.canHide)
+        controller.send(.sharingEnded(share: "s"))
+        XCTAssertTrue(controller.panel.isVisible, "the panel can come back while the app is hidden")
+        NSApp.unhideWithoutActivation()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(settings.window.isVisible)
+    }
+
     func testSharingHidesWithoutAFade() async throws {
         let (controller, preferences, _) = try await controller()
         defer { controller.close(); preferences.close() }
@@ -221,7 +251,8 @@ final class PanelTests: XCTestCase {
         XCTAssertFalse(menu.notice.isEnabled)
         XCTAssertNil(menu.notice.action)
         XCTAssertEqual(menu.notice.title, "Problem")
-        XCTAssertNotNil(menu.notice.view)
+        let icon = menu.notice.view?.subviews.compactMap { $0 as? NSImageView }.first
+        XCTAssertEqual(icon?.image?.size.width ?? 0 > 8, true, "a warning icon tells it from an action")
         menu.set(.profile, nil)
         XCTAssertNil(menu.notice.view)
     }

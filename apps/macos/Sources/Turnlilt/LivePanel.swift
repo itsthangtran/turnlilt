@@ -27,6 +27,7 @@ final class LivePanel: NSPanel {
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
+        canHide = false // Settings hides the app when it closes
         isReleasedWhenClosed = false
         isRestorable = false
         isMovableByWindowBackground = true

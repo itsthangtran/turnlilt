@@ -45,6 +45,7 @@ private final class WarningPanel: NSPanel {
         level = .modalPanel
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hidesOnDeactivate = false
+        canHide = false
         isReleasedWhenClosed = false
         isRestorable = false
 
