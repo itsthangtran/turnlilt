@@ -19,6 +19,7 @@ then use the matching feature file.
 ## Proof and skip reporting
 
 - Proof has the action, the menu after it and the stored value after quitting.
+- Say whether the screen was locked.
 - Report results by journey and check name, for example `toggle` at `store-saved`.
 - An exit code of 2 means unverified. Say what stopped the run.
 - Do not report a behavior as verified because another journey passed.
@@ -30,6 +31,6 @@ Each file has a title, one paragraph on what the user sees, and four sections in
 
 ## Features
 
-- [Preferences](preferences.md) covers Keep Suggestions Floating: changing, saving and a failed save.
-- [Launch and quit](launch-and-quit.md) covers the first menu, mismatched components and Quit.
-- [Profile errors](profile-errors.md) covers a profile that cannot be opened or is already in use.
+- [Preferences](preferences.md) covers Keep Suggestions Floating: changing, saving, a failed save and trying again.
+- [Launch and quit](launch-and-quit.md) covers the first menu, no window or Dock icon, mismatched components and Quit.
+- [Profile errors](profile-errors.md) covers a profile that cannot be opened, cannot be read or is already in use.

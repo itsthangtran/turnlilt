@@ -1,0 +1,12 @@
+diff --git a/apps/macos/Sources/Turnlilt/PreferencesMenu.swift b/apps/macos/Sources/Turnlilt/PreferencesMenu.swift
+--- a/apps/macos/Sources/Turnlilt/PreferencesMenu.swift
++++ b/apps/macos/Sources/Turnlilt/PreferencesMenu.swift
+@@ -51,7 +51,7 @@ final class PreferencesMenu: NSObject, PreferencesObserver {
+     }
+ 
+     private func finish(_ result: Result<PreferencesState, Error>) {
+-        pending = nil
++        if case .success = result { pending = nil }
+         guard !closed else { return }
+         switch result {
+         case .success(let state):

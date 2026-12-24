@@ -5,7 +5,8 @@ Quit ends the process. If the app was built from parts that do not match, the me
 
 ## Sub-features
 
-- `launch` proves the menu bar item, the exact menu, the default value and the stored default.
+- `launch` proves the menu bar item, the exact menu, the default value, the stored default, and that there is no Dock icon
+  and no window.
 - `quit` proves that Quit ends the process normally, leaves nothing running and lets the same profile open again.
 - `component-mismatch` proves that an app linked to a core with another interface shows the problem, disables the
   preference and creates no profile.
@@ -24,11 +25,13 @@ Preconditions: the baseline in the [index](README.md).
 - **Quit.** Run `apps/macos/scripts/verify.sh run quit`. It prints `ok   quit`.
 - **Mismatched parts.** Run `apps/macos/scripts/verify.sh run component-mismatch`. It prints `ok   component-mismatch`. The
   menu shows “Turnlilt components don’t match. Rebuild the app.”
-- **Fault.** Run `apps/macos/scripts/verify.sh faults accepts-mismatched-core`. It is caught.
+- **Faults.** Run `apps/macos/scripts/verify.sh faults on-by-default dock-icon window-at-launch` and
+  `apps/macos/scripts/verify.sh faults ignored-quit accepts-mismatched-core`. Each one is caught.
 - **Proof.** `launch/01-inspect.png` shows the first menu and `component-mismatch/01-inspect.png` shows the problem.
 
 ## Gotchas
 
 - `component-mismatch` builds a second, deliberately mismatched app, so it takes longer than the others.
+- Windows and the Dock icon are read once, just after the first menu closes. A window that opens later is not seen.
 - The Command-Q shortcut is not covered.
 - Every journey quits from the menu, so a broken Quit fails all of them at a `process-ended` check.

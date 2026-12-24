@@ -41,7 +41,7 @@ apps/macos/scripts/verify.sh doctor
 
 Run it first when anything looks wrong. It changes neither the apps nor the source, and exits 2 when it finds a missing
 identity, another running Turnlilt, a missing or stale build, a wrong signature, a missing permission, a second session
-or files from a killed run. On a fresh checkout, run `build` before it.
+or files from a killed run. It also says whether the screen is locked. On a fresh checkout, run `build` before it.
 
 Doctor sees that the driver holds a permission. Only a journey proves that the permission covers Turnlilt: the first step
 exits 2 when macOS refuses.
@@ -64,9 +64,12 @@ To cover a new behavior:
 
 1. Add a journey that acts through the menu, then checks the menu and the side effect.
 2. Add a fault that breaks the behavior: a patch in `apps/macos/Verify/patches/` and a line in `FAULTS` that names the
-   check it must fail.
+   check it must fail. Every journey needs at least one, and `self-test` rejects a journey without one.
 3. Run `apps/macos/scripts/verify.sh faults <fault>` and see it caught.
 4. Update the feature map.
+
+`launch` requires that no window is open. When a feature adds one, pass its title to `checkWindows` in the journeys that
+show it.
 
 Never weaken a check or repeat a failed run to get a pass. Report the failure with its check name.
 
@@ -74,20 +77,25 @@ Never weaken a check or repeat a failed run to get a pass. Report the failure wi
 
 Each run writes `.evidence/<commit>/<run-id>/`:
 
-- `manifest.json` has the commit, `cleanTree`, `fullSet`, tool versions, outcomes, timings, and the size and SHA-256 of
-  every other file. It holds no paths outside the run, user names or signing data.
+- `manifest.json` has the kind, commit, `cleanTree`, tool versions, screen lock state, outcomes, timings, and the size and
+  SHA-256 of every other file. It holds no paths outside the run, user names or signing data.
 - `<journey>/journey.json` has every check, menu state and stored row.
-- `<journey>/<step>.png` shows the open menu just before the step acts.
+- `<journey>/<step>.png` shows the open menu just before the step acts. A blank capture stops the run with exit code 2.
 - `build.log` is the build output.
 
-A proof for a commit needs `outcome: "pass"`, `cleanTree: true` and `fullSet: true` at that commit. Post only results
-that the manifest holds. Never post the other files.
+A proof for a commit needs `kind: "run"`, `outcome: "pass"`, `cleanTree: true` and `fullSet: true` at that commit. A
+`faults` manifest is never a proof of the app: it runs some journeys only, and has `allFaults` instead of `fullSet`. Name
+the lock state from `environment.screen` with the result, because a locked screen proves nothing about an unlocked one.
+Post only results that the manifest holds. Never post the other files.
 
 ## Cleanup
 
 Every run stops what it started and removes its profile, patched sources and lock, also after an error, Ctrl-C, SIGTERM or
-SIGHUP. Evidence stays. Nothing can clean up after SIGKILL, so the next `build` or `run` removes what a killed run left.
-Never stop Turnlilt by name.
+SIGHUP. Evidence stays. Nothing can clean up after SIGKILL, so the next command except `doctor` removes what a killed run
+left.
+
+Cleanup stops a process only if this or a killed run started it, or if it runs one of our two apps by code signature on a
+path inside the session. A program that merely names a session file is left alone. Never stop Turnlilt by name.
 
 Only one session can run per user, across all worktrees. A second one exits 2 at once.
 
@@ -96,10 +104,14 @@ Only one session can run per user, across all worktrees. A second one exits 2 at
 ```sh
 apps/macos/scripts/verify.sh faults                       # every planted fault
 apps/macos/scripts/verify.sh faults hidden-write-error    # one fault
+apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
 
 `faults` first runs the journeys on the unpatched source, where they must pass. It then builds a disposable copy per fault
 and requires the journey to fail at the named check. A patch that no longer applies exits 2. Update that patch to break
 the same behavior in the new source.
+
+`self-test` starts look-alike processes and requires cleanup to stop ours and leave the others. It also requires blank
+captures to be rejected. Run it after you change the runner.
 
 Adapted from the pstack `create-verification-skill`; see [NOTICE.md](NOTICE.md).

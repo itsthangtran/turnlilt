@@ -6,6 +6,7 @@
 #   apps/macos/scripts/verify.sh build               # build and sign both apps
 #   apps/macos/scripts/verify.sh run [journey...]    # build, then run every journey or the named ones
 #   apps/macos/scripts/verify.sh faults [fault...]   # prove that the journeys catch planted faults
+#   apps/macos/scripts/verify.sh self-test           # prove that cleanup and capture checks work
 #   apps/macos/scripts/verify.sh list                # journey and fault names
 #
 # Exit codes: 0 pass, 1 a journey failed or a fault was missed, 2 environment problem (never a
@@ -16,7 +17,7 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 runner="$root/apps/macos/Verify/verify.mjs"
 
 case "${1:-}" in
-  doctor | build | run | faults) ;;
+  doctor | build | run | faults | self-test) ;;
   *) exec node "$runner" "$@" ;; # list and usage need no session
 esac
 

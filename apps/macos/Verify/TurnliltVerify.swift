@@ -13,6 +13,8 @@ let toggleTitle = "Keep Suggestions Floating"
 let quitTitle = "Quit Turnlilt"
 /// Only catches a hang. The slow writes that journeys plant take many times longer on a busy Mac.
 let patience = 120.0
+/// How long a chosen action may take to show any effect before it counts as ignored.
+let reaction = 30.0
 
 struct Item: Codable, Equatable {
     var title: String
@@ -20,7 +22,14 @@ struct Item: Codable, Equatable {
     var checked: Bool
 }
 
+struct Window: Codable {
+    var layer: Int
+    var width: Double
+    var height: Double
+}
+
 struct Sample: Codable {
+    /// Read no later than this many milliseconds after the press.
     var ms: Int
     var items: [Item]
 }
@@ -37,7 +46,15 @@ struct StepResult: Codable {
     var settled: Bool?
     /// The open menu, before any action.
     var menu: [Item]?
-    /// Each distinct menu state after the toggle was pressed, timed from the press.
+    /// Whether Turnlilt has a Dock icon.
+    var dockIcon: Bool?
+    /// Turnlilt's windows on screen, without the menu bar item and its menu.
+    var windows: [Window]?
+    /// The titles of the windows Turnlilt offers through the Accessibility API.
+    var windowTitles: [String]?
+    /// When the toggle was pressed, in milliseconds since 1970.
+    var pressedAt: Int?
+    /// Each distinct menu state after the press.
     var samples: [Sample]?
 }
 
@@ -118,12 +135,29 @@ struct StatusMenu {
         }
     }
 
-    private func windowID() -> CGWindowID? {
+    private func onScreen() -> [[CFString: Any]] {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]]
-        return windows?.first {
-            $0[kCGWindowOwnerPID] as? pid_t == pid
-                && $0[kCGWindowLayer] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return windows?.filter { $0[kCGWindowOwnerPID] as? pid_t == pid } ?? []
+    }
+
+    private func windowID() -> CGWindowID? {
+        onScreen().first {
+            $0[kCGWindowLayer] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow))
         }?[kCGWindowNumber] as? CGWindowID
+    }
+
+    func windows() -> [Window] {
+        let menuBar = [CGWindowLevelForKey(.popUpMenuWindow), CGWindowLevelForKey(.statusWindow)].map(Int.init)
+        return onScreen().compactMap {
+            let layer = $0[kCGWindowLayer] as? Int ?? 0
+            let bounds = $0[kCGWindowBounds] as? [String: Double] ?? [:]
+            return menuBar.contains(layer) ? nil
+                : Window(layer: layer, width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
+        }
+    }
+
+    func windowTitles() throws -> [String] {
+        try (attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []).map(title)
     }
 
     func open() throws -> CGWindowID {
@@ -207,12 +241,12 @@ struct Step: Sendable {
     }
 
     private func perform(_ result: inout StepResult) throws {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        result.screenLocked = session?["CGSSessionScreenIsLocked"] as? Bool ?? false
         if name == "doctor" {
             // Never prompts. True means this app holds a grant; only a step against Turnlilt
             // proves that the grant covers Turnlilt.
             result.trusted = AXIsProcessTrusted()
-            let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-            result.screenLocked = session?["CGSSessionScreenIsLocked"] as? Bool ?? false
             return
         }
         guard ["inspect", "toggle", "quit"].contains(name), let pid else {
@@ -230,21 +264,29 @@ struct Step: Sendable {
         switch name {
         case "toggle":
             let start = Date()
+            result.pressedAt = Int(start.timeIntervalSince1970 * 1000)
             try menu.press(toggleTitle)
             var samples: [Sample] = []
             var pending = false
             result.settled = try poll(patience) {
                 let items = try menu.items()
                 guard let toggle = items.first(where: { $0.title == toggleTitle }) else { return nil }
+                let elapsed = Date().timeIntervalSince(start)
                 if samples.last?.items != items {
-                    samples.append(Sample(ms: Int(Date().timeIntervalSince(start) * 1000), items: items))
+                    samples.append(Sample(ms: Int(elapsed * 1000) + 1, items: items))
                 }
                 pending = pending || !toggle.enabled
-                return pending && toggle.enabled ? true : nil
+                if pending { return toggle.enabled ? true : nil }
+                return elapsed > reaction ? false : nil
             } ?? false
             result.samples = samples
         case "quit": try menu.press(quitTitle)
-        default: try menu.close()
+        default:
+            try menu.close()
+            // Last, so that a window which opens a moment after the menu item is seen too.
+            result.dockIcon = NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular
+            result.windows = menu.windows()
+            result.windowTitles = try menu.windowTitles()
         }
     }
 

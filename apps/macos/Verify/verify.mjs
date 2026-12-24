@@ -1,7 +1,6 @@
 // Runner behind apps/macos/scripts/verify.sh, which documents the commands and exit codes and
 // takes the session lock. Builds the apps, runs journeys against a temporary profile, writes
 // .evidence/<commit>/<run-id>/ and removes everything else it created.
-import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,6 +8,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { FAULTS, JOURNEYS } from './journeys.mjs';
+import {
+  EnvironmentProblem, Interrupted, LOCK, SESSION, appsInside, capture, handleSignals, must, processes, removeDir,
+  removeSession, start, throwIfInterrupted,
+} from './processes.mjs';
+import { hasContent } from './screenshot.mjs';
+import { selfTest } from './self-test.mjs';
 
 const VERIFY = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE = path.dirname(VERIFY);
@@ -18,97 +23,20 @@ const DRIVER = path.join(PACKAGE, '.build/Turnlilt Verify.app');
 const STAMP = path.join(PACKAGE, '.build/verify-build.json');
 // Everything that decides what the two apps do.
 const INPUTS = ['apps/macos', 'core', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
-// Fixed names are safe because the lock allows one session. They also let the next run find
-// what a killed run left behind.
-const TMP = process.env.TURNLILT_VERIFY_TMP ?? '';
-const LOCK = path.join(TMP, 'turnlilt-verify.lock');
-const SESSION = path.join(TMP, 'turnlilt-verify-session');
 
 const PASS = 0;
 const FAIL = 1;
 const ENVIRONMENT = 2;
 const USAGE = 64;
 // Deadlines only catch a hang. A busy Mac can be ten times slower, and no journey checks speed.
-const QUIT_SECONDS = 60;
+const QUIT_SECONDS = 30;
 const STEP_SECONDS = 600;
-const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 
-/** Its message goes into the manifest, so it must not hold a path, a name or signing data. */
-class EnvironmentProblem extends Error {}
 class JourneyFailed extends Error {}
-class Interrupted extends Error {}
 
 const executable = (app) => path.join(app, 'Contents/MacOS', app === DRIVER ? 'TurnliltVerify' : 'Turnlilt');
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
-
-// --- Processes and cleanup
-
-let interrupted = null;
-const children = new Set();
-
-function throwIfInterrupted() {
-  if (interrupted) throw interrupted;
-}
-
-/** Starts a child in its own process group, so a Ctrl-C reaches this runner only. */
-function start(command, args, options) {
-  throwIfInterrupted();
-  const child = spawn(command, args, { detached: true, stdio: 'ignore', ...options });
-  children.add(child);
-  child.done = new Promise((resolve) => {
-    child.once('error', () => resolve({ code: null, signal: null }));
-    child.once('exit', (code, signal) => resolve({ code, signal }));
-  }).finally(() => children.delete(child));
-  return child;
-}
-
-/** Runs a short command. Returns its output, or null when it fails. */
-function capture(command, args, options) {
-  const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 64 << 20, ...options });
-  return result.status === 0 ? result.stdout : null;
-}
-
-function must(command, args, options) {
-  const output = capture(command, args, options);
-  if (output === null) throw new EnvironmentProblem(`${path.basename(command)} failed`);
-  return output;
-}
-
-function processes() {
-  return must('/bin/ps', ['-axww', '-o', 'pid=,command=']).split('\n').flatMap((line) => {
-    const match = /^\s*(\d+) (.*)$/.exec(line);
-    return match ? [{ pid: Number(match[1]), command: match[2] }] : [];
-  });
-}
-
-/** Exact, because the session path is ours alone and both apps carry it in their arguments. */
-const processesUsing = (dir) => processes().filter(({ command }) => command.includes(dir)).map(({ pid }) => pid);
-
-/** Callers check afterwards that the processes are gone, so a refused signal is not lost. */
-function signalAll(pids, signal) {
-  for (const pid of pids) {
-    try {
-      process.kill(pid, signal);
-    } catch (error) {
-      // macOS answers EPERM for a group whose last process has ended but is not reaped yet.
-      if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error;
-    }
-  }
-}
-
-const childGroups = () => [...children].filter((child) => child.pid).map((child) => -child.pid);
-
-/** Stops only what this session, or a killed session before it, started. Then removes its files. */
-async function removeSession() {
-  const live = () => [...childGroups(), ...processesUsing(SESSION)];
-  for (const signal of ['SIGTERM', 'SIGKILL']) {
-    if (live().length) signalAll(live(), signal);
-    for (let i = 0; i < 60 && live().length; i += 1) await sleep(50);
-  }
-  if (live().length) throw new EnvironmentProblem('a process from this session did not stop');
-  fs.rmSync(SESSION, { recursive: true, force: true, maxRetries: 5 });
-}
 
 // --- Source and builds
 
@@ -206,6 +134,24 @@ async function buildPatched(name, patches, identity, log) {
 
 // --- Driving
 
+/** Every lock state that a step saw during this command. */
+const screens = new Set();
+const screen = () => (screens.size > 1 ? 'changed' : [...screens][0] ?? 'unknown');
+
+/** Captures the open menu. Waits for it to fade in, and rejects a capture that stays empty. */
+async function captureMenu(windowID, screenshot) {
+  const deadline = Date.now() + 10_000;
+  do {
+    await sleep(250);
+    throwIfInterrupted();
+    if (capture('/usr/sbin/screencapture', ['-x', '-o', `-l${windowID}`, screenshot]) === null || !fs.existsSync(screenshot)) {
+      throw new EnvironmentProblem('the menu could not be captured; check Screen Recording for this terminal');
+    }
+    if (hasContent(fs.readFileSync(screenshot))) return;
+  } while (Date.now() < deadline);
+  throw new EnvironmentProblem('the capture of the menu is blank');
+}
+
 /** Runs one step of Turnlilt Verify. `open` makes macOS apply that app's own permission. */
 async function drive(step, dir, pid, screenshot) {
   fs.mkdirSync(dir, { recursive: true });
@@ -219,12 +165,7 @@ async function drive(step, dir, pid, screenshot) {
     throwIfInterrupted();
     if (Date.now() > deadline) throw new EnvironmentProblem(`step ${step} did not finish`);
     if (!captured && fs.existsSync(window)) {
-      await sleep(250); // the menu fades in
-      throwIfInterrupted();
-      const { windowID } = JSON.parse(fs.readFileSync(window, 'utf8'));
-      if (capture('/usr/sbin/screencapture', ['-x', '-o', `-l${windowID}`, screenshot]) === null || !fs.existsSync(screenshot)) {
-        throw new EnvironmentProblem('the menu could not be captured; check Screen Recording for this terminal');
-      }
+      await captureMenu(JSON.parse(fs.readFileSync(window, 'utf8')).windowID, screenshot);
       fs.writeFileSync(path.join(dir, 'captured'), '');
       captured = true;
     }
@@ -234,6 +175,7 @@ async function drive(step, dir, pid, screenshot) {
   const file = path.join(dir, 'result.json');
   if (!fs.existsSync(file)) throw new EnvironmentProblem(`Turnlilt Verify gave no result for step ${step}`);
   const result = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (result.screenLocked !== undefined) screens.add(result.screenLocked ? 'locked' : 'unlocked');
   if (result.outcome === 'environment') throw new EnvironmentProblem(result.reason);
   return result;
 }
@@ -248,7 +190,7 @@ class Journey {
     this.log = [];
     this.steps = 0;
     this.apps = [];
-    fs.rmSync(this.dir, { recursive: true, force: true });
+    removeDir(this.dir);
     fs.mkdirSync(this.dir, { recursive: true });
     fs.mkdirSync(evidence, { recursive: true });
   }
@@ -257,7 +199,10 @@ class Journey {
   exists(file) { return fs.existsSync(file); }
   readFile(file) { return fs.readFileSync(file, 'utf8'); }
   writeFile(file, text) { fs.writeFileSync(file, text); }
-  processesUsing(dir) { return processesUsing(dir); }
+  setWritable(dir, writable) { fs.chmodSync(dir, writable ? 0o755 : 0o555); }
+  runningApps() { return appsInside(this.dir); }
+  /** When the store file last changed, in milliseconds since 1970. */
+  savedAt(profile) { return fs.statSync(path.join(profile, 'turnlilt.sqlite3')).mtimeMs; }
 
   check(id, ok, expected) {
     this.checks.push({ id, outcome: ok ? 'pass' : 'fail', expected });
@@ -295,12 +240,16 @@ class Journey {
     must('/usr/bin/sqlite3', ['-bail', path.join(profile, 'turnlilt.sqlite3'), sql]);
   }
 
-  /** A second reader confirms what is on disk after the app has quit. */
-  checkStore(id, profile, expected) {
-    const query = 'SELECT keep_suggestions_floating AS value, revision FROM preferences';
-    const output = capture('/usr/bin/sqlite3', ['-readonly', '-json', path.join(profile, 'turnlilt.sqlite3'), query]);
+  /** A second reader sees what is on disk after the app has quit. */
+  query(profile, sql) {
+    const output = capture('/usr/bin/sqlite3', ['-readonly', '-json', path.join(profile, 'turnlilt.sqlite3'), sql]);
     const rows = output ? JSON.parse(output) : [];
     this.log.push({ store: rows });
+    return rows;
+  }
+
+  checkStore(id, profile, expected) {
+    const rows = this.query(profile, 'SELECT keep_suggestions_floating AS value, revision FROM preferences');
     this.check(id, rows.length === 1 && rows[0].value === expected.value && rows[0].revision === expected.revision,
       `the store holds value ${expected.value} at revision ${expected.revision}`);
   }
@@ -372,9 +321,9 @@ function checkOtherCopies() {
 }
 
 async function checkPermission() {
-  const { trusted, screenLocked } = await drive('doctor', path.join(SESSION, 'doctor'));
+  const { trusted } = await drive('doctor', path.join(SESSION, 'doctor'));
   if (!trusted) throw new EnvironmentProblem('Turnlilt Verify may not control Turnlilt; ask the owner to grant it');
-  return `Turnlilt Verify holds a control permission; the screen is ${screenLocked ? 'locked' : 'unlocked'}`;
+  return 'Turnlilt Verify holds a control permission';
 }
 
 async function doctor() {
@@ -394,7 +343,11 @@ async function doctor() {
   await report('identity', () => signingIdentity() && 'a signing identity is available');
   await report('copies', checkOtherCopies);
   // Without a usable build there is no app to ask about the permission.
-  if (await report('build', checkBuild)) await report('permission', checkPermission);
+  if (await report('build', checkBuild)) {
+    await report('permission', checkPermission);
+    // Both states can be verified, but evidence from one says nothing about the other.
+    console.log(`info screen: ${screen()}`);
+  }
   return status;
 }
 
@@ -407,7 +360,7 @@ async function recorded(kind, work) {
   const runId = `${startedAt.toISOString().replace(/[-:]|\.\d+/g, '')}-${randomBytes(3).toString('hex')}`;
   const evidence = path.join(ROOT, '.evidence', before.commit, runId);
   const manifest = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind,
     runId,
     commit: before.commit,
@@ -435,6 +388,7 @@ async function recorded(kind, work) {
     record(error);
   }
   await removeSession().catch(record);
+  manifest.environment.screen = screen();
   const finishedAt = new Date();
   manifest.finishedAt = finishedAt.toISOString();
   manifest.durationMs = finishedAt - startedAt;
@@ -478,7 +432,8 @@ const run = (ids) => recorded('run', (manifest, evidence) => {
 });
 
 const faults = (ids) => recorded('faults', async (manifest, evidence) => {
-  manifest.fullSet = ids.length === Object.keys(FAULTS).length;
+  // Never `fullSet`: this kind does not run every journey on the real app.
+  manifest.allFaults = ids.length === Object.keys(FAULTS).length;
   checkOtherCopies();
   const identity = signingIdentity();
   // A journey that fails without a fault proves nothing, so the unpatched source goes first.
@@ -503,11 +458,11 @@ const faults = (ids) => recorded('faults', async (manifest, evidence) => {
 
 /** Runs `body` with an empty session directory. verify.sh already holds the lock. */
 async function session(command, body) {
-  if (!TMP || fs.statSync(LOCK, { throwIfNoEntry: false })?.ino !== fs.fstatSync(9).ino) {
+  if (!process.env.TURNLILT_VERIFY_TMP || fs.statSync(LOCK, { throwIfNoEntry: false })?.ino !== fs.fstatSync(9).ino) {
     throw new EnvironmentProblem('the session lock changed while starting; run the command again');
   }
   try {
-    if (fs.existsSync(SESSION) || processesUsing(SESSION).length) {
+    if (fs.existsSync(SESSION) || appsInside(SESSION).length) {
       if (command === 'doctor') {
         console.log('FAIL session: a killed run left files or processes behind; the next build or run removes them');
         return ENVIRONMENT;
@@ -531,6 +486,12 @@ async function buildOnly() {
   return PASS;
 }
 
+async function testHarness() {
+  checkBuild();
+  checkOtherCopies();
+  return await selfTest(executable(TURNLILT)) ? PASS : FAIL;
+}
+
 function list() {
   console.log('Journeys:');
   for (const [id, { summary }] of Object.entries(JOURNEYS)) console.log(`  ${id.padEnd(24)} ${summary}`);
@@ -550,21 +511,15 @@ function main([command, ...names]) {
     const ids = Object.keys(known).filter((id) => !names.length || names.includes(id));
     return session(command, () => (command === 'run' ? run(ids) : faults(ids)));
   }
-  const body = { doctor, build: buildOnly, list }[command];
+  const body = { doctor, build: buildOnly, 'self-test': testHarness, list }[command];
   if (!body || names.length) {
-    console.error('usage: verify.sh doctor | build | run [journey...] | faults [fault...] | list');
+    console.error('usage: verify.sh doctor | build | run [journey...] | faults [fault...] | self-test | list');
     return USAGE;
   }
   return command === 'list' ? list() : session(command, body);
 }
 
-for (const signal of Object.keys(SIGNALS)) {
-  process.on(signal, () => {
-    interrupted ??= Object.assign(new Interrupted(`interrupted by ${signal}`), { exitCode: 128 + SIGNALS[signal] });
-    signalAll(childGroups(), 'SIGTERM'); // every wait below then ends and sees `interrupted`
-  });
-}
-
+handleSignals();
 let status;
 try {
   status = await main(process.argv.slice(2));

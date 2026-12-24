@@ -1,0 +1,12 @@
+diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/src/store.rs
+--- a/core/crates/turnlilt-core/src/store.rs
++++ b/core/crates/turnlilt-core/src/store.rs
+@@ -43,7 +43,7 @@ impl Store {
+                         keep_suggestions_floating INTEGER NOT NULL,
+                         revision INTEGER NOT NULL
+                     );
+-                    INSERT INTO preferences VALUES (1, 0, 0);
++                    INSERT INTO preferences VALUES (1, 1, 0);
+                     PRAGMA user_version = 1;",
+                 )
+                 .map_err(open_error)?,
