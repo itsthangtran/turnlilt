@@ -1,15 +1,18 @@
 //! Draws windows without a screen. It proves layout and words, never focus.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, UNIX_EPOCH};
 
 use rune::tooling::HeadlessStepperConfig;
 use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
+use turnlilt_core::session::Phase;
 use turnlilt_core::{Core, State};
 
-use crate::app::Ui;
+use crate::app::{Ui, quits};
+use crate::capture::{OpenCore, open_core};
 use crate::launch::LaunchOptions;
+use crate::sample;
 
 pub type View = fn(&Ui, &mut Cx<Ui>) -> El;
 
@@ -59,6 +62,35 @@ pub fn saved_ui() -> Ui {
     let mut ui = ui(profile.path());
     ui.state = Some(core.state());
     ui
+}
+
+/// A core that records made-up sound.
+pub fn recording_core(profile: &Path) -> OpenCore {
+    let options = LaunchOptions {
+        profile: profile.to_owned(),
+        sample_meeting: true,
+    };
+    let core = open_core(&options).unwrap();
+    let (changed, changes) = mpsc::channel();
+    let subscription = core.on_change(move || {
+        let _ = changed.send(());
+    });
+    core.start_meeting(sample::destination(None).setup);
+    while core.state().meeting.phase != Phase::Recording {
+        changes.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+    drop(subscription);
+    core
+}
+
+/// The app, with its own ways out, while [`recording_core`] records.
+pub fn recording_app(profile: &Path) -> Runtime<Ui> {
+    let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| rune::el());
+    let mut app = quits(App::new(spec)).headless_runtime((100.0, 100.0), Env::default());
+    app.state.core = Some(recording_core(profile));
+    app.frame(0.0);
+    app.update(Ui::refresh);
+    app
 }
 
 /// Draws until nothing moves. A long list adds its rows over a few frames.

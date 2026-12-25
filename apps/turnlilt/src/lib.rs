@@ -20,3 +20,4 @@ pub mod switch_question;
 mod testing;
 pub mod theme;
 pub mod windows;
+pub mod worker;

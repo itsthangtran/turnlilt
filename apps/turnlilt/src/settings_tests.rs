@@ -7,6 +7,7 @@ use turnlilt_core::Core;
 
 use super::*;
 use crate::app::Request;
+use crate::capture::OpenCore;
 use crate::testing::{
     LIGHT, LOOKS, assert_nothing_is_cut, element, focused, picture, saved_ui, state, ui, window,
     words,
@@ -30,12 +31,12 @@ impl Live {
         let app = App::new(AppSpec::new("Turnlilt", TALL, || ui("none".as_ref()), view));
         let handle = app.handle();
         let mut window = app.headless_runtime(TALL, Env::default());
-        let core = Core::open(profile.path());
+        let core = Core::open(profile.path()).map(OpenCore::from);
         window.update(|ui, tx| {
             ui.app = Some(handle);
             ui.opened(core, tx);
         });
-        let core = Arc::clone(window.state.core.as_ref().unwrap());
+        let core = window.state.core.as_ref().unwrap().share();
         let mut live = Self {
             window,
             core,

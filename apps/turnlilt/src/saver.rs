@@ -2,31 +2,30 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
-use std::thread::{self, JoinHandle};
 
 use turnlilt_core::Core;
+
+use crate::worker::Worker;
 
 type Save = Box<dyn FnOnce(&Core, &str) + Send>;
 
 pub struct Saver {
     /// `None` only while it is dropped.
     saves: Option<Sender<Save>>,
-    thread: Option<JoinHandle<()>>,
+    worker: Option<Worker>,
 }
 
 impl Saver {
     pub fn new(core: Arc<Core>) -> std::io::Result<Self> {
         let (saves, queue) = mpsc::channel::<Save>();
-        let thread = thread::Builder::new()
-            .name("turnlilt-save".into())
-            .spawn(move || {
-                for (number, save) in queue.into_iter().enumerate() {
-                    save(&core, &format!("save-{number}"));
-                }
-            })?;
+        let worker = Worker::spawn("turnlilt-save", move || {
+            for (number, save) in queue.into_iter().enumerate() {
+                save(&core, &format!("save-{number}"));
+            }
+        })?;
         Ok(Self {
             saves: Some(saves),
-            thread: Some(thread),
+            worker: Some(worker),
         })
     }
 
@@ -44,11 +43,12 @@ impl Saver {
 }
 
 impl Drop for Saver {
-    /// Waits for every save that was accepted, so that a drag just before Quit is kept.
+    /// Waits for every save that was accepted, so that a drag just before Quit is kept, unless the
+    /// disk hangs.
     fn drop(&mut self) {
         drop(self.saves.take());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Some(worker) = self.worker.take() {
+            worker.finish();
         }
     }
 }

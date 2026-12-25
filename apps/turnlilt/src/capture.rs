@@ -1,6 +1,7 @@
 //! The inputs that the core opens.
 
-use std::sync::Arc;
+use std::ops::Deref;
+use std::sync::{Arc, mpsc};
 
 use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::audio::CaptureInput;
@@ -35,18 +36,54 @@ pub const fn can_capture(options: &LaunchOptions) -> bool {
     options.sample_meeting
 }
 
+/// The core of the open profile. A core that is dropped without Quit waits for the disk, however long
+/// that takes, so this one always quits first. The core limits how long that takes.
+pub struct OpenCore(Arc<Core>);
+
+impl OpenCore {
+    /// For what lives no longer than the app.
+    pub fn share(&self) -> Arc<Core> {
+        Arc::clone(&self.0)
+    }
+}
+
+impl From<Core> for OpenCore {
+    fn from(core: Core) -> Self {
+        Self(Arc::new(core))
+    }
+}
+
+impl Deref for OpenCore {
+    type Target = Core;
+
+    fn deref(&self) -> &Core {
+        &self.0
+    }
+}
+
+impl Drop for OpenCore {
+    fn drop(&mut self) {
+        let (changed, changes) = mpsc::channel();
+        let _subscription = self.on_change(move || {
+            let _ = changed.send(());
+        });
+        self.quit();
+        while !self.state().may_exit && changes.recv().is_ok() {}
+    }
+}
+
 /// Waits for the disk.
-pub fn open_core(options: &LaunchOptions) -> Result<Core, CoreError> {
-    if can_capture(options) {
+pub fn open_core(options: &LaunchOptions) -> Result<OpenCore, CoreError> {
+    let core = if can_capture(options) {
         Core::open_with(&options.profile, Arc::new(MadeUp))
     } else {
         Core::open(&options.profile)
-    }
+    };
+    core.map(OpenCore::from)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
     use std::time::Duration;
 
     use turnlilt_core::State;

@@ -1,8 +1,7 @@
 //! The state behind every window, and the life of the app.
 
 use std::rc::Rc;
-use std::sync::{Arc, mpsc};
-use std::thread::{self, JoinHandle};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use objc2::MainThreadMarker;
@@ -13,7 +12,7 @@ use turnlilt_core::{
     Subscription, UserText,
 };
 
-use crate::capture::{can_capture, open_core};
+use crate::capture::{OpenCore, can_capture, open_core};
 use crate::countdown::Countdown;
 use crate::launch::LaunchOptions;
 use crate::meeting_text::{self, Fix, Glyph, Menu};
@@ -28,11 +27,12 @@ use crate::settings::Settings;
 use crate::sharing_warning::{self, show_warning};
 use crate::switch_question::{self, Leaving};
 use crate::windows::{self, WindowId};
+use crate::worker::Worker;
 
 /// What the clients show. Lives on the main thread.
 pub struct Ui {
     pub options: LaunchOptions,
-    pub core: Option<Arc<Core>>,
+    pub core: Option<OpenCore>,
     /// The newest state of the core.
     pub state: Option<Arc<State>>,
     pub panel: PanelState,
@@ -48,7 +48,7 @@ pub struct Ui {
     quitting: bool,
     subscription: Option<Subscription>,
     pub(crate) saver: Option<Saver>,
-    opening: Option<JoinHandle<()>>,
+    opening: Option<Worker>,
     /// The newest reply. It shows only while a meeting records.
     reply: Reply,
     countdown: Countdown,
@@ -144,8 +144,8 @@ pub fn run(options: LaunchOptions) {
         .windowless()
         // For Command-W and the editing keys. macOS shows the menus only while a window is active.
         .standard_menus()
-        .args([]) // Rune has flags of its own. The command line is Turnlilt's.
-        .on_quit_request(|ui, _| ui.quit());
+        .args([]); // Rune has flags of its own. The command line is Turnlilt's.
+    let app = quits(app);
     let handle = app.handle();
     let app = app.init({
         let handle = handle.clone();
@@ -158,6 +158,13 @@ pub fn run(options: LaunchOptions) {
         }
     });
     app.run();
+}
+
+/// Command-Q, the menu, the Dock and logout ask first. Rune can also end the app without asking.
+pub(crate) fn quits(app: App<Ui>) -> App<Ui> {
+    app.on_quit_request(|ui, _| ui.quit()).on_quit(|ui, _| {
+        ui.quit();
+    })
 }
 
 /// Sends a command to the state. AppKit calls back on the main thread, where the state may be in
@@ -231,28 +238,26 @@ impl Ui {
     /// Opens the profile off the main thread, because it can wait for the disk.
     fn open(&mut self, app: AppHandle<Self>) {
         let options = self.options.clone();
-        let opening = thread::Builder::new()
-            .name("turnlilt-open".into())
-            .spawn(move || {
-                let core = open_core(&options);
-                app.update(move |ui, tx| ui.opened(core, tx));
-            });
+        let opening = Worker::spawn("turnlilt-open", move || {
+            let core = open_core(&options);
+            app.update(move |ui, tx| ui.opened(core, tx));
+        });
         match opening {
             Ok(opening) => self.opening = Some(opening),
             Err(_) => self.fail(messages::UNEXPECTED),
         }
     }
 
-    pub fn opened(&mut self, core: Result<Core, CoreError>, tx: &mut Tx) {
+    pub fn opened(&mut self, core: Result<OpenCore, CoreError>, tx: &mut Tx) {
         self.opening = None;
         if self.quitting {
             return;
         }
         let core = match core {
-            Ok(core) => Arc::new(core),
+            Ok(core) => core,
             Err(error) => return self.fail(messages::profile_problem(&error)),
         };
-        let Ok(saver) = Saver::new(Arc::clone(&core)) else {
+        let Ok(saver) = Saver::new(core.share()) else {
             return self.fail(messages::UNEXPECTED);
         };
         self.saver = Some(saver);
@@ -262,12 +267,12 @@ impl Ui {
         }
         if let Some(native) = &mut self.native {
             let run = Rc::new(sender(&native.app));
-            native.panel = Some(LivePanel::new(native.main, Arc::clone(&core), run));
+            native.panel = Some(LivePanel::new(native.main, core.share(), run));
             if self.options.sample_meeting {
                 native.status.add_sample();
             }
             // Straight to the core, because the Mac sleeps when these have returned.
-            let (sleeps, wakes) = (Arc::clone(&core), Arc::clone(&core));
+            let (sleeps, wakes) = (core.share(), core.share());
             let observations =
                 platform::observe_sleep(move || sleeps.sleeping(), move || wakes.woke());
             native._sleep = Some(observations);
@@ -549,25 +554,22 @@ impl Ui {
         self.refresh(tx);
     }
 
-    /// Takes everything off the screen, waits for what was accepted and releases the profile.
+    /// Takes everything off the screen, waits for what was accepted and releases the profile. Does
+    /// nothing the second time.
     pub(crate) fn quit(&mut self) -> QuitResponse {
         self.quitting = true;
         // The sign in the menu bar stays until every input has closed.
         let _status = self.native.take().map(|native| native.status);
         self.app = None;
+        // First, so that a save that hangs keeps no input open.
+        if let Some(core) = &self.core {
+            core.quit();
+        }
         if let Some(opening) = self.opening.take() {
-            let _ = opening.join();
+            opening.finish();
         }
         self.saver = None;
-        if let Some(core) = self.core.take() {
-            let (changed, changes) = mpsc::channel();
-            self.subscription = Some(core.on_change(move || {
-                let _ = changed.send(());
-            }));
-            core.quit();
-            // The core bounds this, also when the disk or a device hangs.
-            while !core.state().may_exit && changes.recv().is_ok() {}
-        }
+        self.core = None;
         self.subscription = None;
         QuitResponse::Quit
     }
@@ -579,3 +581,7 @@ pub enum Request {
     KeepAudio,
     Placement,
 }
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod tests;
