@@ -73,7 +73,7 @@ The reasons are that agents can build and check the interface headlessly, that t
 - Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
 - M1 has no Windows or Linux app.
 
-**The live panel is an AppKit window written in Rust.** The menu bar item, Settings and the main window use Rune.
+**The live panel is an AppKit window written in Rust.** The menu bar item uses Rune's tray. Settings and the main window use Rune.
 
 A Rune panel met the limits set for its probe on a hosted macOS 15.8.3 runner. Its buttons were in the accessibility tree, a press reached its action within 9 ms, and hiding, showing and stopping took at most 45 ms. The app was never active and the panel never key. Two behaviors that S01 requires still rule it out, because Rune cannot serve them in a window that is never key:
 
@@ -82,7 +82,7 @@ A Rune panel met the limits set for its probe on a hosted macOS 15.8.3 runner. I
 
 The panel may move to Rune once the journeys that drive the app from outside show both behaviors.
 
-Not proven yet: focus in an ordinary Rune window, anything beside a fullscreen call, and the menu's problem line. Rune's menu dims a disabled line, and that line needs a contrast of 7:1.
+Not proven yet: focus in an ordinary Rune window, and anything beside a fullscreen call.
 
 Known limits at the pinned commit:
 
