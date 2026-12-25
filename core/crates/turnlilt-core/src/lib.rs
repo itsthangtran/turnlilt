@@ -171,9 +171,13 @@ impl Core {
         self.shared().apply(Event::KeepRecording { switch });
     }
 
-    /// The user has seen the outcome or problem of this generation.
-    pub fn acknowledge(&self, generation: Generation) {
-        self.shared().apply(Event::Acknowledge { generation });
+    /// The user has seen the outcome and problem of the state whose `meeting` has this revision, or
+    /// a panel that showed exactly them closed by itself. Whatever appeared later stays, so pass
+    /// the revision that was on screen, not the newest one.
+    pub fn acknowledge(&self, meeting_revision: u64) {
+        self.shared().apply(Event::Acknowledge {
+            revision: meeting_revision,
+        });
     }
 
     /// The system is about to sleep. Ends the recording. Nothing starts on wake.

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -645,7 +645,10 @@ fn a_blocked_input_is_named_and_nothing_opens_or_stays() {
         assert_eq!(state.meeting.problem, Some(Problem::NotStarted { blocker }));
         assert_eq!(rig.opened(), 0);
         rig.released();
-        rig.core.acknowledge(state.meeting.generation);
+        rig.core.acknowledge(state.meeting.revision - 1);
+        assert!(rig.core.state().meeting.problem.is_some());
+        rig.core.acknowledge(state.meeting.revision);
+        assert_eq!(rig.core.state().meeting.problem, None);
     }
     drop(rig);
     assert_eq!(stored::<i64>(&profile, "SELECT count(*) FROM notes"), [0]);
@@ -916,6 +919,8 @@ fn a_killed_process_loses_only_what_was_not_committed() {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "runtime::tests::recording_child"])
             .env(PROFILE, profile.path())
+            // Its test output would look like an unfinished run of this one.
+            .stdout(Stdio::null())
             .spawn()
             .unwrap();
         let limit = Instant::now() + PATIENCE;
