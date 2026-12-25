@@ -209,6 +209,30 @@ impl<H: Hal> Device<H> {
         self.parts = Parts::default();
         true
     }
+
+    fn ended_at(&self, now: u64) -> Option<EndCause> {
+        let device = self.parts.device?;
+        let input = self.parts.registration.as_ref()?;
+        let signals = input.take_signals();
+        if signals & signal::SERVICE_RESTARTED != 0 {
+            return Some(EndCause::ServiceRestarted);
+        }
+        if signals & signal::ALIVE_CHANGED != 0 && !self.hal.is_alive(device) {
+            return Some(EndCause::DeviceGone);
+        }
+        if signals & signal::STOPPED != 0 {
+            return Some(EndCause::Stopped);
+        }
+        if signals & signal::RATE_CHANGED != 0
+            && self.hal.format(device).map(|format| format.rate) != Ok(self.rate)
+        {
+            return Some(EndCause::RateChanged);
+        }
+        // Whether a tap calls back while nothing plays is not known yet.
+        let quiet = now.saturating_sub(input.last_callback());
+        (self.kind == Kind::Microphone && u128::from(quiet) > CALLBACK_LIMIT.as_nanos())
+            .then_some(EndCause::NoCallbacks)
+    }
 }
 
 impl<H: Hal> Work for Device<H> {
@@ -249,27 +273,7 @@ impl<H: Hal> Work for Device<H> {
     }
 
     fn ended(&mut self) -> Option<EndCause> {
-        let device = self.parts.device?;
-        let input = self.parts.registration.as_ref()?;
-        let signals = input.take_signals();
-        if signals & signal::SERVICE_RESTARTED != 0 {
-            return Some(EndCause::ServiceRestarted);
-        }
-        if signals & signal::ALIVE_CHANGED != 0 && !self.hal.is_alive(device) {
-            return Some(EndCause::DeviceGone);
-        }
-        if signals & signal::STOPPED != 0 {
-            return Some(EndCause::Stopped);
-        }
-        if signals & signal::RATE_CHANGED != 0
-            && self.hal.format(device).map(|format| format.rate) != Ok(self.rate)
-        {
-            return Some(EndCause::RateChanged);
-        }
-        // Whether a tap calls back while nothing plays is not known yet.
-        let quiet = clock::now().saturating_sub(input.last_callback());
-        (self.kind == Kind::Microphone && u128::from(quiet) > CALLBACK_LIMIT.as_nanos())
-            .then_some(EndCause::NoCallbacks)
+        self.ended_at(clock::now())
     }
 
     fn close(&mut self) -> Option<u32> {
