@@ -281,7 +281,13 @@ impl World {
                 }
                 accepted.is_some()
             }
-            Step::CommitBegins(inputs) => self.host.commit_begins(inputs),
+            Step::CommitBegins(inputs) => {
+                let began = self.host.commit_begins(inputs);
+                if began && self.host.commit_skipped_input {
+                    self.reached.insert("NeverCommitSkipsAnInput", 1);
+                }
+                began
+            }
             Step::CommitEnds(landed) => {
                 let ended = self.host.commit_ends(landed);
                 if self.host.only_late_commit {

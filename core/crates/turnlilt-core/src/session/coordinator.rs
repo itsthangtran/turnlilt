@@ -555,7 +555,7 @@ impl Coordinator {
         let recording = self
             .current(from)
             .is_some_and(|session| session.stage == Stage::Recording);
-        if !recording || self.switch.is_some() || self.quit != Quit::No {
+        if !recording || self.switch.is_some() {
             return;
         }
         self.problem = None;
@@ -1052,13 +1052,20 @@ impl Coordinator {
         if let Some(source) = self.possibly_open() {
             return Some(Problem::InputMayBeOpen { source });
         }
-        let recording = self.session.iter().filter(|s| s.stage == Stage::Recording);
-        let mut inputs = recording.flat_map(|session| &session.inputs);
-        inputs
-            .find(|input| input.gap.is_some())
-            .map(|input| Problem::InputMissing {
-                source: input.source,
-            })
-            .or_else(|| self.problem.clone())
+        let recording = self
+            .session
+            .as_ref()
+            .filter(|session| session.stage == Stage::Recording);
+        let mut inputs = recording.iter().flat_map(|session| &session.inputs);
+        if let Some(missing) = inputs.find(|input| input.gap.is_some()) {
+            return Some(Problem::InputMissing {
+                source: missing.source,
+            });
+        }
+        // A refused switch says that the meeting still records.
+        let over = |problem: &&Problem| {
+            matches!(problem, Problem::SwitchBlocked { .. }) && recording.is_none()
+        };
+        self.problem.as_ref().filter(|p| !over(p)).cloned()
     }
 }

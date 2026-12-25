@@ -131,6 +131,20 @@ fn a_saved_meeting_reports_its_length_until_it_is_acknowledged() {
 }
 
 #[test]
+fn an_old_commit_report_does_not_undo_a_newer_one() {
+    let mut world = recording();
+    let commit = [CommitBegins(Both), CommitEnds(true), StoreReplies];
+    for _ in 0..2 {
+        play(&mut world, &[Frame(Microphone)]);
+        play(&mut world, &commit);
+    }
+    play(&mut world, &[Repeat(1), Stop]);
+    play(&mut world, &SAVE);
+    let outcome = world.state().outcome.as_ref().map(|outcome| outcome.kind);
+    assert_eq!(outcome, Some(OutcomeKind::Saved));
+}
+
+#[test]
 fn the_store_learns_why_a_recording_ended() {
     let mut world = recording();
     stop(&mut world, Event::Stop);

@@ -406,7 +406,8 @@ pub enum OutcomeKind {
     NotSaved,
 }
 
-/// How a recorded meeting ended. Stays until it is acknowledged or another meeting records.
+/// How a recorded meeting ended. Stays until it is acknowledged, the user starts another meeting or
+/// the destination of a switch records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
     pub generation: Generation,
