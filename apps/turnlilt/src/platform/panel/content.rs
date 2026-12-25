@@ -1,4 +1,4 @@
-//! Lays out one reply at reading size M (docs/design/design-system/foundations/03-live-typography.md).
+//! Lays out one reply, and what the user must know about the recording, at reading size M (docs/design/design-system/foundations/03-live-typography.md).
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
@@ -14,10 +14,10 @@ use objc2_app_kit::{
     NSAccessibilityButtonRole, NSAccessibilityGroupRole, NSAnimationContext,
     NSAppearanceCustomization, NSBaselineOffsetAttributeName, NSBezelStyle, NSButton, NSColor,
     NSControlSize, NSEvent, NSFont, NSFontAttributeName, NSFontWeight, NSFontWeightMedium,
-    NSFontWeightRegular, NSFontWeightSemibold, NSForegroundColorAttributeName, NSLineBreakMode,
-    NSLineBreakStrategy, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSTextField,
-    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWorkspace,
-    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSFontWeightRegular, NSFontWeightSemibold, NSForegroundColorAttributeName, NSImageScaling,
+    NSImageView, NSLineBreakMode, NSLineBreakStrategy, NSMutableParagraphStyle,
+    NSParagraphStyleAttributeName, NSTextField, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSDictionary, NSEdgeInsets, NSNumber, NSPoint, NSRect, NSSize,
@@ -28,9 +28,11 @@ use objc2_quartz_core::{
 };
 
 use crate::app::Command;
-use crate::platform::color;
+use crate::controls::Icon;
+use crate::meeting_text::Controls;
 use crate::platform::observe::Observation;
-use crate::reply::Reply;
+use crate::platform::{color, symbol};
+use crate::reply::{Content, Reply};
 use crate::theme::{self, Palette, TextSize};
 
 pub const WIDTH: f64 = 440.0;
@@ -45,6 +47,9 @@ const NUMBER_SIZE: f64 = 12.0;
 const SENTENCE_GAP: f64 = 12.0;
 const TOP_LINE: f64 = 24.0;
 const MEASURE: f64 = WIDTH - INSETS.left - INSETS.right;
+/// The sign before a message, with the space after it.
+const ICON_WIDTH: f64 = 20.0;
+const BUTTON_GAP: f64 = 6.0;
 
 type Callback = Box<dyn Fn()>;
 
@@ -148,20 +153,29 @@ define_class!(
 );
 
 pub struct ViewState {
-    hide: Retained<PanelButton>,
-    stop: Retained<PanelButton>,
+    /// Hide and Stop.
+    meeting: [Retained<PanelButton>; 2],
+    dismiss: Retained<PanelButton>,
+    /// The state of the meeting that is on the screen, for Dismiss.
+    revision: Rc<Cell<u64>>,
+    icon: Retained<NSImageView>,
+    microphone: Retained<NSImageView>,
     context: Retained<NSTextField>,
     /// Everything below the top line, which is what fades when a reply changes.
     reply: Retained<FlippedView>,
-    shown: RefCell<Reply>,
+    shown: RefCell<Content>,
     palette: Cell<Palette>,
     fitting_height: Cell<f64>,
+    /// Higher than one line when a message wraps.
+    top_height: Cell<f64>,
     hovered: Cell<bool>,
     controls_shown: Cell<bool>,
     /// Counts replacements, so that a late fade cannot bring back an older reply.
     replacement: Cell<u64>,
     /// Runs between the fades, so the panel changes size in one step.
     resize: OnceCell<Callback>,
+    /// The user came to the panel or left it.
+    attention: OnceCell<Callback>,
     contrast: OnceCell<Observation>,
 }
 
@@ -214,14 +228,12 @@ define_class!(
 
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
-            self.ivars().hovered.set(true);
-            self.update_controls();
+            self.set_hovered(true);
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
-            self.ivars().hovered.set(false);
-            self.update_controls();
+            self.set_hovered(false);
         }
     }
 );
@@ -233,21 +245,34 @@ impl PanelView {
             Box::new(move || run(command)) as Callback
         };
         let context = NSTextField::labelWithString(&NSString::new(), main);
+        let revision = Rc::new(Cell::new(0));
+        let dismiss = {
+            let (run, revision) = (Rc::clone(&run), Rc::clone(&revision));
+            Box::new(move || run(Command::Dismiss(revision.get()))) as Callback
+        };
         // SAFETY: the initializer of NSView.
         let reply: Retained<FlippedView> =
             unsafe { msg_send![FlippedView::alloc(main), initWithFrame: NSRect::ZERO] };
         let this = Self::alloc(main).set_ivars(ViewState {
-            hide: PanelButton::new(main, "Hide", "Hide Suggestions", press(Command::Hide)),
-            stop: PanelButton::new(main, "Stop", "Stop Meeting", press(Command::Stop)),
+            meeting: [
+                PanelButton::new(main, "Hide", "Hide Suggestions", press(Command::Hide)),
+                PanelButton::new(main, "Stop", "Stop Meeting", press(Command::Stop)),
+            ],
+            dismiss: PanelButton::new(main, "Dismiss", "Dismiss", dismiss),
+            revision,
+            icon: NSImageView::new(main),
+            microphone: NSImageView::new(main),
             context,
             reply,
-            shown: RefCell::new(Reply::listening()),
+            shown: RefCell::new(Reply::listening().into()),
             palette: Cell::new(Palette::LIGHT),
             fitting_height: Cell::new(0.0),
+            top_height: Cell::new(TOP_LINE),
             hovered: Cell::new(false),
             controls_shown: Cell::new(true),
             replacement: Cell::new(0),
             resize: OnceCell::new(),
+            attention: OnceCell::new(),
             contrast: OnceCell::new(),
         });
         let frame = NSRect::new(NSPoint::ZERO, NSSize::new(WIDTH, 0.0));
@@ -270,15 +295,27 @@ impl PanelView {
             let () = msg_send![self, setAccessibilityLabel: &*NSString::from_str("Suggestion")];
         }
         state.context.setFont(Some(&font(theme::CONTEXT_SIZE)));
-        state
-            .context
-            .setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        let parts: [&NSView; 4] = [&state.context, &state.hide, &state.stop, &state.reply];
+        state.context.setMaximumNumberOfLines(0);
+        for image in [&state.icon, &state.microphone] {
+            image.setImageScaling(NSImageScaling::ScaleNone);
+        }
+        state.microphone.setImage(symbol("mic", 11.0).as_deref());
+        // SAFETY: plain setters. The words beside the icon say the same.
+        unsafe {
+            let () = msg_send![&*state.icon, setAccessibilityElement: false];
+            let label = NSString::from_str("Microphone on");
+            let () = msg_send![&*state.microphone, setAccessibilityLabel: &*label];
+        }
+        hide_cell(&state.icon);
+        let parts: [&NSView; 4] = [&state.icon, &state.context, &state.microphone, &state.reply];
         for part in parts {
             self.addSubview(part);
         }
-        for button in [&state.hide, &state.stop] {
-            let changed = self.callback(Self::update_controls);
+        for button in self.buttons() {
+            self.addSubview(button);
+        }
+        for button in self.buttons() {
+            let changed = self.callback(Self::attention_changed);
             let _ = button.ivars().focus_changed.set(changed);
         }
         self.update_controls();
@@ -324,6 +361,48 @@ impl PanelView {
         let _ = self.ivars().resize.set(Box::new(resize));
     }
 
+    pub fn on_attention(&self, changed: impl Fn() + 'static) {
+        let _ = self.ivars().attention.set(Box::new(changed));
+    }
+
+    /// The user points at the panel or has the keyboard focus in it.
+    pub fn has_attention(&self) -> bool {
+        self.ivars().hovered.get() || self.has_focus()
+    }
+
+    fn has_focus(&self) -> bool {
+        let mut buttons = self.buttons().into_iter();
+        buttons.any(|button| button.ivars().focused.get())
+    }
+
+    fn set_hovered(&self, hovered: bool) {
+        self.ivars().hovered.set(hovered);
+        self.attention_changed();
+    }
+
+    fn attention_changed(&self) {
+        self.update_controls();
+        if let Some(changed) = self.ivars().attention.get() {
+            changed();
+        }
+    }
+
+    fn buttons(&self) -> [&Retained<PanelButton>; 3] {
+        let state = self.ivars();
+        let [hide, stop] = &state.meeting;
+        [hide, stop, &state.dismiss]
+    }
+
+    /// The buttons that this content offers, in reading order.
+    fn offered(&self) -> &[Retained<PanelButton>] {
+        let state = self.ivars();
+        match state.shown.borrow().controls {
+            Controls::Meeting => &state.meeting,
+            Controls::Saving => &state.meeting[..1],
+            Controls::Outcome => std::slice::from_ref(&state.dismiss),
+        }
+    }
+
     /// The height that shows all of the content. The panel never scrolls.
     pub fn fitting_height(&self) -> f64 {
         self.ivars().fitting_height.get()
@@ -331,12 +410,18 @@ impl PanelView {
 
     // Content
 
-    pub fn show(&self, reply: Reply, animated: bool) {
+    /// Which state of the meeting the panel shows from now on.
+    pub fn set_revision(&self, revision: u64) {
+        self.ivars().revision.set(revision);
+    }
+
+    pub fn shows(&self, content: &Content) -> bool {
+        *self.ivars().shown.borrow() == *content
+    }
+
+    pub fn show(&self, content: Content, animated: bool) {
         let state = self.ivars();
-        if *state.shown.borrow() == reply {
-            return;
-        }
-        *state.shown.borrow_mut() = reply;
+        *state.shown.borrow_mut() = content;
         let current = state.replacement.get() + 1;
         state.replacement.set(current);
         if !animated {
@@ -370,16 +455,59 @@ impl PanelView {
         state
             .context
             .setStringValue(&NSString::from_str(&shown.context));
-        state
-            .context
-            .setTextColor(Some(&color(palette.text_tertiary)));
+        let message = shown.icon.is_some();
+        state.context.setTextColor(Some(&color(if message {
+            palette.text_primary
+        } else {
+            palette.text_tertiary
+        })));
+        if let Some(cell) = state.context.cell() {
+            cell.setWraps(message);
+        }
+        state.context.setLineBreakMode(if message {
+            NSLineBreakMode::ByWordWrapping
+        } else {
+            NSLineBreakMode::ByTruncatingTail
+        });
+        state.icon.setHidden(!message);
+        if let Some(icon) = shown.icon {
+            state.icon.setImage(symbol(icon.symbol(), 12.0).as_deref());
+            let tint = match icon {
+                Icon::Warning => palette.warning,
+                Icon::Error => palette.error,
+                Icon::Done => palette.accent,
+                Icon::Busy => palette.text_tertiary,
+            };
+            state.icon.setContentTintColor(Some(&color(tint)));
+        }
+        state.microphone.setHidden(!shown.microphone);
+        let faint = color(palette.text_tertiary);
+        state.microphone.setContentTintColor(Some(&faint));
+        let lines = if message {
+            self.message_height() + 4.0
+        } else {
+            0.0
+        };
+        state.top_height.set(lines.max(TOP_LINE));
+        for button in self.buttons() {
+            let offered = self
+                .offered()
+                .iter()
+                .any(|it| std::ptr::eq(&**it, &**button));
+            button.setHidden(!offered);
+        }
+        self.update_controls();
         for old in state.reply.subviews() {
             old.removeFromSuperview();
         }
         let mut cells = vec![cell(&state.context)];
+        if shown.microphone {
+            cells.push(Some(Retained::clone(&state.microphone).into()));
+        }
         cells.extend(
-            [&state.hide, &state.stop]
-                .map(|button| Some(Retained::<AnyObject>::from(Retained::clone(button)))),
+            self.offered()
+                .iter()
+                .map(|button| Some(Retained::clone(button).into())),
         );
         let mut y = 0.0;
         for (index, phrases) in shown.sentences.iter().enumerate() {
@@ -389,15 +517,8 @@ impl PanelView {
                 (theme::FOLLOW_SIZE, palette.text_secondary)
             };
             let sentence = sentence(self.mtm(), phrases, size, &color(ink));
-            let bounds = NSSize::new(MEASURE + 4.0, f64::MAX);
-            let height = sentence
-                .cell()
-                .map_or(0.0, |cell| {
-                    cell.cellSizeForBounds(NSRect::new(NSPoint::ZERO, bounds))
-                        .height
-                })
-                .ceil();
             // A text field insets its text by two points on each side.
+            let height = height(&sentence, MEASURE + 4.0);
             sentence.setFrame(NSRect::new(
                 NSPoint::new(NUMBER_MARGIN - 2.0, y),
                 NSSize::new(MEASURE + 4.0, height),
@@ -415,7 +536,7 @@ impl PanelView {
             y += height + SENTENCE_GAP;
         }
         let height = (y - SENTENCE_GAP).max(0.0);
-        let top = INSETS.top + TOP_LINE;
+        let top = INSETS.top + state.top_height.get();
         state.reply.setFrame(NSRect::new(
             NSPoint::new(INSETS.left - NUMBER_MARGIN, top + 8.0),
             NSSize::new(NUMBER_MARGIN + MEASURE + 2.0, height),
@@ -481,9 +602,15 @@ impl PanelView {
 
     fn lay_out_top_line(&self) {
         let state = self.ivars();
-        let width = self.bounds().size.width;
-        let mut right = width - INSETS.right;
-        for button in [&state.stop, &state.hide] {
+        let mut right = self.bounds().size.width - INSETS.right;
+        if !state.microphone.isHidden() {
+            let size = NSSize::new(12.0, TOP_LINE);
+            let origin = NSPoint::new(right - size.width, INSETS.top);
+            state.microphone.setFrame(NSRect::new(origin, size));
+            right -= 18.0;
+        }
+        let end = right;
+        for button in self.offered().iter().rev() {
             let size = button.intrinsicContentSize();
             right -= size.width;
             let y = INSETS.top + (TOP_LINE - size.height) / 2.0;
@@ -491,18 +618,50 @@ impl PanelView {
             // The size leaves out the margin that AppKit keeps around a button.
             // SAFETY: a plain getter of NSView.
             button.setFrame(unsafe { msg_send![&**button, frameForAlignmentRect: visible] });
-            right -= 6.0;
+            right -= BUTTON_GAP;
+        }
+        if state.shown.borrow().icon.is_some() {
+            return self.lay_out_message();
         }
         // The controls cover the end of the line only while they show, so nothing moves.
         let end = if state.controls_shown.get() {
             right
         } else {
-            width - INSETS.right
+            end
         };
         let height = state.context.intrinsicContentSize().height;
         state.context.setFrame(NSRect::new(
             NSPoint::new(INSETS.left - 2.0, INSETS.top + (TOP_LINE - height) / 2.0),
             NSSize::new(end - INSETS.left + 4.0, height),
+        ));
+    }
+
+    /// The controls keep their place beside a message, so that it reads the same with and without
+    /// them.
+    fn message_width(&self) -> f64 {
+        let buttons = self.offered().iter();
+        let widths = buttons.map(|button| button.intrinsicContentSize().width + BUTTON_GAP);
+        MEASURE - ICON_WIDTH - widths.sum::<f64>()
+    }
+
+    fn message_height(&self) -> f64 {
+        // A text field insets its text by two points on each side.
+        height(&self.ivars().context, self.message_width() + 4.0)
+    }
+
+    fn lay_out_message(&self) {
+        let state = self.ivars();
+        let (height, room) = (self.message_height(), state.top_height.get());
+        let y = INSETS.top + (room - height) / 2.0;
+        state.context.setFrame(NSRect::new(
+            NSPoint::new(INSETS.left + ICON_WIDTH - 2.0, y),
+            NSSize::new(self.message_width() + 4.0, height),
+        ));
+        // On the first line.
+        let top = if room > TOP_LINE { y - 5.0 } else { INSETS.top };
+        state.icon.setFrame(NSRect::new(
+            NSPoint::new(INSETS.left - 1.0, top),
+            NSSize::new(16.0, TOP_LINE),
         ));
     }
 
@@ -520,10 +679,9 @@ impl PanelView {
     /// Transparent, never removed, so VoiceOver can always reach them.
     fn update_controls(&self) {
         let state = self.ivars();
-        let focused = [&state.hide, &state.stop]
-            .iter()
-            .any(|button| button.ivars().focused.get());
-        let show = state.hovered.get() || focused;
+        let focused = self.has_focus();
+        let outcome = state.shown.borrow().controls == Controls::Outcome;
+        let show = state.hovered.get() || focused || outcome;
         if show == state.controls_shown.get() {
             return;
         }
@@ -531,7 +689,7 @@ impl PanelView {
         self.setNeedsLayout(true);
         let alpha = if show { 1.0 } else { 0.0 };
         let animated = self.window().is_some_and(|window| window.isVisible()) && !reduces_motion();
-        for button in [&state.hide, &state.stop] {
+        for button in self.buttons() {
             if animated {
                 fade(button, alpha, 0.12, Curve::Out, || {});
             } else {
@@ -591,6 +749,13 @@ fn sentence(
         }
     }
     field
+}
+
+/// The height of the text when it wraps at this width.
+fn height(field: &NSTextField, width: f64) -> f64 {
+    let bounds = NSRect::new(NSPoint::ZERO, NSSize::new(width, f64::MAX));
+    let size = field.cell().map(|cell| cell.cellSizeForBounds(bounds));
+    size.map_or(0.0, |size| size.height.ceil())
 }
 
 fn font(size: TextSize) -> Retained<NSFont> {

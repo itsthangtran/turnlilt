@@ -64,7 +64,11 @@ impl Content {
     pub fn spoken(&self) -> String {
         let message = self.icon.map(|_| self.context.clone());
         let sentences = self.sentences.iter().map(|phrases| phrases.join(" "));
-        message.into_iter().chain(sentences).collect::<Vec<_>>().join(" ")
+        message
+            .into_iter()
+            .chain(sentences)
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 

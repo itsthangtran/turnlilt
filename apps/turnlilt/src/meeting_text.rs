@@ -62,6 +62,13 @@ pub struct Glyph {
     pub label: String,
 }
 
+impl Glyph {
+    pub const NONE: Self = Self {
+        symbol: None,
+        label: String::new(),
+    };
+}
+
 /// A circle means that an input is or may be open. Only the core's indicator decides that.
 pub fn glyph(state: &MeetingState) -> Glyph {
     let glyph = |symbol, detail: &str| Glyph {

@@ -35,7 +35,7 @@ use turnlilt_core::{Core, Presentation};
 use super::displays;
 use super::observe::Observation;
 use crate::app::Command;
-use crate::reply::Reply;
+use crate::reply::Content;
 use content::PanelView;
 
 /// How often a drag is checked for its end. AppKit reports no end of a window drag.
@@ -129,6 +129,9 @@ impl LivePanel {
                 inner.place();
             }
         }));
+        inner
+            .view
+            .on_attention(on(|inner| (inner.run)(Command::Attention)));
         let moved = Box::new(on(Inner::user_moved));
         *inner.window.ivars().moved_by_assistant.borrow_mut() = Some(moved);
         let center = NSNotificationCenter::defaultCenter();
@@ -169,20 +172,45 @@ impl LivePanel {
         self.inner.view.fitting_height()
     }
 
-    /// Shows or hides the panel, as the core decided.
-    pub fn present(&self, presentation: Presentation) {
+    /// The user points at the panel or has the keyboard focus in it.
+    pub fn has_attention(&self) -> bool {
+        self.inner.view.has_attention()
+    }
+
+    /// Shows or hides the panel, as the core decided. `revision` is the state of the meeting that
+    /// `content` is about.
+    pub fn render(&self, presentation: Presentation, content: Content, revision: u64) {
+        if presentation == Presentation::NoMeeting {
+            return self.present(presentation); // keeps its content while it leaves the screen
+        }
+        self.inner.view.set_revision(revision);
+        if self.inner.window.isVisible() {
+            self.present(presentation);
+            self.show(content);
+        } else {
+            self.show(content); // so that it appears with its new content
+            self.present(presentation);
+        }
+    }
+
+    fn present(&self, presentation: Presentation) {
         self.inner.presentation.set(presentation);
         self.inner.place();
     }
 
-    /// A new reply. It never reveals a hidden panel.
-    pub fn show(&self, reply: Reply) {
-        let window = &self.inner.window;
-        let visible = window.isVisible();
-        if visible && !reply.sentences.is_empty() {
-            announce(window, &reply.spoken());
+    /// Never reveals a hidden panel.
+    pub fn show(&self, content: Content) {
+        let (window, view) = (&self.inner.window, &self.inner.view);
+        if view.shows(&content) {
+            return;
         }
-        self.inner.view.show(reply, visible);
+        let visible = window.isVisible();
+        let spoken = content.spoken();
+        if visible && !spoken.is_empty() {
+            announce(window, &spoken);
+        }
+        let animated = visible && content.icon.is_none();
+        view.show(content, animated);
     }
 }
 
