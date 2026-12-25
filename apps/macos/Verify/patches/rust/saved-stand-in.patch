@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/platform/panel.rs
 +++ b/apps/turnlilt/src/platform/panel.rs
-@@ -256,6 +256,7 @@
+@@ -260,6 +260,7 @@
          });
          if !window.isVisible() {
              window.orderFrontRegardless();

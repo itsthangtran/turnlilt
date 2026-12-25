@@ -30,6 +30,7 @@ use objc2_foundation::{
     NSDictionary, NSNotificationCenter, NSNumber, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes,
     NSSize, NSString, NSTimer,
 };
+use objc2_quartz_core::CATransaction;
 use turnlilt_core::{Core, Presentation};
 
 use super::displays;
@@ -240,6 +241,9 @@ impl Inner {
                 window.setAnimationBehavior(NSWindowAnimationBehavior::None);
             }
             window.orderOut(None);
+            if self.presentation.get() == Presentation::HiddenForSharing {
+                CATransaction::flush(); // now, and not at the end of this turn of the event loop
+            }
             return;
         };
         let frame = displays::unflip(frame, displays::top(self.main));
