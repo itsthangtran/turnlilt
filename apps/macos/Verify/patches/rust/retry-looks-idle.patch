@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/settings.rs
++++ b/apps/turnlilt/src/settings.rs
+@@ -220,7 +220,7 @@
+     let saved = ui.preferences();
+     let shortcut = saved.and_then(|saved| saved.hide_shortcut);
+     let held = shortcut.as_ref().map_or(OFF.to_owned(), modifiers);
+-    let ready = saved.is_some() && !ui.saving_shortcut;
++    let ready = saved.is_some() && (!ui.saving_shortcut || ui.problem().is_some());
+     let shortcut_controls = row()
+         .gap(8.0)
+         .child(

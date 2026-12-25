@@ -1,11 +1,11 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -346,7 +346,7 @@
+@@ -396,7 +396,7 @@
                  self.saving_shortcut = false;
                  self.problems.shortcut_not_saved = failed;
              }
 -            Request::Placement => self.problems.placement_not_saved = failed,
 +            Request::Placement => (),
-         }
-         self.refresh(tx);
-     }
+             Request::KeepAudio => {
+                 self.settings.saving_keep_audio = false;
+                 self.settings.keep_audio_not_saved = failed;

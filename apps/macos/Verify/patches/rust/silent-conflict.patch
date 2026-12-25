@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -241,7 +241,7 @@
+@@ -265,7 +265,7 @@
              native.shortcut.register(saved);
              self.shortcut_taken = native.shortcut.status == ShortcutStatus::Unavailable;
          }

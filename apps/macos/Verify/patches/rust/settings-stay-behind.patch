@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/windows.rs
++++ b/apps/turnlilt/src/windows.rs
+@@ -59,7 +59,7 @@
+         spec.chrome(TITLED)
+             .centered()
+             .macos_window(
+-                MacWindowOptions::default().collection_behavior(platform::MOVE_TO_ACTIVE_SPACE),
++                MacWindowOptions::default(),
+             )
+             .on_close(|_, _| platform::give_keyboard_back())
+     }
