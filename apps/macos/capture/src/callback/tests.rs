@@ -301,3 +301,30 @@ fn only_a_lasting_step_back_means_that_the_frames_restarted() {
     assert_eq!(batch(0), 0);
     assert_eq!(batch(8), signal::FRAMES_RESTARTED);
 }
+
+#[test]
+fn a_batch_that_begins_inside_the_last_one_is_behind() {
+    let (input, _consumer, _gate) = input();
+    // Each begins after the start of the first batch, but before its end.
+    for (frame, expected) in [(100, 0), (104, 0), (107, signal::FRAMES_RESTARTED)] {
+        call(input.client(), &[(1, &[0.5; 8])], |time| {
+            time.mSampleTime = f64::from(frame);
+        });
+        assert_eq!(input.take_signals(), expected, "{frame}");
+    }
+}
+
+#[test]
+fn a_reused_slot_knows_nothing_of_the_frames_before() {
+    // More than there are slots, so that some are used again.
+    for _ in 0..=2 * SLOTS {
+        let (input, _consumer, _gate) = input();
+        for frame in [0, 8, 1_000_000] {
+            call(input.client(), &[(1, &[0.5; 8])], |time| {
+                time.mSampleTime = f64::from(frame);
+            });
+            assert_eq!(input.take_signals(), 0, "{frame}");
+        }
+        input.release_fully();
+    }
+}

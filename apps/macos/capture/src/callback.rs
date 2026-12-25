@@ -152,7 +152,15 @@ impl Registration {
         self.token as usize as *mut c_void
     }
 
-    /// When the last usable batch came, or when the input was registered.
+    /// Starts to wait for callbacks, once the device has started. That alone can take seconds.
+    pub(crate) fn started(&self) {
+        // A batch may have come already.
+        slot(self.token)
+            .last_callback
+            .fetch_max(clock::now(), Ordering::Relaxed);
+    }
+
+    /// When the last usable batch came, or when the device started.
     pub(crate) fn last_callback(&self) -> u64 {
         slot(self.token).last_callback.load(Ordering::Relaxed)
     }
@@ -188,6 +196,18 @@ impl Registration {
             std::thread::yield_now();
         }
     }
+}
+
+/// Runs `work` as if a callback with this client data had not returned yet.
+#[cfg(test)]
+pub(crate) fn during_callback(client: usize, work: impl FnOnce()) {
+    enter(client as u64, |_| work());
+}
+
+/// Whether both numbers name the same slot.
+#[cfg(test)]
+pub(crate) fn share_a_slot(client: usize, other: usize) -> bool {
+    client % SLOTS == other % SLOTS
 }
 
 impl Drop for Registration {

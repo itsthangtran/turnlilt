@@ -108,6 +108,8 @@ pub(crate) struct Device<H> {
     pinned: Option<Pinned>,
     parts: Parts,
     rate: f64,
+    /// The overloads of the recording, once it is closing.
+    overloads: Option<u32>,
 }
 
 enum Pinned {
@@ -128,6 +130,7 @@ impl<H: Hal> Device<H> {
             pinned: None,
             parts: Parts::default(),
             rate: 0.0,
+            overloads: None,
         }
     }
 
@@ -168,6 +171,7 @@ impl<H: Hal> Device<H> {
         let callback = self.hal.create_callback(device, input).map_err(failed)?;
         self.parts.callback = Some(callback);
         self.hal.start(device, callback).map_err(failed)?;
+        input.started();
         Ok(Opened {
             rate,
             consumer,
@@ -281,12 +285,12 @@ impl<H: Hal> Work for Device<H> {
     }
 
     fn close(&mut self) -> Option<u32> {
-        let overloads = self
-            .parts
-            .registration
-            .as_ref()
-            .map(Registration::overloads);
-        self.close_parts().then(|| overloads.unwrap_or(0))
+        let input = self.parts.registration.as_ref();
+        // Only once: after a release that has to wait, another input may use the slot.
+        let overloads = *self
+            .overloads
+            .get_or_insert_with(|| input.map_or(0, Registration::overloads));
+        self.close_parts().then_some(overloads)
     }
 }
 

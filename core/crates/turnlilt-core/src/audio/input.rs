@@ -75,7 +75,8 @@ pub enum EndCause {
     Stopped,
     /// The audio service restarted, so every open device is void.
     ServiceRestarted,
-    /// The device changed its sample rate, so its frames no longer fit the recording.
+    /// The device changed its sample rate, so its frames no longer fit the recording. A batch does
+    /// not carry its rate, so the frames of about the last 100 ms may already have the new one.
     RateChanged,
     /// The device stopped delivering usable audio without saying so.
     NoCallbacks,
