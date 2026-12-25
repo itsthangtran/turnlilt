@@ -1,0 +1,14 @@
+Property: SavedIsComplete
+A partly saved meeting is shown as saved.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -736,7 +736,7 @@
+             title: session.details.title.clone(),
+             kind: match result {
+                 SaveResult::Complete => OutcomeKind::Saved,
+-                SaveResult::Partial => OutcomeKind::Incomplete,
++                SaveResult::Partial => OutcomeKind::Saved,
+                 SaveResult::Nothing => OutcomeKind::NotSaved,
+             },
+             length,

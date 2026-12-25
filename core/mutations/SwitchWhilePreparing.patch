@@ -1,0 +1,14 @@
+Property: CheckOnlyWhileRecording
+A switch is accepted while the current meeting still prepares.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -554,7 +554,7 @@
+     fn request_switch(&mut self, from: Generation, destination: Destination) {
+         let recording = self
+             .current(from)
+-            .is_some_and(|session| session.stage == Stage::Recording);
++            .is_some_and(|session| session.preparing() || session.stage == Stage::Recording);
+         if !recording || self.switch.is_some() {
+             return;
+         }

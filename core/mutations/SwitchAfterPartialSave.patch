@@ -1,0 +1,14 @@
+Property: DestinationWaitsForSave
+The switch goes on after a partial save.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -746,7 +746,7 @@
+         };
+         if let Some(source) = self.possibly_open() {
+             self.next_not_started(switch.destination, Blocker::InputMayBeOpen { source });
+-        } else if result != SaveResult::Complete {
++        } else if result == SaveResult::Nothing {
+             self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
+         } else {
+             switch.step = SwitchStep::Rechecking(self.check_destination(&switch.destination));

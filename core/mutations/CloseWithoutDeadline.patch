@@ -1,0 +1,13 @@
+Property: RequestsHaveDeadlines
+A close request has no deadline.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -188,7 +188,6 @@
+             generation: self.generation,
+             source: self.source,
+         });
+-        out.deadline(operation, CLOSE_DEADLINE);
+     }
+ 
+     /// Closes the gate. A cutoff never moves.

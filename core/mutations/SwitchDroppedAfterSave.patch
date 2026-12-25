@@ -1,0 +1,24 @@
+Property: SwitchDroppedForAReason
+The switch is given up although the meeting was saved.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -741,7 +741,7 @@
+             },
+             length,
+         });
+-        let Some(mut switch) = self.switch.take() else {
++        let Some(switch) = self.switch.take() else {
+             return;
+         };
+         if let Some(source) = self.possibly_open() {
+@@ -749,8 +749,7 @@
+         } else if result != SaveResult::Complete {
+             self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
+         } else {
+-            switch.step = SwitchStep::Rechecking(self.check_destination(&switch.destination));
+-            self.switch = Some(switch);
++            self.next_not_started(switch.destination, Blocker::PlaceMissing);
+         }
+     }
+ 

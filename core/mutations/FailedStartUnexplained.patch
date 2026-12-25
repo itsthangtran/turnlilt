@@ -1,0 +1,24 @@
+Property: ProblemIsExplained
+A Start that never records does not say why.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -653,14 +653,12 @@
+         };
+         session.stage = Stage::Ended;
+         session.drop_setup(&mut self.abandoned, &mut self.out);
+-        self.problem = Some(if session.switched {
+-            Problem::NextNotStarted {
++        if session.switched {
++            self.problem = Some(Problem::NextNotStarted {
+                 title: session.details.title.clone(),
+                 blocker,
+-            }
+-        } else {
+-            Problem::NotStarted { blocker }
+-        });
++            });
++        }
+     }
+ 
+     // Recording and saving

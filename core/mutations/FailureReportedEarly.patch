@@ -1,0 +1,16 @@
+Property: LifecycleFollowsDiagram
+A failed start is reported before its inputs have closed.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -928,9 +928,7 @@
+                 self.outcome = None;
+             }
+         }
+-        if let Stage::GivenUp(blocker) = session.stage
+-            && session.settled()
+-        {
++        if let Stage::GivenUp(blocker) = session.stage {
+             self.not_started(blocker);
+         }
+     }

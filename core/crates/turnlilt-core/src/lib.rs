@@ -7,6 +7,7 @@ mod error;
 mod media;
 pub mod notes;
 mod placement;
+pub mod session;
 mod shortcut;
 mod store;
 pub mod transcript;

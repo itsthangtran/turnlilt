@@ -1,0 +1,20 @@
+Property: StoreReportsTruth
+The store is not told to stop committing after a failed write or the drain deadline.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -322,13 +322,10 @@
+     }
+ 
+     /// Gives up on whatever is not committed yet.
+-    fn end_commits(&mut self, out: &mut Outbox) {
++    fn end_commits(&mut self, _: &mut Outbox) {
+         if let Some(capture) = &mut self.capture {
+             capture.commits = false;
+             capture.complete = false;
+-            out.push(Effect::EndCommits {
+-                generation: self.generation,
+-            });
+         }
+     }
+ 

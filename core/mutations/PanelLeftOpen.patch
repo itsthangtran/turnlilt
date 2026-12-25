@@ -1,0 +1,14 @@
+Property: PanelFollowsMeeting
+The panel stays open after its outcome was acknowledged.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -882,7 +882,7 @@
+             }
+             Some(Stage::Recording | Stage::Ended) | None => {}
+         }
+-        if !self.panel_is_needed() {
++        if !self.panel_is_needed() && self.last_generation == Generation(0) {
+             let shown = self.panel.take();
+             self.end_panel(shown);
+         }
