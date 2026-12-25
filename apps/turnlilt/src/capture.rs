@@ -36,8 +36,8 @@ pub const fn can_capture(options: &LaunchOptions) -> bool {
     options.sample_meeting
 }
 
-/// The core of the open profile. A core that is dropped without Quit waits for the disk, however long
-/// that takes, so this one always quits first. The core limits how long that takes.
+/// The core of the open profile. It always quits before it is dropped, so that a recording ends as a
+/// complete meeting, whatever ends the app. The core limits how long that takes.
 pub struct OpenCore(Arc<Core>);
 
 impl OpenCore {
