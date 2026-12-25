@@ -23,7 +23,7 @@ apps/macos/scripts/verify.sh run @any-screen     # build, then run what works be
 apps/macos/scripts/verify.sh run @unlocked       # build, then run what needs an unlocked screen
 ```
 
-Without names, `run` repeats the build and the core, capture and Swift tests that `ci.yml` runs in its two macOS jobs, with the same
+Without names, `run` repeats the build, the capture lints and the core, capture and Swift tests that `ci.yml` runs in its two macOS jobs, with the same
 commands. The merge gate can then accept a commit when GitHub had no macOS runner. A failed, skipped, ignored or filtered
 test fails the run, and so do no tests at all and a summary that cannot be read. The journeys then do not start. A run with
 names skips these tests and proves nothing about them.
@@ -116,13 +116,13 @@ Each run writes `.evidence/<commit>/<run-id>/`:
 - `<journey>/journey.json` has every check, state and stored row.
 - `<journey>/<step>-<name>.png` shows the open menu, the panel, the warning or Settings. A blank capture stops the run with
   exit code 2.
-- `build.log`, `core-tests.log`, `capture-tests.log` and `swift-tests.log` hold the output of the build and tests. They contain machine paths.
+- `build.log`, `core-tests.log`, `capture-tests.log`, `capture-lint.log` and `swift-tests.log` hold the output of the build and tests. They contain machine paths.
 
 In a complete run the manifest also has `results`:
 
 | Entry | Fields |
 | --- | --- |
-| `results.build` | `outcome`, `log` |
+| `results.build`, `results.capture-lint` | `outcome`, `log` |
 | `results.core`, `results.capture`, `results.swift` | `outcome`, `passed`, `failed`, `skipped`, `log` |
 
 A failed entry has `failedCheck`, and `failedAt` names the suite and check that stopped the run. No other kind of run has

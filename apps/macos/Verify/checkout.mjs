@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { must } from './processes.mjs';
+import { capture, must } from './processes.mjs';
 import { CI_ENV, SUITES } from './suites.mjs';
 
 const IGNORED_PRODUCTS = /^apps\/macos\/(?:\.build|\.swiftpm|Generated)\/|(?:^|\/)\.DS_Store$/;
@@ -78,10 +78,14 @@ export function macCommands(workflow) {
   ].map((line) => `${line}\n`).join('');
 }
 
+/** Whether the workflow parses, by the YAML reader that comes with macOS. */
+const parses = (workflow) => capture('/usr/bin/ruby', ['-ryaml', '-e', 'YAML.parse(ARGV[0]) or exit 1', workflow]) !== null;
+
 const PINNED = 'apps/macos/Verify/ci-commands.txt';
 
 /** Why a complete run no longer repeats the macOS jobs, or null. `pinned` is the reviewed copy. */
 export function ciChange(workflow, pinned) {
+  if (!parses(workflow)) return 'ci.yml is not valid YAML, so GitHub runs no job';
   const [now, before] = [macCommands(workflow), pinned].map((text) => text.split('\n'));
   const at = now.findIndex((line, i) => line !== before[i]);
   if (at >= 0 || now.length !== before.length) {
@@ -94,6 +98,7 @@ export function ciChange(workflow, pinned) {
     `cmd=(${SUITES.core.command.join(' ')})`,
     `run: ${SUITES.build.command.join(' ')} 2>&1 | tee ci-logs/macos-build.txt`,
     `${SUITES.capture.command.join(' ')} 2>&1 | tee ci-logs/capture-test.txt`,
+    `run: ${SUITES['capture-lint'].command.join(' ')}`,
     `${SUITES.swift.command.join(' ')} 2>&1 | tee ci-logs/swift-test.txt`,
   ];
   const trimmed = before.map((line) => line.trim().replace(/^- /, ''));

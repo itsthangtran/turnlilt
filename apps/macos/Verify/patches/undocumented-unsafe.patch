@@ -1,0 +1,10 @@
+diff --git a/apps/macos/capture/tests/planted.rs b/apps/macos/capture/tests/planted.rs
+new file mode 100644
+--- /dev/null
++++ b/apps/macos/capture/tests/planted.rs
+@@ -0,0 +1,5 @@
++#[test]
++fn planted() {
++    let value = 1;
++    assert_eq!(unsafe { std::ptr::read(&value) }, 1);
++}
