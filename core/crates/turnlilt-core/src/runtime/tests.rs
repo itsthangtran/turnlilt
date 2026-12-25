@@ -694,6 +694,24 @@ fn an_input_that_ends_leaves_a_gap_and_the_other_one_records() {
 }
 
 #[test]
+fn a_recording_that_a_fault_ended_is_incomplete_although_all_is_saved() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let source = Source::Microphone;
+    rig.record(Inputs::Microphone);
+    rig.play(&[source], SECOND);
+    (lock(&rig.device(source)).report)(InputEvent::Ended(EndCause::DeviceGone));
+    let (kind, length) = rig.finished();
+    assert_eq!(kind, OutcomeKind::Incomplete);
+    assert_close(length, SECOND);
+    drop(rig);
+    let query =
+        "SELECT state || end_reason || (SELECT committed FROM session_inputs) FROM sessions";
+    let expected = ["recoverableinputs_lost48000"];
+    assert_eq!(stored::<String>(&profile, query), expected);
+}
+
+#[test]
 fn an_input_that_never_answers_may_be_open_and_never_records() {
     let profile = TempDir::new().unwrap();
     let rig = Rig::open(&profile);

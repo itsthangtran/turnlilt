@@ -439,6 +439,29 @@ fn quit_does_not_wait_for_a_stuck_disk() {
     assert_eq!(world.state().outcome, None, "nothing is claimed about it");
 }
 
+#[test]
+fn a_meeting_stays_incomplete_after_the_drain_deadline_although_a_late_commit_saves_all() {
+    let mut world = recording();
+    play(&mut world, &[Frame(Microphone), Frame(SystemAudio)]);
+    play(&mut world, &[Step::Switch(SwitchKind::Meeting, Both)]);
+    let title = world.state().switch.clone().expect("a switch").title;
+    play(&mut world, &[DestinationChecked(true), CommitBegins(Both)]);
+    play(&mut world, &SAVE[..4]);
+    play(&mut world, &[Step::Deadline(Timer::Drain)]);
+    play(&mut world, &[CommitEnds(true), StoreReplies, StoreReplies]);
+    play(&mut world, &[StoreRuns(true), StoreReplies]);
+    let outcome = world.state().outcome.clone().expect("an outcome");
+    assert_eq!(outcome.kind, OutcomeKind::Incomplete);
+    assert_eq!(outcome.length, Duration::from_secs(1), "all of it is saved");
+    assert_eq!(
+        (world.state().phase, &world.state().switch),
+        (Phase::Idle, &None)
+    );
+    let blocker = Blocker::PreviousNotSaved;
+    let not_started = Problem::NextNotStarted { title, blocker };
+    assert_eq!(problem(&world), Some(not_started));
+}
+
 /// Applies what the coordinator sends to the panel rules.
 fn show(panel: &mut Visibility, effects: Vec<Effect>) -> PanelState {
     for effect in effects {
