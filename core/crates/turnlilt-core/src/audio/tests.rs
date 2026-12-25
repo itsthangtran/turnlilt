@@ -13,7 +13,7 @@ fn batch(offset: u64, frames: u64) -> Vec<f32> {
 }
 
 fn push(producer: &mut Producer, offset: u64, frames: u64) -> Push {
-    producer.push(&batch(offset, frames), offset, offset * 3)
+    producer.push(batch(offset, frames), offset, offset * 3)
 }
 
 const fn gap(start: u64, end: u64, dropped: u64) -> Option<Gap> {
@@ -103,8 +103,8 @@ fn repeated_or_impossible_frames_are_never_accepted() {
     gate.open();
     assert_eq!(push(&mut producer, 10, 4), Push::Accepted);
     assert_eq!(push(&mut producer, 12, 4), Push::Dropped, "it overlaps");
-    assert_eq!(producer.push(&[], 14, 0), Push::Refused);
-    assert_eq!(producer.push(&[0.0; 2], u64::MAX - 1, 0), Push::Refused);
+    assert_eq!(producer.push([], 14, 0), Push::Refused);
+    assert_eq!(producer.push([0.0; 2], u64::MAX - 1, 0), Push::Refused);
     assert_eq!(gate.close().tail, gap(14, 16, 4));
 }
 
