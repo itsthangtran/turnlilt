@@ -69,10 +69,10 @@ Timing limits, acceptable interruptions and misses remain calibration decisions 
 
 Approved 2026-12-24. [Sprint 0](phase-00-self-verification.md) builds the self-verification environment, then S01, S02 and S03 follow in order. This section overrides the per-sprint approval, acceptance and device-readiness rules below for these items only.
 
-- **Advance.** A sprint closes when CI is green and an independent verifier passes the exact commit to be merged. The agent then merges it without asking, and the next one can start. Leave its checkbox open until the user accepts M1.
+- **Advance.** A sprint closes when CI is green and an independent verifier passes the exact commit to be merged. Once version 3 evidence and the change to GitHub's required list are both in place, a hosted macOS job that got no runner may be replaced by [local proof](../../docs/verification.md#hosted-macos-jobs). A failed one never may. The agent then merges it without asking, and the next one can start. Leave its checkbox open until the user accepts M1.
 - **Sprint 0 gate.** Do not start S01 until the verifier drives the real app reliably and catches every planted fault.
 - **Missing devices.** Build and verify with synthetic input first, and record each remaining device check as unverified. Display and consented-speaker checks move to the M1 exit checklist. S02 is the exception: it pauses before its real-microphone check until one is connected. Settle consent and measurement limits before the affected check runs.
-- **Stop at the M1 exit.** The user runs the real-device checklist and accepts M1. Synthetic input is never evidence for real voices or devices.
+- **Stop at the M1 exit.** Both hosted macOS jobs must be green on the final commit. The user runs the real-device checklist and accepts M1. Synthetic input is never evidence for real voices or devices.
 - **Approved tools.** Adapted pstack skills for verification, formal verification and correction, pinned to a revision with the MIT notice. A repository-local, pinned TLA+ checker. Local ASR candidates for the S03 comparison.
 - **Ask first.** Raising the minimum macOS version above 14, an irreversible action, spending money, or work outside this scope.
 

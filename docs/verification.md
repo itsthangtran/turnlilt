@@ -89,6 +89,24 @@ Use synthetic code and documents with distinct markers for allowed spans, denied
 
 The verifying session runs `apps/macos/scripts/verify.sh run` at the pull request's head commit, then records the result with the `verdict` command of `scripts/merge-gate.mjs`. Its `merge` command accepts only that commit, with unchanged evidence and green required checks. Run the script from an up-to-date `main` checkout, with the pull request's worktree as the current directory. Use it instead of the GitHub merge button. Its `--help` explains the options, the first setup and what the status does not prove.
 
+### Hosted macOS jobs
+
+GitHub sometimes gives `Core (macos-15)` or `Mac build and Swift tests` no runner. The gate reads both jobs itself:
+
+| Job at the head commit | Merge |
+| --- | --- |
+| Succeeded | Allowed |
+| Queued, or cancelled without a runner | Allowed only with passing core tests, Swift tests and app build in a version 3 manifest, or when a `--no-app-change` verdict covers only files the jobs do not use |
+| Running | Wait |
+| Failed, timed out, or cancelled on a runner | Refused |
+| Missing | Refused |
+
+A later attempt without a runner does not hide an earlier failure. If the newest result of a job in the pull request's earlier runs is a failure, local results cannot excuse it at the head commit, even after a rebase or a force-push: it needs a hosted success. While the newest result on `main` is a failure, only a fix merges, with the check ID `fixes-main` and both jobs green. All other required checks must be green in every case.
+
+**Not in effect yet:** `verify.sh` writes version 2 manifests, which never stand in for a macOS job, and GitHub still requires both jobs. Until version 3 evidence and the change to GitHub's required list are both in place, every merge needs both hosted macOS jobs green.
+
+After a merge, run `node scripts/merge-gate.mjs rerun-main` to retry a job on `main` that got no runner. The M1 exit needs both hosted macOS jobs green on the final commit. Local results do not replace that run.
+
 ## Evidence for review
 
 Record the item ID, build revision, environment, anonymized fixture ID, expected outcome, observed result and verdict. Include measurements with units and the pre-agreed limit. Separate replay, hardware and provider runs. Mark unavailable checks **not run** and name the blocker. Link the sanitized result from the phase. Keep longer reports under `plans/reports/`.

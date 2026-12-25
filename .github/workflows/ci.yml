@@ -1,6 +1,7 @@
 # Repository rules (AGENTS.md) and S00 evidence (docs/verification.md): dependency gate, core
 # alone on three native OSes with logs and no skipped cases, Rust lint, and the Mac build plus
-# Swift tests. Job names are required checks on main; do not rename them.
+# Swift tests. Job names are required checks on main, and scripts/merge-gate.mjs reads the two macOS
+# jobs of this file by name. Do not rename the jobs or this file.
 # The Rust toolchain is pinned by rust-toolchain.toml; actions and runner images are pinned too.
 # Uploaded logs are public. Jobs use no repository secret, sign ad hoc and never print the environment.
 name: CI
@@ -14,8 +15,10 @@ on:
 permissions:
   contents: read
 
+# A new commit replaces the running checks of its pull request. Each run on main has its own group,
+# so a merge never cancels the result of the previous one.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:

@@ -29,6 +29,9 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | Merge only with a verdict for the exact head commit, from a clean, full, passing journey run whose evidence still matches | `scripts/merge-gate.mjs merge`, which reads the `verify/mac-local` status |
 | A change skips the journeys only when they cannot observe any changed file | `scripts/merge-gate.mjs verdict --no-app-change`, from a path allowlist |
 | A pull request is judged by the gate on `main`, not by its own copy | `scripts/merge-gate.mjs`, once `main` has it |
+| A hosted macOS job that ran must be green at the head commit. One that got no runner needs local results from a version 3 manifest, which `verify.sh` does not write yet, or a `--no-app-change` verdict on files the job does not use. | `scripts/merge-gate.mjs merge`. GitHub still requires both macOS jobs too. |
+| While the newest hosted macOS result on `main` is a failure, only a reviewed fix with green macOS jobs merges | `scripts/merge-gate.mjs merge`, with the check ID `fixes-main` |
+| Merge only through `scripts/merge-gate.mjs`, never with `gh pr merge` or the GitHub button. GitHub does not know the macOS rules above. Once the two macOS jobs leave its required list, it no longer stops a merge when one is red. | Judgment |
 | A changed check gets its own review: `scripts/`, `formal/`, `.github/workflows/`, `apps/macos/Verify/` and `verify.sh` | `scripts/merge-gate.mjs` requires the check ID `checks-changed`. The review itself is judgment. |
 | No private value in a verdict status or squash message | `scripts/merge-gate.mjs`, with the file patterns above |
 | Rust formatting and lints | `cargo fmt`, `cargo clippy` |

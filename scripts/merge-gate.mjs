@@ -18,6 +18,7 @@ const USAGE = `usage:
   merge-gate.mjs verdict <pr> --result pass --no-app-change <reason> --checks <ids> [--replace-fail] [--dry-run]
   merge-gate.mjs verdict <pr> --result fail --checks <ids> [--manifest <path>] [--dry-run]
   merge-gate.mjs merge <pr> [--dry-run]
+  merge-gate.mjs rerun-main [--dry-run]
   merge-gate.mjs --self-test
 
 Run the copy of this script that is on main, from an up-to-date main checkout, with a worktree of
@@ -32,6 +33,19 @@ verdict  Run by the verifying session, never by the author of the change. A pass
          the main checkout, which every worktree shares.
 merge    Squashes the exact commit that has a passing verdict and green required checks. It checks
          the evidence again, so keep the worktree that holds it until the merge.
+rerun-main
+         Reruns the hosted macOS jobs of main's newest run when GitHub gave one of them no runner.
+         GitHub gives up after about 15 minutes, so run it some time after a merge.
+
+Hosted macOS jobs: GitHub often has no macOS runner. merge reads both jobs itself, from every attempt
+of the CI workflow at the head commit, and the newest attempt that got a runner decides. Success
+passes. A failure, a cancellation on a runner, a running job and a missing job are refused. If no
+attempt got a runner, a pass needs local proof: a version 3 manifest, or --no-app-change when the
+jobs use none of the changed files. A version 2 manifest proves nothing here. Local proof is not
+enough while the job's newest result in the pull request's earlier runs is a failure, also after a
+rebase or a force-push: then the head commit needs a hosted success.
+When the newest result of either job on main is a failure, merge refuses everything except a pull
+request with the check ID "fixes-main" and both hosted macOS jobs green.
 
 --checks        Comma-separated IDs of what the verifier checked: letters, digits, dots and hyphens.
                 With a manifest, "journeys" is enough for the full set. A pass must include
@@ -56,12 +70,24 @@ Bootstrap, once:
 
 A new manifest version needs two pull requests, because main's gate judges both. First teach this
 script to accept the new version as well as the old one. After that merges, change verify.mjs.
+Version 3 adds "results", from commands that verify.sh runs itself at the manifest's commit:
+  core   {"outcome": "pass", "passed": 12, "failed": 0, "skipped": 0, "log": "core-tests.log"}
+  swift  the same fields, for the Swift tests
+  build  {"outcome": "pass", "log": "build.log"}
+Ignored and filtered tests count as skipped. Each log is a listed evidence file. This script refuses
+a version 3 pass unless all three passed, tests ran in both suites, and none failed or was skipped.
 
 Exit codes: 0 done, 1 refused or stopped, 64 wrong usage.`;
 
 const CONTEXT = 'verify/mac-local';
 const BASE = 'main';
 const CHECKS_CHANGED = 'checks-changed';
+const FIXES_MAIN = 'fixes-main';
+// Job names in ci.yml. main has no result under a new name, and a missing result refuses every merge.
+// So to rename a job, first merge a gate that accepts both names, at the head and on main. Then
+// rename the job. Remove the old name here once main has a result under the new one.
+const MACOS_JOBS = ['Core (macos-15)', 'Mac build and Swift tests'];
+const MACOS_LABEL = 'macos-15';
 const GATE_FILES = ['merge-gate.mjs', 'check-repository-rules.mjs'];
 const DESCRIPTION_LIMIT = 140; // GitHub rejects longer status descriptions.
 
@@ -74,6 +100,14 @@ const NOT_OBSERVABLE = [
   /^(?:AGENTS|CLAUDE|README)\.md$/,
 ];
 
+// Paths that the two macOS jobs neither build nor run. The core job runs check-core-dependencies.mjs.
+const NOT_IN_MACOS_JOBS = [
+  /^(?:docs|plans|formal)\//,
+  /^\.claude\/skills\//,
+  /^scripts\/(?:check-formal|check-repository-rules|design-snapshot|merge-gate)\.mjs$/,
+  /^(?:AGENTS|CLAUDE|README)\.md$/,
+];
+
 // What decides whether a change passes. A pull request that weakens it is judged by the weaker version.
 const CHECKS = /^(?:(?:scripts|formal|\.github\/workflows|apps\/macos\/Verify)\/|apps\/macos\/scripts\/verify\.sh$)/;
 
@@ -81,12 +115,13 @@ const REFUSALS = {
   'not-open': 'the pull request is not open',
   'wrong-base': `the pull request does not target ${BASE}; retarget it first`,
   'not-from-main': `this script or check-repository-rules.mjs differs from ${BASE}; run the copy in an up-to-date ${BASE} checkout`,
-  'manifest-unreadable': 'the manifest is missing or is not a version 2 verify.sh manifest',
+  'manifest-unreadable': 'the manifest is missing or is not a version 2 or 3 verify.sh manifest',
   'stale-head': 'the manifest is for another commit; run verify.sh at the pull request head',
   'wrong-kind': 'the manifest is not from "verify.sh run"',
   'failed-run': 'the run or one of its journeys did not pass',
   'dirty-tree': 'the run did not start from a clean tree',
   'partial-set': 'the run did not cover every journey; run verify.sh run without names',
+  'results-unproven': 'the manifest does not show core tests, Swift tests and the app build all passing, with none failed or skipped',
   'missing-file': 'an evidence file is missing',
   'outside-evidence': 'an evidence path leaves the run directory',
   'tampered-evidence': 'an evidence file no longer matches its recorded size and SHA-256',
@@ -105,6 +140,15 @@ const REFUSALS = {
   'status-mismatch': `the posted ${CONTEXT} status is missing or does not match the local record`,
   'check-missing': `a check that ${BASE} requires has not reported on this commit, or ${BASE} requires none`,
   'check-not-green': `a check that ${BASE} requires is not green on this commit`,
+  'macos-missing': 'a hosted macOS job does not exist for this commit; if it was renamed, update this script first',
+  'macos-running': 'a hosted macOS job is running; wait for its result',
+  'macos-failed': 'a hosted macOS job failed, or was cancelled after it got a runner',
+  'macos-ambiguous': `a hosted macOS job appears twice in one attempt or does not run on ${MACOS_LABEL}; fix ci.yml`,
+  'macos-failed-before': 'a hosted macOS job got no runner, and its newest result in an earlier run of this pull request is a failure; only a hosted success clears it',
+  'runs-incomplete': 'GitHub did not list every CI run or job; try again',
+  'macos-unproven': 'GitHub gave a hosted macOS job no runner and nothing local stands in for it; rerun the job, or use a version 3 manifest',
+  'main-red': `the newest hosted macOS result on ${BASE} is a failure; only a fix may merge, with ${FIXES_MAIN} in --checks and both macOS jobs green`,
+  'main-unknown': `no recent CI run on ${BASE} has a result for a hosted macOS job`,
   'commits-incomplete': 'GitHub did not list every commit, so the merge message cannot be checked',
 };
 
@@ -129,11 +173,15 @@ function postable(text, { multiline = false } = {}) {
 // --- GitHub. `io.gh` runs gh with these arguments and returns its output.
 
 const get = (io, url) => JSON.parse(io.gh(['api', url]));
-const getPages = (io, url) => JSON.parse(io.gh(['api', '--paginate', '--slurp', `${url}?per_page=100`]));
+const getPages = (io, url) => JSON.parse(io.gh(['api', '--paginate', '--slurp', `${url}${url.includes('?') ? '&' : '?'}per_page=100`]));
+
+function readRepository(io) {
+  const repo = get(io, 'repos/{owner}/{repo}');
+  return { repo, api: `repos/${repo.full_name}` };
+}
 
 function readPullRequest(io, number) {
-  const repo = get(io, 'repos/{owner}/{repo}');
-  const api = `repos/${repo.full_name}`;
+  const { repo, api } = readRepository(io);
   const pr = get(io, `${api}/pulls/${number}`);
   if (pr.state !== 'open') refuse('not-open');
   requireMainCopy(io, api);
@@ -160,7 +208,7 @@ function requireMainCopy(io, api) {
 const verdictStatus = (statuses) => statuses.find(({ context }) => context === CONTEXT);
 const readStatuses = (io, pr) => getPages(io, `${pr.api}/commits/${pr.head}/status`).flatMap((page) => page.statuses);
 
-/** Requires that this kind of verdict covers every changed file. A rename counts at both paths. */
+/** Requires that this kind of verdict covers every changed file, and returns their paths. A rename counts at both. */
 function requireCoveredFiles(io, pr, { manifestSha256, checks }) {
   // The changed files depend on the base, and the status stays on the commit if the base changes.
   if (pr.data.base.ref !== BASE) refuse('wrong-base');
@@ -171,6 +219,7 @@ function requireCoveredFiles(io, pr, { manifestSha256, checks }) {
   if (observable) refuse('app-change', observable);
   const check = !checks.includes(CHECKS_CHANGED) && paths.find((file) => CHECKS.test(file));
   if (check) refuse('checks-unreviewed', check);
+  return paths;
 }
 
 // --- Verdict
@@ -185,7 +234,7 @@ function readManifest(file) {
     // Refused below, like a manifest of another version.
   }
   const screen = manifest?.environment?.screen;
-  if (manifest?.schemaVersion !== 2 || (screen !== undefined && !/^[a-z]{1,10}$/.test(screen))) refuse('manifest-unreadable');
+  if (![2, 3].includes(manifest?.schemaVersion) || (screen !== undefined && !/^[a-z]{1,10}$/.test(screen))) refuse('manifest-unreadable');
   return { manifest, screen, file: fs.realpathSync(file), hash: sha256(bytes) };
 }
 
@@ -201,6 +250,7 @@ function requireProof({ manifest, file: manifestFile }) {
   for (const { id } of journeys) {
     if (!files.some((file) => file.path === `${id}/journey.json`)) refuse('missing-file', `${id}/journey.json is not listed`);
   }
+  if (manifest.schemaVersion === 3) requireResults(manifest);
   for (const { path: name, bytes, sha256: hash } of files) {
     const file = path.resolve(dir, name);
     if (name.startsWith('..') || path.relative(dir, file) !== name) refuse('outside-evidence');
@@ -208,6 +258,18 @@ function requireProof({ manifest, file: manifestFile }) {
     if (fs.realpathSync(file) !== file) refuse('outside-evidence', name); // a symlink
     const data = fs.readFileSync(file);
     if (data.length !== bytes || sha256(data) !== hash) refuse('tampered-evidence', name);
+  }
+}
+
+/** Requires the test and build results that can stand in for a hosted macOS job. */
+function requireResults({ results, files }) {
+  for (const id of ['core', 'swift', 'build']) {
+    const result = results?.[id];
+    if (result?.outcome !== 'pass') refuse('results-unproven', id);
+    if (id !== 'build' && !(Number.isInteger(result.passed) && result.passed > 0 && result.failed === 0 && result.skipped === 0)) {
+      refuse('results-unproven', `${id} counts`);
+    }
+    if (!files.some((file) => file.path === result.log && file.bytes > 0)) refuse('missing-file', `the ${id} log is not listed or is empty`);
   }
 }
 
@@ -286,7 +348,8 @@ function requireGreenChecks(io, pr, statuses) {
   const required = get(io, `${pr.api}/branches/${BASE}/protection/required_status_checks`).checks;
   if (!required.length) refuse('check-missing');
   const runs = getPages(io, `${pr.api}/commits/${pr.head}/check-runs`).flatMap((page) => page.check_runs);
-  for (const { context, app_id: app } of required) {
+  // requireMacosJobs judges the macOS jobs, whether or not GitHub requires them.
+  for (const { context, app_id: app } of required.filter((check) => !MACOS_JOBS.includes(check.context))) {
     const fromApp = app > 0; // otherwise any source may report it
     // A rerun replaces the earlier run, so only the newest one counts.
     const run = runs.filter(({ name, app: source }) => name === context && (!fromApp || source.id === app))
@@ -294,6 +357,131 @@ function requireGreenChecks(io, pr, statuses) {
     const status = fromApp ? undefined : statuses.find((posted) => posted.context === context);
     if (!run && !status) refuse('check-missing', context);
     if ((run && run.conclusion !== 'success') || (status && status.state !== 'success')) refuse('check-not-green', context);
+  }
+}
+
+// --- Hosted macOS jobs. The Actions API lists only GitHub Actions jobs, and only of this workflow,
+// so no other app or workflow can supply a result under the same name.
+
+const WORKFLOW = 'actions/workflows/ci.yml/runs';
+const byNewest = (a, b) => b.id - a.id;
+
+/** Every entry of a list that reports its own length. */
+function getAll(io, url, key) {
+  const pages = getPages(io, url);
+  const entries = pages.flatMap((page) => page[key]);
+  if (entries.length !== pages[0].total_count) refuse('runs-incomplete');
+  return entries;
+}
+const readJobs = (io, api, run) => getAll(io, `${api}/actions/runs/${run.id}/jobs?filter=all`, 'jobs');
+
+/** What one attempt of a job says. Anything unknown is a failure. */
+function attemptState({ status, conclusion, runner_id: runnerId, runner_name: runnerName, steps }) {
+  if (status === 'queued') return runnerId || runnerName || steps?.length ? 'running' : 'no-runner';
+  if (status !== 'completed') return 'running';
+  if (conclusion === 'success') return 'success';
+  // How GitHub reports a job that never got a runner. A missing field does not count.
+  return conclusion === 'cancelled' && runnerId === 0 && runnerName === '' && Array.isArray(steps) && steps.length === 0 ? 'no-runner' : 'failed';
+}
+
+/** The state of a named job over all its attempts. One without a runner must not hide an earlier failure. */
+function jobState(jobs, name) {
+  const attempts = jobs.filter((job) => job.name === name).sort(byNewest);
+  const isOnlyOne = (job) => attempts.filter((other) => other.run_id === job.run_id && other.run_attempt === job.run_attempt).length === 1;
+  if (!attempts.every((job) => isOnlyOne(job) && job.labels?.length === 1 && job.labels[0] === MACOS_LABEL)) return 'ambiguous';
+  const states = attempts.map(attemptState);
+  return states.find((state) => state !== 'no-runner') ?? states[0] ?? 'missing';
+}
+
+/**
+ * Whether a push cancelled this job: a newer run of the branch was created while the job ran. GitHub
+ * can also report a job that hit its time limit as cancelled, and that is a failure.
+ */
+const wasReplaced = (job, run, newerRuns) => job.conclusion === 'cancelled' && !job.steps?.some((step) => step.conclusion === 'failure')
+  && newerRuns.some((newer) => newer.event === run.event
+    && Date.parse(newer.created_at) >= Date.parse(job.started_at) && Date.parse(newer.created_at) <= Date.parse(job.completed_at));
+
+/** The newest result of each macOS job in these runs. An unfinished attempt hides neither an earlier attempt nor an older run. */
+function newestResults(io, api, runs, { pushesCancel }) {
+  const results = new Map();
+  for (const [index, run] of runs.entries()) {
+    const jobs = readJobs(io, api, run)
+      .filter((job) => job.status === 'completed' && !(pushesCancel && wasReplaced(job, run, runs.slice(0, index))));
+    for (const name of MACOS_JOBS) {
+      const state = jobState(jobs, name);
+      if (!results.has(name) && !['missing', 'no-runner'].includes(state)) results.set(name, state === 'success' ? 'success' : 'failed');
+    }
+    if (results.size === MACOS_JOBS.length) break;
+  }
+  return results;
+}
+
+/** The newest hundred CI runs of main, newest first. A fork can also call its branch main. */
+const readMainRuns = (io, api) => get(io, `${api}/${WORKFLOW}?branch=${BASE}&per_page=100`).workflow_runs
+  .filter((run) => run.event !== 'pull_request').sort(byNewest);
+
+/**
+ * The runs of this pull request, newest first, including commits that a force-push removed. GitHub can
+ * leave a run's pull request out, so a run of the branch since the pull request opened also counts.
+ */
+function readBranchRuns(io, pr, headRuns) {
+  const { head: { ref, repo }, created_at: opened } = pr.data;
+  const runs = getAll(io, `${pr.api}/${WORKFLOW}?branch=${encodeURIComponent(ref)}`, 'workflow_runs');
+  if (!headRuns.some(({ id }) => runs.some((run) => run.id === id))) refuse('runs-incomplete');
+  return runs.filter((run) => (run.pull_requests?.length
+    ? run.pull_requests.some(({ number }) => number === pr.number)
+    : (run.head_repository?.id ?? repo.id) === repo.id && !(Date.parse(run.created_at) < Date.parse(opened)))).sort(byNewest);
+}
+
+function requireMacosJobs(io, pr, { checks, paths, proof }) {
+  const runs = getAll(io, `${pr.api}/${WORKFLOW}?head_sha=${pr.head}`, 'workflow_runs');
+  const jobs = runs.flatMap((run) => readJobs(io, pr.api, run));
+  const states = MACOS_JOBS.map((name) => [name, jobState(jobs, name)]);
+  for (const [name, state] of states) {
+    if (state === 'missing') refuse('macos-missing', name);
+    if (state === 'ambiguous') refuse('macos-ambiguous', name);
+    if (state === 'running') refuse('macos-running', name);
+    if (state === 'failed') refuse('macos-failed', name);
+  }
+  const main = newestResults(io, pr.api, readMainRuns(io, pr.api), { pushesCancel: false });
+  const red = MACOS_JOBS.find((name) => main.get(name) === 'failed');
+  if (red && !(checks.includes(FIXES_MAIN) && states.every(([, state]) => state === 'success'))) refuse('main-red', red);
+  const unknown = MACOS_JOBS.find((name) => !main.has(name));
+  if (unknown) refuse('main-unknown', unknown);
+  const starved = states.filter(([, state]) => state !== 'success').map(([name]) => name);
+  if (!starved.length) return;
+  const local = proof ? proof.manifest.schemaVersion === 3 : paths.every((file) => NOT_IN_MACOS_JOBS.some((pattern) => pattern.test(file)));
+  if (!local) refuse('macos-unproven', starved[0]);
+  const earlier = newestResults(io, pr.api, readBranchRuns(io, pr, runs), { pushesCancel: true });
+  for (const name of starved) {
+    if (earlier.get(name) === 'failed') refuse('macos-failed-before', name);
+    io.say(`${name} got no runner. ${proof ? 'The local results in the manifest stand in for it.' : 'It uses none of the changed files.'}`);
+  }
+}
+
+function rerunMain(io, { dryRun }) {
+  const { api } = readRepository(io);
+  requireMainCopy(io, api);
+  const [run] = readMainRuns(io, api);
+  if (!run) refuse('main-unknown');
+  const jobs = readJobs(io, api, run);
+  const waiting = MACOS_JOBS.filter((name) => jobState(jobs, name) === 'no-runner');
+  if (!waiting.length) io.say(`Nothing to rerun: every macOS job of ${BASE}'s newest CI run got a runner or does not exist.`);
+  else if (run.status !== 'completed') io.say(`${BASE}'s newest CI run has not finished. Try again later.`);
+  else if (dryRun) io.say(`Dry run: would rerun ${waiting.join(' and ')} on ${run.head_sha}.`);
+  else {
+    for (const [index, name] of waiting.entries()) {
+      const { id } = jobs.filter((job) => job.name === name).sort(byNewest)[0];
+      try {
+        io.gh(['api', '--method', 'POST', `${api}/actions/jobs/${id}/rerun`]);
+      } catch (error) {
+        // GitHub may refuse a second rerun in a run that the first one has restarted.
+        if (index === 0) throw error;
+        io.say(`GitHub did not accept a rerun of ${name} yet. Run rerun-main again when this run has finished.`);
+        return;
+      }
+      io.say(`Requested a rerun of ${name} on ${run.head_sha}.`);
+    }
   }
 }
 
@@ -319,13 +507,15 @@ function merge(io, number, { dryRun }) {
   const posted = verdictStatus(statuses);
   const expected = statusFor(record);
   if (posted?.state !== expected.state || posted.description !== expected.description) refuse('status-mismatch');
+  let proof;
   if (record.manifestSha256) {
-    const proof = readManifest(path.resolve(io.root, record.manifest));
+    proof = readManifest(path.resolve(io.root, record.manifest));
     if (proof.hash !== record.manifestSha256) refuse('tampered-evidence', 'manifest.json');
     requireProof(proof);
   }
-  requireCoveredFiles(io, pr, record);
+  const paths = requireCoveredFiles(io, pr, record);
   requireGreenChecks(io, pr, statuses);
+  requireMacosJobs(io, pr, { checks: record.checks, paths, proof });
   const { subject, body } = squashMessage(io, pr);
   if (dryRun) {
     io.say(`Dry run: would squash #${number} at ${pr.head}: ${subject}`);
@@ -333,7 +523,7 @@ function merge(io, number, { dryRun }) {
   }
   io.gh(['pr', 'merge', String(number), '--repo', pr.repo, '--squash', '--match-head-commit', pr.head,
     '--subject', subject, '--body', body]);
-  io.say(`Merged #${number} at ${pr.head}.`);
+  io.say(`Merged #${number} at ${pr.head}. In about 20 minutes, run: merge-gate.mjs rerun-main`);
 }
 
 // --- Commands
@@ -356,11 +546,16 @@ function run(io, argv) {
   }
   const { manifest, result, checks, 'no-app-change': noAppChange, 'replace-fail': replaceFail, 'dry-run': dryRun } = parsed.values;
   const [command, pr, ...extra] = parsed.positionals;
+  const verdictOptions = [manifest, result, checks, noAppChange, replaceFail].some((value) => value !== undefined);
+  if (command === 'rerun-main') {
+    if (pr !== undefined || verdictOptions) throw new UsageError('rerun-main takes only --dry-run');
+    return rerunMain(io, { dryRun });
+  }
   if (!['verdict', 'merge'].includes(command) || !/^[1-9]\d*$/.test(pr ?? '') || extra.length) {
     throw new UsageError('name a command and a pull request number');
   }
   if (command === 'merge') {
-    if ([manifest, result, checks, noAppChange, replaceFail].some((value) => value !== undefined)) throw new UsageError('merge takes only --dry-run');
+    if (verdictOptions) throw new UsageError('merge takes only --dry-run');
     return merge(io, Number(pr), { dryRun });
   }
   const ids = (checks ?? '').split(',').map((id) => id.trim());
@@ -405,16 +600,40 @@ const DOCS_ONLY = [...PASS, '--no-app-change', 'documentation'];
 const FAIL = ['verdict', '7', '--result', 'fail', '--checks', 'launch'];
 const MERGE = ['merge', '7'];
 
+/** One attempt of a macOS job, as the Actions API reports it. `job` is its index in MACOS_JOBS. */
+const ATTEMPTS = {
+  success: { status: 'completed', conclusion: 'success', runner_id: 9, runner_name: 'GitHub Actions 9', steps: [{}] },
+  failure: { status: 'completed', conclusion: 'failure', runner_id: 9, runner_name: 'GitHub Actions 9', steps: [{}] },
+  timedOut: { status: 'completed', conclusion: 'timed_out', runner_id: 9, runner_name: 'GitHub Actions 9', steps: [{}] },
+  cancelledOnRunner: { status: 'completed', conclusion: 'cancelled', runner_id: 9, runner_name: 'GitHub Actions 9', steps: [{}] },
+  running: { status: 'in_progress', conclusion: null, runner_id: 9, runner_name: 'GitHub Actions 9', steps: [{}] },
+  starved: { status: 'completed', conclusion: 'cancelled', runner_id: 0, runner_name: '', steps: [] },
+  queued: { status: 'queued', conclusion: null, runner_id: null, runner_name: null, steps: [] },
+  skipped: { status: 'completed', conclusion: 'skipped', runner_id: 0, runner_name: '', steps: [] },
+};
+const minute = (count) => new Date(Date.UTC(2026, 0, 1, 0, count)).toISOString();
+const attempt = (id, job, kind, number = 1) => ({ id, run_attempt: number, name: MACOS_JOBS[job], labels: [MACOS_LABEL], ...ATTEMPTS[kind] });
+/** A CI run that starts at minute `id` of a fixed day. Its jobs end half a minute later. */
+const ciRun = (id, ...kinds) => ({
+  id, event: 'push', status: 'completed', head_sha: HEAD, created_at: minute(id), pull_requests: [], head_repository: { id: 3 },
+  jobs: kinds.map((kind, job) => ({ ...attempt(id * 10 + job, job, kind), started_at: minute(id), completed_at: minute(id + 0.5) })),
+});
+
 /** An acceptable pull request, its evidence and a fake gh and git. A case then breaks one thing. */
 function fakeWorld(dir) {
   // Evidence of another worktree, beside the main checkout.
   const evidence = path.join(dir, 'worktree/.evidence/run');
   const world = {
     file: (name) => path.join(evidence, name),
-    pr: { state: 'open', title: 'test: sample', base: { ref: 'main' }, head: { sha: HEAD }, user: { id: 1 }, changed_files: 1, commits: 1 },
+    pr: { state: 'open', title: 'test: sample', base: { ref: 'main' }, head: { sha: HEAD, ref: 'topic/a+b', repo: { id: 3 } }, user: { id: 1 },
+      created_at: minute(12), changed_files: 1, commits: 1 },
     files: [{ filename: 'apps/macos/Sources/Turnlilt/main.swift' }],
     commits: [{ commit: { message: 'test: sample\n\nWhy.' } }],
     required: [{ context: 'Core', app_id: 5 }, { context: CONTEXT, app_id: -1 }],
+    headRuns: [ciRun(20, 'success', 'success')],
+    earlierRuns: [],
+    mainRuns: [ciRun(10, 'success', 'success')],
+    unlisted: {}, // entries that GitHub counts but does not return, by list
     scripts: GATE_FILES.map((name) => ({ path: name, sha: blobHash(path.join(import.meta.dirname, name)) })),
     checkRuns: [{ id: 10, name: 'Core', status: 'completed', conclusion: 'success', app: { id: 5 } }],
     statuses: [],
@@ -422,7 +641,7 @@ function fakeWorld(dir) {
     writes: [],
     said: [],
   };
-  const files = ['build.log', ...JOURNEY_IDS.map((id) => `${id}/journey.json`)].map((name) => {
+  const files = ['build.log', 'core-tests.log', 'swift-tests.log', ...JOURNEY_IDS.map((id) => `${id}/journey.json`)].map((name) => {
     const data = `evidence for ${name}\n`;
     fs.mkdirSync(path.dirname(world.file(name)), { recursive: true });
     fs.writeFileSync(world.file(name), data);
@@ -438,6 +657,12 @@ function fakeWorld(dir) {
     'repos/o/r/pulls/7': () => world.pr,
     'repos/o/r/git/trees/main:scripts': () => ({ tree: world.scripts }),
     'repos/o/r/branches/main/protection/required_status_checks': () => ({ checks: world.required }),
+    'repos/o/r/actions/workflows/ci.yml/runs?branch=main': () => ({ workflow_runs: world.mainRuns }),
+  };
+  const counted = (key, list, first = []) => {
+    const total_count = first.length + list.length + (world.unlisted[key] ?? 0);
+    const name = key === 'jobs' ? 'jobs' : 'workflow_runs';
+    return [{ total_count, [name]: first }, { total_count, [name]: list }];
   };
   // Two pages each, so that reading only the first page is noticed.
   const pages = {
@@ -445,6 +670,13 @@ function fakeWorld(dir) {
     'repos/o/r/pulls/7/commits': () => [[], world.commits],
     [`repos/o/r/commits/${HEAD}/check-runs`]: () => [{ check_runs: [] }, { check_runs: world.checkRuns }],
     [`repos/o/r/commits/${HEAD}/status`]: () => [{ statuses: [] }, { statuses: world.statuses }],
+    [`repos/o/r/actions/workflows/ci.yml/runs?head_sha=${HEAD}`]: () => counted('head', world.headRuns),
+    'repos/o/r/actions/workflows/ci.yml/runs?branch=topic%2Fa%2Bb': () => counted('branch', world.earlierRuns, world.hideHeadRun ? [] : world.headRuns),
+  };
+  const jobPages = (url) => {
+    const id = Number(/^repos\/o\/r\/actions\/runs\/(\d+)\/jobs\?filter=all$/.exec(url)?.[1]);
+    const jobs = [...world.headRuns, ...world.earlierRuns, ...world.mainRuns].find((run) => run.id === id)?.jobs.map((job) => ({ ...job, run_id: id }));
+    return jobs && (() => counted('jobs', jobs.slice(1), jobs.slice(0, 1)));
   };
   const gitAnswers = {
     'rev-parse HEAD': () => `${world.checkout.head}\n`,
@@ -460,13 +692,15 @@ function fakeWorld(dir) {
         return '';
       }
       if (args.includes('POST')) {
+        if (world.refuseWrite?.(args)) throw new Error('refused by GitHub');
         world.writes.push(args);
+        if (!args.includes('-f')) return '';
         const fields = args.filter((_, i) => args[i - 1] === '-f').map((field) => /^(\w+)=(.*)$/s.exec(field).slice(1));
         world.statuses = [{ ...Object.fromEntries(fields), created_at: new Date().toISOString() }];
         return '';
       }
-      const url = args.at(-1);
-      const answer = args.includes('--paginate') ? pages[url.replace('?per_page=100', '')] : answers[url];
+      const url = args.at(-1).replace(/[?&]per_page=100$/, '');
+      const answer = args.includes('--paginate') ? pages[url] ?? jobPages(url) : answers[url];
       if (!answer) throw new Error(`the fake gh has no answer for ${url}`);
       return JSON.stringify(answer());
     },
@@ -480,6 +714,19 @@ const changes = (...names) => (world) => {
   world.pr.changed_files = names.length;
 };
 const docsChange = changes('docs/README.md');
+/** Makes the manifest a version 3 one with valid results. */
+const version3 = (world) => {
+  world.manifest.schemaVersion = 3;
+  world.manifest.results = {
+    core: { outcome: 'pass', passed: 12, failed: 0, skipped: 0, log: 'core-tests.log' },
+    swift: { outcome: 'pass', passed: 4, failed: 0, skipped: 0, log: 'swift-tests.log' },
+    build: { outcome: 'pass', log: 'build.log' },
+  };
+};
+const badResults = (change) => (world) => {
+  version3(world);
+  change(world.manifest.results, world);
+};
 
 // [refusal code, what is planted, how, arguments when not a pass with the manifest]
 const VERDICT_CASES = [
@@ -498,6 +745,25 @@ const VERDICT_CASES = [
   ['partial-set', 'no journeys', (w) => { w.manifest.journeys = []; }],
   ['manifest-unreadable', 'missing manifest', () => {}, (w) => [...PASS, '--manifest', w.file('none.json')]],
   ['manifest-unreadable', 'old manifest version', (w) => { w.manifest.schemaVersion = 1; }],
+  ['manifest-unreadable', 'unknown manifest version', (w) => { w.manifest.schemaVersion = 4; }],
+  ['results-unproven', 'version 3 without results', (w) => { w.manifest.schemaVersion = 3; }],
+  ...['core', 'swift', 'build'].flatMap((id) => [
+    ['results-unproven', `missing ${id} result`, badResults((r) => { delete r[id]; })],
+    ['results-unproven', `failed ${id} result`, badResults((r) => { r[id].outcome = 'fail'; })],
+    ['missing-file', `${id} log that is not listed`, badResults((r) => { r[id].log = 'other.log'; })],
+    ['missing-file', `${id} result without a log`, badResults((r) => { delete r[id].log; })],
+  ]),
+  ...['core', 'swift'].flatMap((id) => [
+    ['results-unproven', `no ${id} tests`, badResults((r) => { r[id].passed = 0; })],
+    ['results-unproven', `${id} count as text`, badResults((r) => { r[id].passed = '12'; })],
+    ['results-unproven', `failed ${id} test`, badResults((r) => { r[id].failed = 1; })],
+    ['results-unproven', `skipped ${id} test`, badResults((r) => { r[id].skipped = 1; })],
+    ['results-unproven', `${id} without a skipped count`, badResults((r) => { delete r[id].skipped; })],
+  ]),
+  ['missing-file', 'empty test log', badResults((r, w) => {
+    fs.writeFileSync(w.file('core-tests.log'), '');
+    Object.assign(w.manifest.files.find((file) => file.path === 'core-tests.log'), { bytes: 0, sha256: sha256('') });
+  })],
   ['manifest-unreadable', 'free text as the screen state', (w) => { w.manifest.environment.screen = 'free text'; }],
   ['manifest-unreadable', 'manifest without files', (w) => { delete w.manifest.files; }],
   ['missing-file', 'deleted evidence', (w) => fs.rmSync(w.file('build.log'))],
@@ -536,7 +802,21 @@ const editRecord = (world, change) => {
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), ...change }));
 };
 
-// Planted after an accepted verdict. `docs` makes that a docs-only verdict.
+// Runs at the head commit, or on main, given as the kinds of attempt of the two macOS jobs.
+const head = (...kinds) => (w) => { w.headRuns = [ciRun(20, ...kinds)]; };
+const main = (...runs) => (w) => { w.mainRuns = runs.map((kinds, i) => ciRun(10 - i, ...kinds)); };
+/** Earlier runs of the pull request, newest first, before a head commit that got no runner. */
+const earlier = (...runs) => (w) => {
+  head('starved', 'success')(w);
+  w.earlierRuns = runs.map((kinds, i) => ciRun(19 - i, ...kinds));
+};
+/** Changes the core job of the run at the head commit. */
+const headJob = (kind, change) => (w) => {
+  head('success', 'success')(w);
+  Object.assign(w.headRuns[0].jobs[0], ATTEMPTS[kind], change);
+};
+
+// Planted after an accepted verdict. `docs` makes that a docs-only verdict, `version3` one with results.
 const MERGE_CASES = [
   ['not-open', 'closed pull request', (w) => { w.pr.state = 'closed'; }],
   ['wrong-base', 'another base branch', (w) => { w.pr.base.ref = 'other'; }],
@@ -566,6 +846,124 @@ const MERGE_CASES = [
     w.required.push({ context: 'other', app_id: null });
     w.statuses.push({ context: 'other', state: 'pending' });
   }],
+  ...['success', 'starved'].flatMap((other) => ['running', 'failure', 'timedOut', 'cancelledOnRunner', 'skipped'].flatMap((kind) => {
+    const code = kind === 'running' ? 'macos-running' : 'macos-failed';
+    return [
+      [code, `macOS core job ${kind}, the other ${other}`, head(kind, other), 'version3'],
+      [code, `Mac build job ${kind}, the other ${other}`, head(other, kind), 'version3'],
+    ];
+  })),
+  ...[{ runner_id: 9 }, { runner_name: 'x' }, { steps: [{}] }].map((change) => [
+    'macos-running', `queued macOS job with ${Object.keys(change)}`, headJob('queued', change), 'version3']),
+  ...[
+    { runner_id: 9 }, { runner_name: 'x' }, { steps: [{}] },
+    { runner_id: undefined }, { runner_name: undefined }, { steps: undefined }, { runner_id: null }, { runner_name: null }, { steps: null },
+  ].map((change) => ['macos-failed', `cancelled macOS job with ${Object.keys(change)} ${Object.values(change)}`, headJob('starved', change), 'version3']),
+  ...[['macos-14'], ['macos-15', 'other'], [], undefined].map((labels) => [
+    'macos-ambiguous', `macOS job with the labels ${labels}`, headJob('starved', { labels }), 'version3']),
+  ['macos-ambiguous', 'green second job of the same name over a failure', (w) => {
+    head('failure', 'success')(w);
+    w.headRuns[0].jobs.push({ ...w.headRuns[0].jobs[0], ...ATTEMPTS.success, id: 300 });
+  }, 'version3'],
+  ['macos-failed-before', 'failure in an earlier run', earlier(['failure', 'success']), 'version3'],
+  ['macos-failed-before', 'failure in an earlier run of a documents change', earlier(['failure', 'success']), 'docs'],
+  ['macos-failed-before', 'failure before an earlier run without a runner', earlier(['starved', 'success'], ['failure', 'success'], ['success', 'success']), 'version3'],
+  ['macos-failed-before', 'running rerun of a failure in an earlier run', (w) => {
+    earlier(['failure', 'success'])(w);
+    w.earlierRuns[0].jobs.push(attempt(300, 0, 'running', 2));
+  }, 'version3'],
+  ['macos-failed-before', 'time limit in an earlier run', earlier(['cancelledOnRunner', 'success']), 'version3'],
+  ['macos-failed-before', 'time limit in a rerun that started after the newer run', (w) => {
+    earlier(['cancelledOnRunner', 'success'])(w);
+    Object.assign(w.earlierRuns[0].jobs[0], { started_at: minute(21), completed_at: minute(51) });
+  }, 'version3'],
+  ['macos-failed-before', 'earlier failed step in a job that a push cancelled', (w) => {
+    earlier(['cancelledOnRunner', 'success'])(w);
+    Object.assign(w.earlierRuns[0].jobs[0], { completed_at: minute(20.1), steps: [{ conclusion: 'failure' }] });
+  }, 'version3'],
+  ['macos-failed-before', 'job that failed while a newer run started', (w) => {
+    earlier(['failure', 'success'])(w);
+    w.earlierRuns[0].jobs[0].completed_at = minute(20.1);
+  }, 'version3'],
+  ['macos-failed-before', 'job cancelled while a run of another event started', (w) => {
+    earlier(['cancelledOnRunner', 'success'])(w);
+    w.earlierRuns[0].jobs[0].completed_at = minute(20.1);
+    w.earlierRuns[0].event = 'workflow_dispatch';
+  }, 'version3'],
+  ['macos-failed-before', 'failure behind a job that a push cancelled', (w) => {
+    earlier(['cancelledOnRunner', 'success'], ['failure', 'success'])(w);
+    w.earlierRuns[0].jobs[0].completed_at = minute(20.1);
+  }, 'version3'],
+  ['macos-failed-before', 'failure at an earlier commit in a run that names the pull request', (w) => {
+    earlier(['failure', 'success'])(w);
+    Object.assign(w.earlierRuns[0], { pull_requests: [{ number: 7 }], created_at: minute(1), head_sha: MOVED });
+  }, 'version3'],
+  ['macos-failed-before', 'failure in a run without a repository', (w) => {
+    earlier(['failure', 'success'])(w);
+    w.earlierRuns[0].head_repository = null;
+  }, 'version3'],
+  ...['head', 'branch', 'jobs'].map((list) => ['runs-incomplete', `${list} list cut short`, (w) => {
+    head('starved', 'success')(w);
+    w.unlisted[list] = 1;
+  }, 'version3']),
+  ['runs-incomplete', 'branch list without the head run', (w) => {
+    head('starved', 'success')(w);
+    w.hideHeadRun = true;
+  }, 'version3'],
+  ['macos-missing', 'no CI run at the head', (w) => { w.headRuns = []; }, 'version3'],
+  ['macos-missing', 'renamed macOS job', (w) => { w.headRuns[0].jobs[1].name = 'Mac build'; }, 'version3'],
+  ['macos-missing', 'macOS result from another app', (w) => {
+    w.headRuns[0].jobs.pop();
+    w.checkRuns.push({ id: 11, name: MACOS_JOBS[1], status: 'completed', conclusion: 'success', app: { id: 6 } });
+  }, 'version3'],
+  ['macos-failed', 'rerun without a runner after a failure', (w) => {
+    head('failure', 'success')(w);
+    w.headRuns[0].jobs.push(attempt(300, 0, 'starved', 2));
+  }, 'version3'],
+  ['macos-failed', 'second run without a runner after a failure', (w) => { w.headRuns = [ciRun(21, 'starved', 'success'), ciRun(20, 'failure', 'success')]; }, 'version3'],
+  ['macos-failed', 'failed rerun of a green macOS job', (w) => { w.headRuns[0].jobs.push(attempt(300, 0, 'failure', 2)); }, 'version3'],
+  ...['starved', 'queued'].flatMap((kind) => [
+    ['macos-unproven', `${kind} macOS core job with a version 2 manifest`, head(kind, 'success')],
+    ['macos-unproven', `${kind} Mac build job with a version 2 manifest`, head('success', kind)],
+  ]),
+  ...['scripts/check-core-dependencies.mjs', 'scripts/new.mjs', '.github/workflows/ci.yml'].map((file) => [
+    'macos-unproven', `no runner and a no-app-change verdict on ${file}`, (w) => {
+      changes('docs/README.md', file)(w);
+      run(w.io, ['verdict', '7', '--result', 'pass', '--checks', CHECKS_CHANGED, '--no-app-change', 'checks']);
+      head('success', 'starved')(w);
+    }, 'docs']),
+  ['main-red', 'failed macOS core job on main', main(['failure', 'success'])],
+  ['main-red', 'failed Mac build job on main', main(['success', 'failure'])],
+  ['main-red', 'cancelled on a runner on main', main(['success', 'cancelledOnRunner'])],
+  ['main-red', 'newer main run without a runner over a failure', main(['starved', 'starved'], ['success', 'failure'], ['success', 'success'])],
+  ['main-red', 'running main job over a failure', main(['success', 'running'], ['success', 'failure'])],
+  ['main-red', 'failure listed after an older success', (w) => { w.mainRuns = [ciRun(9, 'success', 'success'), ciRun(10, 'success', 'failure')]; }],
+  ['main-red', 'rerun without a runner over a failure on main', (w) => {
+    main(['success', 'failure'])(w);
+    w.mainRuns[0].jobs.push(attempt(200, 1, 'starved', 2));
+  }],
+  ['main-red', 'running rerun of a failure on main', (w) => {
+    main(['success', 'failure'], ['success', 'success'])(w);
+    w.mainRuns[0].jobs.push(attempt(200, 1, 'running', 2));
+  }],
+  ['main-red', 'cancelled on a runner on main while a newer run started', (w) => {
+    main(['success', 'starved'], ['success', 'cancelledOnRunner'])(w);
+    w.mainRuns[1].jobs[1].completed_at = minute(11);
+  }],
+  ['main-red', 'second job of the same name over a failure on main', (w) => {
+    main(['success', 'failure'], ['success', 'success'])(w);
+    w.mainRuns[0].jobs.push({ ...w.mainRuns[0].jobs[1], ...ATTEMPTS.success, id: 200 });
+  }],
+  ['main-red', 'green main run of a fork over a failure', (w) => {
+    w.mainRuns = [{ ...ciRun(11, 'success', 'success'), event: 'pull_request' }, ciRun(10, 'success', 'failure')];
+  }],
+  ['main-red', 'fix for main without a runner', (w) => {
+    run(w.io, [...withManifest(w), '--checks', FIXES_MAIN]);
+    main(['success', 'failure'])(w);
+    head('success', 'starved')(w);
+  }, 'version3'],
+  ['main-unknown', 'no macOS result on main', main(['starved', 'success'], ['queued', 'success'])],
+  ['main-unknown', 'no runs on main', main()],
   ['private-text', 'machine path in the title', (w) => { w.pr.title = `fix ${PRIVATE_PATH}`; }],
   ['private-text', 'email address in a commit message', (w) => { w.commits[0].commit.message += `\n${PRIVATE_EMAIL}`; }],
   ['commits-incomplete', 'commit list cut short', (w) => { w.pr.commits = 2; }],
@@ -605,6 +1003,7 @@ function selfTest() {
   };
   const accept = (world, kind) => {
     if (kind === 'docs') docsChange(world);
+    if (kind === 'version3') version3(world);
     saveManifest(world);
     run(world.io, kind === 'docs' ? DOCS_ONLY : withManifest(world));
   };
@@ -684,6 +1083,91 @@ function selfTest() {
         expectRefusal(world, 'fail-stands', [...withManifest(world), '--replace-fail']);
       });
     }
+    for (const [name, kind, plant] of [
+      ['both jobs without a runner and a version 3 manifest', 'version3', head('starved', 'starved')],
+      ['queued jobs and a version 3 manifest', 'version3', head('queued', 'queued')],
+      ['no runner and a documents change', 'docs', head('starved', 'queued')],
+      ['rerun without a runner after a success', 'manifest', (w) => { w.headRuns[0].jobs.push(attempt(300, 0, 'starved', 2)); }],
+      ['hosted success after a failure in an earlier run', 'manifest', (w) => { w.earlierRuns = [ciRun(19, 'failure', 'failure')]; }],
+      ['no runner after an earlier run fixed a failure', 'version3', earlier(['success', 'success'], ['failure', 'success'])],
+      ['no runner while the other job failed before', 'version3', earlier(['success', 'failure'])],
+      ['no runner after a push cancelled the earlier job', 'version3', (w) => {
+        earlier(['cancelledOnRunner', 'success'])(w);
+        w.earlierRuns[0].jobs[0].completed_at = minute(20.1);
+      }],
+      ['no runner and a failure of an older pull request from the same branch', 'version3', (w) => {
+        earlier(['failure', 'success'])(w);
+        w.earlierRuns[0].created_at = minute(1);
+      }],
+      ['no runner and a failure of another open pull request', 'version3', (w) => {
+        earlier(['failure', 'success'])(w);
+        w.earlierRuns[0].pull_requests = [{ number: 8 }];
+      }],
+      ['no runner and a failure of a fork with the same branch name', 'version3', (w) => {
+        earlier(['failure', 'success'])(w);
+        w.earlierRuns[0].head_repository = { id: 4 };
+      }],
+      ['green rerun of a failed macOS job', 'manifest', (w) => {
+        head('failure', 'success')(w);
+        w.headRuns[0].jobs.unshift(attempt(300, 0, 'success', 2));
+      }],
+      ['running rerun of a green job on main', 'manifest', (w) => { w.mainRuns[0].jobs.push(attempt(200, 1, 'running', 2)); }],
+      ['running jobs on main after a green run', 'manifest', main(['running', 'queued'], ['success', 'success'])],
+      ['older failure on main before a success', 'manifest', main(['starved', 'success'], ['success', 'failure'], ['failure', 'success'])],
+      ['starved job that GitHub still requires', 'version3', (w) => {
+        w.required.push({ context: MACOS_JOBS[0], app_id: 5 });
+        w.checkRuns.push({ id: 11, name: MACOS_JOBS[0], status: 'completed', conclusion: 'cancelled', app: { id: 5 } });
+        head('starved', 'success')(w);
+      }],
+      ['fix for a red main', 'manifest', (w) => {
+        run(w.io, ['verdict', '7', '--result', 'pass', '--checks', FIXES_MAIN, '--manifest', w.file('manifest.json')]);
+        main(['failure', 'failure'])(w);
+      }],
+    ]) {
+      test(`accepted ${name}`, (world) => {
+        accept(world, kind);
+        plant(world);
+        world.writes = [];
+        run(world.io, MERGE);
+        expect(world.writes.length === 1 && world.writes[0][1] === 'merge', 'did not merge');
+      });
+    }
+    for (const [name, plant, reruns] of [
+      ['no runner', main(['success', 'starved'], ['success', 'success']), [101]],
+      ['two jobs without a runner', main(['starved', 'starved']), [100, 101]],
+      ['two attempts without a runner', (w) => { main(['success', 'starved'])(w); w.mainRuns[0].jobs.push(attempt(200, 1, 'starved', 2)); }, [200]],
+      ['a second rerun that GitHub refuses', (w) => { main(['starved', 'starved'])(w); w.refuseWrite = (args) => args.at(-1).includes('/101/'); }, [100]],
+      ['only an older run without a runner', main(['success', 'success'], ['starved', 'starved']), []],
+      ['a failure', main(['success', 'failure']), []],
+      ['an unfinished run', (w) => { main(['success', 'starved'])(w); w.mainRuns[0].status = 'in_progress'; }, []],
+    ]) {
+      test(`rerun-main with ${name}`, (world) => {
+        plant(world);
+        run(world.io, ['rerun-main', '--dry-run']);
+        expectWrites(world);
+        run(world.io, ['rerun-main']);
+        expectWrites(world, ...reruns.map((id) => ['api', '--method', 'POST', `repos/o/r/actions/jobs/${id}/rerun`]));
+      });
+    }
+    test('rerun-main that GitHub refuses', (world) => {
+      main(['starved', 'starved'])(world);
+      world.refuseWrite = () => true;
+      let error;
+      try {
+        run(world.io, ['rerun-main']);
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error?.message === 'refused by GitHub', 'hid the refusal');
+    });
+    test('rerun-main without runs on main', (world) => {
+      world.mainRuns = [];
+      expectRefusal(world, 'main-unknown', ['rerun-main']);
+    });
+    test('rerun-main from a changed gate', (world) => {
+      world.scripts[0].sha = MOVED;
+      expectRefusal(world, 'not-from-main', ['rerun-main']);
+    });
     test('manifest pass without a finish time after a fail', (world) => {
       delete world.manifest.finishedAt;
       saveManifest(world);
