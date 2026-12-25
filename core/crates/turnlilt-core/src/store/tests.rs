@@ -7,21 +7,44 @@ use super::*;
 
 const CHILD_PROFILE: &str = "TURNLILT_TEST_INTERRUPTED_PROFILE";
 const CHILD_STAGE: &str = "TURNLILT_TEST_INTERRUPTED_STAGE";
+const OLD: [i64; 2] = [1, 2];
 
-/// The version 1 tables with one saved change. Version 1 named its single setting differently.
-/// The migration never reads that column.
-fn v1_store() -> TempDir {
+/// The tables of an old version with one saved change. These texts never change again.
+/// Version 1 named its single setting differently. The migration never reads that column.
+fn old_store(version: i64) -> TempDir {
     let profile = TempDir::new().unwrap();
     raw(&profile)
-        .execute_batch(
-            "CREATE TABLE preferences (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                removed_setting INTEGER NOT NULL,
-                revision INTEGER NOT NULL
-            );
-            INSERT INTO preferences VALUES (1, 1, 7);
-            PRAGMA user_version = 1;",
-        )
+        .execute_batch(match version {
+            1 => {
+                "CREATE TABLE preferences (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    removed_setting INTEGER NOT NULL,
+                    revision INTEGER NOT NULL
+                );
+                INSERT INTO preferences VALUES (1, 1, 7);
+                PRAGMA user_version = 1;"
+            }
+            2 => {
+                "CREATE TABLE panel_bounds (
+                    display TEXT PRIMARY KEY,
+                    left REAL NOT NULL,
+                    top REAL NOT NULL,
+                    width REAL NOT NULL,
+                    height REAL NOT NULL
+                );
+                CREATE TABLE preferences (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    preferred_display TEXT REFERENCES panel_bounds (display),
+                    hide_shortcut TEXT,
+                    revision INTEGER NOT NULL
+                );
+                INSERT INTO panel_bounds VALUES ('left', 0.1, 0.2, 0.3, 0.4);
+                INSERT INTO panel_bounds VALUES ('right', 0.5, 0.25, 0.3, 0.4);
+                INSERT INTO preferences VALUES (1, 'right', 'control+J', 7);
+                PRAGMA user_version = 2;"
+            }
+            _ => unreachable!(),
+        })
         .unwrap();
     profile
 }
@@ -30,61 +53,158 @@ fn raw(profile: &TempDir) -> Connection {
     Connection::open(profile.path().join(DATABASE_FILE)).unwrap()
 }
 
-/// Schema version, the removed setting and the revision.
-fn v1_row(path: PathBuf) -> (i64, i64, i64) {
+fn backup(profile: &TempDir, version: i64) -> PathBuf {
+    let name = format!("{DATABASE_FILE}.v{version}-backup");
+    assert!(version != 1 || name == V1_BACKUP_FILE);
+    profile.path().join(name)
+}
+
+fn suffixed(path: PathBuf, suffix: &str) -> PathBuf {
+    let mut path = path.into_os_string();
+    path.push(suffix);
+    path.into()
+}
+
+/// The schema version and every row of the old tables, as text.
+fn content(path: &Path) -> (i64, Vec<String>) {
     let conn = Connection::open(path).unwrap();
     let version = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    conn.query_row(
-        "SELECT removed_setting, revision FROM preferences",
-        [],
-        |row| Ok((version, row.get(0)?, row.get(1)?)),
-    )
-    .unwrap()
+    let query = match version {
+        1 => "SELECT id || '|' || removed_setting || '|' || revision FROM preferences",
+        _ => {
+            "SELECT concat_ws('|', id, preferred_display, hide_shortcut, revision) FROM preferences
+             UNION ALL
+             SELECT concat_ws('|', display, left, top, width, height) FROM panel_bounds"
+        }
+    };
+    let rows = conn
+        .prepare(query)
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    (version, rows)
 }
 
-fn assert_still_v1(profile: &TempDir) {
-    assert_eq!(v1_row(profile.path().join(DATABASE_FILE)), (1, 1, 7));
+fn old_content(version: i64) -> (i64, Vec<String>) {
+    let rows: &[&str] = match version {
+        1 => &["1|1|7"],
+        _ => &[
+            "1|right|control+J|7",
+            "left|0.1|0.2|0.3|0.4",
+            "right|0.5|0.25|0.3|0.4",
+        ],
+    };
+    (version, rows.iter().map(|row| (*row).to_owned()).collect())
 }
 
-fn assert_migrates(profile: &TempDir) {
+fn assert_still_old(profile: &TempDir, version: i64) {
+    assert_eq!(
+        content(&profile.path().join(DATABASE_FILE)),
+        old_content(version)
+    );
+}
+
+/// What a store from `version` holds after the migration, whatever was interrupted before.
+fn assert_migrates(profile: &TempDir, version: i64) {
     let preferences = Store::open(profile.path()).unwrap().preferences().unwrap();
-    assert_eq!(preferences.revision, 7);
-    assert_eq!(preferences.placement, PanelPlacement::default());
-    assert_eq!(preferences.hide_shortcut, Some(Shortcut::DEFAULT));
-    assert_eq!(v1_row(profile.path().join(V1_BACKUP_FILE)), (1, 1, 7));
-    assert!(!profile.path().join(PARTIAL_BACKUP_FILE).exists());
+    let bounds = |left, top| RelativeBounds {
+        left,
+        top,
+        width: 0.3,
+        height: 0.4,
+    };
+    let (placement, shortcut) = match version {
+        1 => (PanelPlacement::default(), Some(Shortcut::DEFAULT)),
+        _ => (
+            PanelPlacement {
+                preferred_display: Some("right".into()),
+                displays: [
+                    ("left".into(), bounds(0.1, 0.2)),
+                    ("right".into(), bounds(0.5, 0.25)),
+                ]
+                .into_iter()
+                .collect(),
+            },
+            Some("control+J".parse().unwrap()),
+        ),
+    };
+    let expected = Preferences {
+        placement,
+        hide_shortcut: shortcut,
+        keep_audio: KeepAudio::Off,
+        revision: 7,
+    };
+    assert_eq!(preferences, expected);
+    assert_eq!(content(&backup(profile, version)), old_content(version));
+    for passed in version..SCHEMA_VERSION {
+        assert_eq!(content(&backup(profile, passed)).0, passed);
+        assert!(!suffixed(backup(profile, passed), ".partial").exists());
+    }
+    assert!(!profile.path().join(crate::media::MEDIA_DIR).exists());
 }
 
-fn assert_migration_fails(profile: &TempDir, reached: Reached) {
+fn assert_migration_fails(profile: &TempDir, version: i64, reached: Reached) {
     let error = Store::open_with(profile.path(), reached).err().unwrap();
     assert_eq!(error.code(), ErrorCode::StoreMigrationFailed);
-    assert_still_v1(profile);
+    assert_still_old(profile, version);
+}
+
+/// Every table and index, without differences in line breaks and indentation.
+fn schema(profile: &TempDir) -> Vec<(String, String)> {
+    raw(profile)
+        .prepare("SELECT name, coalesce(sql, '') FROM sqlite_master ORDER BY name")
+        .unwrap()
+        .query_map([], |row| {
+            let sql: String = row.get(1)?;
+            let words: Vec<_> = sql.split_whitespace().collect();
+            Ok((row.get(0)?, words.join(" ")))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
 }
 
 #[test]
-fn v1_store_migrates_once_and_keeps_a_backup() {
-    let profile = v1_store();
-    assert_migrates(&profile);
-    let mut store = Store::open(profile.path()).unwrap();
-    store.set_hide_shortcut(None).unwrap();
-    drop(store);
-    let preferences = Store::open(profile.path()).unwrap().preferences().unwrap();
-    assert_eq!((preferences.hide_shortcut, preferences.revision), (None, 8));
+fn an_old_store_migrates_once_and_keeps_every_backup() {
+    let new = TempDir::new().unwrap();
+    drop(Store::open(new.path()).unwrap());
+    for version in OLD {
+        let profile = old_store(version);
+        assert_migrates(&profile, version);
+        assert_eq!(schema(&profile), schema(&new), "same tables as a new store");
+        let mut store = Store::open(profile.path()).unwrap();
+        store.set_hide_shortcut(None).unwrap();
+        drop(store);
+        let preferences = Store::open(profile.path()).unwrap().preferences().unwrap();
+        assert_eq!((preferences.hide_shortcut, preferences.revision), (None, 8));
+    }
 }
 
 #[test]
 fn restored_backup_opens_as_the_old_store() {
-    let profile = v1_store();
-    assert_migrates(&profile);
-    fs::copy(
-        profile.path().join(V1_BACKUP_FILE),
-        profile.path().join(DATABASE_FILE),
-    )
-    .unwrap();
-    assert_still_v1(&profile);
-    assert_migrates(&profile);
+    for version in OLD {
+        let profile = old_store(version);
+        assert_migrates(&profile, version);
+        fs::copy(
+            backup(&profile, version),
+            profile.path().join(DATABASE_FILE),
+        )
+        .unwrap();
+        assert_still_old(&profile, version);
+        assert_migrates(&profile, version);
+    }
+}
+
+/// The version that is being left behind at this point.
+fn leaving(stage: Stage, conn: &Connection) -> i64 {
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    version - i64::from(stage == Stage::BeforeCommit)
 }
 
 /// Does nothing on its own. The next test runs it in a process of its own, which dies in the
@@ -96,7 +216,7 @@ fn interrupted_child() {
     };
     let stage = std::env::var(CHILD_STAGE).unwrap();
     let _ = Store::open_with(Path::new(&profile), &|reached, conn| {
-        if format!("{reached:?}") == stage {
+        if format!("{} {reached:?}", leaving(reached, conn)) == stage {
             // Puts the changed pages in the store file, so that only the journal can undo them.
             conn.cache_flush().unwrap();
             std::process::abort();
@@ -105,137 +225,162 @@ fn interrupted_child() {
 }
 
 #[test]
-fn interrupted_migration_leaves_a_usable_v1_store() {
-    for stage in [
-        Stage::Start,
-        Stage::BackupWritten,
-        Stage::BackupReady,
-        Stage::BeforeCommit,
-    ] {
-        let profile = v1_store();
-        let stage_name = format!("{stage:?}");
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "store::tests::interrupted_child"])
-            .envs([
-                (CHILD_PROFILE, profile.path().as_os_str()),
-                (CHILD_STAGE, stage_name.as_ref()),
-            ])
-            .output()
-            .unwrap();
-        assert!(!child.status.success(), "the child must die at {stage:?}");
-        let journal = profile.path().join(format!("{DATABASE_FILE}-journal"));
-        let half_written = fs::metadata(journal).is_ok_and(|file| file.len() > 0);
-        assert_eq!(half_written, stage == Stage::BeforeCommit, "{stage:?}");
-        assert_still_v1(&profile);
-        assert_migrates(&profile);
+fn interrupted_migration_leaves_a_usable_old_store() {
+    // A version 1 store takes two migrations. The second one starts from a whole version 2.
+    for (version, step) in [(1, 1), (1, 2), (2, 2)] {
+        for stage in [
+            Stage::Start,
+            Stage::BackupWritten,
+            Stage::BackupReady,
+            Stage::BeforeCommit,
+        ] {
+            let profile = old_store(version);
+            let stage_name = format!("{step} {stage:?}");
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "store::tests::interrupted_child"])
+                .envs([
+                    (CHILD_PROFILE, profile.path().as_os_str()),
+                    (CHILD_STAGE, stage_name.as_ref()),
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                !child.status.success(),
+                "the child must die at {stage_name}"
+            );
+            let journal = profile.path().join(format!("{DATABASE_FILE}-journal"));
+            let half_written = fs::metadata(journal).is_ok_and(|file| file.len() > 0);
+            if step == version {
+                assert_eq!(half_written, stage == Stage::BeforeCommit, "{stage_name}");
+                assert_still_old(&profile, version);
+            } else {
+                // The first migration leaves its finished journal behind.
+                assert!(half_written, "{stage_name}");
+                assert_eq!(content(&profile.path().join(DATABASE_FILE)).0, step);
+            }
+            assert_migrates(&profile, version);
+            // Repeating the interrupted part added no second copy.
+            for passed in version..SCHEMA_VERSION {
+                assert!(!suffixed(backup(&profile, passed), "-2").exists());
+            }
+        }
     }
 }
 
 #[test]
 fn full_disk_during_migration_changes_nothing() {
-    let profile = v1_store();
-    // SQLite reports SQLITE_FULL at this limit, as it does for a full disk.
-    assert_migration_fails(&profile, &|stage, conn| {
-        if stage == Stage::BackupReady {
-            let pages: i64 = conn
-                .pragma_query_value(None, "page_count", |row| row.get(0))
-                .unwrap();
-            conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(()))
-                .unwrap();
-        }
-    });
-    assert_migrates(&profile);
+    for version in OLD {
+        let profile = old_store(version);
+        // SQLite reports SQLITE_FULL at this limit, as it does for a full disk.
+        assert_migration_fails(&profile, version, &|stage, conn| {
+            if stage == Stage::BackupReady {
+                let pages: i64 = conn
+                    .pragma_query_value(None, "page_count", |row| row.get(0))
+                    .unwrap();
+                conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(()))
+                    .unwrap();
+            }
+        });
+        assert_migrates(&profile, version);
+    }
 }
 
 #[test]
 fn migration_needs_a_backup() {
-    let profile = v1_store();
-    // A directory in the way stops the copy on every OS.
-    let obstacle = profile.path().join(PARTIAL_BACKUP_FILE);
-    fs::create_dir(&obstacle).unwrap();
-    fs::write(obstacle.join("x"), b"").unwrap();
-    assert_migration_fails(&profile, &|_, _| {});
-    fs::remove_dir_all(obstacle).unwrap();
-    assert_migrates(&profile);
+    for version in OLD {
+        let profile = old_store(version);
+        // A directory in the way stops the copy on every OS.
+        let obstacle = suffixed(backup(&profile, version), ".partial");
+        fs::create_dir(&obstacle).unwrap();
+        fs::write(obstacle.join("x"), b"").unwrap();
+        assert_migration_fails(&profile, version, &|_, _| {});
+        fs::remove_dir_all(obstacle).unwrap();
+        assert_migrates(&profile, version);
+    }
 }
 
 #[test]
 fn a_backup_with_the_wrong_version_or_content_stops_the_migration() {
     // Offsets in the SQLite file header: the last byte of the user version, and of the number of
     // unused pages, which only the integrity check reads.
-    for damaged in [63, 39] {
-        let profile = v1_store();
-        let partial = profile.path().join(PARTIAL_BACKUP_FILE);
-        assert_migration_fails(&profile, &|stage, _| {
+    for (version, damaged) in [(1, 63), (1, 39), (2, 63), (2, 39)] {
+        let profile = old_store(version);
+        let partial = suffixed(backup(&profile, version), ".partial");
+        assert_migration_fails(&profile, version, &|stage, _| {
             if stage == Stage::BackupWritten {
                 let mut bytes = fs::read(&partial).unwrap();
                 bytes[damaged] = 9;
                 fs::write(&partial, bytes).unwrap();
             }
         });
-        assert!(!profile.path().join(V1_BACKUP_FILE).exists(), "{damaged}");
-        assert_migrates(&profile);
+        assert!(!backup(&profile, version).exists(), "{version} {damaged}");
+        assert_migrates(&profile, version);
     }
 }
 
 #[test]
 fn an_existing_file_with_the_backup_name_is_kept() {
-    let profile = v1_store();
-    let second = profile.path().join(format!("{V1_BACKUP_FILE}-2"));
-    let third = profile.path().join(format!("{V1_BACKUP_FILE}-3"));
-    fs::write(profile.path().join(V1_BACKUP_FILE), b"mine").unwrap();
-    fs::create_dir(&second).unwrap();
-    drop(Store::open(profile.path()).unwrap());
-    assert_eq!(
-        fs::read(profile.path().join(V1_BACKUP_FILE)).unwrap(),
-        b"mine"
-    );
-    assert!(second.is_dir());
-    assert_eq!(v1_row(third), (1, 1, 7));
+    for version in OLD {
+        let profile = old_store(version);
+        let first = backup(&profile, version);
+        let second = suffixed(first.clone(), "-2");
+        fs::write(&first, b"mine").unwrap();
+        fs::create_dir(&second).unwrap();
+        drop(Store::open(profile.path()).unwrap());
+        assert_eq!(fs::read(&first).unwrap(), b"mine");
+        assert!(second.is_dir());
+        assert_eq!(content(&suffixed(first, "-3")), old_content(version));
+    }
 }
 
 #[test]
 fn an_older_backup_is_kept_and_a_repeated_one_is_not_copied_again() {
-    let profile = v1_store();
-    let second = profile.path().join(format!("{V1_BACKUP_FILE}-2"));
-    // Fails after the backup each time, as on a full disk.
-    for _ in 0..3 {
-        assert_migration_fails(&profile, &|stage, conn| {
-            if stage == Stage::BackupReady {
-                conn.pragma_update(None, "query_only", true).unwrap();
-            }
-        });
-        assert!(profile.path().join(V1_BACKUP_FILE).exists());
-        assert!(!second.exists());
+    for version in OLD {
+        let profile = old_store(version);
+        let first = backup(&profile, version);
+        let second = suffixed(first.clone(), "-2");
+        // Fails after the backup each time, as on a full disk.
+        for _ in 0..3 {
+            assert_migration_fails(&profile, version, &|stage, conn| {
+                if stage == Stage::BackupReady {
+                    conn.pragma_update(None, "query_only", true).unwrap();
+                }
+            });
+            assert!(first.exists());
+            assert!(!second.exists());
+        }
+        raw(&profile)
+            .execute_batch("UPDATE preferences SET revision = 8;")
+            .unwrap();
+        let changed = content(&profile.path().join(DATABASE_FILE));
+        drop(Store::open(profile.path()).unwrap());
+        assert_eq!(content(&first), old_content(version));
+        assert_eq!(content(&second), changed);
     }
-    raw(&profile)
-        .execute_batch("UPDATE preferences SET revision = 8;")
-        .unwrap();
-    drop(Store::open(profile.path()).unwrap());
-    assert_eq!(v1_row(profile.path().join(V1_BACKUP_FILE)), (1, 1, 7));
-    assert_eq!(v1_row(second), (1, 1, 8));
 }
 
 #[cfg(unix)]
 #[test]
 fn read_only_profile_is_not_migrated() {
     use std::os::unix::fs::PermissionsExt;
-    let profile = v1_store();
-    let set = |mode| {
-        fs::set_permissions(profile.path(), fs::Permissions::from_mode(mode)).unwrap();
-    };
-    set(0o555);
-    let result = Store::open(profile.path());
-    set(0o755);
-    let error = result.err().unwrap();
-    assert_eq!(error.code(), ErrorCode::StoreMigrationFailed);
-    assert_still_v1(&profile);
-    assert_migrates(&profile);
+    for version in OLD {
+        let profile = old_store(version);
+        let set = |mode| {
+            fs::set_permissions(profile.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(0o555);
+        let result = Store::open(profile.path());
+        set(0o755);
+        let error = result.err().unwrap();
+        assert_eq!(error.code(), ErrorCode::StoreMigrationFailed);
+        assert_still_old(&profile, version);
+        assert_migrates(&profile, version);
+    }
 }
 
 #[test]
 fn a_v1_store_without_its_row_is_refused_unchanged() {
-    let profile = v1_store();
+    let profile = old_store(1);
     raw(&profile)
         .execute_batch("DELETE FROM preferences;")
         .unwrap();
