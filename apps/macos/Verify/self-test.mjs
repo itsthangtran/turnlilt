@@ -72,6 +72,7 @@ function testCounts(report) {
     ['Swift suites without tests', 'swift', xctest('Executed 0 tests, with 0 failures') + none, ['tests-ran', 0, 0, 0]],
     ['a failed build', 'build', 'error', ['command-succeeded'], 1],
     ['a build without output', 'build', '', ['log-written']],
+    ['a clean lint, which has no counts', 'capture-lint', 'Finished', [undefined]],
   ]) {
     const { failedCheck, passed, failed, skipped } = judge(id, code, output);
     report(`${name}: ${expected[0] ?? 'passes'}`, [failedCheck, passed, failed, skipped].every((value, i) => value === expected[i]));
@@ -118,8 +119,8 @@ function testCiCommands(report, root) {
   report('a workflow that does not parse stops a complete run',
     /not valid YAML/.test(ciChange(workflow.replace('run: cargo fmt --all --check', 'run: cargo fmt a::'), pinned)));
   const updated = pinned.replace('--no-fail-fast', '--workspace');
-  report('a pinned copy that suites.mjs does not repeat stops a complete run',
-    /^SUITES or CI_ENV/.test(ciChange(workflow.replace('--no-fail-fast', '--workspace'), updated)));
+  report('a pinned copy that suites.json does not repeat stops a complete run',
+    /^suites\.json or CI_ENV/.test(ciChange(workflow.replace('--no-fail-fast', '--workspace'), updated)));
 }
 
 function testEnvironment(report) {
