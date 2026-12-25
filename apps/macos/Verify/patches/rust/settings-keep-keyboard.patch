@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/windows.rs
 +++ b/apps/turnlilt/src/windows.rs
-@@ -60,7 +60,7 @@
+@@ -61,7 +61,7 @@
              .macos_window(
                  MacWindowOptions::default().collection_behavior(platform::MOVE_TO_ACTIVE_SPACE),
              )
