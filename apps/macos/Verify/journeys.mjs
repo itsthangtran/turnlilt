@@ -10,6 +10,7 @@ const SAMPLE_HEADER = 'Sample Data, Not Recording';
 const SAMPLE = 'Sample Data';
 const START = 'Start Meeting';
 const DISMISS = 'Dismiss';
+const SHARE_QUESTION = 'Show suggestions while you share your screen?';
 const SWITCH_NOW = 'Switch Without Asking';
 const switchItem = (title) => `Switch to ${title}…`;
 const RECORDING = /^Recording · (?:under 1|\d+) min$/;
@@ -493,7 +494,7 @@ export const JOURNEYS = {
       const app = t.launch(profile, { sample: true });
       const asking = await t.act(app, menu('Start Sharing'), menu(SHOW), answer('Cancel'));
       const [, asked, cancelled] = asking.after;
-      t.check('warning-shown', same(asked.warning?.buttons, ['Show', 'Cancel']), 'Show asks first');
+      t.check('warning-shown', asked.warning?.title === SHARE_QUESTION && same(asked.warning.buttons, ['Show', 'Cancel']), `Show asks "${SHARE_QUESTION}" first`);
       t.check('cancel-is-default', asked.warning.defaultButton === 'Cancel', 'Return presses Cancel');
       t.check('cancel-keeps-hidden', !cancelled.warning && asking.actions.slice(1).every(hiddenThroughout), 'Cancel keeps it hidden');
       const seen = await t.act(app, menu(SHOW), answer('Show'), button(HIDE), menu('End Sharing'), menu(SHOW));
