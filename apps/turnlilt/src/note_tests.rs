@@ -1,4 +1,4 @@
-use turnlilt_core::session::{Generation, OutcomeKind};
+use turnlilt_core::session::{Generation, NoteId, OutcomeKind, SavedSetup, SessionId};
 
 use super::*;
 use crate::note_samples::{MIC, OTHERS, START, gap, said, saying, talk, view};
@@ -69,7 +69,10 @@ fn a_revision_replaces_the_words_under_the_same_key() {
 fn gaps_stand_where_words_are_missing_and_the_speaker_is_named_again() {
     let transcript = view(
         1,
-        vec![said(1, OTHERS, 4, "Before."), said(2, OTHERS, 500, "After.")],
+        vec![
+            said(1, OTHERS, 4, "Before."),
+            said(2, OTHERS, 500, "After."),
+        ],
         vec![
             gap(MIC, 0, Some(600), GapReason::NotOpened),
             gap(OTHERS, 420, Some(480), GapReason::AudioLost),
@@ -187,7 +190,11 @@ fn the_time_of_day_follows_the_user() {
     assert_eq!(hanoi.time(START), "17:00");
     assert_eq!(UTC.date(START, START), "Mon, 14 Dec");
     let late = START + 8 * 3_600_000;
-    assert_eq!(hanoi.date(late, late), "Tue, 15 Dec", "the day is local too");
+    assert_eq!(
+        hanoi.date(late, late),
+        "Tue, 15 Dec",
+        "the day is local too"
+    );
     let next_year = START + 31 * 86_400_000;
     assert_eq!(UTC.date(START, next_year), "Mon, 14 Dec 2026");
 }
@@ -211,7 +218,11 @@ fn kept_audio_without_a_note_has_a_date_and_a_size() {
             "Its date is unknown · under 1 MB. It’s still on this Mac.",
         ),
         (
-            vec![kept(Some(90), 700_000_000), kept(Some(2), 560_000_000), kept(None, 0)],
+            vec![
+                kept(Some(90), 700_000_000),
+                kept(Some(2), 560_000_000),
+                kept(None, 0),
+            ],
             "Audio of 3 recordings was kept without their notes.",
             "The newest was recorded until Mon, 14 Dec, 10:40 · 1.2 GB in all. It’s still on this Mac.",
         ),
@@ -226,7 +237,10 @@ fn kept_audio_without_a_note_has_a_date_and_a_size() {
 fn an_outcome_names_the_state_only_when_nothing_is_missing() {
     let outcome = Outcome {
         generation: Generation(1),
-        saved: None,
+        saved: SavedSetup {
+            session: SessionId([2; 16]),
+            note: NoteId([1; 16]),
+        },
         title: "Weekly Sync".into(),
         kind: OutcomeKind::Saved,
         length: Duration::from_secs(2520),
@@ -237,7 +251,10 @@ fn an_outcome_names_the_state_only_when_nothing_is_missing() {
     };
     let date = "Mon, 14 Dec · 10:00–10:42";
     let saved = header(SessionState::Saved, Some(&outcome));
-    assert_eq!((saved.line.as_str(), saved.sign), ("Saved · 42 min", Some(Icon::Done)));
+    assert_eq!(
+        (saved.line.as_str(), saved.sign),
+        ("Saved · 42 min", Some(Icon::Done))
+    );
     let reopened = header(SessionState::Saved, None);
     assert_eq!((reopened.line.as_str(), reopened.sign), (date, None));
     let lost = header(SessionState::Recoverable, Some(&outcome));
@@ -246,6 +263,9 @@ fn an_outcome_names_the_state_only_when_nothing_is_missing() {
     assert_eq!(message.title, "Saved up to 31:02.");
     assert_eq!(message.sign, Icon::Warning);
     let failed = header(SessionState::Failed, None);
-    assert_eq!(failed.message.unwrap().title, "This meeting couldn’t be saved.");
+    assert_eq!(
+        failed.message.unwrap().title,
+        "This meeting couldn’t be saved."
+    );
     assert_eq!(failed.empty, "", "nothing says that nobody spoke");
 }

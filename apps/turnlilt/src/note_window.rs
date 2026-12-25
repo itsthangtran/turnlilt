@@ -3,14 +3,12 @@
 //! Words are replaced in place, and rows are found by their keys, so whatever the user is reading
 //! stays where it is while text above and below it changes.
 
-use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::stand_in::notes::Note;
+use crate::stand_in::transcript::TranscriptView;
 use rune::{Cx, El, GrowthSpec, HourCycle, ScrollSpec, Tx, col, el, row, text};
-use turnlilt_core::State;
-use turnlilt_core::notes::Note;
-use turnlilt_core::session::Generation;
-use turnlilt_core::transcript::TranscriptView;
+use turnlilt_core::session::{Generation, MeetingState};
 
 use crate::app::Ui;
 use crate::controls::{
@@ -20,6 +18,7 @@ use crate::meeting_text;
 use crate::note::{
     self, Clock, Content, Header, Missing, Part, Row, SpeechState, epoch_ms, gap_text, speaker,
 };
+use crate::stand_in::KeptAudio;
 
 pub const SIZE: (f32, f32) = (760.0, 640.0);
 pub const MIN_SIZE: (f32, f32) = (480.0, 400.0);
@@ -32,7 +31,9 @@ const LINE: f32 = 56.0;
 #[derive(Default)]
 pub struct NotePane {
     /// The newest state of the core.
-    pub state: Option<Arc<State>>,
+    pub meeting: Option<MeetingState>,
+    /// Recordings that no note knows about.
+    pub kept_audio: Vec<KeptAudio>,
     pub stored: Option<Note>,
     live: Option<Live>,
     rows: Vec<Row>,
@@ -90,13 +91,13 @@ impl NotePane {
     }
 
     fn header(&self, clock: &Clock, now: SystemTime) -> Option<Header> {
-        let meeting = self.state.as_ref().map(|state| &state.meeting);
+        let meeting = self.meeting.as_ref();
         if let Some(live) = meeting.and_then(|state| note::live_header(state, now)) {
             return Some(live);
         }
         let stored = &self.stored.as_ref()?.summary;
         let outcome = meeting.and_then(|state| state.outcome.as_ref());
-        let outcome = outcome.filter(|it| it.saved.is_some_and(|saved| saved.note == stored.id));
+        let outcome = outcome.filter(|it| it.saved.note == stored.id);
         Some(note::stored_header(stored, outcome, clock, now))
     }
 }
@@ -107,19 +108,23 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         offset: ui.note.offset,
         twelve_hours: cx.system_hour_cycle() == HourCycle::H12,
     };
-    let now_ms = cx.unix_ms();
-    let now = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(now_ms.max(0) as u64);
+    let now = cx.wall_time();
+    let now_ms = epoch_ms(now);
     let pane = &ui.note;
-    let meeting = pane.state.as_ref().map(|state| &state.meeting);
-    if let Some(started) = meeting.and_then(|it| it.meeting.as_ref()?.started_at) {
+    if let Some(started) = pane
+        .meeting
+        .as_ref()
+        .and_then(|it| it.meeting.as_ref()?.started_at)
+    {
         // The line says whole minutes, so it changes once a minute.
         let passed = now_ms - epoch_ms(started);
         cx.wake_at_unix(now_ms + 60_000 - passed.rem_euclid(60_000));
     }
-    let kept = pane.state.as_ref();
-    let kept = kept.and_then(|state| note::kept_audio(&state.kept_audio, &clock, now));
+    let kept = note::kept_audio(&pane.kept_audio, &clock, now);
     let header = pane.header(&clock, now);
-    let empty = header.as_ref().map_or("Your meeting notes appear here.", |it| it.empty);
+    let empty = header
+        .as_ref()
+        .map_or("Your meeting notes appear here.", |it| it.empty);
     let has_rows = header.is_some() && !pane.rows.is_empty();
     let page = col()
         .key("note")
@@ -193,7 +198,7 @@ fn top(header: &Header, colors: &Colors) -> El {
                 .font(LABEL)
                 .color(colors.base.text_secondary)
                 .wrap()
-                .shrink(1.0),
+                .shrink(),
         );
     let words = col()
         .grow(1.0)
@@ -251,11 +256,10 @@ fn line(row_: &Row, clock: &Clock, colors: &Colors) -> El {
 }
 
 fn margin_text(words: String, colors: &Colors) -> El {
-    row().w(TIMES).justify_end().child(
-        text(words)
-            .font(TIME)
-            .color(colors.base.text_tertiary),
-    )
+    row()
+        .w(TIMES)
+        .justify_end()
+        .child(text(words).font(TIME).color(colors.base.text_tertiary))
 }
 
 fn speech(words: &str, state: SpeechState, colors: &Colors) -> El {
@@ -266,7 +270,7 @@ fn speech(words: &str, state: SpeechState, colors: &Colors) -> El {
         .gap(2.0)
         .radius(12.0)
         .fill(colors.subtle)
-        .shrink(1.0)
+        .shrink()
         .child(
             text(words)
                 .font(SPEECH)

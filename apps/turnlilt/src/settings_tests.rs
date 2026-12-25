@@ -7,7 +7,7 @@ use turnlilt_core::Core;
 
 use super::*;
 use crate::saves::Saves;
-use crate::testing::{assert_nothing_is_cut, picture, saved_ui, ui, window, words};
+use crate::testing::{assert_nothing_is_cut, picture, saved_ui, settle, ui, window, words};
 
 type Answer = (Change, Result<Preferences, CoreError>);
 const TALL: (f32, f32) = (SIZE.0, 320.0);
@@ -40,7 +40,7 @@ impl Live {
     fn pick(&mut self, control: &str, item: Option<&str>) {
         self.window.click_by_role("combobox", control);
         self.window.resolve_popup(item).unwrap();
-        self.window.settle_all();
+        settle(&mut self.window);
     }
 
     fn answer(&mut self) {
@@ -50,7 +50,7 @@ impl Live {
 
     fn reply(&mut self, change: Change, result: Result<Preferences, CoreError>) {
         self.window.update(|ui, _| ui.saved(change, result));
-        self.window.settle_all();
+        settle(&mut self.window);
     }
 
     fn fail(&mut self) {

@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use rune::{App, Cx, El, ElementInfo, Env, HeadlessStepperConfig, Runtime};
+use rune::tooling::HeadlessStepperConfig;
+use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
 use turnlilt_core::Core;
 
 use crate::app::Ui;
@@ -26,10 +27,18 @@ pub fn saved_ui() -> Ui {
     ui
 }
 
+/// Draws until nothing moves. A long list adds its rows over a few frames.
+pub fn settle(window: &mut Runtime<Ui>) {
+    for _ in 0..4 {
+        window.frame(0.0);
+        window.settle_all();
+    }
+    window.frame(0.0);
+}
+
 pub fn window(ui: Ui, view: View, size: (f32, f32), dark: bool) -> Runtime<Ui> {
     let mut window = Runtime::new(ui, view, size, Env::new(dark, 2.0));
-    window.frame(0.0);
-    window.settle_all();
+    settle(&mut window);
     window
 }
 
@@ -59,12 +68,12 @@ pub fn assert_nothing_is_cut(window: &Runtime<Ui>, width: f32) {
 }
 
 /// Writes what the window looks like, when `TURNLILT_PICTURES` names a folder.
-pub fn picture(name: &str, view: View, size: (f32, f32), make: impl Fn() -> Ui + 'static + Copy) {
+pub fn picture(name: &str, view: View, size: (f32, f32), make: fn() -> Ui) {
     let Some(folder) = std::env::var_os("TURNLILT_PICTURES") else {
         return;
     };
     for dark in [false, true] {
-        let app = App::new(name.to_owned(), size, make, view);
+        let app = App::new(AppSpec::new(name.to_owned(), size, make, view));
         let mut stepper = app
             .headless_stepper(HeadlessStepperConfig {
                 size: Some(size),
@@ -78,7 +87,7 @@ pub fn picture(name: &str, view: View, size: (f32, f32), make: impl Fn() -> Ui +
             frame = stepper.step_and_read_rgba().unwrap();
         }
         let theme = if dark { "dark" } else { "light" };
-        let file = format!("{name}-{theme}-{}x{}.rgba", frame.width, frame.height);
-        std::fs::write(Path::new(&folder).join(file), &frame.bytes).unwrap();
+        let file = format!("{name}-{theme}-{}x{}.rgba", frame.0.width, frame.0.height);
+        std::fs::write(Path::new(&folder).join(file), &frame.0.bytes).unwrap();
     }
 }

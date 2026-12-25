@@ -109,7 +109,9 @@ pub fn view(_: &Ui, cx: &mut Cx<Ui>) -> El {
         .gap(8.0)
         .fill(colors.elevated)
         .window_drag()
-        .on_escape(move |ui: &mut Ui, tx: &mut Tx| answer(ui, warning, false, tx))
+        .modal_tx(false, move |ui: &mut Ui, tx: &mut Tx| {
+            answer(ui, warning, false, tx);
+        })
         .child(
             text(QUESTION)
                 .font(STRONG)

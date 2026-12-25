@@ -156,7 +156,7 @@ pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu 
             Some(*blocker),
         ),
         Some(Problem::NextNotStarted { title, blocker }) => (
-            Some(next_not_started(title, state.outcome.as_ref())),
+            Some(next_not_started(title.as_str(), state.outcome.as_ref())),
             // The sentence about the meeting before it already says this.
             (*blocker != Blocker::PreviousNotSaved).then(|| reason(*blocker)),
             Some(*blocker),
@@ -240,7 +240,7 @@ pub fn panel(state: &MeetingState) -> Panel {
             let outcome = state.outcome.as_ref();
             let failed = outcome.is_some_and(|it| it.kind == OutcomeKind::NotSaved);
             let sign = if failed { Icon::Error } else { Icon::Warning };
-            Some((sign, next_not_started(title, outcome)))
+            Some((sign, next_not_started(title.as_str(), outcome)))
         }
         _ if state.phase == Phase::Stopping => Some((Icon::Busy, "Saving…".to_owned())),
         _ if records => None,
@@ -326,7 +326,10 @@ pub fn missing(source: Source, state: &MeetingState) -> &'static str {
 }
 
 fn switch_blocked(state: &MeetingState) -> String {
-    let title = state.meeting.as_ref().map(|meeting| short(&meeting.title));
+    let title = state
+        .meeting
+        .as_ref()
+        .map(|meeting| short(meeting.title.as_str()));
     let title = title.unwrap_or_else(|| "This meeting".to_owned());
     format!("Couldn’t switch. {title} is still recording.")
 }
@@ -334,7 +337,7 @@ fn switch_blocked(state: &MeetingState) -> String {
 fn next_not_started(title: &str, after: Option<&Outcome>) -> String {
     let next = format!("{} did not start.", short(title));
     let Some(outcome) = after else { return next };
-    let previous = short(&outcome.title);
+    let previous = short(outcome.title.as_str());
     match outcome.kind {
         OutcomeKind::Saved => format!("{previous} is saved. {next}"),
         OutcomeKind::Incomplete => {

@@ -3,11 +3,11 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::stand_in::notes::{NoteSummary, SessionState};
+use crate::stand_in::transcript::{Gap, GapReason, Segment, Source, TranscriptView};
+use crate::stand_in::{KeptAudio, UserText};
 use rune::LocalTime;
-use turnlilt_core::KeptAudio;
-use turnlilt_core::notes::{NoteSummary, SessionState};
-use turnlilt_core::session::{self, MeetingState, Outcome, Phase, Problem};
-use turnlilt_core::transcript::{Gap, GapReason, Segment, Source, Text, TranscriptView};
+use turnlilt_core::session::{MeetingState, Outcome, Phase, Problem};
 
 use crate::controls::Icon;
 use crate::meeting_text::{clock, ending, length, may_be_open, missing, outcome_icon, recording};
@@ -90,8 +90,14 @@ pub struct Row {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
     /// Who speaks from here on, and when, from the start of the recording.
-    Speaker { source: Source, at: Duration },
-    Speech { text: Text, state: SpeechState },
+    Speaker {
+        source: Source,
+        at: Duration,
+    },
+    Speech {
+        text: UserText,
+        state: SpeechState,
+    },
     Gap(Missing),
 }
 
@@ -185,7 +191,7 @@ fn gap_row(index: usize, part: &Part, gap: &Gap) -> Row {
             source: gap.source,
             reason: gap.reason,
             at: part.started_at + gap.start_ns / 1_000_000,
-            length: gap.end_ns.map(|end| from_start(end - gap.start_ns)),
+            length: gap.end.map(|(_, end)| from_start(end - gap.start_ns)),
         }),
     }
 }
@@ -277,10 +283,8 @@ pub fn live_header(state: &MeetingState, now: SystemTime) -> Option<Header> {
         }),
         Some(Problem::InputMissing { source }) if state.phase == Phase::Recording => {
             let rest = match source {
-                session::Source::Microphone => "Others are still being recorded. Your voice isn’t.",
-                session::Source::SystemAudio => {
-                    "Your microphone is still being recorded. Others aren’t."
-                }
+                Source::Microphone => "Others are still being recorded. Your voice isn’t.",
+                Source::SystemAudio => "Your microphone is still being recorded. Others aren’t.",
             };
             Some(Message {
                 sign: Icon::Warning,
@@ -291,7 +295,7 @@ pub fn live_header(state: &MeetingState, now: SystemTime) -> Option<Header> {
         _ => None,
     };
     Some(Header {
-        title: meeting.title.clone(),
+        title: meeting.title.as_str().to_owned(),
         sign,
         line,
         message,
@@ -308,7 +312,10 @@ pub fn stored_header(
     now: SystemTime,
 ) -> Header {
     let last = note.sessions.last();
-    let started = note.sessions.first().map_or(note.created_at, |it| it.started_at);
+    let started = note
+        .sessions
+        .first()
+        .map_or(note.created_at, |it| it.started_at);
     let mut date = format!(
         "{} · {}",
         clock_.date(started, epoch_ms(now)),
@@ -370,7 +377,9 @@ pub fn kept_audio(kept: &[KeptAudio], clock: &Clock, now: SystemTime) -> Option<
         (count, written) => (
             format!("Audio of {count} recordings was kept without their notes."),
             match written {
-                Some(written) => format!("The newest was recorded until {written} · {size} in all."),
+                Some(written) => {
+                    format!("The newest was recorded until {written} · {size} in all.")
+                }
                 None => format!("Their dates are unknown · {size} in all."),
             },
         ),

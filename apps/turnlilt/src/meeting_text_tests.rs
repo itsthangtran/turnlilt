@@ -1,5 +1,6 @@
 use turnlilt_core::session::{
-    Generation, InputStatus, Meeting, OperationId, PendingSwitch, SwitchKind, SwitchPhase,
+    Generation, InputStatus, Meeting, NoteId, OperationId, PendingSwitch, SavedSetup, SessionId,
+    SwitchKind, SwitchPhase,
 };
 
 use super::*;
@@ -59,7 +60,10 @@ fn stopping() -> MeetingState {
 fn outcome(kind: OutcomeKind, seconds: u64) -> Outcome {
     Outcome {
         generation: Generation(1),
-        saved: None,
+        saved: SavedSetup {
+            session: SessionId([2; 16]),
+            note: NoteId([1; 16]),
+        },
         title: "Weekly Sync".into(),
         kind,
         length: Duration::from_secs(seconds),

@@ -1,8 +1,8 @@
-use rune::{App, Env, Key, KeyEvent, Runtime};
+use rune::{App, AppSpec, Env, Key, KeyEvent, Runtime};
 use turnlilt_core::{Core, Presentation};
 
 use super::*;
-use crate::testing::{assert_nothing_is_cut, element, picture, saved_ui, ui, words};
+use crate::testing::{assert_nothing_is_cut, element, picture, saved_ui, words};
 
 fn started(share: &str) -> PanelEvent {
     PanelEvent::SharingStarted {
@@ -19,10 +19,9 @@ fn ended(share: &str) -> PanelEvent {
 /// The app during a share, after Show Suggestions was chosen.
 fn asked_app() -> (Runtime<Ui>, String, tempfile::TempDir) {
     let profile = tempfile::tempdir().unwrap();
-    let mut ui = ui(profile.path());
-    ui.core = Some(std::sync::Arc::new(Core::open(profile.path()).unwrap()));
-    let app = App::new("Turnlilt", (100.0, 100.0), move || ui, |_, _| rune::el());
-    let mut app = app.headless_runtime((100.0, 100.0), Env::default());
+    let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| rune::el());
+    let mut app = App::new(spec).headless_runtime((100.0, 100.0), Env::default());
+    app.state.core = Some(std::sync::Arc::new(Core::open(profile.path()).unwrap()));
     app.frame(0.0);
     app.update(|ui, tx| {
         let meeting = PanelEvent::MeetingStarted {
@@ -64,16 +63,12 @@ fn return_and_escape_cancel_from_every_button() {
                     "Cancel is the default"
                 );
                 for _ in 0..tabs {
-                    window.key(KeyEvent::new(Key::Tab));
+                    window.key(KeyEvent::from(Key::Tab));
                     window.frame(0.0);
                 }
             });
-            // Return presses the focused button, as everywhere on the Mac.
-            if key == Key::Enter && tabs > 0 {
-                continue;
-            }
             app.with_window(&warning, |window| {
-                window.key(KeyEvent::new(key.clone()));
+                window.key(KeyEvent::from(key.clone()));
                 window.frame(0.0);
             });
             finished(&mut app, false, "the key");
@@ -91,6 +86,19 @@ fn only_show_shows_the_suggestions() {
     let (mut app, warning, _profile) = asked_app();
     assert!(app.request_close_window(&warning));
     finished(&mut app, false, "closing");
+}
+
+#[test]
+fn show_can_be_chosen_with_the_keyboard() {
+    let (mut app, warning, _profile) = asked_app();
+    app.with_window(&warning, |window| {
+        window.key(KeyEvent::from(Key::Tab));
+        window.frame(0.0);
+        assert!(element(window, "show").unwrap().focused);
+        window.key(KeyEvent::from(Key::Char(' ')));
+        window.frame(0.0);
+    });
+    finished(&mut app, true, "Space");
 }
 
 #[test]
