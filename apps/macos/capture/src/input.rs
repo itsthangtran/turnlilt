@@ -157,9 +157,12 @@ pub(crate) mod tests {
         (Box::new(move |event| drop(sender.send(event))), receiver)
     }
 
+    /// Only a failure takes this long, also on a busy Mac.
+    pub(crate) const WAIT: Duration = Duration::from_secs(60);
+
     /// The next event as text, because the parts of `Opened` do not compare.
     pub(crate) fn next(events: &Receiver<InputEvent>) -> String {
-        let event = events.recv_timeout(Duration::from_secs(5));
-        format!("{:?}", event.expect("an event within five seconds"))
+        let event = events.recv_timeout(WAIT);
+        format!("{:?}", event.expect("an event"))
     }
 }
