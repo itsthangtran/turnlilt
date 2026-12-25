@@ -52,8 +52,9 @@ pub trait PreferencesObserver: Send + Sync {
 
 /// The whole core. A client reads [`Core::state`] when [`Core::on_change`] wakes it.
 ///
-/// Dropping it closes every input and finishes the queued store work. After [`Core::quit`] wait
-/// for [`State::may_exit`] first; then the drop is quick, also when the disk hangs.
+/// Dropping it closes every input and finishes the queued store work, for at most a few seconds
+/// when the disk hangs. After [`Core::quit`] wait for [`State::may_exit`] first; then the drop is
+/// quick.
 pub struct Core {
     store: Arc<Mutex<Store>>,
     /// `None` only while the core is dropped.

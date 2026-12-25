@@ -577,6 +577,23 @@ fn quit_with_a_stuck_disk_lets_the_app_exit_and_the_next_launch_recovers() {
 }
 
 #[test]
+fn a_core_that_is_dropped_without_quit_does_not_wait_for_a_stuck_disk() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let store = Arc::clone(&rig.core.store);
+    let stuck = lock(&store);
+    rig.advance(2 * HOUR); // the store thread has work and waits for the disk
+    let (dropped, ended) = mpsc::channel();
+    thread::spawn(move || {
+        drop(rig);
+        dropped.send(()).unwrap();
+    });
+    let returned = ended.recv_timeout(PATIENCE);
+    drop(stuck);
+    assert_eq!(returned, Ok(()), "it waits for the disk");
+}
+
+#[test]
 fn quit_while_recording_saves_first() {
     let profile = TempDir::new().unwrap();
     let rig = Rig::open(&profile);
