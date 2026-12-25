@@ -1,0 +1,12 @@
+diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/src/store.rs
+--- a/core/crates/turnlilt-core/src/store.rs
++++ b/core/crates/turnlilt-core/src/store.rs
+@@ -99,7 +99,7 @@ impl Store {
+     fn migrate_v1(&mut self, dir: &Path, reached: Reached) -> Result<(), CoreError> {
+         let failed = || CoreError::new(ErrorCode::StoreMigrationFailed);
+         reached(Stage::Start, &self.conn);
+-        self.back_up(dir, reached).ok_or_else(failed)?;
++        let _ = self.back_up(dir, reached);
+         reached(Stage::BackupReady, &self.conn);
+         let migrate = |tx: Transaction<'_>| {
+             tx.execute_batch("ALTER TABLE preferences RENAME TO preferences_v1;")?;

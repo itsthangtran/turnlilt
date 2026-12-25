@@ -1,0 +1,24 @@
+diff --git a/apps/macos/Sources/Turnlilt/LivePanel.swift b/apps/macos/Sources/Turnlilt/LivePanel.swift
+--- a/apps/macos/Sources/Turnlilt/LivePanel.swift
++++ b/apps/macos/Sources/Turnlilt/LivePanel.swift
+@@ -17,7 +17,7 @@ final class LivePanel: NSPanel {
+     /// Called when assistive technology moves the panel, which is an explicit move by the user.
+     var movedByAssistant: () -> Void = {}
+ 
+-    override var canBecomeKey: Bool { false }
++    override var canBecomeKey: Bool { true }
+     override var canBecomeMain: Bool { false }
+ 
+     init() {
+diff --git a/apps/macos/Sources/Turnlilt/PanelController.swift b/apps/macos/Sources/Turnlilt/PanelController.swift
+--- a/apps/macos/Sources/Turnlilt/PanelController.swift
++++ b/apps/macos/Sources/Turnlilt/PanelController.swift
+@@ -70,7 +70,7 @@ final class PanelController: NSObject, NSWindowDelegate {
+             isPlacing = false
+         }
+         panel.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
+-        if !panel.isVisible { panel.orderFrontRegardless() }
++        if !panel.isVisible { panel.makeKeyAndOrderFront(nil) }
+     }
+ 
+     /// The system may already have moved the window to a remaining display. That is not a choice

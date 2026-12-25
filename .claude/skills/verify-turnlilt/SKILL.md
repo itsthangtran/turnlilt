@@ -1,12 +1,12 @@
 ---
 name: verify-turnlilt
-description: Prove a Turnlilt Mac app change through the real status menu, on the signed app with a temporary profile, and save evidence. Use before calling a change to apps/macos or core done, for "/verify-turnlilt", "verify the app", "run the journeys", or to check another session's exact commit. Covers the menu bar app only; core tests run with cargo.
+description: Prove a Turnlilt Mac app change through the real menu, panel and Settings, on the signed app with a temporary profile, and save evidence. Use before calling a change to apps/macos or core done, for "/verify-turnlilt", "verify the app", "run the journeys", or to check another session's exact commit. Covers the menu bar app only; core tests run with cargo.
 ---
 
 # verify-turnlilt
 
 Turnlilt is a menu bar app. `apps/macos/scripts/verify.sh` builds and signs it with a small driver app, Turnlilt Verify.
-The driver opens the real menu, chooses items and reports what the menu shows. Every command runs from the repository
+The driver uses the real menu, panel and Settings and reports what they show. Every command runs from the repository
 root. Read the [feature map](features/README.md) for what is covered.
 
 **Limits.** Turnlilt Verify may control Turnlilt only. Never ask for wider access and never open System Settings. Keep its
@@ -18,12 +18,22 @@ evidence stays in `.evidence/`, which Git ignores.
 ```sh
 apps/macos/scripts/verify.sh build               # build and sign both apps
 apps/macos/scripts/verify.sh run                 # build, then run every journey
-apps/macos/scripts/verify.sh run toggle quit     # build, then run the named journeys
+apps/macos/scripts/verify.sh run launch quit     # build, then run the named journeys
+apps/macos/scripts/verify.sh run @any-screen     # build, then run what works behind the lock
+apps/macos/scripts/verify.sh run @unlocked       # build, then run what needs an unlocked screen
 ```
 
-`run` needs no setup. It starts Turnlilt with an empty temporary profile and treats it as ready when the preference is
-usable or the menu shows a problem. It works while the screen is locked. The Mac must have one Apple Development
+`run` needs no setup. It starts Turnlilt with an empty temporary profile and treats it as ready when Settings is usable or
+the menu shows a problem. The Mac must have one Apple Development
 identity; with several, set `TURNLILT_SIGN_IDENTITY` to the certificate SHA-1. Never print that value.
+
+**The lock matters.** Behind the lock macOS shows the driver the menu and the size of each window, but not what is in a
+window, and no app can have the keyboard. Journeys that need either are in the group `@unlocked`. If one of them is
+requested while the screen is locked, `run` exits 2 before the first journey. Never keep the Mac awake or change its lock
+settings to get around this. Ask the owner to unlock it, then run the group in one go. If the owner
+agrees to leave the Mac unlocked, a separate `caffeinate -d -i -t <seconds>` may keep the screen
+on for that time. Never start `verify.sh` through `caffeinate`: it stays behind as a child of the runner, and cleanup then
+reports a process that did not stop.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -41,7 +51,8 @@ apps/macos/scripts/verify.sh doctor
 
 Run it first when anything looks wrong. It changes neither the apps nor the source, and exits 2 when it finds a missing
 identity, another running Turnlilt, a missing or stale build, a wrong signature, a missing permission, a second session
-or files from a killed run. It also says whether the screen is locked. On a fresh checkout, run `build` before it.
+or files from a killed run. It also says whether the screen is locked and which
+journeys that blocks. On a fresh checkout, run `build` before it.
 
 Doctor sees that the driver holds a permission. Only a journey proves that the permission covers Turnlilt: the first step
 exits 2 when macOS refuses.
@@ -56,20 +67,21 @@ Journeys are in `apps/macos/Verify/journeys.mjs`. Each one is a list of steps an
 apps/macos/scripts/verify.sh list
 ```
 
-The driver runs one step per launch: `inspect` opens and closes the menu, `toggle` chooses **Keep Suggestions Floating**,
-and `quit` chooses **Quit Turnlilt**. It finds items by title. When a title or message changes in the app, change it in
-`journeys.mjs` and, for the two actions, in `apps/macos/Verify/TurnliltVerify.swift`.
+The driver runs one step per launch. `inspect` opens and closes the menu, `act` runs a list of actions such as choosing a
+menu item, pressing a button in the panel or moving it, and `quit` chooses **Quit Turnlilt**. After each action it
+records every state until nothing changes. It finds controls by title. When a title or message changes in the app, change
+it in `journeys.mjs` and, for windows, Settings and Quit, in `apps/macos/Verify/TurnliltApp.swift`.
 
 To cover a new behavior:
 
-1. Add a journey that acts through the menu, then checks the menu and the side effect.
+1. Add a journey that acts as a user does, then checks what shows and the side effect. Set `unlocked: true` if it reads or
+   uses anything in a window.
 2. Add a fault that breaks the behavior: a patch in `apps/macos/Verify/patches/` and a line in `FAULTS` that names the
    check it must fail. Every journey needs at least one, and `self-test` rejects a journey without one.
 3. Run `apps/macos/scripts/verify.sh faults <fault>` and see it caught.
 4. Update the feature map.
 
-`launch` requires that no window is open. When a feature adds one, pass its title to `checkWindows` in the journeys that
-show it.
+`launch` requires that no window is open.
 
 Never weaken a check or repeat a failed run to get a pass. Report the failure with its check name.
 
@@ -79,13 +91,16 @@ Each run writes `.evidence/<commit>/<run-id>/`:
 
 - `manifest.json` has the kind, commit, `cleanTree`, tool versions, screen lock state, outcomes, timings, and the size and
   SHA-256 of every other file. It holds no paths outside the run, user names or signing data.
-- `<journey>/journey.json` has every check, menu state and stored row.
-- `<journey>/<step>.png` shows the open menu just before the step acts. A blank capture stops the run with exit code 2.
+- `<journey>/journey.json` has every check, state and stored row.
+- `<journey>/<step>-<name>.png` shows the open menu, the panel, the warning or Settings. A blank capture stops the run with
+  exit code 2.
 - `build.log` is the build output.
 
 A proof for a commit needs `kind: "run"`, `outcome: "pass"`, `cleanTree: true` and `fullSet: true` at that commit. A
 `faults` manifest is never a proof of the app: it runs some journeys only, and has `allFaults` instead of `fullSet`. Name
-the lock state from `environment.screen` with the result, because a locked screen proves nothing about an unlocked one.
+the lock state from `environment.screen` with the result, because a locked screen proves nothing about an unlocked one. A
+run of one group has `fullSet: false`: list the other group as not run. If `environment.screen` is `changed`, the screen was
+locked or unlocked during the run, and the unlocked journeys count as not run.
 Post only results that the manifest holds. Never post the other files.
 
 ## Cleanup
@@ -104,6 +119,7 @@ Only one session can run per user, across all worktrees. A second one exits 2 at
 ```sh
 apps/macos/scripts/verify.sh faults                       # every planted fault
 apps/macos/scripts/verify.sh faults hidden-write-error    # one fault
+apps/macos/scripts/verify.sh faults launch @unlocked      # every fault of a journey or group
 apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
 
@@ -112,6 +128,6 @@ and requires the journey to fail at the named check. A patch that no longer appl
 the same behavior in the new source.
 
 `self-test` starts look-alike processes and requires cleanup to stop ours and leave the others. It also requires blank
-captures to be rejected. Run it after you change the runner.
+captures to be rejected and every fault to apply to the current source. Run it after you change the runner.
 
 Adapted from the pstack `create-verification-skill`; see [NOTICE.md](NOTICE.md).

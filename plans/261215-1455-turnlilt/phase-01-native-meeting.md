@@ -44,7 +44,7 @@ dependencies: []
 | Ubuntu 24.04 | x64 | 10 | 0 | 0 |
 | Windows Server 2025 | x64 | 10 | 0 | 0 |
 
-The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers default, reopen, repeat, rollback, invalid requests, exclusive ownership, incompatible or unavailable stores, observer isolation, ordered drain and cancellation during delivery. The dependency gate also rejected the bindings graph. All three [Swift tests](../../apps/macos/Tests/TurnliltTests/PreferencesMenuTests.swift) passed:
+The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers default, reopen, repeat, rollback, invalid requests, exclusive ownership, incompatible or unavailable stores, observer isolation, ordered drain and cancellation during delivery. The dependency gate also rejected the bindings graph. All three [Swift tests](https://github.com/itsthangtran/turnlilt/blob/c250db2/apps/macos/Tests/TurnliltTests/PreferencesMenuTests.swift) passed:
 
 - `testTwoMenusAndDetachedObserver` checked that a click alone did not set the checkmark. Two menus observed one root. Closing the first left the second functional. Revision 1 could not overwrite revision 2.
 - `testCloseWhilePendingInvalidatesQueuedCallback` closed the menu with a request pending and a callback queued. The task was cancelled, the weak target was released and the detached item stayed disabled and unchecked.
@@ -62,3 +62,56 @@ The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers de
 | Thin C ABI | 2 | 1352 | 121422 |
 
 [Decision](../../docs/architecture/platform-boundary.md#binding-decision-and-delivery): use UniFFI for control messages. Keep the audio decision separate for S02.
+
+## S01 review
+
+**2026-12-25: author's record, not accepted.** The unlocked journeys now pass, and a fullscreen test call kept the keyboard throughout. The letters in it were synthetic, and the call kept the menu bar visible, which is not the usual setup. With the bar hidden nothing is proven. S01 stays open until the device checks pass and an independent verifier confirms the commit. All replies, meetings and sharing signals were made up. Nothing was recorded or sent.
+
+An independent review of `71d1632` failed the locked scope on two points: a display change after Quit had begun could bring the panel back, and `shortcut-change` would have failed on a correct app. Both are fixed, and so are its smaller findings, listed below. A second review, of `606c113`, found that closing Settings could bring the wrong app in front of the call when the user had switched apps meanwhile. That is fixed too. A third review, of `4ad2d81`, found the titles of Hide and Stop cut off, two manifest hashes swapped in this record, and the condition on the menu bar left out. All three are corrected.
+
+Runs at the named commits, on macOS 27.3 (26C62), Xcode 27.3 (27C47), Swift 6.4.4, Rust 1.100.1, arm64, one external 1920 × 1080 display:
+
+| Check | Outcome | Run and manifest SHA-256 (first 16) |
+| --- | --- | --- |
+| `verify.sh run` at `237551f` | Pass, 26 journeys with 328 checks | `20261225T033053Z-518b91`, `6dfbbc87c560f05f` |
+| `verify.sh faults panel-controls focus focus-returns` at `237551f` | 7 of 7 planted faults caught, each at its named check | `20261225T033450Z-34b962`, `d1ed0cc16414aad3` |
+| `verify.sh faults @unlocked` at `4ad2d81` | 18 of 18 caught, each at its named check | `20261225T024102Z-b79143`, `00d0c7c753f572ab` |
+| `verify.sh faults @any-screen` at `4ad2d81` | 30 of 30 caught, each at its named check | `20261225T025444Z-b37ced`, `5814138d3dc5ff77` |
+| Core and Swift tests | 55 and 27 passed | |
+
+| Finding | Change | Fails without it |
+| --- | --- | --- |
+| Panel can return after Quit begins | The closed panel ignores every later report | `testNothingReturnsAfterClose` |
+| A sample could reach the user's profile | Names are compared without case, then files by identity after creation, the store file included | `testLaunchOptions`, `testASampleNeverReachesTheUsersProfile` |
+| An existing backup was replaced | It is kept, and the new one gets a number. A repeated identical backup is not copied again. | Three core tests, which also cover the version and integrity checks |
+| The panel faded when sharing began | It leaves without animation | `testSharingHidesWithoutAFade`, fault `faded-share` |
+| Problems in the menu were hard to read | Drawn as ordinary text with the warning icon. Contrast went from 2.7 to 12 in the picture of the menu. | Fault `dim-problem` |
+| Cancel as the default was not checked | Escape did not cancel in the new test, and now does | `testReturnAndEscapeCancelTheWarning`, fault `show-is-default` |
+| Drag, shortcut, Quit and close were not checked | Tests only | Four Swift tests, each seen to fail on a planted change |
+| No fault for the waiting state on retry | Restored | Fault `retry-looks-idle` |
+| Settings showed a new shortcut for a moment before it was saved, found by the first unlocked run | The controls show, and tell VoiceOver, only the saved value | `testSettingsShowOnlyTheCommittedShortcut`, fault `early-shortcut` |
+| Settings pulled the user out of a fullscreen call when it was open in another Space, and closing it left the keyboard there | It comes to the Space the user is in | Fault `settings-stay-behind` |
+| The titles of Hide and Stop were cut off | Their frames include the margin that AppKit keeps around a button | `testTitlesOfTheButtonsAreNotCut` |
+| No check closed Settings while the panel was hidden | Tests only. The app was correct. | Fault `closing-reveals` |
+
+Settings hides the app when it closes, so macOS gives the keyboard to the app that the user was in last. The panel and the sharing warning cannot be hidden this way, which `testClosingSettingsHidesTheAppButNeverThePanel` checks. `focus-returns` opens Settings from one app, moves to the call, returns and closes, and the call gets the keyboard. The journey activates Turnlilt itself, because macOS does not bring Settings to the front for an accessibility press. That a real click does so is a device check.
+
+Behind the lock macOS shows the verification app the menu and the size of each window, but not what is in a window. That is why buttons in the panel, reading by VoiceOver, moves, answers to the warning and changes in Settings are in the unlocked group. The Swift tests cover the same code inside the app's process, which is weaker evidence.
+
+**Device checks, not run:**
+
+- Real typing in a fullscreen call while the panel changes, with real clicks and a mouse drag. The `focus` journey uses synthetic letters and accessibility actions.
+- A fullscreen call with the menu bar hidden, which is the usual setup: the call keeps the keyboard while the panel changes and after Settings closes.
+- Choosing Settings… with a real click during a fullscreen call: the window comes to the front in the same Space.
+- Pressing the Hide shortcut in another app, and Return and Escape in the warning.
+- Unplugging and reconnecting a second display while the panel is visible and hidden, and a Mac with a camera display. Display choice is tested with made-up display lists only.
+- VoiceOver and Full Keyboard Access, and Increase Contrast, Reduce Motion and Reduce Transparency switched on in the system.
+- What a participant sees in a real screen share. Turnlilt does not detect sharing yet.
+- Reading the samples at normal distance.
+
+**Limits found:**
+
+- macOS reports a shortcut conflict only when both apps claim the shortcut exclusively. Turnlilt cannot see an app that does not, and takes the shortcut from it.
+- An external camera cannot be matched to a display without opening the camera. Only a built-in display counts as a camera display.
+
+**Settled readings:** Cancel in the sharing warning keeps an earlier manual Hide. A panel that only sharing had hidden returns when sharing ends, as the [contracts](../../docs/lld.md#persistence-and-placement) describe.

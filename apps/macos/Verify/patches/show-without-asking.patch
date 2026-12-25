@@ -1,0 +1,14 @@
+diff --git a/core/crates/turnlilt-core/src/visibility.rs b/core/crates/turnlilt-core/src/visibility.rs
+--- a/core/crates/turnlilt-core/src/visibility.rs
++++ b/core/crates/turnlilt-core/src/visibility.rs
+@@ -180,8 +180,8 @@ impl Visibility {
+         if self.shares.is_empty() {
+             self.hidden_by_user = false;
+         } else {
+-            self.last_warning += 1;
+-            self.warning = Some((self.last_warning, scope));
++            self.hidden_by_user = false;
++            self.exception = Some(scope);
+         }
+         true
+     }

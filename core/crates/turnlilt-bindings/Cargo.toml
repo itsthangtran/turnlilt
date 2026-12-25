@@ -15,8 +15,6 @@ required-features = ["cli"]
 
 [features]
 cli = ["uniffi/cli"]
-# Thin C ABI for the S00 binding comparison only (apps/macos/Comparison/run.sh).
-comparison = []
 
 [dependencies]
 turnlilt-core.workspace = true

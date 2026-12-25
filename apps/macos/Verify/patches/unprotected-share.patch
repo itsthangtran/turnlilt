@@ -1,0 +1,12 @@
+diff --git a/core/crates/turnlilt-core/src/visibility.rs b/core/crates/turnlilt-core/src/visibility.rs
+--- a/core/crates/turnlilt-core/src/visibility.rs
++++ b/core/crates/turnlilt-core/src/visibility.rs
+@@ -86,7 +86,7 @@ impl Visibility {
+             Presentation::NoMeeting
+         } else if self.hidden_by_user {
+             Presentation::HiddenByUser
+-        } else if !self.shares.is_empty() && self.exception != self.scope() {
++        } else if self.shares.len() > 9 && self.exception != self.scope() {
+             Presentation::HiddenForSharing
+         } else {
+             Presentation::Visible

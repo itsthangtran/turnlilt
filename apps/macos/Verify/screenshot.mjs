@@ -1,4 +1,4 @@
-// Tells a real menu capture from an empty one. Decodes the one PNG format that screencapture
+// Tells a real window capture from an empty one, and a dark window from a light one. Decodes the one PNG format that screencapture
 // writes here (8-bit RGB or RGBA, not interlaced) and rejects any other.
 import { inflateSync } from 'node:zlib';
 
@@ -45,8 +45,21 @@ function decode(png) {
   return { width, height, channels, pixels };
 }
 
-/** The share of pixels inside the window that differ from its most common color. */
-export function contentShare(png) {
+/** The WCAG contrast ratio of two colors. */
+function contrastBetween(a, b) {
+  const luminance = (color) => [[16, 0.2126], [8, 0.7152], [0, 0.0722]].reduce((sum, [shift, weight]) => {
+    const value = ((color >> shift) & 255) / 255;
+    return sum + weight * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const [dark, light] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+/**
+ * The most common color inside the window, the share of its pixels that differ from it, and the
+ * contrast of the first line of text.
+ */
+function analyze(png) {
   const { width, height, channels, pixels } = decode(png);
   const visible = (x, y) => channels === 3 || pixels[(y * width + x) * channels + 3] > 200;
   let [left, right, top, bottom] = [width, -1, height, -1];
@@ -69,10 +82,27 @@ export function contentShare(png) {
       counts.set(color, (counts.get(color) ?? 0) + 1);
     }
   }
-  if (!inside.length) return 0;
+  if (!inside.length) return { common: 0, share: 0, contrast: 1 };
   const [common] = [...counts].reduce((best, entry) => (entry[1] > best[1] ? entry : best));
   const differs = (color) => [16, 8, 0].some((shift) => Math.abs(((color >> shift) & 255) - ((common >> shift) & 255)) > DIFFERENT);
-  return inside.filter(differs).length / inside.length;
+  // The first line of text ends at the first empty row below it.
+  const columns = right - left + 1 - 2 * EDGE;
+  let contrast = 1;
+  for (let at = 0, started = false; at < inside.length; at += columns) {
+    const text = inside.slice(at, at + columns).filter(differs);
+    if (started && !text.length) break;
+    started ||= text.length > 0;
+    for (const color of text) contrast = Math.max(contrast, contrastBetween(color, common));
+  }
+  return { common, share: inside.filter(differs).length / inside.length, contrast };
 }
 
-export const hasContent = (png) => contentShare(png) >= MIN_CONTENT;
+export const hasContent = (png) => analyze(png).share >= MIN_CONTENT;
+
+export const firstLineContrast = (png) => analyze(png).contrast;
+
+/** Whether the window has a dark background. */
+export function isDark(png) {
+  const { common } = analyze(png);
+  return ((common >> 16) & 255) + ((common >> 8) & 255) + (common & 255) < 3 * 128;
+}

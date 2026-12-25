@@ -1,12 +1,13 @@
 // Tests the parts of the harness that no journey can: that cleanup stops only our processes, that
-// empty captures are rejected, and that every journey has a planted fault.
+// empty captures are rejected, and that every journey has a planted fault that still applies.
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { deflateSync } from 'node:zlib';
 
 import { FAULTS, JOURNEYS } from './journeys.mjs';
-import { SESSION, must, processes, removeSession, start, terminate } from './processes.mjs';
+import { pointerInTheWay } from './pointer.mjs';
+import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
 import { hasContent } from './screenshot.mjs';
 
 /** A PNG without checksums, which screenshot.mjs does not read. `color` returns [r, g, b, a]. */
@@ -24,6 +25,29 @@ function png(width, height, color) {
   const header = Buffer.from([0, 0, width >> 8, width & 255, 0, 0, height >> 8, height & 255, 8, 6, 0, 0, 0]);
   return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', header),
     chunk('IDAT', deflateSync(Buffer.from(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** A fault whose journey cannot run on this screen would otherwise go stale unnoticed. */
+function testPatches(report) {
+  const patches = path.join(import.meta.dirname, 'patches');
+  const files = fs.readdirSync(patches).map((file) => path.parse(file).name);
+  const used = ['mismatched-core', ...Object.keys(FAULTS)];
+  report('every patch belongs to a fault', files.toSorted().join() === used.toSorted().join());
+  for (const id of files) {
+    report(`${id}.patch applies`, capture('/usr/bin/git', ['apply', '--check', path.join(patches, `${id}.patch`)],
+      { cwd: path.join(import.meta.dirname, '../../..') }) !== null);
+  }
+}
+
+function testPointer(report) {
+  const display = { x: 100, y: 30, width: 1920, height: 1050 };
+  for (const [name, pointer, expected] of [
+    ['on the panel', { x: 1060, y: 60 }, true],
+    ['on the lower edge of a long reply', { x: 850, y: 330 }, true],
+    ['at an unknown place', undefined, true],
+    ['beside the panel', { x: 700, y: 60 }, false],
+    ['below the panel', { x: 1060, y: 500 }, false],
+  ]) report(`a pointer ${name} ${expected ? 'stops' : 'allows'} an unlocked run`, pointerInTheWay(pointer, display) === expected);
 }
 
 function testCaptures(report) {
@@ -120,6 +144,8 @@ export async function selfTest(turnlilt) {
   for (const id of Object.keys(JOURNEYS)) {
     report(`${id} has a planted fault`, Object.values(FAULTS).some(({ journey }) => journey === id));
   }
+  testPatches(report);
+  testPointer(report);
   testCaptures(report);
   await testInterrupt(report);
   fs.mkdirSync(SESSION, { mode: 0o700 });

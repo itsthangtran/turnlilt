@@ -4,10 +4,12 @@
 #
 #   apps/macos/scripts/verify.sh doctor              # read-only check of this Mac and the last build
 #   apps/macos/scripts/verify.sh build               # build and sign both apps
-#   apps/macos/scripts/verify.sh run [journey...]    # build, then run every journey or the named ones
-#   apps/macos/scripts/verify.sh faults [fault...]   # prove that the journeys catch planted faults
+#   apps/macos/scripts/verify.sh run [name...]       # build, then run every journey or the named ones
+#   apps/macos/scripts/verify.sh faults [name...]    # prove that the journeys catch planted faults
 #   apps/macos/scripts/verify.sh self-test           # prove that cleanup and capture checks work
-#   apps/macos/scripts/verify.sh list                # journey and fault names
+#   apps/macos/scripts/verify.sh list                # journey, group and fault names
+#
+# Journeys in the group @unlocked need an unlocked screen. Those in @any-screen do not.
 #
 # Exit codes: 0 pass, 1 a journey failed or a fault was missed, 2 environment problem (never a
 # pass), 64 wrong usage, 128 plus the signal number when interrupted.

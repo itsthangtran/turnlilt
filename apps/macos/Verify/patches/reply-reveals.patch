@@ -1,0 +1,11 @@
+diff --git a/apps/macos/Sources/Turnlilt/PanelController.swift b/apps/macos/Sources/Turnlilt/PanelController.swift
+--- a/apps/macos/Sources/Turnlilt/PanelController.swift
++++ b/apps/macos/Sources/Turnlilt/PanelController.swift
+@@ -42,6 +42,7 @@ final class PanelController: NSObject, NSWindowDelegate {
+     /// A new reply. It never reveals a hidden panel.
+     func show(_ content: PanelContent) {
+         let visible = panel.isVisible
++        if presentation != .noMeeting { panel.orderFrontRegardless() }
+         panel.content.show(content, animated: visible) { [weak self] in
+             guard let self, self.panel.isVisible else { return }
+             self.update()

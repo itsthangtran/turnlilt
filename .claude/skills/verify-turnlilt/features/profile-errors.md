@@ -1,11 +1,11 @@
 # Profile errors
 
 Turnlilt keeps its data in a profile folder. If it cannot open or read the data, or another copy is using it, the menu says so
-and the preference cannot be changed. Quit still works.
+and Settings cannot be opened. Quit still works.
 
 ## Sub-features
 
-- `profile-unusable` proves the message, the disabled preference and that the file in the way is unchanged.
+- `profile-unusable` proves the message, that Settings is disabled and that the file in the way is unchanged.
 - `profile-unreadable` proves the same for a store that opens but has lost its preferences, and that nothing is written over
   it.
 - `profile-in-use` proves the message in the second copy and that the first copy still works.
@@ -25,13 +25,14 @@ Preconditions: the baseline in the [index](README.md).
   menu shows the same message.
 - **Profile in use.** Run `apps/macos/scripts/verify.sh run profile-in-use`. It prints `ok   profile-in-use`. The second
   menu shows “Another copy of Turnlilt is using this profile.”
-- **Faults.** Run `apps/macos/scripts/verify.sh faults usable-after-failed-open usable-after-failed-read shared-profile`.
-  Each one is caught.
-- **Proof.** `profile-unusable/01-inspect.png` and `profile-in-use/02-inspect.png` show the messages.
-  `profile-unreadable/02-inspect.png` shows the message for the damaged store.
+- **Faults.** Run `apps/macos/scripts/verify.sh faults profile-unusable profile-unreadable profile-in-use`. Each one is
+  caught.
+- **Proof.** `profile-unusable/01-inspect-menu.png` and `profile-in-use/02-inspect-menu.png` show the messages.
+  `profile-unreadable/02-inspect-menu.png` shows the message for the damaged store.
 
 ## Gotchas
 
+- The contrast of a message is measured in the picture of the menu, because AppKit dims disabled items by itself.
 - The unusable profile is a file where the folder should be. The damaged store has no preferences table. A folder without
   permission and a file that is not a store are not covered.
 - A profile from a newer version of Turnlilt has its own message and is not covered.

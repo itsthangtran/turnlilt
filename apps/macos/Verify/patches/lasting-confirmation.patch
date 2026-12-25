@@ -1,0 +1,13 @@
+diff --git a/core/crates/turnlilt-core/src/visibility.rs b/core/crates/turnlilt-core/src/visibility.rs
+--- a/core/crates/turnlilt-core/src/visibility.rs
++++ b/core/crates/turnlilt-core/src/visibility.rs
+@@ -192,8 +192,7 @@ impl Visibility {
+     }
+ 
+     fn sharing_changed(&mut self) {
+-        self.sharing_event += 1;
+-        self.withdraw_permission();
++        self.warning = None;
+     }
+ 
+     fn withdraw_permission(&mut self) {

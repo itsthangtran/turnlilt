@@ -1,0 +1,12 @@
+diff --git a/apps/macos/Sources/Turnlilt/LivePanel.swift b/apps/macos/Sources/Turnlilt/LivePanel.swift
+--- a/apps/macos/Sources/Turnlilt/LivePanel.swift
++++ b/apps/macos/Sources/Turnlilt/LivePanel.swift
+@@ -157,7 +157,7 @@ final class LivePanelView: NSView {
+         needsLayout = true
+         // VoiceOver reads the reply in this order. The controls come first, in the top line.
+         setAccessibilityChildren([context.cell as Any, hide, stop]
+-            + sentences.map { $0.cell as Any })
++            + sentences.prefix(2).map { $0.cell as Any })
+     }
+ 
+     private func number(_ value: Int, lineHeight: CGFloat) -> NSView {

@@ -1,0 +1,11 @@
+diff --git a/core/crates/turnlilt-core/src/visibility.rs b/core/crates/turnlilt-core/src/visibility.rs
+--- a/core/crates/turnlilt-core/src/visibility.rs
++++ b/core/crates/turnlilt-core/src/visibility.rs
+@@ -142,6 +142,7 @@ impl Visibility {
+                     return false;
+                 };
+                 self.shares.remove(index);
++                self.shares.clear();
+                 self.sharing_changed();
+             }
+             PanelEvent::Hide => {

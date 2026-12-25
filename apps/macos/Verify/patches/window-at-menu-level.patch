@@ -1,14 +1,14 @@
 diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
 --- a/apps/macos/Sources/Turnlilt/main.swift
 +++ b/apps/macos/Sources/Turnlilt/main.swift
-@@ -13,6 +13,10 @@ final class Application: NSObject, NSApplicationDelegate {
+@@ -25,6 +25,10 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
          status = item
          item.button?.title = "Turnlilt"
-         item.menu = preferences.menu
+         item.menu = menu.menu
 +        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 300, height: 200),
 +            styleMask: [.borderless], backing: .buffered, defer: false)
 +        window.level = .popUpMenu
 +        window.orderFrontRegardless()
          guard bindingsMatchLinkedCore() else {
-             preferences.showProblem("Turnlilt components don’t match. Rebuild the app.")
+             menu.set(.profile, "Turnlilt components don’t match. Rebuild the app.")
              return

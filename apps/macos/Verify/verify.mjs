@@ -7,12 +7,13 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { FAULTS, JOURNEYS } from './journeys.mjs';
+import { FAULTS, GROUPS, JOURNEYS } from './journeys.mjs';
 import {
   EnvironmentProblem, Interrupted, LOCK, SESSION, appsInside, capture, handleSignals, must, processes, removeDir,
   removeSession, start, throwIfInterrupted,
 } from './processes.mjs';
-import { hasContent } from './screenshot.mjs';
+import { firstLineContrast, hasContent, isDark } from './screenshot.mjs';
+import { pointerInTheWay } from './pointer.mjs';
 import { selfTest } from './self-test.mjs';
 
 const VERIFY = path.dirname(fileURLToPath(import.meta.url));
@@ -21,8 +22,11 @@ const ROOT = path.resolve(PACKAGE, '../..');
 const TURNLILT = path.join(PACKAGE, '.build/Turnlilt.app');
 const DRIVER = path.join(PACKAGE, '.build/Turnlilt Verify.app');
 const STAMP = path.join(PACKAGE, '.build/verify-build.json');
+const DRIVER_SOURCES = ['TurnliltApp.swift', 'TurnliltVerify.swift', 'TypingDesk.swift'].map((file) => path.join(VERIFY, file));
 // Everything that decides what the two apps do.
 const INPUTS = ['apps/macos', 'core', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
+
+const STORE = 'turnlilt.sqlite3';
 
 const PASS = 0;
 const FAIL = 1;
@@ -98,7 +102,7 @@ async function buildApps(identity, log) {
   fs.copyFileSync(path.join(VERIFY, 'Info.plist'), path.join(DRIVER, 'Contents/Info.plist'));
   const target = `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macosx14.0`;
   await build('Turnlilt Verify', '/usr/bin/xcrun', ['swiftc', '-O', '-swift-version', '6', '-parse-as-library',
-    '-warnings-as-errors', '-target', target, path.join(VERIFY, 'TurnliltVerify.swift'), '-o', executable(DRIVER)], log);
+    '-warnings-as-errors', '-target', target, ...DRIVER_SOURCES, '-o', executable(DRIVER)], log);
   await build('The Turnlilt Verify signature', '/usr/bin/codesign',
     ['--force', '--options', 'runtime', '--timestamp=none', '--sign', identity, DRIVER], log);
   fs.writeFileSync(STAMP, JSON.stringify({ source, binaries: binaryHashes() }));
@@ -138,43 +142,68 @@ async function buildPatched(name, patches, identity, log) {
 const screens = new Set();
 const screen = () => (screens.size > 1 ? 'changed' : [...screens][0] ?? 'unknown');
 
-/** Captures the open menu. Waits for it to fade in, and rejects a capture that stays empty. */
-async function captureMenu(windowID, screenshot) {
+/** Captures one window. Waits for it to fade in, and rejects a capture that stays empty. */
+async function captureWindow(windowID, screenshot) {
   const deadline = Date.now() + 10_000;
   do {
     await sleep(250);
     throwIfInterrupted();
     if (capture('/usr/sbin/screencapture', ['-x', '-o', `-l${windowID}`, screenshot]) === null || !fs.existsSync(screenshot)) {
-      throw new EnvironmentProblem('the menu could not be captured; check Screen Recording for this terminal');
+      throw new EnvironmentProblem('a window could not be captured; check Screen Recording for this terminal');
     }
     if (hasContent(fs.readFileSync(screenshot))) return;
   } while (Date.now() < deadline);
-  throw new EnvironmentProblem('the capture of the menu is blank');
+  throw new EnvironmentProblem('the capture of a window is blank');
 }
 
-/** Runs one step of Turnlilt Verify. `open` makes macOS apply that app's own permission. */
-async function drive(step, dir, pid, screenshot) {
+/**
+ * Whether screen shares may show the window. Asked here, because macOS answers "no" for every
+ * window to an app without the Screen Recording permission, which Turnlilt Verify does not have.
+ */
+function isShareable(windowID) {
+  const script = `ObjC.import('CoreGraphics');
+    ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(8, ${Number(windowID)})))[0].kCGWindowSharingState`;
+  return must('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script]).trim() !== '0';
+}
+
+/**
+ * Runs one step of Turnlilt Verify. `open` makes macOS apply that app's own permission.
+ * `pictures` is the path prefix for its captures. `whenReady` runs once the file `ready` exists.
+ */
+async function drive(step, dir, { pid, actions, pictures, ready, whenReady } = {}) {
   fs.mkdirSync(dir, { recursive: true });
+  if (actions) fs.writeFileSync(path.join(dir, 'actions.json'), JSON.stringify(actions));
   const args = ['-W', '-n', DRIVER, '--args', '--step', step, '--dir', dir, '--owner', String(process.pid)];
   let running = true;
   start('/usr/bin/open', pid ? [...args, '--pid', String(pid)] : args).done.then(() => { running = false; });
   const deadline = Date.now() + STEP_SECONDS * 1000;
-  const window = path.join(dir, 'window.json');
-  let captured = false;
+  const request = path.join(dir, 'capture.json');
+  const captured = {};
   while (running) {
     throwIfInterrupted();
     if (Date.now() > deadline) throw new EnvironmentProblem(`step ${step} did not finish`);
-    if (!captured && fs.existsSync(window)) {
-      await captureMenu(JSON.parse(fs.readFileSync(window, 'utf8')).windowID, screenshot);
-      fs.writeFileSync(path.join(dir, 'captured'), '');
-      captured = true;
+    if (fs.existsSync(request)) {
+      const { windowID, name } = JSON.parse(fs.readFileSync(request, 'utf8'));
+      const picture = `${pictures}-${name}.png`;
+      captured[name] = { shareable: isShareable(windowID) };
+      if (captured[name].shareable) { // macOS refuses to capture one that is not
+        await captureWindow(windowID, picture);
+        const png = fs.readFileSync(picture);
+        captured[name].dark = isDark(png);
+        captured[name].firstLineContrast = Number(firstLineContrast(png).toFixed(1));
+      }
+      fs.rmSync(request);
+    }
+    if (whenReady && fs.existsSync(path.join(dir, ready))) {
+      whenReady(dir);
+      whenReady = null;
     }
     await sleep(20);
   }
   throwIfInterrupted();
   const file = path.join(dir, 'result.json');
   if (!fs.existsSync(file)) throw new EnvironmentProblem(`Turnlilt Verify gave no result for step ${step}`);
-  const result = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const result = { ...JSON.parse(fs.readFileSync(file, 'utf8')), captured };
   if (result.screenLocked !== undefined) screens.add(result.screenLocked ? 'locked' : 'unlocked');
   if (result.outcome === 'environment') throw new EnvironmentProblem(result.reason);
   return result;
@@ -198,32 +227,87 @@ class Journey {
   profile(name) { return path.join(this.dir, name); }
   exists(file) { return fs.existsSync(file); }
   readFile(file) { return fs.readFileSync(file, 'utf8'); }
+  makeDir(dir) { fs.mkdirSync(dir, { recursive: true }); }
+  removeDir(dir) { removeDir(dir); }
+  hash(profile) { return sha256(fs.readFileSync(path.join(profile, STORE))); }
   writeFile(file, text) { fs.writeFileSync(file, text); }
   setWritable(dir, writable) { fs.chmodSync(dir, writable ? 0o755 : 0o555); }
   runningApps() { return appsInside(this.dir); }
   /** When the store file last changed, in milliseconds since 1970. */
-  savedAt(profile) { return fs.statSync(path.join(profile, 'turnlilt.sqlite3')).mtimeMs; }
+  savedAt(profile) { return fs.statSync(path.join(profile, STORE)).mtimeMs; }
 
   check(id, ok, expected) {
     this.checks.push({ id, outcome: ok ? 'pass' : 'fail', expected });
     if (!ok) throw new JourneyFailed(`expected: ${expected}`);
   }
 
-  launch(profile) {
-    const child = start(executable(this.app), ['--profile', profile]);
+  /** `sample` shows the made-up meeting. `args` go to AppKit, for example to force Dark. */
+  launch(profile, { sample = false, args = [] } = {}) {
+    const child = start(executable(this.app), ['--profile', profile, ...(sample ? ['--sample-meeting'] : []), ...args]);
     if (!child.pid) throw new EnvironmentProblem('Turnlilt could not be started');
     this.apps.push(child);
     return child;
   }
 
-  async step(app, name) {
+  async #step(name, options) {
     this.steps += 1;
     const label = `${String(this.steps).padStart(2, '0')}-${name}`;
     const startedAt = Date.now();
-    const result = await drive(name, path.join(this.dir, label), app.pid, path.join(this.evidence, `${label}.png`));
+    const result = await drive(name, path.join(this.dir, label), { pictures: path.join(this.evidence, label), ...options });
     this.log.push({ step: label, durationMs: Date.now() - startedAt, result });
-    this.check(`${label}-driven`, result.outcome === 'done', result.reason ?? 'the menu can be used');
+    this.check(`${label}-driven`, result.outcome === 'done', result.reason ?? 'Turnlilt can be used');
     return result;
+  }
+
+  step(app, name) { return this.#step(name, { pid: app.pid }); }
+
+  /**
+   * Runs actions and requires each one to settle. `after` has the state after each action, `now`
+   * the last of them, and `seen` every state in between, so that a brief one is not missed.
+   */
+  async act(app, ...actions) { return this.#acted(await this.#step('act', { pid: app.pid, actions })); }
+
+  /** Launches Turnlilt while Turnlilt Verify types in a fullscreen window, then runs actions. */
+  async actWhileTyping(profile, ...actions) {
+    let app;
+    const whenReady = (dir) => {
+      app = this.launch(profile, { sample: true });
+      fs.writeFileSync(path.join(dir, 'app.tmp'), JSON.stringify([app.pid]));
+      fs.renameSync(path.join(dir, 'app.tmp'), path.join(dir, 'app.json'));
+    };
+    const result = await this.#step('focus', { actions, ready: 'ready.json', whenReady });
+    return { app, typing: result.typing, ...this.#acted(result) };
+  }
+
+  #acted(result) {
+    const states = ({ samples }) => samples.map(({ state }) => state);
+    this.check(`${String(this.steps).padStart(2, '0')}-settled`,
+      result.settled && result.actions.every(({ settled, action }) => settled || action.do === 'waitFor'),
+      'Turnlilt settles after every action');
+    const after = result.actions.map((action) => states(action).at(-1));
+    return { display: result.display, captured: result.captured, before: result.before, actions: result.actions, after, now: after.at(-1),
+      seen: result.actions.flatMap(states) };
+  }
+
+  /** Another app holds Control-Shift-Command with this letter until `body` ends. */
+  whileHolding(letter, body) { return this.#during('hold', [{ do: 'hold', title: letter }], body); }
+
+  /** Another app with a window runs until `body` ends. */
+  whileOtherAppRuns(body) { return this.#during('other', [], body); }
+
+  async #during(name, actions, body) {
+    const dir = path.join(this.dir, name);
+    let held;
+    const holding = new Promise((resolve) => { held = resolve; });
+    const step = drive(name, dir, { actions, ready: 'holding.json', whenReady: held });
+    await Promise.race([holding, step]);
+    try {
+      return await body();
+    } finally {
+      fs.writeFileSync(path.join(dir, 'release'), '');
+      await step;
+      removeDir(dir);
+    }
   }
 
   /** Quits from the menu. A crash, a signal or a hang is a failure. */
@@ -237,12 +321,12 @@ class Journey {
   }
 
   plant(profile, sql) {
-    must('/usr/bin/sqlite3', ['-bail', path.join(profile, 'turnlilt.sqlite3'), sql]);
+    must('/usr/bin/sqlite3', ['-bail', path.join(profile, STORE), sql]);
   }
 
   /** A second reader sees what is on disk after the app has quit. */
-  query(profile, sql) {
-    const output = capture('/usr/bin/sqlite3', ['-readonly', '-json', path.join(profile, 'turnlilt.sqlite3'), sql]);
+  query(profile, sql, store = STORE) {
+    const output = capture('/usr/bin/sqlite3', ['-readonly', '-json', path.join(profile, store), sql]);
     const rows = output ? JSON.parse(output) : [];
     this.log.push({ store: rows });
     return rows;
@@ -252,14 +336,16 @@ class Journey {
   checkStoreWhileOpen(id, profile, expected) {
     const copy = this.profile('store-copy');
     fs.mkdirSync(copy);
-    fs.copyFileSync(path.join(profile, 'turnlilt.sqlite3'), path.join(copy, 'turnlilt.sqlite3'));
+    fs.copyFileSync(path.join(profile, STORE), path.join(copy, STORE));
     this.checkStore(id, copy, expected);
   }
 
-  checkStore(id, profile, expected) {
-    const rows = this.query(profile, 'SELECT keep_suggestions_floating AS value, revision FROM preferences');
-    this.check(id, rows.length === 1 && rows[0].value === expected.value && rows[0].revision === expected.revision,
-      `the store holds value ${expected.value} at revision ${expected.revision}`);
+  /** `moved` says whether a panel position is stored. */
+  checkStore(id, profile, { shortcut = 'control+shift+command+H', moved = false, revision }) {
+    const rows = this.query(profile, `SELECT hide_shortcut AS shortcut, revision,
+      (SELECT count(*) FROM panel_bounds WHERE display = preferred_display) AS moved FROM preferences`);
+    this.check(id, rows.length === 1 && rows[0].shortcut === shortcut && rows[0].moved === Number(moved) && rows[0].revision === revision,
+      `the store holds the shortcut ${shortcut}, ${moved ? 'a' : 'no'} panel position and revision ${revision}`);
   }
 }
 
@@ -328,8 +414,12 @@ function checkOtherCopies() {
   return 'no other Turnlilt is running';
 }
 
+/** Whether the user's pointer rests where the panel appears, which would show its buttons. */
+let pointerBlocks = false;
+
 async function checkPermission() {
-  const { trusted } = await drive('doctor', path.join(SESSION, 'doctor'));
+  const { trusted, pointer, display } = await drive('doctor', path.join(SESSION, 'doctor'));
+  pointerBlocks = pointerInTheWay(pointer, display);
   if (!trusted) throw new EnvironmentProblem('Turnlilt Verify may not control Turnlilt; ask the owner to grant it');
   return 'Turnlilt Verify holds a control permission';
 }
@@ -355,6 +445,11 @@ async function doctor() {
     await report('permission', checkPermission);
     // Both states can be verified, but evidence from one says nothing about the other.
     console.log(`info screen: ${screen()}`);
+    const names = GROUPS['@unlocked'].join(', ');
+    console.log(screen() === 'locked'
+      ? `info blocked until the screen is unlocked: ${names}. Then run: apps/macos/scripts/verify.sh run @unlocked`
+      : `info needs the screen to stay unlocked: ${names}`);
+    if (pointerBlocks) console.log('info the pointer rests where the panel appears; move it away before you run @unlocked');
   }
   return status;
 }
@@ -413,6 +508,17 @@ async function recorded(kind, work) {
   return manifest.outcome === 'pass' ? PASS : FAIL;
 }
 
+/** Fails before the first journey, not after minutes of work. A step also checks for a later lock. */
+function checkScreen(ids) {
+  const blocked = ids.filter((id) => JOURNEYS[id].unlocked);
+  if (blocked.length && screen() !== 'unlocked') {
+    throw new EnvironmentProblem(`the screen is locked, which blocks: ${blocked.join(', ')}. The others run with: verify.sh run @any-screen`);
+  }
+  if (blocked.length && pointerBlocks) {
+    throw new EnvironmentProblem('the pointer rests at the top center of the screen, where the panel appears; move it away and run this again');
+  }
+}
+
 /** Builds the apps, runs `ids` against them and records each result in the manifest. */
 async function runJourneys(ids, manifest, evidence, identity) {
   const log = path.join(evidence, 'build.log');
@@ -420,6 +526,7 @@ async function runJourneys(ids, manifest, evidence, identity) {
   checkBuild();
   checkOtherCopies();
   await checkPermission();
+  checkScreen(ids);
   const mismatched = ids.some((id) => JOURNEYS[id].mismatched)
     && await buildPatched('mismatched-core', ['mismatched-core'], identity, log);
   manifest.journeys = [];
@@ -502,7 +609,11 @@ async function testHarness() {
 
 function list() {
   console.log('Journeys:');
-  for (const [id, { summary }] of Object.entries(JOURNEYS)) console.log(`  ${id.padEnd(24)} ${summary}`);
+  for (const [id, { summary, unlocked }] of Object.entries(JOURNEYS)) {
+    console.log(`  ${id.padEnd(24)} ${summary}${unlocked ? ' Needs an unlocked screen.' : ''}`);
+  }
+  console.log('Groups:');
+  for (const [name, ids] of Object.entries(GROUPS)) console.log(`  ${name.padEnd(24)} ${ids.join(', ')}`);
   console.log('Faults:');
   for (const [id, { journey, check }] of Object.entries(FAULTS)) console.log(`  ${id.padEnd(24)} ${journey} must fail at ${check}`);
   return PASS;
@@ -511,17 +622,19 @@ function list() {
 function main([command, ...names]) {
   const known = { run: JOURNEYS, faults: FAULTS }[command];
   if (known) {
-    const unknown = names.filter((name) => !Object.hasOwn(known, name));
+    const unknown = names.filter((name) => ![known, JOURNEYS, GROUPS].some((names) => Object.hasOwn(names, name)));
     if (unknown.length) {
       console.error(`unknown name: ${unknown.join(', ')}; see: verify.sh list`);
       return USAGE;
     }
-    const ids = Object.keys(known).filter((id) => !names.length || names.includes(id));
+    const wanted = names.flatMap((name) => GROUPS[name] ?? [name]);
+    // For `faults`, a journey or group stands for the faults of those journeys.
+    const ids = Object.keys(known).filter((id) => !names.length || names.includes(id) || wanted.includes(known[id].journey ?? id));
     return session(command, () => (command === 'run' ? run(ids) : faults(ids)));
   }
   const body = { doctor, build: buildOnly, 'self-test': testHarness, list }[command];
   if (!body || names.length) {
-    console.error('usage: verify.sh doctor | build | run [journey...] | faults [fault...] | self-test | list');
+    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, journey or group...] | self-test | list');
     return USAGE;
   }
   return command === 'list' ? list() : session(command, body);

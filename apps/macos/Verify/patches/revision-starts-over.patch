@@ -1,0 +1,12 @@
+diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/src/store.rs
+--- a/core/crates/turnlilt-core/src/store.rs
++++ b/core/crates/turnlilt-core/src/store.rs
+@@ -106,7 +106,7 @@ impl Store {
+             tx.execute_batch(CREATE_V2)?;
+             // The revision goes on from where it was, so it never repeats.
+             let copied = tx.execute(
+-                "INSERT INTO preferences SELECT id, NULL, ?1, revision FROM preferences_v1",
++                "INSERT INTO preferences SELECT id, NULL, ?1, 0 FROM preferences_v1",
+                 [Shortcut::DEFAULT.to_string()],
+             )?;
+             if copied != 1 {

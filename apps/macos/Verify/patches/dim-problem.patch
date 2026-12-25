@@ -1,0 +1,11 @@
+diff --git a/apps/macos/Sources/Turnlilt/StatusMenu.swift b/apps/macos/Sources/Turnlilt/StatusMenu.swift
+--- a/apps/macos/Sources/Turnlilt/StatusMenu.swift
++++ b/apps/macos/Sources/Turnlilt/StatusMenu.swift
+@@ -60,7 +60,6 @@ final class StatusMenu {
+     private func showProblem() {
+         let message = Problem.allCases.lazy.compactMap { self.problems[$0] }.first
+         notice.title = message ?? ""
+-        notice.view = message.map(Self.line)
+         notice.isHidden = message == nil
+     }
+ 

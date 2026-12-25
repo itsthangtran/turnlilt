@@ -1,47 +1,86 @@
 // The journeys: what a user does, and what must be true afterwards. Each check has a stable ID,
 // and the first failed check ends its journey. `t` is the Journey object from verify.mjs.
 
-const TOGGLE = 'Keep Suggestions Floating';
+const SETTINGS = 'Settings…';
 const QUIT = 'Quit Turnlilt';
+const STOP = 'Stop Meeting';
+const HIDE = 'Hide Suggestions';
+const SHOW = 'Show Suggestions';
+const SAMPLE_HEADER = 'Sample Data, Not Recording';
+const SAMPLE = 'Sample Data';
+const IDLE_MENU = [SETTINGS, QUIT];
+const DEFAULT_MODIFIERS = '⌃⇧⌘  Control-Shift-Command';
+const conflict = (letter) => `⌃⇧⌘${letter} is used by macOS or another app. Choose another shortcut in Settings.`;
+const LOOKS = [['light', ['-NSRequiresAquaSystemAppearance', 'YES']], ['dark', ['-AppleInterfaceStyle', 'Dark']]];
+
+// SampleMeeting.swift. Written out here so that a missing or reordered sentence is noticed.
+const LISTENING = 'Suggestions appear here when there’s something useful to say.';
+const REPLIES = {
+  one: ['Sample · QA sign-off', 'I’d like to check the error rates first.'],
+  three: ['Sample · rollout plan', 'I see the risk with a full rollout.', 'Could we start at 10% and watch errors for a day?',
+    'If QA approves, we expand on Thursday.'],
+  long: ['Sample · orders-v2 release', 'Let’s start with 10%, as planned, because the rollback is still untested.',
+    'If something goes wrong with orders-v2, fewer users are affected and p95 stays under 250 ms.',
+    'We can expand once Nguyễn Thị Phương Thảo confirms that QA approves the release.'],
+};
 
 // Makes a save take over two seconds, and longer on a busy Mac, so that the waiting state shows.
 const SLOW_WRITE = `CREATE VIEW verify_slow AS WITH RECURSIVE c(n) AS
     (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 20000000) SELECT count(*) AS n FROM c;
   CREATE TRIGGER verify_write BEFORE UPDATE ON preferences BEGIN SELECT n FROM verify_slow; END;`;
 
-const toggle = (items) => items.find((item) => item.title === TOGGLE) ?? {};
-/** Everything the menu shows besides its two actions. */
-const notices = (items) => items.map((item) => item.title).filter((title) => title !== TOGGLE && title !== QUIT);
-const shows = (items, message) => notices(items).join('\n') === message;
+// A store as version 1 of the app left it after seven changes. Its one setting is gone since.
+const V1_STORE = `CREATE TABLE preferences (id INTEGER PRIMARY KEY CHECK (id = 1), removed_setting INTEGER NOT NULL,
+    revision INTEGER NOT NULL);
+  INSERT INTO preferences VALUES (1, 1, 7); PRAGMA user_version = 1;`;
+const V1_BACKUP = 'turnlilt.sqlite3.v1-backup';
 
-function checkProblem(t, id, { menu }, message) {
-  t.check(`${id}-shown`, shows(menu, message), `the menu shows "${message}"`);
-  t.check(`${id}-disables-action`, toggle(menu).enabled === false && toggle(menu).checked === false,
-    'the preference is off and cannot be changed');
+const menu = (title) => ({ do: 'menu', title });
+const button = (title) => ({ do: 'button', title });
+const focusButton = (title) => ({ do: 'focusButton', title });
+const move = (x, y) => ({ do: 'move', x, y });
+const answer = (title) => ({ do: 'answer', title });
+const key = (title) => ({ do: 'key', title });
+const waitFor = (title) => ({ do: 'waitFor', title });
+const picture = (title) => ({ do: 'capture', title });
+const shortcut = (title) => ({ do: 'shortcut', title });
+const switchTo = (title) => ({ do: 'switchTo', title });
+const activate = { do: 'activate' };
+const closeSettings = { do: 'closeSettings' };
+const keyboard = (title) => ({ do: 'keyboard', title });
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const titles = (items) => items.map((item) => item.title);
+const enabled = (items, title) => items.find((item) => item.title === title)?.enabled;
+/** Everything an idle menu shows besides its actions. */
+const notices = (items) => titles(items).filter((title) => !IDLE_MENU.includes(title));
+const inside = (outer, box) => box.x >= outer.x && box.y >= outer.y
+  && box.x + box.width <= outer.x + outer.width && box.y + box.height <= outer.y + outer.height;
+const place = ({ x, y }) => ({ x, y });
+
+function checkProblem(t, id, seen, message) {
+  t.check(`${id}-shown`, same(notices(seen.menu), [message]), `the menu shows "${message}"`);
+  t.check(`${id}-not-an-action`, enabled(seen.menu, message) === false, 'the message is not offered as an action');
+  t.check(`${id}-readable`, seen.captured.menu.firstLineContrast >= 7, 'the message, which is the first line, has a contrast of at least 7:1');
+  t.check(`${id}-disables-action`, enabled(seen.menu, SETTINGS) === false, 'Settings cannot be used');
 }
 
-function checkUsable(t, id, { menu, settled }, checked) {
-  t.check(id, settled && notices(menu).length === 0 && toggle(menu).enabled === true && toggle(menu).checked === checked,
-    `the preference is ${checked ? 'on' : 'off'} and usable, and no problem is shown`);
+function checkUsable(t, id, { menu: items, settled }) {
+  t.check(id, settled && same(titles(items), IDLE_MENU) && enabled(items, SETTINGS), 'Settings is usable, and no problem is shown');
 }
 
 /** Only the expected windows exist. Counts them too, so a window without a title is not missed. */
 function checkWindows(t, { windows, windowTitles }, expected) {
-  t.check('expected-windows', windows.length === expected.length && windowTitles.toSorted().join('\n') === expected.toSorted().join('\n'),
+  t.check('expected-windows', windows.length === expected.length && same(windowTitles.toSorted(), expected.toSorted()),
     expected.length ? `the only windows are: ${expected.join(', ')}` : 'no window is open');
 }
 
-/**
- * One change from off to on. The store file changes when the save commits, so a checkmark seen
- * before that came too early, however far into the save it appeared.
- */
-function checkChange(t, prefix, profile, { samples, settled, pressedAt }) {
-  const states = samples.map(({ ms, items }) => ({ at: pressedAt + ms, ...toggle(items) }));
-  t.check(`${prefix}change-pending`, states.some((state) => state.enabled === false), 'the preference is disabled while it is being saved');
-  const checked = states.find((state) => state.checked);
-  t.check(`${prefix}unchecked-until-saved`, !checked || checked.at >= t.savedAt(profile), 'the checkmark waits until the store has the change');
-  checkUsable(t, `${prefix}checked-after-save`, { menu: samples.at(-1).items, settled }, true);
+/** Turnlilt never became the active app in any state that was seen. */
+function checkInactive(t, { before, seen }) {
+  t.check('never-active', [before, ...seen].every((state) => !state.active), 'Turnlilt never becomes the active app');
 }
+
+const hiddenThroughout = ({ samples }) => samples.every(({ state }) => !state.panel);
 
 /** Lets the app create a store, then plants SQL in it while the app is closed. */
 async function plantedStore(t, sql) {
@@ -51,62 +90,222 @@ async function plantedStore(t, sql) {
   return profile;
 }
 
+/**
+ * One change of the shortcut key from H to J. The store file changes when the save commits, so a
+ * J seen before that came too early, however far into the save it appeared.
+ */
+function checkChange(t, prefix, profile, { samples }) {
+  const states = samples.map(({ at, state }) => ({ at, ...state.settings }));
+  t.check(`${prefix}change-pending`, states.some((state) => state.enabled === false), 'the setting is disabled while it is being saved');
+  const changed = states.find((state) => state.key === 'J');
+  t.check(`${prefix}old-until-saved`, !changed || changed.at >= t.savedAt(profile), 'the old key shows until the store has the change');
+  const last = states.at(-1);
+  t.check(`${prefix}new-after-save`, last.enabled && last.key === 'J' && last.modifiers === DEFAULT_MODIFIERS, 'the new shortcut shows and is usable');
+}
+
 export const JOURNEYS = {
   launch: {
-    summary: 'A new profile opens with the preference off, and only the menu bar item shows.',
+    summary: 'A new profile opens with an idle menu: no panel, meeting, Stop, window or Dock icon.',
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile);
       const seen = await t.step(app, 'inspect');
       t.check('status-item', seen.statusTitle === 'Turnlilt', 'the menu bar shows Turnlilt');
-      t.check('menu-items', seen.menu.map((item) => item.title).join('\n') === `${TOGGLE}\n${QUIT}`,
-        'the menu has the preference and Quit, and nothing else');
-      checkUsable(t, 'preference-off', seen, false);
+      t.check('menu-items', same(titles(seen.menu), IDLE_MENU), 'the menu has Settings and Quit, and nothing else');
+      checkUsable(t, 'usable', seen);
       t.check('no-dock-icon', seen.dockIcon === false, 'Turnlilt has no Dock icon');
       checkWindows(t, seen, []);
       await t.quit(app);
-      t.checkStore('store-default', profile, { value: 0, revision: 0 });
+      t.checkStore('store-default', profile, { revision: 0 });
     },
   },
 
-  toggle: {
-    summary: 'The checkmark waits for the core, is saved, and survives a relaunch.',
+  'first-placement': {
+    summary: 'The sample panel first appears at the top center and saves nothing.',
     async run(t) {
-      const profile = await plantedStore(t, SLOW_WRITE);
-      const app = t.launch(profile);
-      checkChange(t, '', profile, await t.step(app, 'toggle'));
-      checkUsable(t, 'checked-in-menu', await t.step(app, 'inspect'), true);
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const seen = await t.act(app, menu('Next Reply'), picture('panel'));
+      const { display, before: { panel } } = seen;
+      t.check('panel-shown', Boolean(panel), 'the panel is on the screen');
+      t.check('top-center', panel.box.width === 440 && Math.abs(panel.box.x + 220 - (display.x + display.width / 2)) <= 1
+        && panel.box.y === display.y + 8, 'the panel is at the top center of the first display to use');
+      t.check('menu-items', same(titles(seen.before.menu), [SAMPLE_HEADER, STOP, HIDE, SAMPLE, SETTINGS, QUIT]),
+        'the menu says that this is sample data and offers Stop and Hide');
+      t.check('no-false-promise', seen.captured.panel.shareable, 'the panel does not claim to be hidden from screen shares');
+      checkInactive(t, seen);
       await t.quit(app);
-      t.checkStore('store-saved', profile, { value: 1, revision: 1 });
+      t.checkStore('nothing-saved', profile, { revision: 0 });
+    },
+  },
+
+  'panel-grows': {
+    summary: 'The panel has the designed height for one and three sentences, grows downward and stays on the display, in Light and Dark.',
+    async run(t) {
+      for (const [look, args] of LOOKS) {
+        const app = t.launch(t.profile(look), { sample: true, args });
+        const seen = await t.act(app, ...Object.keys(REPLIES).flatMap((id) => [menu('Next Reply'), picture(`${look}-${id}`)]));
+        const boxes = [seen.before, seen.after[0], seen.after[2], seen.after[4]].map((state) => state.panel.box);
+        t.check(`${look}-background`, Object.values(seen.captured).every(({ dark }) => dark === (look === 'dark')), `the panel is ${look}`);
+        t.check(`${look}-heights`, same(boxes.map((box) => box.height), [50, 87, 215, 296]), 'every reply gets the height that it needs');
+        t.check(`${look}-corner-stays`, boxes.every((box) => same(place(box), place(boxes[0])) && inside(seen.display, box)),
+          'the top left corner stays, and all of the panel is on the display');
+        await t.quit(app);
+      }
+    },
+  },
+
+  'hide-and-show': {
+    summary: 'Hide, Show and Stop in the menu work, and Show brings the same panel back.',
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const hiding = await t.act(app, menu('Next Reply'), menu(HIDE));
+      const [reply, hidden] = hiding.after;
+      t.check('hidden', !hidden.panel, 'Hide removes the panel');
+      t.check('menu-offers-show', same(titles(hidden.menu), [SAMPLE_HEADER, STOP, SHOW, SAMPLE, SETTINGS, QUIT]),
+        'the menu offers Show and still offers Stop');
+      const seen = await t.act(app, menu(SHOW), menu(STOP), menu('Start Meeting'), menu(HIDE), menu(STOP), menu('Start Meeting'));
+      const [shown, stopped, restarted, , stoppedHidden, last] = seen.after;
+      t.check('same-panel-back', Boolean(shown.panel) && same(shown.panel, reply.panel), 'Show brings the panel back unchanged');
+      t.check('stopped', !stopped.panel && same(titles(stopped.menu), [SAMPLE, SETTINGS, QUIT]), 'Stop ends the sample meeting');
+      t.check('new-meeting-shows', Boolean(restarted.panel), 'a separate new meeting starts visible');
+      t.check('stopped-while-hidden', !stoppedHidden.panel && !titles(stoppedHidden.menu).includes(STOP), 'Stop works while the panel is hidden');
+      t.check('hide-ends-with-meeting', Boolean(last.panel), 'Hide does not carry over to a separate new meeting');
+      checkInactive(t, hiding);
+      checkInactive(t, seen);
+      await t.quit(app);
+      t.checkStore('nothing-saved', profile, { revision: 0 });
+    },
+  },
+
+  'no-surprise-reveal': {
+    summary: 'A hidden panel stays hidden through replies, sharing, a meeting switch and opening Settings.',
+    async run(t) {
+      const app = t.launch(t.profile('profile'), { sample: true });
+      const seen = await t.act(app, menu(HIDE), menu('Next Reply'), menu('Next Reply'), menu('Start Sharing'), menu('End Sharing'),
+        menu('Switch Meeting'), menu(SETTINGS), menu('Next Reply'), menu(SHOW));
+      t.check('shown-before', Boolean(seen.before.panel), 'the panel shows before Hide');
+      t.check('hidden', !seen.after[0].panel, 'the panel is hidden');
+      t.check('stays-hidden', seen.actions.slice(1, -1).every(hiddenThroughout), 'no state until Show has the panel on the screen');
+      t.check('show-works', seen.now.panel?.box.height === 296, 'Show brings the panel back at the size of the current reply');
+      await t.quit(app);
+    },
+  },
+
+  'sharing-hides': {
+    summary: 'Sharing hides the panel, Show only asks, and the panel returns after sharing unless the user hid it.',
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const sharing = await t.act(app, menu('Start Sharing'));
+      t.check('hidden-by-sharing', !sharing.now.panel, 'the panel leaves the screen when sharing starts');
+      t.check('hidden-at-once', sharing.seen.every((state) => !state.panel || titles(state.menu).includes(HIDE)),
+        'the panel does not fade: it is gone as soon as the menu offers Show');
+      const asked = await t.act(app, menu(SHOW));
+      t.check('show-asks', Boolean(asked.now.warning), 'Show opens the warning');
+      t.check('show-alone-hidden', asked.actions.every(hiddenThroughout), 'the panel stays hidden while the warning shows');
+      const seen = await t.act(app, { do: 'captureWarning', title: 'warning' }, menu('Start Sharing'), menu('End Sharing'),
+        menu('End Sharing'), menu(HIDE), menu('Start Sharing'), menu('End Sharing'), menu(SHOW));
+      const [, second, one, ended, , , stillHidden, shown] = seen.after;
+      t.check('stale-warning-closes', !second.warning, 'the warning closes when another share starts');
+      t.check('one-share-left-hides', !one.panel, 'ending one of two shares does not reveal the panel to the other');
+      t.check('returns-after-sharing', Boolean(ended.panel), 'the panel returns when nothing is shared, because the user did not hide it');
+      t.check('hide-outlives-sharing', !stillHidden.panel, 'a panel that the user hid stays hidden when sharing ends');
+      t.check('show-after-sharing', Boolean(shown.panel) && !shown.warning, 'Show needs no warning when nothing is shared');
+      await t.quit(app);
+      t.checkStore('nothing-saved', profile, { revision: 0 });
+    },
+  },
+
+  'display-gone': {
+    summary: 'When the chosen display is not connected, the panel is fully visible on another one and the choice is kept.',
+    async run(t) {
+      const profile = await plantedStore(t, `INSERT INTO panel_bounds VALUES ('not connected', 0.6, 0.9, 0.2, 0.1);
+        UPDATE preferences SET preferred_display = 'not connected';`);
+      const app = t.launch(profile, { sample: true });
+      const seen = await t.act(app, menu('Next Reply'), menu('Next Reply'));
+      t.check('visible-elsewhere', [seen.before, ...seen.seen].every((state) => state.panel && inside(seen.display, state.panel.box)),
+        'the whole panel is on the connected display');
+      await t.quit(app);
+      t.check('choice-kept', same(t.query(profile, 'SELECT preferred_display AS chosen, revision, (SELECT count(*) FROM panel_bounds) AS places FROM preferences'),
+        [{ chosen: 'not connected', revision: 0, places: 1 }]), 'the stand-in display is not saved');
+    },
+  },
+
+  'shortcut-restored': {
+    summary: 'Turnlilt holds the default or saved shortcut in the system from the start, or none when it is off.',
+    async run(t) {
+      const profile = t.profile('profile');
+      for (const [state, sql, held] of [
+        ['default', null, [true, false]],
+        ['saved', "UPDATE preferences SET hide_shortcut = 'control+shift+command+J'", [false, true]],
+        ['off', 'UPDATE preferences SET hide_shortcut = NULL', [false, false]],
+      ]) {
+        if (sql) t.plant(profile, sql);
+        const app = t.launch(profile);
+        const seen = await t.act(app, shortcut('H'), shortcut('J'));
+        t.check(`${state}-held`, same(seen.actions.map((action) => action.taken), held), 'exactly the expected shortcut is held');
+        await t.quit(app);
+      }
+    },
+  },
+
+  'shortcut-conflict': {
+    summary: 'A shortcut held by another app is reported, Hide in the menu still works, and the shortcut works once it is free.',
+    async run(t) {
+      const profile = t.profile('profile');
+      let app;
+      await t.whileHolding('H', async () => {
+        app = t.launch(profile, { sample: true });
+        const seen = await t.act(app, menu(HIDE), menu(SHOW), menu(SETTINGS), { do: 'captureSettings', title: 'settings' });
+        const [hidden, shown] = seen.after;
+        t.check('conflict-shown', titles(seen.before.menu).includes(conflict('H')), `the menu shows "${conflict('H')}"`);
+        t.check('menu-still-hides', !hidden.panel && Boolean(shown.panel), 'Hide and Show in the menu still work');
+      });
+      const { menu: open } = await t.step(app, 'inspect'); // opening the menu tries again
+      t.check('conflict-cleared', !titles(open).includes(conflict('H')), 'the message is gone once the shortcut is free');
+      t.check('held-later', (await t.act(app, shortcut('H'))).actions[0].taken === true, 'Turnlilt holds the shortcut now');
+      await t.quit(app);
+    },
+  },
+
+  migration: {
+    summary: 'A store from version 1 is backed up and updated, and its revision goes on.',
+    async run(t) {
+      const profile = t.profile('profile');
+      t.makeDir(profile);
+      t.plant(profile, V1_STORE);
+      const app = t.launch(profile);
+      checkUsable(t, 'usable', await t.step(app, 'inspect'));
+      await t.quit(app);
+      t.checkStore('store-updated', profile, { revision: 7 });
+      t.check('backup-kept', same(t.query(profile, 'SELECT removed_setting AS old, revision FROM preferences', V1_BACKUP), [{ old: 1, revision: 7 }]),
+        'the backup beside the store holds the old data');
+    },
+  },
+
+  'migration-failure': {
+    summary: 'A store that cannot be backed up is reported and left exactly as it was, and opens once the cause is gone.',
+    async run(t) {
+      const profile = t.profile('profile');
+      t.makeDir(`${profile}/${V1_BACKUP}.partial/in-the-way`);
+      t.plant(profile, V1_STORE);
+      const before = t.hash(profile);
+      const app = t.launch(profile);
+      checkProblem(t, 'error', await t.step(app, 'inspect'), 'Couldn’t update this profile. Your data is unchanged.');
+      await t.quit(app);
+      t.check('store-untouched', t.hash(profile) === before, 'the store file has not changed by a single byte');
+      t.removeDir(`${profile}/${V1_BACKUP}.partial`);
       const again = t.launch(profile);
-      checkUsable(t, 'checked-after-relaunch', await t.step(again, 'inspect'), true);
+      checkUsable(t, 'usable-later', await t.step(again, 'inspect'));
       await t.quit(again);
-      t.checkStore('store-kept', profile, { value: 1, revision: 1 });
-    },
-  },
-
-  'write-failure': {
-    summary: 'A failed save shows the error and keeps the old value, and trying again works.',
-    async run(t) {
-      const profile = await plantedStore(t, SLOW_WRITE);
-      const app = t.launch(profile);
-      checkUsable(t, 'store-opened', await t.step(app, 'inspect'), false);
-      t.setWritable(profile, false); // SQLite cannot create its journal, so the save fails
-      const { samples } = await t.step(app, 'toggle');
-      const failed = await t.step(app, 'inspect');
-      t.check('error-shown', shows(failed.menu, 'Couldn’t save this preference. Try again.'), 'the menu shows the save error');
-      t.check('old-value-kept', [...samples.map((sample) => sample.items), failed.menu].every((items) => toggle(items).checked === false),
-        'the preference never shows as on');
-      t.checkStoreWhileOpen('failure-not-stored', profile, { value: 0, revision: 0 });
-      t.setWritable(profile, true);
-      checkChange(t, 'retry-', profile, await t.step(app, 'toggle'));
-      await t.quit(app);
-      t.checkStore('retry-stored', profile, { value: 1, revision: 1 });
+      t.checkStore('store-updated', profile, { revision: 7 });
     },
   },
 
   'profile-unusable': {
-    summary: 'A profile that cannot be opened shows the error and disables the action.',
+    summary: 'A profile that cannot be opened shows the error and disables Settings.',
     async run(t) {
       const profile = t.profile('not-a-directory');
       t.writeFile(profile, 'not a profile');
@@ -120,7 +319,7 @@ export const JOURNEYS = {
   'profile-unreadable': {
     summary: 'A store that opens but cannot be read shows the error and is left as it was.',
     async run(t) {
-      const profile = await plantedStore(t, 'DROP TABLE preferences;');
+      const profile = await plantedStore(t, 'DROP TABLE preferences; DROP TABLE panel_bounds;');
       const app = t.launch(profile);
       checkProblem(t, 'error', await t.step(app, 'inspect'), 'Turnlilt couldn’t read this profile.');
       await t.quit(app);
@@ -134,13 +333,13 @@ export const JOURNEYS = {
     async run(t) {
       const profile = t.profile('profile');
       const first = t.launch(profile);
-      checkUsable(t, 'first-opens', await t.step(first, 'inspect'), false);
+      checkUsable(t, 'first-opens', await t.step(first, 'inspect'));
       const second = t.launch(profile);
       checkProblem(t, 'in-use', await t.step(second, 'inspect'), 'Another copy of Turnlilt is using this profile.');
       await t.quit(second);
-      checkUsable(t, 'first-still-usable', await t.step(first, 'inspect'), false);
+      checkUsable(t, 'first-still-usable', await t.step(first, 'inspect'));
       await t.quit(first);
-      t.checkStore('store-default', profile, { value: 0, revision: 0 });
+      t.checkStore('store-default', profile, { revision: 0 });
     },
   },
 
@@ -151,7 +350,7 @@ export const JOURNEYS = {
       await t.quit(t.launch(profile));
       t.check('no-process-left', t.runningApps().length === 0, 'no process still uses the profile');
       const again = t.launch(profile);
-      checkUsable(t, 'profile-released', await t.step(again, 'inspect'), false);
+      checkUsable(t, 'profile-released', await t.step(again, 'inspect'));
       await t.quit(again);
     },
   },
@@ -167,24 +366,284 @@ export const JOURNEYS = {
       t.check('profile-not-created', !t.exists(profile), 'the core was never opened');
     },
   },
+
+  // Everything below needs an unlocked screen: behind the lock macOS hides what is in a window from
+  // Turnlilt Verify, and no app can have the keyboard.
+
+  'panel-controls': {
+    summary: 'VoiceOver finds Hide and Stop in the panel, focus reveals them, and both work.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(t.profile('profile'), { sample: true });
+      const { now: reply } = await t.act(app, menu('Next Reply'));
+      t.check('controls-exposed', same(reply.panel.buttons, [HIDE, STOP]), 'the panel has Hide Suggestions and Stop Meeting');
+      const seen = await t.act(app, focusButton(HIDE), button(HIDE), menu(SHOW), button(STOP));
+      t.check('focus-reveals', seen.after[0].panel.lineWidth < reply.panel.lineWidth - 60, 'the line beside the buttons makes room for them on focus');
+      t.check('hidden', !seen.after[1].panel && titles(seen.after[1].menu).includes(SHOW), 'Hide in the panel removes it');
+      t.check('same-panel-back', same(seen.after[2].panel, reply.panel), 'Show brings back the same reply in the same place');
+      t.check('stopped', !seen.now.panel && same(titles(seen.now.menu), [SAMPLE, SETTINGS, QUIT]), 'Stop in the panel ends the sample meeting');
+      checkInactive(t, seen);
+      await t.quit(app);
+      for (const [look, args] of LOOKS) {
+        const shown = t.launch(t.profile(look), { sample: true, args });
+        await t.act(shown, menu('Next Reply'), focusButton(HIDE), picture(`${look}-controls`));
+        await t.quit(shown);
+      }
+    },
+  },
+
+  'readable-samples': {
+    summary: 'VoiceOver reads every sentence of each reply whole and in order, in Light and Dark.',
+    unlocked: true,
+    async run(t) {
+      for (const [look, args] of LOOKS) {
+        const app = t.launch(t.profile(look), { sample: true, args });
+        const seen = await t.act(app, menu('Next Reply'), menu('Next Reply'), menu('Next Reply'));
+        t.check(`${look}-empty`, same(seen.before.panel.texts, [LISTENING]), 'the panel says that it has no suggestion yet');
+        Object.entries(REPLIES).forEach(([id, texts], index) => {
+          t.check(`${look}-${id}-complete`, same(seen.after[index].panel.texts, texts), 'every sentence reads whole and in order');
+        });
+        await t.quit(app);
+      }
+    },
+  },
+
+  'drag-and-relaunch': {
+    summary: 'A moved panel stays there for new replies and after a relaunch, and always ends up fully visible.',
+    unlocked: true,
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const seen = await t.act(app, move(-300, 250), menu('Next Reply'), menu('Next Reply'));
+      const start = seen.before.panel.box;
+      const target = { x: start.x - 300, y: start.y + 250 };
+      t.check('moved', same(place(seen.after[0].panel.box), target), 'the panel is where it was dropped');
+      t.check('first-line-stays', seen.after.every((state) => same(place(state.panel.box), target)) && seen.now.panel.box.height > start.height,
+        'the panel grows downward and its top left corner stays');
+      checkInactive(t, seen);
+      await t.quit(app);
+      t.checkStore('position-saved', profile, { moved: true, revision: 1 });
+      const again = t.launch(profile, { sample: true });
+      const back = await t.act(again, move(5000, 5000), menu('Next Reply'), menu('Next Reply'));
+      t.check('position-restored', same(back.before.panel.box, { ...start, ...target }), 'the panel returns to the same place');
+      t.check('kept-visible', back.after.every((state) => inside(back.display, state.panel.box)), 'a panel dropped off the screen comes back into view');
+      await t.quit(again);
+      t.checkStore('second-position-saved', profile, { moved: true, revision: 2 });
+    },
+  },
+
+  'sharing-warning': {
+    summary: 'Cancel in the warning keeps the panel hidden, Show reveals it, and Hide outranks that confirmation.',
+    unlocked: true,
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const asking = await t.act(app, menu('Start Sharing'), menu(SHOW), answer('Cancel'));
+      const [, asked, cancelled] = asking.after;
+      t.check('warning-shown', same(asked.warning?.buttons, ['Show', 'Cancel']), 'Show asks first');
+      t.check('cancel-is-default', asked.warning.defaultButton === 'Cancel', 'Return presses Cancel');
+      t.check('cancel-keeps-hidden', !cancelled.warning && asking.actions.slice(1).every(hiddenThroughout), 'Cancel keeps it hidden');
+      const seen = await t.act(app, menu(SHOW), answer('Show'), button(HIDE), menu('End Sharing'), menu(SHOW));
+      const [, confirmed, hidden, ended, shown] = seen.after;
+      t.check('confirm-shows', Boolean(confirmed.panel) && !confirmed.warning, 'the panel shows after the confirmation');
+      t.check('hide-outranks', !hidden.panel, 'Hide wins over the confirmation');
+      t.check('hide-outlives-sharing', !ended.panel, 'the panel stays hidden when sharing ends');
+      t.check('show-after-sharing', Boolean(shown.panel) && !shown.warning, 'Show needs no warning when nothing is shared');
+      await t.quit(app);
+      t.checkStore('nothing-saved', profile, { revision: 0 });
+    },
+  },
+
+  'second-share': {
+    summary: 'A confirmation ends when the shares or the meeting change.',
+    unlocked: true,
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const confirm = [menu(SHOW), answer('Show')];
+      const first = await t.act(app, menu('Start Sharing'), ...confirm, menu('Start Sharing'));
+      t.check('confirmed', Boolean(first.after[2].panel), 'the first share is confirmed');
+      t.check('second-share-hides', !first.now.panel, 'a second share hides the panel again');
+      const second = await t.act(app, ...confirm, menu('End Sharing'));
+      t.check('confirmed-again', Boolean(second.after[1].panel), 'it can be confirmed again');
+      t.check('one-share-left-hides', !second.now.panel, 'ending one of two shares does not reveal the panel to the other');
+      const next = await t.act(app, ...confirm, menu('Switch Meeting'));
+      t.check('switch-hides', Boolean(next.after[1].panel) && !next.now.panel, 'a confirmation does not carry over to the next meeting');
+      await t.quit(app);
+    },
+  },
+
+  'shortcut-change': {
+    summary: 'A new shortcut shows only once saved, replaces the old one, fixes a conflict, and can be turned off.',
+    unlocked: true,
+    async run(t) {
+      const profile = await plantedStore(t, SLOW_WRITE);
+      const app = t.launch(profile);
+      const seen = await t.act(app, menu(SETTINGS), { do: 'captureSettings', title: 'settings' }, key('J'), shortcut('H'), shortcut('J'));
+      const { settings } = seen.after[0];
+      t.check('settings-shown', settings?.modifiers === DEFAULT_MODIFIERS && settings.key === 'H' && settings.enabled, 'Settings shows the default shortcut');
+      checkChange(t, '', profile, seen.actions[2]);
+      t.check('new-held', seen.actions[3].taken === false && seen.actions[4].taken === true, 'Turnlilt released the old shortcut and holds the new one');
+      await t.quit(app);
+      t.checkStore('store-saved', profile, { shortcut: 'control+shift+command+J', revision: 1 });
+      await t.whileHolding('J', async () => {
+        const again = t.launch(profile, { sample: true });
+        const fixed = await t.act(again, menu(HIDE), menu(SETTINGS), key('H'), shortcut('H'), { do: 'modifiers', title: 'Off' }, shortcut('H'));
+        t.check('conflict-in-settings', fixed.after[1].settings?.texts.includes(conflict('J')) === true, `Settings shows "${conflict('J')}"`);
+        t.check('conflict-fixed', !fixed.after[2].settings.texts.includes(conflict('J')) && fixed.actions[3].taken === true, 'another shortcut fixes it');
+        t.check('stays-hidden', fixed.actions.slice(1).every(hiddenThroughout), 'a changed setting never reveals a hidden panel');
+        t.check('off-released', fixed.actions[5].taken === false && fixed.now.settings.modifiers === 'Off', 'Off releases the shortcut');
+        await t.quit(again);
+      });
+      t.checkStore('off-saved', profile, { shortcut: null, revision: 3 });
+    },
+  },
+
+  'write-failure': {
+    summary: 'A failed save shows the error and keeps the old value, and trying again works.',
+    unlocked: true,
+    async run(t) {
+      const profile = await plantedStore(t, SLOW_WRITE);
+      const app = t.launch(profile, { sample: true });
+      const opened = await t.act(app, menu(SETTINGS));
+      t.check('store-opened', opened.now.settings?.enabled === true, 'Settings is usable');
+      t.setWritable(profile, false); // SQLite cannot create its journal, so the save fails
+      const message = 'Couldn’t save the shortcut. Try again.';
+      const failed = await t.act(app, key('J'), waitFor(message));
+      t.check('error-shown', titles(failed.now.menu).includes(message), 'the menu shows the save error');
+      t.check('old-value-kept', failed.seen.every((state) => state.settings.key === 'H'), 'Settings never shows the new key');
+      t.checkStoreWhileOpen('failure-not-stored', profile, { revision: 0 });
+      t.setWritable(profile, true);
+      const retried = await t.act(app, key('J'));
+      checkChange(t, 'retry-', profile, retried.actions[0]);
+      t.check('error-cleared', !titles(retried.now.menu).includes(message), 'the error is gone');
+      await t.quit(app);
+      t.checkStore('retry-stored', profile, { shortcut: 'control+shift+command+J', revision: 1 });
+    },
+  },
+
+  'position-write-failure': {
+    summary: 'A position that cannot be saved shows the error, leaves the panel in place, and is saved by the next move.',
+    unlocked: true,
+    async run(t) {
+      const profile = t.profile('profile');
+      await t.quit(t.launch(profile));
+      const app = t.launch(profile, { sample: true });
+      await t.act(app, menu('Next Reply'));
+      t.setWritable(profile, false);
+      const message = 'Couldn’t save the panel position. Move the panel to try again.';
+      const failed = await t.act(app, move(-200, 100), waitFor(message));
+      t.check('error-shown', titles(failed.now.menu).includes(message), 'the menu shows the save error');
+      const target = { x: failed.before.panel.box.x - 200, y: failed.before.panel.box.y + 100 };
+      t.check('panel-stays', same(place(failed.now.panel.box), target), 'the panel stays where it was dropped');
+      t.setWritable(profile, true);
+      const retried = await t.act(app, move(-50, 0));
+      t.check('error-cleared', !titles(retried.now.menu).includes(message), 'the error is gone after the next move');
+      await t.quit(app);
+      t.checkStore('retry-stored', profile, { moved: true, revision: 1 });
+    },
+  },
+
+  focus: {
+    summary: 'A fullscreen call keeps the keyboard while Turnlilt starts and its panel changes, moves, hides, shows and stops.',
+    unlocked: true,
+    async run(t) {
+      const profile = t.profile('profile');
+      const seen = await t.actWhileTyping(profile, menu('Next Reply'), move(-250, 200), menu('Next Reply'), button(HIDE), menu(SHOW),
+        menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu('Start Meeting'));
+      const { typing } = seen;
+      t.check('typed-throughout', typing.sent > 100 && typing.fullscreen, 'the call was typed in and stayed fullscreen');
+      t.check('panel-over-call', typing.panelTicks > 0 && typing.panelInFrontTicks === typing.panelTicks, 'the panel shows in front of the fullscreen call');
+      t.check('no-resign-active', typing.resignedActive === 0, 'the call’s app stays active');
+      t.check('no-resign-key', typing.resignedKey === 0 && typing.awayTicks === 0, 'the call’s window keeps the keyboard');
+      t.check('no-lost-keystrokes', typing.matches && typing.received === typing.sent, 'every letter arrives, in order');
+      checkInactive(t, seen);
+      await t.quit(seen.app);
+    },
+  },
+
+  'focus-returns': {
+    summary: 'The keyboard goes back to the app the user was in last when the warning or Settings closes, and the panel stays.',
+    unlocked: true,
+    async run(t) {
+      await t.whileOtherAppRuns(async () => {
+        // macOS does not bring Settings to the front for an accessibility press, so `activate` stands in for a click.
+        const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
+          keyboard('here'), menu('End Sharing'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
+          switchTo('other'), menu(SETTINGS), activate, switchTo('call'), activate, closeSettings, keyboard('here'),
+          menu(HIDE), menu(SETTINGS), activate, closeSettings, keyboard('here'));
+        // The first `keyboard` that is not reached is the last action.
+        const reached = (index) => seen.actions[index]?.reached === true;
+        t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
+        t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
+        t.check('back-after-settings', reached(9), 'the call has the keyboard again after Settings');
+        t.check('back-to-last-app', reached(16), 'the call gets the keyboard, not the app from which Settings was opened');
+        t.check('panel-stays', seen.after.slice(5, 17).every((state) => state.panel), 'the panel stays on the screen until Hide');
+        t.check('stays-hidden', seen.actions.slice(18).every(hiddenThroughout) && !seen.after[17].panel, 'closing Settings does not bring a hidden panel back');
+        t.check('back-while-hidden', reached(21), 'the call has the keyboard again when the panel is hidden');
+        await t.quit(seen.app);
+      });
+    },
+  },
+};
+
+const idsWhere = (test) => Object.keys(JOURNEYS).filter((id) => test(JOURNEYS[id]));
+/** Names for several journeys at once. */
+export const GROUPS = {
+  '@any-screen': idsWhere(({ unlocked }) => !unlocked),
+  '@unlocked': idsWhere(({ unlocked }) => unlocked),
 };
 
 // Each fault is patches/<name>.patch. It must make `journey` fail at exactly `check`. Every
 // journey needs at least one.
 export const FAULTS = {
-  'on-by-default': { journey: 'launch', check: 'preference-off' },
   'dock-icon': { journey: 'launch', check: 'no-dock-icon' },
   'window-at-launch': { journey: 'launch', check: 'expected-windows' },
   'window-at-menu-level': { journey: 'launch', check: 'expected-windows' },
-  'optimistic-checkmark': { journey: 'toggle', check: 'unchecked-until-saved' },
-  'early-checkmark': { journey: 'toggle', check: 'unchecked-until-saved' },
-  'preference-not-saved': { journey: 'toggle', check: 'store-saved' },
-  'hidden-write-error': { journey: 'write-failure', check: 'error-shown' },
-  'stored-failure': { journey: 'write-failure', check: 'failure-not-stored' },
-  'stuck-retry': { journey: 'write-failure', check: 'retry-change-pending' },
+  'sample-in-ordinary-launch': { journey: 'launch', check: 'menu-items' },
+  'first-place-at-edge': { journey: 'first-placement', check: 'top-center' },
+  'left-out-of-shares': { journey: 'first-placement', check: 'no-false-promise' },
+  'cut-off-reply': { journey: 'panel-grows', check: 'light-heights' },
+  'grows-upward': { journey: 'panel-grows', check: 'light-corner-stays' },
+  'always-dark': { journey: 'panel-grows', check: 'light-background' },
+  'ignored-hide': { journey: 'hide-and-show', check: 'hidden' },
+  'reply-reveals': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
+  'brief-reveal': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
+  'unprotected-share': { journey: 'sharing-hides', check: 'hidden-by-sharing' },
+  'show-without-asking': { journey: 'sharing-hides', check: 'show-asks' },
+  'stale-warning': { journey: 'sharing-hides', check: 'stale-warning-closes' },
+  'one-share-ends-all': { journey: 'sharing-hides', check: 'one-share-left-hides' },
+  'faded-share': { journey: 'sharing-hides', check: 'hidden-at-once' },
+  'saved-stand-in': { journey: 'display-gone', check: 'choice-kept' },
+  'ignored-saved-shortcut': { journey: 'shortcut-restored', check: 'saved-held' },
+  'silent-conflict': { journey: 'shortcut-conflict', check: 'conflict-shown' },
+  'conflict-never-retried': { journey: 'shortcut-conflict', check: 'conflict-cleared' },
+  'no-backup': { journey: 'migration', check: 'backup-kept' },
+  'revision-starts-over': { journey: 'migration', check: 'store-updated' },
+  'ignored-backup-failure': { journey: 'migration-failure', check: 'error-shown' },
   'usable-after-failed-open': { journey: 'profile-unusable', check: 'error-disables-action' },
-  'usable-after-failed-read': { journey: 'profile-unreadable', check: 'error-disables-action' },
+  'dim-problem': { journey: 'profile-unusable', check: 'error-readable' },
+  'damaged-store-replaced': { journey: 'profile-unreadable', check: 'error-shown' },
   'shared-profile': { journey: 'profile-in-use', check: 'in-use-shown' },
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
   'accepts-mismatched-core': { journey: 'component-mismatch', check: 'mismatch-shown' },
+  'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
+  'unread-sentence': { journey: 'readable-samples', check: 'light-three-complete' },
+  'position-not-saved': { journey: 'drag-and-relaunch', check: 'position-saved' },
+  'cancel-shows': { journey: 'sharing-warning', check: 'cancel-keeps-hidden' },
+  'lasting-confirmation': { journey: 'second-share', check: 'second-share-hides' },
+  'early-shortcut': { journey: 'shortcut-change', check: 'old-until-saved' },
+  'shortcut-not-saved': { journey: 'shortcut-change', check: 'store-saved' },
+  'hidden-write-error': { journey: 'write-failure', check: 'error-shown' },
+  'stored-failure': { journey: 'write-failure', check: 'failure-not-stored' },
+  'hidden-position-error': { journey: 'position-write-failure', check: 'error-shown' },
+  'panel-takes-keyboard': { journey: 'focus', check: 'no-resign-key' },
+  'focus-shows-nothing': { journey: 'panel-controls', check: 'focus-reveals' },
+  'show-is-default': { journey: 'sharing-warning', check: 'cancel-is-default' },
+  'retry-looks-idle': { journey: 'write-failure', check: 'retry-change-pending' },
+  'setting-reveals': { journey: 'shortcut-change', check: 'stays-hidden' },
+  'panel-hides-with-settings': { journey: 'focus-returns', check: 'panel-stays' },
+  'settings-keep-keyboard': { journey: 'focus-returns', check: 'back-after-settings' },
+  'settings-stay-behind': { journey: 'focus-returns', check: 'back-to-last-app' },
+  'closing-reveals': { journey: 'focus-returns', check: 'stays-hidden' },
 };
