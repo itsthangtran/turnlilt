@@ -1,9 +1,9 @@
 -------------------------- MODULE SessionLifecycle --------------------------
 (***************************************************************************)
 (* Design model of the session coordinator described in                    *)
-(* docs/architecture/session-lifecycle.md. The coordinator does not exist  *)
-(* in Rust yet. A pass says that the documented rules agree with each      *)
-(* other within the bounds below. It says nothing about code.              *)
+(* docs/architecture/session-lifecycle.md. A pass says that the documented *)
+(* rules agree with each other within the bounds below. It says nothing    *)
+(* about code. core/mutations/README.md maps the model to the Rust code.   *)
 (*                                                                         *)
 (* Run it with `node scripts/check-formal.mjs`. Action by action sources,  *)
 (* bounds and assumptions are in                                           *)
@@ -12,7 +12,7 @@
 (* Write one condition or effect per line inside actions. The --mutate     *)
 (* option of the script edits them one at a time.                          *)
 (***************************************************************************)
-EXTENDS Integers, FiniteSets
+EXTENDS Integers, FiniteSets, TLC
 
 CONSTANTS
   Inputs,        \* The selected inputs, for example {"mic", "system"}
@@ -34,7 +34,8 @@ VARIABLES
   com,       \* com[s][i]: offset of the last committed frame
   req,       \* req[s][i]: offset that the running commit covers, or com[s][i] when none runs
   save,      \* save[s]: what the store has really done
-  bad,       \* bad[s]: preparation is aborted, or the capture is incomplete
+  bad,       \* bad[s]: preparation is aborted, or the audio is incomplete
+  speech,    \* speech[s]: what is known of the words up to the cutoffs
   lamp,      \* The capture indicator that the core last asked for
   sw,        \* The pending Switch Meeting or Folder switch
   swKind,    \* Which of the two it is
@@ -43,15 +44,18 @@ VARIABLES
   userStop   \* The user pressed Stop and has not started anything since
 
 idVars     == <<n, kind, sid, note, grant>>
-capVars    == <<setup, acc, cut, com, req, save, bad>>
+capVars    == <<setup, acc, cut, com, req, save, bad, speech>>
 switchVars == <<sw, swKind, destOk, stale>>
 vars       == <<idVars, st, dev, capVars, lamp, switchVars, userStop>>
 
+\* No rule tells one input from another, so the checker may treat them as equal.
+AnyInput == Permutations(Inputs)
+
 Sessions == 1..MaxSessions
 NoCut    == -1
-Terminal == {"Cancelled", "Saved", "Recoverable", "Failed"}
+Terminal == {"Cancelled", "Saved", "WordsMissing", "Recoverable", "Failed"}
 Live     == {"Preparing", "Recording"}
-Kept     == {"Saved", "Recoverable"}
+Kept     == {"Saved", "WordsMissing", "Recoverable"}
 Switched == {"folder", "meeting"}
 
 (* Handle states:                                                          *)
@@ -83,8 +87,11 @@ TypeOK ==
   /\ cut \in [Sessions -> [Inputs -> {NoCut} \cup 0..MaxFrames]]
   /\ req \in [Sessions -> [Inputs -> 0..MaxFrames]]
   /\ \A s \in Sessions, i \in Inputs : com[s][i] \in 0..req[s][i] /\ req[s][i] <= acc[s][i]
-  /\ save \in [Sessions -> {"none", "pending", "expired", "complete", "partial", "failed"}]
+  /\ save \in [Sessions -> {"none", "pending", "expired", "writeFailed", "complete", "wordsMissing", "partial",
+                           "failed"}]
   /\ bad \in [Sessions -> BOOLEAN]
+  /\ speech \in [Sessions -> {"none", "running", "complete", "missing"}]
+  /\ \A s \in Sessions : speech[s] = "none" <=> save[s] = "none"
   /\ lamp \in BOOLEAN
   /\ sw \in {"none", "preflight", "finish", "recheck"}
   /\ swKind \in {"none"} \cup Switched
@@ -109,6 +116,7 @@ Init ==
   /\ req = [s \in Sessions |-> [i \in Inputs |-> 0]]
   /\ save = [s \in Sessions |-> "none"]
   /\ bad = [s \in Sessions |-> FALSE]
+  /\ speech = [s \in Sessions |-> "none"]
   /\ lamp = FALSE
   /\ sw = "none"
   /\ swKind = "none"
@@ -151,9 +159,12 @@ NeedsEveryInput(s) ==
 ---------------------------------------------------------------------------
 (* Actions *)
 
+AfterClose(s) == [i \in Inputs |-> IF dev[s][i] = "open" THEN "closing" ELSE dev[s][i]]
+
 CloseOpenInputs(s) ==
-  /\ dev' = [dev EXCEPT ![s] = [i \in Inputs |-> IF dev[s][i] = "open" THEN "closing"
-                                                                       ELSE dev[s][i]]]
+  /\ IF Fault = "CloseWaitsForSpeech" /\ speech[s] = "running"
+     THEN UNCHANGED dev
+     ELSE dev' = [dev EXCEPT ![s] = AfterClose(s)]
 
 \* Close the gate: freeze the last accepted offset of each source. An offset that is already
 \* frozen does not change, because the gate accepted nothing since.
@@ -238,7 +249,7 @@ Stop ==
           /\ bad' = IF Fault = "GapSpoilsMeetingAtStop" /\ st[n] = "Recording"
                     THEN [bad EXCEPT ![n] = @ \/ \E i \in Inputs : dev[n][i] # "open"] ELSE bad
      ELSE UNCHANGED <<st, dev, cut, bad>>
-  /\ UNCHANGED <<idVars, setup, acc, com, req, save, lamp>>
+  /\ UNCHANGED <<idVars, speech, setup, acc, com, req, save, lamp>>
 
 (* Preparation *)
 
@@ -246,7 +257,7 @@ Stop ==
 SetupCommitted(s) ==
   /\ st[s] = "Preparing"
   /\ setup' = [setup EXCEPT ![s] = TRUE]
-  /\ UNCHANGED <<idVars, st, dev, acc, cut, com, req, save, bad, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, dev, acc, cut, com, req, save, bad, lamp, switchVars, userStop>>
 
 \* Denied permission, missing Space or a failed setup write.
 SetupBlocked(s) ==
@@ -310,7 +321,7 @@ OpenResult(s, i) ==
   /\ lamp' = TRUE
   /\ bad' = IF Fault = "LateAnswerSpoilsMeeting" /\ st[s] = "Recording"
             THEN [bad EXCEPT ![s] = TRUE] ELSE bad
-  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, setup, acc, cut, com, req, save, switchVars, userStop>>
 
 \* The second case never arises in the design. It lets the fault LateOpenAccepted clean up.
 AwaitsClose(s, i) ==
@@ -324,7 +335,7 @@ CloseDone(s, i) ==
   /\ lamp' = OthersKnownOpen(s, i)
   /\ bad' = IF Fault = "LateCloseSpoilsNote" /\ st[s] \in Terminal
             THEN [bad EXCEPT ![s] = TRUE] ELSE bad
-  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, setup, acc, cut, com, req, save, switchVars, userStop>>
 
 CloseTimeout(s, i) ==
   /\ AwaitsClose(s, i)
@@ -332,7 +343,7 @@ CloseTimeout(s, i) ==
   /\ lamp' = (lamp /\ Fault # "IndicatorOffAtDeadline")
   /\ bad' = IF Fault = "CloseTimeoutSpoilsMeeting" /\ st[s] = "Recording"
             THEN [bad EXCEPT ![s] = TRUE] ELSE bad
-  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, setup, acc, cut, com, req, save, switchVars, userStop>>
 
 \* Every request is answered or has timed out, and enough inputs are open. An input that is
 \* not open gets its cutoff now.
@@ -344,6 +355,7 @@ CaptureReady(s) ==
   /\ st' = [st EXCEPT ![s] = "Recording"]
   /\ save' = [save EXCEPT ![s] = "pending"]
   /\ cut' = [cut EXCEPT ![s] = [i \in Inputs |-> IF dev[s][i] = "open" THEN NoCut ELSE 0]]
+  /\ speech' = [speech EXCEPT ![s] = "running"]
   /\ UNCHANGED <<idVars, setup, dev, acc, com, req, bad, lamp, switchVars, userStop>>
 
 \* No input is left, or a switch destination lost one.
@@ -354,7 +366,7 @@ AbortPreparation(s) ==
      \/ lost # {} /\ NeedsEveryInput(s)
   /\ bad' = [bad EXCEPT ![s] = TRUE]
   /\ CloseOpenInputs(s)
-  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, setup, acc, cut, com, req, save, lamp, switchVars, userStop>>
 
 NotStarted(s) ==
   /\ st[s] = "Preparing"
@@ -373,7 +385,7 @@ AcceptFrame(s, i) ==
   /\ acc[s][i] < MaxFrames
   /\ cut[s][i] = NoCut \/ Fault = "FrameAfterCutoff"
   /\ acc' = [acc EXCEPT ![s][i] = @ + 1]
-  /\ UNCHANGED <<idVars, st, setup, dev, cut, com, req, save, bad, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, setup, dev, cut, com, req, save, bad, lamp, switchVars, userStop>>
 
 \* Leave Recording because of a fault. A switch that was still being checked is dropped.
 EndCapture(s) ==
@@ -397,7 +409,7 @@ LoseInput(s, i) ==
                /\ bad' = IF Fault = "GapMarksIncomplete" THEN [bad EXCEPT ![s] = TRUE] ELSE bad
                /\ UNCHANGED <<st, switchVars>>
           ELSE EndCapture(s)
-  /\ UNCHANGED <<idVars, setup, acc, com, req, save, lamp, userStop>>
+  /\ UNCHANGED <<idVars, speech, setup, acc, com, req, save, lamp, userStop>>
 
 (* Saving *)
 
@@ -407,7 +419,7 @@ BeginCommit(s, some) ==
   /\ save[s] = "pending" \/ (Fault = "CommitAfterDeadline" /\ save[s] = "expired")
   /\ req[s] = com[s]
   /\ req' = [req EXCEPT ![s] = [i \in Inputs |-> IF i \in some THEN acc[s][i] ELSE @[i]]]
-  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, save, bad, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, setup, dev, acc, cut, com, save, bad, lamp, switchVars, userStop>>
 
 \* The running commit ends well. It may have begun before the drain deadline and end after it.
 CommitLands(s) ==
@@ -416,62 +428,114 @@ CommitLands(s) ==
   /\ bad' = IF \/ Fault = "LateCommitCompletesMeeting" /\ save[s] = "expired" /\ req[s] = acc[s]
                \/ Fault = "CommitClearsIncomplete" /\ save[s] = "pending"
             THEN [bad EXCEPT ![s] = FALSE] ELSE bad
-  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, req, save, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, setup, dev, acc, cut, req, save, lamp, switchVars, userStop>>
 
 \* The running commit fails after the drain deadline. The capture is already over.
 LateCommitFails(s) ==
   /\ save[s] = "expired"
   /\ req[s] # com[s]
   /\ req' = [req EXCEPT ![s] = com[s]]
-  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, save, bad, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, setup, dev, acc, cut, com, save, bad, lamp, switchVars, userStop>>
+
+\* Only for the fault CloseWaitsForSpeech, which leaves the inputs open until speech has ended.
+CloseAfterSpeech(s) ==
+  dev' = IF Fault = "CloseWaitsForSpeech" THEN [dev EXCEPT ![s] = AfterClose(s)] ELSE dev
+
+\* No further commit begins, so words that are not stored yet are missing too.
+EndSpeech(s) ==
+  /\ speech' = [speech EXCEPT ![s] = IF @ = "running" /\ Fault # "SpeechOutlivesCommits" THEN "missing" ELSE @]
 
 \* Stops the capture if it is still running. A running commit is the write that failed.
 WriteFails(s) ==
   /\ save[s] = "pending"
-  /\ save' = [save EXCEPT ![s] = "expired"]
+  /\ save' = [save EXCEPT ![s] = "writeFailed"]
   /\ req' = [req EXCEPT ![s] = com[s]]
+  /\ EndSpeech(s)
   /\ IF Fault = "WriteFailureKeepsRecording"
      THEN UNCHANGED <<st, dev, cut, switchVars>> /\ bad' = [bad EXCEPT ![s] = TRUE]
-     ELSE /\ CloseOpenInputs(s)
+     ELSE /\ dev' = [dev EXCEPT ![s] = AfterClose(s)]
           /\ EndCapture(s)
   /\ UNCHANGED <<idVars, setup, acc, com, lamp, userStop>>
 
-\* No further commit begins. One that is already running can still land.
+\* No further commit begins. One that is already running can still land. If all audio is
+\* committed, the deadline changes nothing and the last words can still be stored.
 DrainTimeout(s) ==
   /\ Fault # "NoDrainDeadline"
   /\ st[s] = "Stopping"
   /\ save[s] = "pending"
+  /\ com[s] # acc[s] \/ Fault = "DrainIgnoresSavedAudio"
+  /\ EndSpeech(s)
   /\ save' = [save EXCEPT ![s] = "expired"]
   /\ bad' = [bad EXCEPT ![s] = TRUE]
-  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, req, lamp, switchVars, userStop>>
+  /\ CloseAfterSpeech(s)
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, lamp, switchVars, userStop>>
+
+(* Speech. It runs beside the capture. Its words never hold up an input. While it runs, the *)
+(* transcript takes words. That changes nothing else, so it has no action here.             *)
+
+\* Speech has reached the cutoffs and says whether it has every word. Words or an answer that
+\* come after speech has ended change nothing. With LateWordsAccepted they open the
+\* transcript of an incomplete meeting again.
+SpeechEnds(s, result) ==
+  /\ st[s] = "Stopping"
+  /\ \/ speech[s] = "running"
+     \/ Fault = "LateSpeechEndAccepted" /\ speech[s] = "missing" /\ save[s] = "pending"
+     \/ Fault = "LateWordsAccepted" /\ speech[s] = "complete" /\ save[s] = "partial"
+  /\ speech' = [speech EXCEPT ![s] = IF Fault = "LateWordsAccepted" /\ @ # "running"
+                                     THEN "running" ELSE result]
+  /\ bad' = IF Fault = "SpeechClearsIncomplete" /\ result = "complete"
+            THEN [bad EXCEPT ![s] = FALSE] ELSE bad
+  /\ CloseAfterSpeech(s)
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, lamp, switchVars, userStop>>
+
+\* The engine is stuck or too slow. The words that are not final by now are missing.
+SpeechTimeout(s) ==
+  /\ Fault # "NoSpeechDeadline"
+  /\ st[s] = "Stopping" \/ (Fault = "SpeechTimeoutWhileRecording" /\ st[s] = "Recording")
+  /\ speech[s] = "running"
+  /\ speech' = [speech EXCEPT ![s] = "missing"]
+  /\ bad' = IF Fault = "MissingWordsMarkIncomplete" THEN [bad EXCEPT ![s] = TRUE] ELSE bad
+  /\ CloseAfterSpeech(s)
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, lamp, switchVars, userStop>>
+
+(* The outcome *)
 
 \* The store finishes the transcript and media status in one transaction, after a running
-\* commit has ended. An unconfirmed close does not hold it up.
+\* commit and speech have ended. An unconfirmed close does not hold it up.
 Finalize(s) ==
   /\ st[s] = "Stopping"
   /\ InputsSettled(s)
   /\ Fault = "StopWaitsForClose" => \A i \in Inputs : dev[s][i] # "unconfirmed"
   /\ req[s] = com[s] \/ Fault = "LateCommitIgnored"
-  /\ \/ save[s] = "expired"
+  /\ \/ save[s] \in {"expired", "writeFailed"}
      \/ save[s] = "pending" /\ com[s] = acc[s]
+  /\ speech[s] # "running" \/ (Fault = "FinalizeBeforeSpeech" /\ bad[s])
   /\ save' = [save EXCEPT ![s] =
-       IF (save[s] = "pending" \/ Fault = "LateCommitCompletesMeeting") /\ ~bad[s] THEN "complete"
+       IF (save[s] = "pending" \/ Fault = "LateCommitCompletesMeeting") /\ ~bad[s]
+       THEN IF speech[s] = "missing" THEN "wordsMissing" ELSE "complete"
        ELSE IF (\E i \in Inputs : com[s][i] > 0) \/ Fault = "RecoveryPromisedWithoutData"
             THEN "partial" ELSE "failed"]
-  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, req, bad, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, speech, st, setup, dev, acc, cut, com, req, bad, lamp, switchVars, userStop>>
 
-\* The session receives the outcome. A pending switch goes on only after a complete save
-\* with every input closed.
+\* The session receives the outcome. A pending switch goes on only after all audio is saved
+\* and every input is closed. Missing words alone do not stop it.
 ShowOutcome(s) ==
   /\ st[s] = "Stopping"
-  /\ save[s] \in {"complete", "partial", "failed"}
+  /\ save[s] \in {"complete", "wordsMissing", "partial", "failed"}
   /\ st' = [st EXCEPT ![s] =
-       IF save[s] = "complete" \/ (Fault = "PartialShownAsSaved" /\ save[s] = "partial")
+       IF \/ save[s] = "complete"
+          \/ Fault = "PartialShownAsSaved" /\ save[s] = "partial"
+          \/ Fault = "MissingWordsShownAsSaved" /\ save[s] = "wordsMissing"
        THEN "Saved"
-       ELSE IF save[s] = "partial" /\ Fault # "RecoverableDataHidden" THEN "Recoverable" ELSE "Failed"]
+       ELSE IF \/ save[s] = "wordsMissing" /\ Fault # "MissingWordsShownAsIncomplete"
+               \/ Fault = "IncompleteShownAsWordsMissing" /\ save[s] = "partial"
+       THEN "WordsMissing"
+       ELSE IF save[s] # "failed" /\ Fault # "RecoverableDataHidden" THEN "Recoverable" ELSE "Failed"]
   /\ IF sw = "finish"
      THEN IF /\ ~PossiblyOpen
-             /\ save[s] = "complete" \/ (Fault = "SwitchAfterPartialSave" /\ save[s] = "partial")
+             /\ \/ save[s] = "complete"
+                \/ save[s] = "wordsMissing" /\ Fault # "MissingWordsBlockSwitch"
+                \/ Fault = "SwitchAfterPartialSave" /\ save[s] = "partial"
              /\ Fault # "SwitchDroppedAfterSave"
           THEN /\ sw' = "recheck"
                /\ UNCHANGED <<swKind, destOk, stale>>
@@ -515,7 +579,7 @@ PreflightReady ==
   /\ IF Fault = "SwitchNeverCutsOff" THEN UNCHANGED cut ELSE FreezeOffsets(n)
   /\ bad' = IF Fault = "GapSpoilsMeetingAtSwitch"
             THEN [bad EXCEPT ![n] = @ \/ \E i \in Inputs : dev[n][i] # "open"] ELSE bad
-  /\ UNCHANGED <<idVars, setup, acc, com, req, save, lamp, swKind, destOk, stale, userStop>>
+  /\ UNCHANGED <<idVars, speech, setup, acc, com, req, save, lamp, swKind, destOk, stale, userStop>>
 
 \* A reply from a cancelled switch arrives and is rejected.
 StaleCheckReply ==
@@ -548,6 +612,7 @@ Progress ==
     \/ AttemptCancelled(s)
     \/ DrainTimeout(s)
     \/ CommitLands(s)
+    \/ SpeechTimeout(s)
     \/ Finalize(s)
     \/ ShowOutcome(s)
     \/ \E i \in Inputs : OpenTimeout(s, i)
@@ -572,6 +637,8 @@ Next ==
        \/ CaptureReady(s) \/ AbortPreparation(s) \/ NotStarted(s)
        \/ (\E some \in SUBSET Inputs : BeginCommit(s, some))
        \/ CommitLands(s) \/ LateCommitFails(s)
+       \/ SpeechTimeout(s)
+       \/ (\E result \in {"complete", "missing"} : SpeechEnds(s, result))
        \/ WriteFails(s) \/ DrainTimeout(s) \/ Finalize(s)
        \/ ShowOutcome(s) \/ AttemptCancelled(s)
        \/ \E i \in Inputs :
@@ -579,7 +646,8 @@ Next ==
             \/ CloseDone(s, i) \/ CloseTimeout(s, i) \/ AcceptFrame(s, i) \/ LoseInput(s, i)
 
 \* Not assumed: that the OS ever answers an open or confirms a close, that the drain ever
-\* finishes, or that the user does anything. A commit that has begun does end.
+\* finishes, that speech ever ends, or that the user does anything. A commit that has begun
+\* does end.
 Spec == Init /\ [][Next]_vars /\ WF_vars(Progress) /\ WF_vars(CheckAnswers)
 
 ---------------------------------------------------------------------------
@@ -687,7 +755,8 @@ LifecycleFollowsDiagram ==
                { <<"None", "Preparing">>, <<"Preparing", "Recording">>,
                  <<"Preparing", "Stopping">>, <<"Preparing", "Failed">>,
                  <<"Recording", "Stopping">>, <<"Stopping", "Cancelled">>,
-                 <<"Stopping", "Saved">>, <<"Stopping", "Recoverable">>,
+                 <<"Stopping", "Saved">>, <<"Stopping", "WordsMissing">>,
+                 <<"Stopping", "Recoverable">>,
                  <<"Stopping", "Failed">> }
           /\ (st'[s] \in Terminal /\ save[s] = "none") => NothingInUse(s)
           /\ (st[s] = "Preparing" /\ st'[s] = "Stopping") => userStop'
@@ -718,18 +787,20 @@ StopCancelsPendingStart ==
 RecordingCanSave ==
   \A s \in Sessions : st[s] = "Recording" => save[s] = "pending"
 
-\* Losing one of several inputs neither ends the meeting nor makes it incomplete. Only a
-\* failed write or the loss of the last input does.
+\* Losing one of several inputs neither ends the meeting nor makes it incomplete. Missing
+\* words do not either. Only a failed write, the loss of the last input, or a drain deadline
+\* with audio that is not committed does.
 GapIsNotIncomplete ==
   [][ \A s \in Sessions :
         (save[s] # "none" /\ ~bad[s] /\ bad'[s])
-          => \/ save'[s] = "expired"
+          => \/ save'[s] = "writeFailed"
+             \/ save'[s] = "expired" /\ com[s] # acc[s]
              \/ /\ st[s] = "Recording" /\ ~userStop' /\ sw' # "finish"
                 /\ \E i \in Inputs :
                      /\ dev[s][i] = "open" /\ dev'[s][i] = "closing"
                      /\ \A j \in Inputs \ {i} : dev[s][j] # "open" /\ dev'[s][j] = dev[s][j] ]_vars
 
-\* Once a meeting is marked incomplete, nothing clears the mark.
+\* Once the audio of a meeting is marked incomplete, nothing clears the mark.
 IncompleteStaysIncomplete ==
   [][ \A s \in Sessions : (save[s] # "none" /\ bad[s]) => bad'[s] ]_vars
 
@@ -748,22 +819,52 @@ StoreReportsTruth ==
   [][ \A s \in Sessions :
         /\ com'[s] # com[s] => save[s] \in {"pending", "expired"} /\ com'[s] = req[s]
         /\ req'[s] # req[s] => \/ save[s] = "pending" /\ req[s] = com[s]
-                               \/ req'[s] = com[s] /\ save'[s] = "expired"
+                               \/ req'[s] = com[s] /\ save'[s] \in {"expired", "writeFailed"}
         /\ save'[s] # save[s] =>
              \/ save[s] = "none" /\ save'[s] = "pending" /\ st'[s] = "Recording"
-             \/ /\ save[s] = "pending" /\ save'[s] = "expired" /\ bad'[s]
-                /\ st[s] = "Recording" => req'[s] = com'[s]
-             \/ /\ save[s] \in {"pending", "expired"}
+             \/ save[s] = "pending" /\ save'[s] = "expired" /\ bad'[s] /\ st[s] = "Stopping"
+             \/ save[s] = "pending" /\ save'[s] = "writeFailed" /\ bad'[s] /\ req'[s] = com'[s]
+             \/ /\ save[s] \in {"pending", "expired", "writeFailed"}
                 /\ req[s] = com[s]
                 /\ st[s] = "Stopping"
                 /\ NothingInUse(s)
-                /\ save'[s] = (IF save[s] = "pending" /\ ~bad[s] THEN "complete"
+                /\ save'[s] = (IF save[s] = "pending" /\ ~bad[s]
+                               THEN IF speech[s] = "missing" THEN "wordsMissing" ELSE "complete"
                                ELSE IF \E i \in Inputs : com[s][i] > 0 THEN "partial" ELSE "failed")
                 /\ save[s] = "pending" => com[s] = acc[s] ]_vars
 
-\* Saved means that the store finished and holds every accepted frame.
+\* Saved means that the store finished and holds every accepted frame and every word.
 SavedIsComplete ==
-  \A s \in Sessions : st[s] = "Saved" => save[s] = "complete" /\ com[s] = acc[s]
+  \A s \in Sessions :
+    st[s] = "Saved" => save[s] = "complete" /\ com[s] = acc[s] /\ speech[s] = "complete"
+
+\* WordsMissing means that every accepted frame is saved and only words are missing.
+ResultsStayApart ==
+  \A s \in Sessions :
+    st[s] = "WordsMissing" =>
+      save[s] = "wordsMissing" /\ com[s] = acc[s] /\ ~bad[s] /\ speech[s] = "missing"
+
+\* The speech deadline starts at the cutoffs. A long meeting never runs into it.
+SpeechRunsWhileRecording ==
+  \A s \in Sessions : st[s] = "Recording" => speech[s] = "running"
+
+\* Once no commit can begin, no word can be saved and nothing waits for speech.
+SpeechEndsWithCommits ==
+  \A s \in Sessions : save[s] \in {"expired", "writeFailed"} => speech[s] # "running"
+
+\* The final save comes after speech has ended or missed its deadline.
+SaveWaitsForSpeech ==
+  [][ \A s \in Sessions :
+        (save'[s] # save[s] /\ save'[s] \notin {"pending", "expired", "writeFailed"})
+          => speech[s] \in {"complete", "missing"} ]_vars
+
+\* Once speech has ended, the transcript never takes words again.
+LateWordsIgnored ==
+  [][ \A s \in Sessions : speech[s] \in {"complete", "missing"} => speech'[s] # "running" ]_vars
+
+\* Once words are missing, no later answer makes the transcript complete.
+MissingWordsStayMissing ==
+  [][ \A s \in Sessions : speech[s] = "missing" => speech'[s] # "complete" ]_vars
 
 \* The other outcomes match the store too. Recoverable data is never reported as lost, even
 \* if it landed after the drain deadline.
@@ -778,7 +879,7 @@ FinishedSessionIsFinal ==
   [][ \A s \in Sessions :
         st[s] \in Terminal =>
           UNCHANGED <<st[s], kind[s], sid[s], note[s], grant[s], setup[s], acc[s], cut[s],
-                      com[s], req[s], save[s], bad[s]>> ]_vars
+                      com[s], req[s], save[s], bad[s], speech[s]>> ]_vars
 
 ---------------------------------------------------------------------------
 (* Safety: switching *)
@@ -804,19 +905,21 @@ BlockedSwitchKeepsRecording ==
         => \/ bad'[n]
            \/ sw = "preflight" /\ sw' = "finish" /\ destOk /\ ~InputInDoubt ]_vars
 
-\* Once the current session was ended for it, a switch is given up only for a reason.
+\* Once the current session was ended for it, a switch is given up only for a reason. Missing
+\* words are none.
 SwitchDroppedForAReason ==
   [][ (sw \in {"finish", "recheck"} /\ sw' = "none" /\ n' = n)
         => \/ userStop'
-           \/ sw = "finish" /\ (save[n] # "complete" \/ InputInDoubt)
+           \/ sw = "finish" /\ (save[n] \notin {"complete", "wordsMissing"} \/ InputInDoubt)
            \/ sw = "recheck" /\ ~destOk ]_vars
 
 \* A switch destination requests no input until the previous session's inputs are closed
-\* and the store has a complete save.
+\* and the store holds all its audio.
 DestinationWaitsForSave ==
   \A s \in 2..MaxSessions :
     (kind[s] \in Switched /\ \E i \in Inputs : dev[s][i] # "none")
-      => save[s - 1] = "complete" /\ \A i \in Inputs : dev[s - 1][i] \in {"closed", "failed"}
+      => /\ save[s - 1] \in {"complete", "wordsMissing"} /\ ~bad[s - 1] /\ com[s - 1] = acc[s - 1]
+         /\ \A i \in Inputs : dev[s - 1][i] \in {"closed", "failed"}
 
 \* A switch creates its session only while the destination is still valid.
 DestinationRechecked ==
@@ -868,6 +971,8 @@ NeverRecordingAfterMeetingSwitch ==
   ~ (n > 1 /\ kind[n] = "meeting" /\ st[n] = "Recording" /\ st[n - 1] = "Saved")
 NeverRecordingAfterFolderSwitch ==
   ~ (n > 1 /\ kind[n] = "folder" /\ st[n] = "Recording" /\ st[n - 1] = "Saved")
+NeverRecordingAfterSwitchWithoutWords ==
+  ~ (n > 1 /\ kind[n] = "meeting" /\ st[n] = "Recording" /\ st[n - 1] = "WordsMissing")
 NeverRecordingAfterResume ==
   ~ (n > 1 /\ kind[n] = "resume" /\ st[n] = "Recording")
 NeverRecordingAfterLostInput ==
@@ -899,6 +1004,13 @@ NeverFaultDuringCheck ==
   [][ ~(sw = "preflight" /\ sw' = "none" /\ Current = "Recording" /\ bad'[n]) ]_vars
 NeverRecoverable ==
   ~ \E s \in Sessions : st[s] = "Recoverable"
+NeverWordsMissing ==
+  ~ \E s \in Sessions : st[s] = "WordsMissing"
+NeverIncompleteAndWordsMissing ==
+  ~ \E s \in Sessions : st[s] = "Recoverable" /\ speech[s] = "missing"
+NeverOnlySpeechIsAwaited ==
+  ~ \E s \in Sessions : /\ st[s] = "Stopping" /\ save[s] = "pending" /\ com[s] = acc[s]
+                        /\ NothingInUse(s) /\ speech[s] = "running"
 NeverCommitSkipsAnInput ==
   [][ ~ \E s \in Sessions, i \in Inputs :
           save'[s] = "pending" /\ req'[s] # req[s] /\ req'[s][i] < acc[s][i] ]_vars
@@ -925,7 +1037,7 @@ NeverPreflightBlockedByOpenInput ==
 NeverRecheckBlocked ==
   [][ ~(sw = "recheck" /\ sw' = "none" /\ ~userStop' /\ n' = n) ]_vars
 NeverSwitchDroppedAfterBadSave ==
-  [][ ~(sw = "finish" /\ sw' = "none" /\ ~userStop' /\ save[n] # "complete") ]_vars
+  [][ ~(sw = "finish" /\ sw' = "none" /\ ~userStop' /\ save[n] \notin {"complete", "wordsMissing"}) ]_vars
 NeverSwitchDroppedForOpenInput ==
   [][ ~(sw = "finish" /\ sw' = "none" /\ ~userStop' /\ save[n] = "complete") ]_vars
 =============================================================================
