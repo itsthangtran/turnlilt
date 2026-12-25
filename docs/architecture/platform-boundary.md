@@ -18,9 +18,10 @@ Below, “native app”, “adapter” and “bridge” describe the same duties
 | --- | --- |
 | `core/crates/turnlilt-core` | Shared domain and application logic, persistence and platform-neutral requests. Builds and tests without bindings, a UI runtime, device or production provider. |
 | `core/crates/turnlilt-bindings` | Typed foreign function interface (FFI). Convert values, validate inputs, manage handles and deliver events. Depend on the core, never the reverse. No policy or storage. |
+| `apps/macos/capture` | Rust adapter for the microphone and system audio. It writes frames straight into the core's audio ring, so audio never crosses the bindings. The only workspace crate of ours with hand-written `unsafe`. |
 | `apps/macos` | Swift application, SwiftUI and AppKit views, bridge and native adapters. Package the matching bindings and core together. |
 
-Keep one Cargo workspace and lockfile at the repository root. Start with these two shared crates only. The core depends on neither bindings nor GUI toolkits, native clients or platform implementations, even transitively. Native adapters implement operations defined by the core. A future Rust client may call the public Rust API directly without FFI. Both routes enforce the same admission, authorization and ordering rules. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
+Keep one Cargo workspace and lockfile at the repository root. Start with these two shared crates only. The capture adapter belongs to the Mac application and is not shared. The core depends on neither bindings nor GUI toolkits, native clients or platform implementations, even transitively. Native adapters implement operations defined by the core. A future Rust client may call the public Rust API directly without FFI. Both routes enforce the same admission, authorization and ordering rules. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
 
 ## Application lifetime
 
