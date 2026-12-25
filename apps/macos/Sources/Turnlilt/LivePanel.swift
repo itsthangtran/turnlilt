@@ -189,8 +189,9 @@ final class LivePanelView: NSView {
         for button in [stop, hide] {
             let size = button.intrinsicContentSize
             right -= size.width
-            button.frame = NSRect(x: right, y: top + (Self.topLine - size.height) / 2, width: size.width,
-                height: size.height)
+            // The size leaves out the margin that AppKit keeps around a button.
+            button.frame = button.frame(forAlignmentRect: NSRect(x: right,
+                y: top + (Self.topLine - size.height) / 2, width: size.width, height: size.height))
             right -= 6
         }
         // The controls cover the end of the line only while they show, so nothing moves.

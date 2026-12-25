@@ -32,6 +32,24 @@ final class PanelTests: XCTestCase {
         }
     }
 
+    func testTitlesOfTheButtonsAreNotCut() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let view = LivePanelView()
+            view.appearance = NSAppearance(named: name)
+            // This style has a margin in every process. AppKit gives the panel's own style one in the app,
+            // but none here, because it looks at the SDK that the running program was linked with.
+            for button in [view.hide, view.stop] { button.bezelStyle = .toolbar }
+            view.frame.size.height = view.fittingHeight
+            view.layoutSubtreeIfNeeded()
+            for button in [view.hide, view.stop] {
+                XCTAssertGreaterThan(button.alignmentRectInsets.left, 0)
+                let room = button.alignmentRect(forFrame: button.frame).size
+                XCTAssertGreaterThanOrEqual(room.width, button.intrinsicContentSize.width, "\(button.title) \(name.rawValue)")
+                XCTAssertGreaterThanOrEqual(room.height, button.intrinsicContentSize.height, "\(button.title) \(name.rawValue)")
+            }
+        }
+    }
+
     func testPhrasesBreakWhereTheyAreDelivered() throws {
         let view = LivePanelView()
         view.show(SampleMeeting.contents[2], animated: false) {}
