@@ -2,6 +2,16 @@
 
 [ADR-010](../decisions/README.md#adr-010-shared-rust-core-with-native-applications) and [ADR-011](../decisions/README.md#adr-011-typed-in-process-native-integration) define the target. Two preferences use the path that S00 proved: the panel position and the Hide shortcut. The Rust core also decides when the panel may show. The Rust core must run headless on macOS, Windows and Linux. Only the Mac application is in scope.
 
+**Change in progress.** [ADR-012](../decisions/README.md#adr-012-replace-the-swift-interface-with-rune) replaces the Swift interface with Rune within M1.
+
+| | |
+| --- | --- |
+| True on `main` | The app is Swift. It reaches the core through `turnlilt-bindings`. There is no capture. |
+| Decided, not yet on `main` | A Rust app draws Settings, the sharing warning and the main window with Rune. The live panel and the menu bar item are [AppKit written in Rust](../decisions/README.md#adr-012-replace-the-swift-interface-with-rune). The app calls the core without bindings. Capture is written in Rust in that app. The Swift app and `turnlilt-bindings` go once the Rune app passes every S01 journey. |
+| Not decided | Whether a thin Swift layer stays. That depends on the S03 speech comparison. Whether Rune stays, if VoiceOver cannot learn the focus in an ordinary Rune window. |
+
+Below, “native app”, “adapter” and “bridge” describe the same duties for either app. In the Rune app, the bridge is the core's public Rust API. The core still depends on no interface, device or platform code.
+
 ## Monorepo layout
 
 | Location | Responsibility |
@@ -85,6 +95,6 @@ Report actual availability, OS permission and later loss separately. Unknown is 
 
 The [comparison](https://github.com/itsthangtran/turnlilt/tree/c250db2/apps/macos/Comparison) used the same core for both candidates and is no longer in the tree. C had lower conversion cost but no material advantage for a persisted preference in the [measured run](../../plans/261215-1455-turnlilt/phase-01-native-meeting.md#s00-review). Its caller had to release core handles and error strings explicitly and maintain a matching header. It would also have needed a callback lifetime protocol. The comparison did not implement or time C callbacks.
 
-UniFFI generates handle ownership, typed records, error conversion and observer plumbing. Neither synchronous API cancels an admitted SQLite transaction. Swift runs saves away from the main actor. At quit it accepts no new requests and waits for the ones it already accepted, so a panel moved just before Quit is saved. Panel events and positions are answered from memory on the main actor and never wait for the disk. A cancelled subscription waits for ongoing delivery outside the callback thread. Queued UI updates use a weak reference and reject closed views and stale revisions.
+UniFFI serves the Swift app only and goes with it. It generates handle ownership, typed records, error conversion and observer plumbing. Neither synchronous API cancels an admitted SQLite transaction. Swift runs saves away from the main actor. At quit it accepts no new requests and waits for the ones it already accepted, so a panel moved just before Quit is saved. Panel events and positions are answered from memory on the main actor and never wait for the disk. A cancelled subscription waits for ongoing delivery outside the callback thread. Queued UI updates use a weak reference and reject closed views and stale revisions.
 
-See [build and launch instructions](../../README.md#build-the-menu-app). Audio takes no part in this decision, because the capture adapter is written in Rust and shares the ring with the core. Control timings do not establish callback safety or audio performance.
+See [build and launch instructions](../../README.md#build-the-menu-app). Audio needs no C ABI, because the capture adapter is written in Rust and shares the ring with the core. It must still meet the [callback and buffer limits](../../plans/261215-1455-turnlilt/phase-01-s02-recording.md#audio-path-limits). Control timings do not establish callback safety or audio performance.
