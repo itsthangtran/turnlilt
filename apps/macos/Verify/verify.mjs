@@ -352,7 +352,7 @@ class Journey {
   #acted(result) {
     const states = ({ samples }) => samples.map(({ state }) => state);
     this.check(`${String(this.steps).padStart(2, '0')}-settled`,
-      result.settled && result.actions.every(({ settled, action }) => settled || action.do === 'waitFor'),
+      result.settled && result.actions.every(({ settled, action }) => settled || /^waitFor/.test(action.do)),
       'Turnlilt settles after every action');
     const after = result.actions.map((action) => states(action).at(-1));
     return { display: result.display, captured: result.captured, before: result.before, actions: result.actions, after, now: after.at(-1),
