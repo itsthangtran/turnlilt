@@ -86,6 +86,20 @@ const ARTIFACT = new RegExp(`\\.(?:${[
   'log',
 ].join('|')})$|\\.xcresult/`, 'i');
 
+const SETTINGS_PAGE = 'apps/turnlilt/src/platform/settings_page.rs';
+const SETTINGS_PAGE_ENTRY = 'pub fn open_settings_page(page: Fix) -> bool {';
+const OPENS = /\bopen_url\w*|\bopenURL\w*|\bURLWithString\w*|x-apple\.systempreferences:[^"\s]*/g;
+// Each may appear once.
+const SETTINGS_PAGE_MAY = [
+  'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+  'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  'x-apple.systempreferences:com.apple.Sound-Settings.extension',
+  'x-apple.systempreferences:com.apple.Software-Update-Settings.extension',
+  'URLWithString',
+  'openURL',
+];
+const SETTINGS_PAGE_SAMPLE = `${SETTINGS_PAGE_ENTRY}\n${SETTINGS_PAGE_MAY.join('\n')}\n}\n`;
+
 const RULES = [
   patternRule({
     name: 'no-network-api',
@@ -158,6 +172,36 @@ const RULES = [
     ],
     clean: ['use std::{io, path::Path};\nlet net = 1;\n'],
   }),
+  {
+    // Rune's own opener, AppKit's, and any address that another app would open.
+    name: 'no-open-url',
+    instead: `Turnlilt opens nothing outside itself except four pages of System Settings, in ${SETTINGS_PAGE}.`,
+    plants: [
+      ...['tx.open_url(link);', 'tx.open_url_then(link, done);', 'workspace.openURL(&url);', 'workspace.openURLs_withApplicationAtURL(a);',
+        'NSURL::URLWithString(&text);', 'let page = "x-apple.systempreferences:x";',
+      ].map((code, i) => ({ path: `apps/turnlilt/src/plant-${i}.rs`, text: `first line\n${code}\n`, line: 2 })),
+      ...['workspace.openURL(&other);', 'let page = "x-apple.systempreferences:other";', 'let page = "https://example.com";',
+        'pub fn open_text(page: &str) {}', 'tx.open_url(link);',
+      ].map((code) => ({ path: SETTINGS_PAGE, text: `${SETTINGS_PAGE_SAMPLE}${code}\n`, line: SETTINGS_PAGE_SAMPLE.split('\n').length })),
+    ],
+    clean: [
+      { path: SETTINGS_PAGE, text: SETTINGS_PAGE_SAMPLE },
+      { path: 'apps/turnlilt/src/clean.rs', text: 'platform::open_settings_page(page);\n' },
+    ],
+    *find(file) {
+      if (!inOurRust(file.path)) return;
+      const left = file.path === SETTINGS_PAGE ? [...SETTINGS_PAGE_MAY] : [];
+      for (const m of file.text.matchAll(OPENS)) {
+        const at = left.indexOf(m[0]);
+        if (at < 0) yield { line: lineAt(file.text, m.index), what: m[0] };
+        else left.splice(at, 1);
+      }
+      if (file.path !== SETTINGS_PAGE) return;
+      for (const m of file.text.matchAll(/\bpub\b[^\n]*|https?:\/\//g)) {
+        if (m[0] !== SETTINGS_PAGE_ENTRY) yield { line: lineAt(file.text, m.index), what: m[0] };
+      }
+    },
+  },
   patternRule({
     name: 'no-second-store',
     instead: 'Rust owns durable state, including window placement (docs/lld.md). Read and write it through TurnliltCore.',

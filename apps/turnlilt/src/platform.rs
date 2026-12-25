@@ -5,6 +5,7 @@ mod displays;
 mod menu;
 mod observe;
 mod panel;
+mod settings_page;
 mod shortcut;
 
 use std::ptr::NonNull;
@@ -29,6 +30,7 @@ use crate::theme::Palette;
 pub use menu::{MenuState, StatusItem};
 pub use observe::Observation;
 pub use panel::LivePanel;
+pub use settings_page::open_settings_page;
 pub use shortcut::{HideShortcut, Status as ShortcutStatus};
 
 pub const MOVE_TO_ACTIVE_SPACE: usize = NSWindowCollectionBehavior::MoveToActiveSpace.0;
@@ -163,7 +165,8 @@ impl Timer {
         // SAFETY: the timer runs on this thread's run loop, so its block never leaves the thread.
         // Common modes include the one of an open menu.
         unsafe {
-            let timer = NSTimer::timerWithTimeInterval_repeats_block(delay.as_secs_f64(), false, &block);
+            let timer =
+                NSTimer::timerWithTimeInterval_repeats_block(delay.as_secs_f64(), false, &block);
             NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
             Self(timer)
         }
