@@ -1,0 +1,17 @@
+Property: GapIsNotIncomplete
+Losing one of two inputs makes the meeting incomplete.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -695,10 +695,10 @@
+                 session: capture.saved.session,
+                 cutoff: Cutoff { source, frames },
+             });
++            capture.complete = false;
+             if session.inputs.iter().any(|i| i.handle == Handle::Open) {
+                 return;
+             }
+-            capture.complete = false;
+         }
+         session.end_capture(reason, now, gates, &mut self.out);
+         self.drop_unready_switch();

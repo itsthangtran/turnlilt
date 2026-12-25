@@ -1,0 +1,18 @@
+Property: StopTerminates
+The save waits for a close that is never confirmed.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -218,7 +218,11 @@
+     /// Every input is closed or past its close deadline. An open without an answer does not hold
+     /// up the user.
+     fn settled(&self) -> bool {
+-        !self.inputs.iter().any(|input| input.handle.in_use())
++        let unconfirmed = |i: &Input| matches!(i.handle, Handle::Unconfirmed(_));
++        !self
++            .inputs
++            .iter()
++            .any(|input| input.handle.in_use() || unconfirmed(input))
+     }
+ 
+     fn close_open_inputs(&mut self, out: &mut Outbox) {

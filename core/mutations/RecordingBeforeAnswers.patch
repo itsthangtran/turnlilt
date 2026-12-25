@@ -1,0 +1,14 @@
+Property: RecordingStartsAnswered
+Recording starts while an open is still unanswered.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -921,7 +921,7 @@
+                 let source = gone.source;
+                 session.stage = Stage::GivenUp(Blocker::DidNotOpen { source });
+                 session.close_open_inputs(&mut self.out);
+-            } else if !session.inputs.iter().any(waits)
++            } else if session.inputs.iter().any(open)
+                 && let Setup::Saved(saved) = session.setup
+             {
+                 session.record(saved, now, gates, &mut self.out);

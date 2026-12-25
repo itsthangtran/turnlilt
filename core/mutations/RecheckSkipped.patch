@@ -1,0 +1,13 @@
+Property: DestinationRechecked
+The next meeting starts although its second check failed.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -785,6 +785,7 @@
+             None => Ok(()),
+         });
+         let rechecked = matches!(switch.step, SwitchStep::Rechecking(_));
++        let result = if rechecked { Ok(()) } else { result };
+         match result {
+             Ok(()) if rechecked => {
+                 let note = match switch.destination.kind {

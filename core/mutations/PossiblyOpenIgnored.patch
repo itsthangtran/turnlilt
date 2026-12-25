@@ -1,0 +1,17 @@
+Property: NewSessionNeedsClosedInputs
+Start is admitted while an earlier input may be open.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -471,10 +471,7 @@
+     // User actions
+ 
+     fn can_start(&self) -> bool {
+-        self.quit == Quit::No
+-            && self.switch.is_none()
+-            && !self.active()
+-            && self.possibly_open().is_none()
++        self.quit == Quit::No && self.switch.is_none() && !self.active()
+     }
+ 
+     fn start(&mut self, note: NoteChoice, setup: MeetingSetup) {

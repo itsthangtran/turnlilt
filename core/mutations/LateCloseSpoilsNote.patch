@@ -1,0 +1,17 @@
+Property: FinishedSessionIsFinal
+A late close marks a finished meeting as incomplete.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -435,7 +435,11 @@
+             Event::Closed { operation } => {
+                 let waiting = [Handle::Closing(operation), Handle::Unconfirmed(operation)];
+                 if let Some(input) = self.input(waiting) {
++                    let late = input.handle == waiting[1];
+                     input.handle = Handle::Closed;
++                    if let Some(outcome) = self.outcome.as_mut().filter(|_| late) {
++                        outcome.kind = OutcomeKind::Incomplete;
++                    }
+                 }
+             }
+             Event::InputEnded { generation, source } => {

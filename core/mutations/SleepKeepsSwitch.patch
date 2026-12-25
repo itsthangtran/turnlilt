@@ -1,0 +1,16 @@
+Property: StopCancelsPendingStart
+The next meeting starts after the Mac slept.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -421,7 +421,9 @@
+                 for source in Source::ALL {
+                     self.lose_input(self.last_generation, source, EndReason::Slept, now, gates);
+                 }
+-                self.stop(EndReason::Slept, now, gates);
++                if self.switch.is_none() {
++                    self.stop(EndReason::Slept, now, gates);
++                }
+             }
+             Event::Quit => {
+                 if self.quit == Quit::No {
