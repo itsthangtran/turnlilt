@@ -50,6 +50,17 @@ pub(crate) fn calls<R>(work: impl FnOnce() -> R) -> (R, u64) {
 
 /// The bytes that the whole process holds on the heap.
 pub(crate) fn in_use() -> usize {
+    // Under Address Sanitizer the system's number never goes down, but the sanitizer has its own.
+    // SAFETY: the name ends with a zero byte.
+    let sanitizer = unsafe {
+        let name = c"__sanitizer_get_current_allocated_bytes";
+        libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr())
+    };
+    if !sanitizer.is_null() {
+        // SAFETY: the signature is that of sanitizer/allocator_interface.h.
+        let in_use: extern "C" fn() -> usize = unsafe { std::mem::transmute(sanitizer) };
+        return in_use();
+    }
     // SAFETY: plain numbers, for which zero is a valid value.
     let mut statistics: libc::malloc_statistics_t = unsafe { std::mem::zeroed() };
     // SAFETY: the pointer is valid for the call. No zone means all of them.
