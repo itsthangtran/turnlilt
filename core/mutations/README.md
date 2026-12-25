@@ -95,6 +95,7 @@ These rules have no counterpart in the model:
 
 | Property | Rule | Planted faults |
 | --- | --- | --- |
+| `IncompleteIsFinal` | A meeting that lost its last input, failed to write or took too long to drain never counts as saved, whatever is committed later. | `LaterCommitClearsMark` |
 | `RequestsHaveDeadlines` | Each check, open, close and drain sets its own fixed deadline. The test repeats the limits. | `CloseWithoutDeadline`, `CloseLimitChanged` |
 | `EveryChangeIsPublished` | Clients get each change once, with the next revision. | `ChangeNotPublished` |
 | `ProblemIsExplained` | The state shows exactly the message that fits: first an input that may be open, then a failed Start or refused switch with its reason, then a missing input. A message goes only once the user could see it. | `FailedStartUnexplained`, `LostInputHidesBlockedSwitch`, `WrongReasonShown`, `SleepLeavesMessage`, `HiddenMessageAcknowledged`, `LaterMessageAcknowledged`, `RefusalEndsWithMeeting` |

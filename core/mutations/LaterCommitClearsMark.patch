@@ -1,0 +1,16 @@
+Property: IncompleteIsFinal
+A commit that saves the rest makes a meeting complete although its last input was lost.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -460,6 +460,10 @@
+                     && let Some(input) = session.inputs.iter_mut().find(|i| i.source == source)
+                 {
+                     input.committed = input.committed.max(through);
++                    let drained = session.drained();
++                    if let Some(capture) = &mut session.capture {
++                        capture.complete |= drained;
++                    }
+                 }
+             }
+             Event::WriteFailed { generation } => self.write_failed(generation, now, gates),

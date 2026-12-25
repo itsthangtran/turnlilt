@@ -462,6 +462,21 @@ fn a_meeting_stays_incomplete_after_the_drain_deadline_although_a_late_commit_sa
     assert_eq!(problem(&world), Some(not_started));
 }
 
+#[test]
+fn a_meeting_stays_incomplete_after_its_last_input_was_lost_although_all_is_saved() {
+    let mut world = recording();
+    play(&mut world, &[Frame(Microphone), Frame(SystemAudio)]);
+    play(&mut world, &[Ends(Microphone), DeviceReplies(Microphone)]);
+    play(&mut world, &[Ends(SystemAudio), DeviceReplies(SystemAudio)]);
+    assert_eq!(world.state().phase, Phase::Stopping);
+    play(&mut world, &[CommitBegins(Both), CommitEnds(true)]);
+    play(&mut world, &[StoreReplies, StoreReplies]);
+    play(&mut world, &SAVE);
+    let outcome = world.state().outcome.clone().expect("an outcome");
+    assert_eq!(outcome.kind, OutcomeKind::Incomplete);
+    assert_eq!(outcome.length, Duration::from_secs(1), "all of it is saved");
+}
+
 /// Applies what the coordinator sends to the panel rules.
 fn show(panel: &mut Visibility, effects: Vec<Effect>) -> PanelState {
     for effect in effects {

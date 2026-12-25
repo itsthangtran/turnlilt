@@ -6,7 +6,7 @@
 
 | | |
 | --- | --- |
-| True on `main` | The app is Swift. It reaches the core through `turnlilt-bindings`. There is no capture. |
+| True on `main` | The app is Swift. It reaches the core through `turnlilt-bindings` and does not record. The core and `apps/macos/capture` can record, save and recover a meeting, but no app uses them yet. |
 | Decided, not yet on `main` | A Rust app draws Settings, the sharing warning and the main window with Rune. The live panel and the menu bar item are [AppKit written in Rust](../decisions/README.md#adr-012-replace-the-swift-interface-with-rune). The app calls the core without bindings. Capture is written in Rust in that app. The Swift app and `turnlilt-bindings` go once the Rune app passes every S01 journey. |
 | Not decided | Whether a thin Swift layer stays. That depends on the S03 speech comparison. Whether Rune stays, if VoiceOver cannot learn the focus in an ordinary Rune window. |
 

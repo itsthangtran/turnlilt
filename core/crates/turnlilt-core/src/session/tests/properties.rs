@@ -63,6 +63,7 @@ pub const SAFETY: &[Rule] = &[
     ("DestinationWaitsForSave", destination_waits_for_save),
     ("DestinationRechecked", destination_rechecked),
     // Rules of the code that the model leaves out.
+    ("IncompleteIsFinal", incomplete_is_final),
     ("RequestsHaveDeadlines", requests_have_deadlines),
     ("EveryChangeIsPublished", every_change_is_published),
     ("ProblemIsExplained", problem_is_explained),
@@ -686,6 +687,26 @@ fn outcome_matches_store(c: &Change) -> bool {
     let goes = started || c.after.state.phase == Phase::Recording || acknowledged;
     let stays = implies(c.before.state.outcome.is_some(), shown.is_none() == goes);
     matches && appears && replaced && stays
+}
+
+/// The last input was lost, a write failed or the drain took too long. Nothing makes up for it.
+fn incomplete_is_final(c: &Change) -> bool {
+    c.each(|session| {
+        let generation = session.generation;
+        let told_complete = |effect: &Effect| {
+            matches!(effect, Effect::Finalize { generation: of, complete: true, .. }
+                if *of == generation)
+        };
+        let shown_saved = c.after.state.outcome.as_ref().is_some_and(|outcome| {
+            outcome.generation == generation && outcome.kind == OutcomeKind::Saved
+        });
+        implies(
+            session.lost_last || session.expired(),
+            c.count(told_complete) == 0
+                && session.finalized != Some(SaveResult::Complete)
+                && !shown_saved,
+        )
+    })
 }
 
 fn finished_session_is_final(c: &Change) -> bool {
