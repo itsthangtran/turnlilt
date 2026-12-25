@@ -64,6 +64,8 @@ pub struct Ui {
     pub app: Option<AppHandle<Self>>,
     /// Whether Tab reaches every control. Tests answer for macOS.
     pub keyboard_navigation: fn() -> bool,
+    /// Returns whether macOS opened the page. Tests answer for macOS.
+    pub open_settings_page: fn(Fix) -> bool,
     /// Absent in tests, which have no menu bar and open no panel.
     native: Option<Native>,
 }
@@ -229,6 +231,7 @@ impl Ui {
             sample: SampleMeeting::default(),
             app: None,
             keyboard_navigation: platform::keyboard_navigation,
+            open_settings_page: platform::open_settings_page,
             native: None,
         }
     }
@@ -419,7 +422,7 @@ impl Ui {
         };
         let fix = meeting_text::menu(&state.meeting, true, SystemTime::now()).fix;
         let Some(page) = fix else { return };
-        if platform::open_settings_page(page) {
+        if (self.open_settings_page)(page) {
             self.refused = None;
             self.meeting(tx, |core| core.acknowledge(state.meeting.revision));
             return;
@@ -563,13 +566,11 @@ impl Ui {
 
     /// Takes everything off the screen, waits for what was accepted and releases the profile. Does
     /// nothing the second time.
-    pub(crate) fn quit(&mut self) -> QuitResponse {
+    pub fn quit(&mut self) -> QuitResponse {
         self.quitting = true;
         // The sign in the menu bar stays until every input has closed.
-        let _status = self.native.take().map(|native| {
-            platform::take_windows_off(native.main);
-            native.status
-        });
+        let _status = self.native.take().map(|native| native.status);
+        platform::take_windows_off();
         self.app = None;
         // First, so that a save that hangs keeps no input open.
         if let Some(core) = &self.core {

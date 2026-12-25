@@ -1,11 +1,11 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use rune::{QuitReason, Runtime};
+use rune::{Env, QuitReason, Runtime};
 use turnlilt_core::Core;
 
 use super::*;
-use crate::testing::{recording_app, recording_core};
+use crate::testing::{app_with_a_slow_switch, recording_app, recording_core, saved_ui, ui};
 
 /// Every input is closed, and the store has everything that was recorded.
 fn assert_ended_well(core: Arc<Core>, profile: &std::path::Path, route: &str) {
@@ -89,4 +89,81 @@ fn a_save_that_hangs_keeps_neither_the_inputs_open_nor_the_app_running() {
     let state = core.state();
     assert!(state.may_exit && !state.meeting.indicator);
     drop(go_on);
+}
+
+#[test]
+fn the_core_also_quits_when_nothing_asks() {
+    let profile = tempfile::tempdir().unwrap();
+    let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| el());
+    // As after `Tx::quit`, only `on_quit` is left.
+    let app = quits(App::new(spec)).on_quit_request(|_, _| QuitResponse::Quit);
+    let mut app = app.headless_runtime((100.0, 100.0), Env::default());
+    app.state.core = Some(recording_core(profile.path()));
+    let core = app.state.core.as_ref().unwrap().share();
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
+    assert!(app.state.core.is_none());
+    assert_ended_well(core, profile.path(), "on_quit");
+}
+
+#[test]
+fn nothing_opens_after_quit() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = recording_app(profile.path());
+    app.update(|ui, tx| {
+        ui.quit();
+        ui.run(Command::Settings, tx);
+    });
+    assert!(app.state.settings_window.is_none());
+}
+
+#[test]
+fn keep_recording_gives_up_the_switch() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = app_with_a_slow_switch(profile.path());
+    let meeting = |app: &Runtime<Ui>| app.state.state.as_ref().unwrap().meeting.clone();
+    let (from, title) = app.state.recording().unwrap();
+    let to = sample::destination(Some(&title));
+    app.update(|ui, tx| ui.switch_meeting(from, to, tx));
+    assert!(meeting(&app).switch.is_some());
+    app.update(|ui, tx| ui.run(Command::KeepRecording, tx));
+    let kept = meeting(&app);
+    assert!(kept.switch.is_none());
+    assert_eq!((kept.phase, kept.generation), (Phase::Recording, from));
+}
+
+#[test]
+fn a_problem_goes_once_its_page_of_system_settings_is_open() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = Runtime::new(
+        ui(profile.path()),
+        |_, _| el(),
+        (100.0, 100.0),
+        Env::default(),
+    );
+    // This core cannot record, so that Start fails.
+    let core = Core::open(profile.path()).map(OpenCore::from);
+    app.update(|ui, tx| {
+        ui.opened(core, tx);
+        ui.run(Command::Start, tx);
+    });
+    let problem = |app: &Runtime<Ui>| {
+        let state = app.state.core.as_ref().unwrap().state();
+        state.meeting.problem.clone()
+    };
+    let late = Instant::now() + Duration::from_secs(20);
+    while problem(&app).is_none() {
+        assert!(Instant::now() < late, "Start did not fail");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    app.update(|ui, tx| {
+        ui.refresh(tx);
+        ui.open_settings_page = |_| false;
+        ui.run(Command::Fix, tx);
+    });
+    assert!(problem(&app).is_some() && app.state.refused == Some(Fix::SoftwareUpdate));
+    app.update(|ui, tx| {
+        ui.open_settings_page = |_| true;
+        ui.run(Command::Fix, tx);
+    });
+    assert!(problem(&app).is_none() && app.state.refused.is_none());
 }

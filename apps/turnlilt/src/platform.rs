@@ -62,7 +62,10 @@ pub fn give_keyboard_back() {
 
 /// Takes every window off the screen now, because the event loop stands still during Quit. The sign
 /// in the menu bar is a window too, and stays.
-pub fn take_windows_off(main: MainThreadMarker) {
+pub fn take_windows_off() {
+    let Some(main) = MainThreadMarker::new() else {
+        return;
+    };
     for window in NSApplication::sharedApplication(main).windows() {
         if window.level() != NSStatusWindowLevel {
             window.orderOut(None);

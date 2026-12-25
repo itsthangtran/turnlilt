@@ -4,6 +4,7 @@ use turnlilt_core::session::{
 };
 
 use super::*;
+use crate::reply::{Content, Reply};
 
 const LONG: &str = "Quarterly planning with the whole product group";
 const CUT: &str = "Quarterly planning with the w…";
@@ -634,4 +635,27 @@ fn what_an_earlier_launch_left_is_told_until_a_meeting_runs() {
     assert!(earlier(state).iter().all(Option::is_some));
     state.meeting = recording_for(60);
     assert_eq!(earlier(state), [None, None, None]);
+}
+
+#[test]
+fn no_debug_output_names_a_meeting() {
+    let state = next_failed(
+        "Design Review",
+        Blocker::SetupNotSaved,
+        OutcomeKind::Saved,
+        2520,
+    );
+    let menu = menu(&state, false, now());
+    let question = switch_question("Weekly Sync", "Design Review");
+    let reply = Reply::new("Weekly Sync", &[&["Design Review"]]);
+    let content = Content::new(&reply, panel(&state));
+    assert!(menu.problem.as_ref().unwrap().contains("Design Review"));
+    let printed = format!(
+        "{menu:?} {question:?} {reply:?} {content:?} {:?}",
+        panel(&state)
+    );
+    assert!(
+        !printed.contains("Review") && !printed.contains("Sync"),
+        "{printed}"
+    );
 }

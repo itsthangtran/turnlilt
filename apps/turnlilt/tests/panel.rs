@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,10 +15,12 @@ use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{NSApplication, NSView, NSWindow};
 use objc2_foundation::{NSArray, NSDate, NSPoint, NSRunLoop, NSString};
-use turnlilt_app::app::{self, Command};
+use rune::QuitResponse;
+use turnlilt_app::app::{self, Command, Ui};
 use turnlilt_app::controls::Icon;
+use turnlilt_app::launch::LaunchOptions;
 use turnlilt_app::meeting_text::Controls;
-use turnlilt_app::platform::{self, LivePanel};
+use turnlilt_app::platform::LivePanel;
 use turnlilt_app::reply::Content;
 use turnlilt_app::sample;
 use turnlilt_core::Core;
@@ -128,7 +130,9 @@ fn the_panel_says_and_does_what_the_state_allows() {
         (1.0, 1.0),
         "focus shows both"
     );
+    assert!(panel.has_attention(), "Saved then stays longer");
     assert!(window.makeFirstResponder(None));
+    assert!(!panel.has_attention());
     assert_eq!(hide.alphaValue(), 0.0);
 
     // How the meeting ended: a message, and Dismiss that is always there.
@@ -242,7 +246,11 @@ fn quit_takes_open_windows_off_the_screen() {
     window.setAlphaValue(0.0); // nobody sees this test
     window.orderFrontRegardless();
     assert!(window.isVisible() && app.windows().containsObject(&window));
-    platform::take_windows_off(main);
+    let options = LaunchOptions {
+        profile: PathBuf::new(),
+        sample_meeting: false,
+    };
+    assert_eq!(Ui::new(options).quit(), QuitResponse::Quit);
     assert!(!window.isVisible());
 }
 

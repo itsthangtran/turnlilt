@@ -317,3 +317,26 @@ fn the_first_control_has_the_keyboard_only_with_keyboard_navigation() {
         assert_eq!(focused(&window).as_deref(), expected, "{name}");
     }
 }
+
+#[test]
+fn a_change_during_a_save_is_not_accepted() {
+    let mut live = Live::open();
+    let (go_on, wait) = channel::<()>();
+    let saver = live.window.state.saver.as_ref().unwrap();
+    saver.save(move |_, _| wait.recv(), |_| {});
+    live.go_on = Some(go_on);
+    let shortcut = |key| Shortcut {
+        key,
+        ..Shortcut::DEFAULT
+    };
+    live.window.update(|ui, _| {
+        ui.set_hide_shortcut(Some(shortcut('J')));
+        ui.set_hide_shortcut(Some(shortcut('K')));
+        ui.set_keep_audio(KeepAudio::Days7);
+        ui.set_keep_audio(KeepAudio::Days30);
+    });
+    live.answer();
+    let saved = live.core.preferences().unwrap();
+    assert_eq!(saved.hide_shortcut.unwrap().key, 'J');
+    assert_eq!(saved.keep_audio, KeepAudio::Days7);
+}

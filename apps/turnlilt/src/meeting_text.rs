@@ -1,6 +1,7 @@
 //! The words and signs for a [`MeetingState`]. Decides nothing about recording: the same state
 //! always gives the same words.
 
+use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use turnlilt_core::session::{
@@ -127,7 +128,7 @@ fn spoken(sentence: &str) -> String {
 
 // Menu
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Menu {
     /// "Recording · 12 min" or "Saving…".
     pub header: Option<String>,
@@ -145,6 +146,22 @@ pub struct Menu {
     pub offers_switch: bool,
     pub offers_keep_recording: bool,
     pub offers_dismiss: bool,
+}
+
+/// Without the texts, because they can name a meeting or say what was said in it.
+impl fmt::Debug for Menu {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Menu")
+            .field("fix", &self.fix)
+            .field("lost", &self.lost)
+            .field("outcome_failed", &self.outcome_failed)
+            .field("offers_start", &self.offers_start)
+            .field("offers_stop", &self.offers_stop)
+            .field("offers_switch", &self.offers_switch)
+            .field("offers_keep_recording", &self.offers_keep_recording)
+            .field("offers_dismiss", &self.offers_dismiss)
+            .finish_non_exhaustive()
+    }
 }
 
 pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu {
@@ -221,7 +238,7 @@ pub enum Controls {
 }
 
 /// What the panel shows about the recording.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Panel {
     /// Replaces the heading of the reply. Never cut off.
     pub message: Option<(Icon, String)>,
@@ -230,6 +247,16 @@ pub struct Panel {
     pub controls: Controls,
     /// Whether the microphone records.
     pub microphone: bool,
+}
+
+impl fmt::Debug for Panel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Panel")
+            .field("keeps_reply", &self.keeps_reply)
+            .field("controls", &self.controls)
+            .field("microphone", &self.microphone)
+            .finish_non_exhaustive()
+    }
 }
 
 pub fn panel(state: &MeetingState) -> Panel {
@@ -296,13 +323,19 @@ pub const fn outcome_icon(kind: OutcomeKind) -> Icon {
 
 // Questions
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Question {
     pub question: String,
     pub detail: String,
     pub confirm: &'static str,
     /// The default, which changes nothing.
     pub cancel: &'static str,
+}
+
+impl fmt::Debug for Question {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Question").finish_non_exhaustive()
+    }
 }
 
 pub fn switch_question(from: &str, to: &str) -> Question {

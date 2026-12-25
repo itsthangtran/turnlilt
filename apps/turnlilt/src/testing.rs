@@ -1,13 +1,16 @@
 //! Draws windows without a screen. It proves layout and words, never focus.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, UNIX_EPOCH};
 
 use rune::tooling::HeadlessStepperConfig;
 use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
-use turnlilt_core::session::Phase;
-use turnlilt_core::{Core, State};
+use turnlilt_capture_macos::{Report, Script};
+use turnlilt_core::audio::CaptureInput;
+use turnlilt_core::session::{Phase, Source};
+use turnlilt_core::{Core, Platform, State};
 
 use crate::app::{Ui, quits};
 use crate::capture::{OpenCore, open_core};
@@ -70,7 +73,10 @@ pub fn recording_core(profile: &Path) -> OpenCore {
         profile: profile.to_owned(),
         sample_meeting: true,
     };
-    let core = open_core(&options).unwrap();
+    record(open_core(&options).unwrap())
+}
+
+fn record(core: OpenCore) -> OpenCore {
     let (changed, changes) = mpsc::channel();
     let subscription = core.on_change(move || {
         let _ = changed.send(());
@@ -83,11 +89,47 @@ pub fn recording_core(profile: &Path) -> OpenCore {
     core
 }
 
+/// Answers for the two inputs of the first meeting only.
+#[derive(Default)]
+struct FirstMeeting(AtomicUsize);
+
+struct NeverAnswers;
+
+impl CaptureInput for NeverAnswers {
+    fn check(&mut self) {}
+    fn open(&mut self) {}
+    fn close(&mut self) {}
+}
+
+impl Platform for FirstMeeting {
+    fn input(&self, _: Source, report: Report) -> Box<dyn CaptureInput> {
+        if self.0.fetch_add(1, Ordering::Relaxed) < 2 {
+            turnlilt_capture_macos::synthetic(Script::default(), report)
+        } else {
+            Box::new(NeverAnswers)
+        }
+    }
+
+    fn now(&self) -> u64 {
+        turnlilt_capture_macos::now()
+    }
+}
+
 /// The app, with its own ways out, while [`recording_core`] records.
 pub fn recording_app(profile: &Path) -> Runtime<Ui> {
+    app(recording_core(profile))
+}
+
+/// The same for a core that asks for another meeting without ever getting an answer.
+pub fn app_with_a_slow_switch(profile: &Path) -> Runtime<Ui> {
+    let core = Core::open_with(profile, Arc::new(FirstMeeting::default()));
+    app(record(core.unwrap().into()))
+}
+
+fn app(core: OpenCore) -> Runtime<Ui> {
     let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| rune::el());
     let mut app = quits(App::new(spec)).headless_runtime((100.0, 100.0), Env::default());
-    app.state.core = Some(recording_core(profile));
+    app.state.core = Some(core);
     app.frame(0.0);
     app.update(Ui::refresh);
     app

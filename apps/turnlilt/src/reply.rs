@@ -1,13 +1,22 @@
 //! What the live panel shows.
 
+use std::fmt;
+
 use crate::controls::Icon;
 use crate::meeting_text::{Controls, Panel};
 
 /// One to three sentences, each split at natural pauses.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Reply {
     pub context: String,
     pub sentences: Vec<Vec<String>>,
+}
+
+/// Without the texts, because they can name a meeting or say what was said in it.
+impl fmt::Debug for Reply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reply").finish_non_exhaustive()
+    }
 }
 
 impl Reply {
@@ -28,7 +37,7 @@ impl Reply {
 }
 
 /// A reply, with what the user must know about the recording.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Content {
     /// The heading of the reply, or a message, which is never cut off.
     pub context: String,
@@ -38,6 +47,16 @@ pub struct Content {
     pub controls: Controls,
     /// Whether the microphone records. A static sign, not a level.
     pub microphone: bool,
+}
+
+impl fmt::Debug for Content {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Content")
+            .field("icon", &self.icon)
+            .field("controls", &self.controls)
+            .field("microphone", &self.microphone)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Content {
