@@ -1,12 +1,14 @@
 //! Measures a Rune overlay as the live panel. Prints one line per finding and ends by itself.
 //!
-//!   panel_probe [--window | [--faint] [--described]] [--stress-seconds 20] [--idle-seconds 10]
+//!   panel_probe [--window [--release-gpu] | [--faint] [--described]] [--stress-seconds 20] [--idle-seconds 10]
 //!
 //! It opens a panel, so it needs an unlocked screen and a quiet Mac. It registers no shortcut,
 //! reads only its own process and never stays: a hard deadline ends it. `--described` gives every
 //! element its own role description, which may avoid the deadlock of Rune issue 11862. `--faint`
 //! draws Hide and Stop at an opacity of 0.02 instead of 0, because Rune leaves everything up to 0.01
-//! out of the accessibility tree. `--window` checks an ordinary window with one button instead.
+//! out of the accessibility tree. `--window` checks an ordinary window with two buttons instead, and
+//! what the app keeps in memory after its windows close. With `--release-gpu`, Rune gives its GPU
+//! device back then. This mode activates the probe, as opening Settings would.
 //!
 //! Exit codes: 0 measured, 1 a requirement failed, 3 the main thread hung.
 #![allow(unsafe_code)] // sends AppKit messages to accessibility objects without a Rust type
@@ -19,14 +21,18 @@ use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
+use objc2::runtime::{AnyObject, Sel};
+use objc2::{MainThreadMarker, MainThreadOnly, class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSBackingStoreType, NSColor, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSArray, NSOperationQueue, NSPoint, NSRect, NSSize, NSString};
-use rune::{App, AppSpec, Cx, El, OverlayHandle, OverlayOptions, OverlaySpec, col, el, row, text};
+use rune::{
+    App, AppHandle, AppSpec, Cx, El, OverlayHandle, OverlayOptions, OverlaySpec, SharedWindowSpec,
+    col, el, row, text,
+};
 use turnlilt_app::theme::{self, Palette};
 
 const WINDOW: &str = "Turnlilt window probe";
+const LARGE: &str = "Turnlilt large window probe";
 const HANG: Duration = Duration::from_secs(5);
 /// A longer wait on Hide, Show or Stop is a failed requirement.
 const STALL: Duration = Duration::from_millis(100);
@@ -35,6 +41,7 @@ const DEADLINE: Duration = Duration::from_secs(180);
 static DESCRIBED: AtomicBool = AtomicBool::new(false);
 static FAINT: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
+static FOCUSED: AtomicBool = AtomicBool::new(false);
 static STOPS: AtomicU64 = AtomicU64::new(0);
 static SAVES: AtomicU64 = AtomicU64::new(0);
 static HIDES: AtomicU64 = AtomicU64::new(0);
@@ -62,7 +69,10 @@ fn button(index: usize, title: &str, label: &str, count: &'static AtomicU64) -> 
         .role("button")
         .label(label)
         .focusable(true)
-        .on_focus_change(move |reply: &mut Reply, focused, _| reply.focused[index] = focused)
+        .on_focus_change(move |reply: &mut Reply, focused, _| {
+            reply.focused[index] = focused;
+            FOCUSED.fetch_or(focused, Relaxed);
+        })
         .on_press(move |_: &mut Reply| {
             count.fetch_add(1, Relaxed);
         })
@@ -182,17 +192,26 @@ fn panel(main: MainThreadMarker, number: isize) -> Retained<NSWindow> {
         .expect("the panel exists")
 }
 
+/// Whether the element knows the question. AppKit's own elements do not know all of them.
+fn answers(object: &AnyObject, question: Sel) -> bool {
+    // SAFETY: every object of AppKit answers this one.
+    unsafe { msg_send![object, respondsToSelector: question] }
+}
+
 fn string(object: &AnyObject, name: &str) -> String {
-    // SAFETY: every element answers these with an object or nil.
-    let value: Option<Retained<AnyObject>> = unsafe {
-        match name {
-            "role" => msg_send![object, accessibilityRole],
-            "roleDescription" => msg_send![object, accessibilityRoleDescription],
-            "label" => msg_send![object, accessibilityLabel],
-            "title" => msg_send![object, accessibilityTitle],
-            _ => msg_send![object, accessibilityValue],
-        }
+    let question = match name {
+        "role" => sel!(accessibilityRole),
+        "roleDescription" => sel!(accessibilityRoleDescription),
+        "label" => sel!(accessibilityLabel),
+        "title" => sel!(accessibilityTitle),
+        _ => sel!(accessibilityValue),
     };
+    if !answers(object, question) {
+        return String::new();
+    }
+    // SAFETY: the element knows the question, and answers with an object or nil.
+    let value: Option<Retained<AnyObject>> =
+        unsafe { msg_send![object, performSelector: question] };
     value
         .and_then(|value| value.downcast::<NSString>().ok())
         .map(|value| value.to_string())
@@ -201,7 +220,10 @@ fn string(object: &AnyObject, name: &str) -> String {
 
 /// Every element below, with its parents first.
 fn walk(object: &AnyObject, visit: &mut dyn FnMut(&AnyObject)) {
-    // SAFETY: every element answers with an array or nil.
+    if !answers(object, sel!(accessibilityChildren)) {
+        return;
+    }
+    // SAFETY: the element knows the question, and answers with an array or nil.
     let children: Option<Retained<NSArray<AnyObject>>> =
         unsafe { msg_send![object, accessibilityChildren] };
     for child in children.iter().flat_map(|children| children.iter()) {
@@ -373,56 +395,152 @@ fn controls(number: isize, name: &'static str, count: &'static AtomicU64) -> boo
         ran.is_some(),
         format!("accepted {taken}, ran after {ran:.1?}"),
     );
+    FOCUSED.store(false, Relaxed);
+    focus(number, name);
+    let handled = wait_until(Duration::from_secs(1), || FOCUSED.load(Relaxed));
+    println!("info the app heard of the focus after {handled:.1?}");
+    reports_focus("focus through accessibility", number, name);
+    true
+}
+
+fn focus(number: isize, name: &'static str) {
     on_main(move |main| {
         if let Some(button) = find(&panel(main, number), name) {
-            // SAFETY: a setter of every element.
+            // SAFETY: a setter of every button.
             let () = unsafe { msg_send![&*button, setAccessibilityFocused: true] };
         }
     });
-    let focused = wait_until(Duration::from_secs(1), || {
+}
+
+/// Whether assistive technology learns that this button has focus: from the button, and from the
+/// app, which is where VoiceOver asks first.
+fn reports_focus(check_name: &str, number: isize, name: &'static str) {
+    let button = wait_until(Duration::from_secs(1), || {
         on_main(move |main| {
-            // SAFETY: a getter of every element.
+            // SAFETY: a getter of every button.
             find(&panel(main, number), name)
                 .is_some_and(|button| unsafe { msg_send![&*button, isAccessibilityFocused] })
         })
     });
+    let app = on_main(|main| {
+        let app = NSApplication::sharedApplication(main);
+        // SAFETY: the app answers with an element or nil.
+        let element: Option<Retained<AnyObject>> =
+            unsafe { msg_send![&*app, accessibilityFocusedUIElement] };
+        element.map(|element| string(&element, "label") + &string(&element, "title"))
+    });
     check(
-        "focus through accessibility",
-        focused.is_some(),
-        format!("after {focused:.1?}"),
+        check_name,
+        button.is_some(),
+        format!("the button says so after {button:.1?}, the app names {app:?}"),
     );
-    true
 }
 
 fn window_view(_: &(), _: &mut Cx<()>) -> El {
-    col().w_full().h_full().padding(24.0).child(
-        el().key("save")
+    let button = |label: &'static str| {
+        el().key(label)
             .px(12.0)
             .h(24.0)
-            .label("Save")
+            .role("button")
+            .label(label)
             .focusable(true)
-            .on_press(|_: &mut ()| {
-                SAVES.fetch_add(1, Relaxed);
+            .on_focus_change(|_: &mut (), focused, _| {
+                FOCUSED.fetch_or(focused, Relaxed);
             })
-            .child(text("Save").a11y_hidden()),
-    )
+            .on_press(move |_: &mut ()| {
+                if label == "Save" {
+                    SAVES.fetch_add(1, Relaxed);
+                }
+            })
+            .child(text(label).a11y_hidden())
+    };
+    let row = row()
+        .gap(12.0)
+        .child(button("Cancel"))
+        .child(button("Save"));
+    col().w_full().h_full().padding(24.0).child(row)
 }
 
-fn ordinary_window() {
-    stage("open the window");
-    let number = || {
-        on_main(|main| {
+/// What holds the memory, by the kinds that macOS knows.
+fn memory(name: &str) {
+    sleep(Duration::from_secs(3));
+    println!("info memory {name}: {:.0} MB", footprint());
+    let _ = process::Command::new("/usr/bin/footprint")
+        .arg(process::id().to_string())
+        .status();
+}
+
+fn ordinary_window(app: &AppHandle<()>) {
+    let number = |title: &'static str| {
+        on_main(move |main| {
             let windows = NSApplication::sharedApplication(main).windows();
             let mut visible = windows
                 .iter()
-                .filter(|window| window.isVisible() && window.title().to_string() == WINDOW);
+                .filter(|window| window.isVisible() && window.title().to_string() == title);
             visible.next().map(|window| window.windowNumber())
         })
     };
-    if wait_until(HANG, || number().is_some()).is_none() {
+    let open = |title: &'static str, size: (f32, f32)| {
+        app.update(move |(), tx| {
+            tx.open_shared_window(SharedWindowSpec::new(title, title, size, window_view));
+        });
+        wait_until(HANG, || number(title).is_some())
+    };
+    stage("before any window");
+    memory("before any window");
+    stage("open the window");
+    if open(WINDOW, (320.0, 120.0)).is_none() {
         return check("window", false, "not visible");
     }
-    controls(number().expect("seen just now"), "Save", &SAVES);
+    let window = number(WINDOW).expect("seen just now");
+    on_main(move |main| {
+        let app = NSApplication::sharedApplication(main);
+        #[allow(deprecated)] // the new call only asks, and nothing here gives way to the probe
+        app.activateIgnoringOtherApps(true);
+        panel(main, window).makeKeyAndOrderFront(None);
+    });
+    let key = wait_until(HANG, || {
+        on_main(move |main| panel(main, window).isKeyWindow())
+    });
+    println!("info the window has the keyboard after {key:.1?}");
+    controls(window, "Save", &SAVES);
+    stage("focus in the window");
+    focus(window, "Cancel");
+    reports_focus("focus moves through accessibility", window, "Cancel");
+    on_main(move |main| {
+        let window = panel(main, window);
+        let (tab, no_context) = (NSString::from_str("\t"), None::<&AnyObject>);
+        for (kind, flags, tab_key) in [(10_usize, 0_usize, 48_u16), (11, 0, 48)] {
+            // SAFETY: NSEvent's own way to make a key event. The kinds are key down and key up.
+            let event: Option<Retained<AnyObject>> = unsafe {
+                msg_send![class!(NSEvent), keyEventWithType: kind, location: NSPoint::ZERO,
+                    modifierFlags: flags, timestamp: 0.0_f64, windowNumber: window.windowNumber(),
+                    context: no_context, characters: &*tab, charactersIgnoringModifiers: &*tab,
+                    isARepeat: false, keyCode: tab_key]
+            };
+            // SAFETY: a window takes any event.
+            let () = unsafe { msg_send![&*window, sendEvent: event.as_deref()] };
+        }
+    });
+    reports_focus("the Tab key moves it on", window, "Save");
+    stage("memory");
+    memory("with one small window");
+    if open(LARGE, (900.0, 640.0)).is_none() {
+        return check("large window", false, "not visible");
+    }
+    memory("with a large window too");
+    for title in [LARGE, WINDOW] {
+        if let Some(number) = number(title) {
+            on_main(move |main| panel(main, number).performClose(None));
+        }
+        let closed = wait_until(HANG, || number(title).is_none());
+        check("close a window", closed.is_some(), title);
+        memory("after closing it");
+    }
+    if open(LARGE, (900.0, 640.0)).is_none() {
+        return check("open again", false, "not visible");
+    }
+    memory("with the large window again");
 }
 
 fn scenario(handle: &OverlayHandle<Reply>, started: Instant, stress: Duration, still: Duration) {
@@ -631,23 +749,30 @@ fn main() {
         );
         process::exit(3);
     });
-    let spec = AppSpec::without_init(WINDOW, (320.0, 120.0), window_view);
+    let wants = |name: &str| arguments.iter().any(|argument| argument == name);
+    let spec = AppSpec::without_init(WINDOW, (1.0, 1.0), |(), _| el());
     let app = App::new(AppSpec {
         families: ("system-ui", "ui-monospace"),
         ..spec
     })
     .accessory()
-    .args([])
-    .init(|| ());
-    if arguments.iter().any(|argument| argument == "--window") {
-        thread::spawn(|| {
-            ordinary_window();
+    .windowless()
+    .args([]);
+    let app = if wants("--release-gpu") {
+        app.release_gpu_when_closed()
+    } else {
+        app
+    };
+    let handle = app.handle();
+    let mut app = app.init(|| ());
+    if wants("--window") {
+        thread::spawn(move || {
+            ordinary_window(&handle);
             process::exit(i32::from(FAILED.load(Relaxed)));
         });
         app.run();
         return;
     }
-    let mut app = app.windowless();
     let spec = OverlaySpec::new("panel", (440.0, 260.0), view)
         .interactive(true)
         .options(OverlayOptions::default())

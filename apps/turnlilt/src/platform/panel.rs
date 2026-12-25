@@ -2,9 +2,9 @@
 //! call keeps both whatever happens here. Its controls still work with one click and through
 //! VoiceOver.
 //!
-//! It is not a Rune overlay for two reasons. In the pinned commit an answer to VoiceOver can wait
-//! for a lock that its own thread holds (Rune issue 11862), which would freeze Hide and Stop. And
-//! Rune does not report when assistive technology moves the panel, so that move would be lost.
+//! It is not a Rune overlay for two reasons (ADR-012). Rune reports focus to assistive technology
+//! only in a key window, and this panel is never key. And Rune does not report when assistive
+//! technology moves the panel, so that position would be lost.
 #![allow(unsafe_code)] // AppKit subclasses, and setters that objc2 cannot check
 
 mod content;

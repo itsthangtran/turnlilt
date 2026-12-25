@@ -11,7 +11,8 @@ use std::ptr::NonNull;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, msg_send};
+use objc2::runtime::{AnyObject, Sel};
+use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSColor,
     NSModalPanelWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
@@ -53,6 +54,47 @@ pub fn keep_when_hidden(number: u32) {
         window.setCanHide(false);
         set_restorable(&window, false);
     }
+}
+
+/// Tells assistive technology which button Return presses. Rune does not. False until the window
+/// has a button with that label in its accessibility tree.
+pub fn set_default_button(number: u32, label: &str) -> bool {
+    let window = MainThreadMarker::new().and_then(|main| {
+        NSApplication::sharedApplication(main).windowWithWindowNumber(number as isize)
+    });
+    let Some(window) = window else { return false };
+    let Some(button) = find_button(&window, &NSString::from_str(label)) else {
+        return false;
+    };
+    // SAFETY: a setter of every window, which takes an accessibility element.
+    unsafe {
+        let () = msg_send![&*window, setAccessibilityDefaultButton: &*button];
+    }
+    true
+}
+
+fn find_button(parent: &AnyObject, label: &NSString) -> Option<Retained<AnyObject>> {
+    let answers = |object: &AnyObject, question: Sel| -> bool {
+        // SAFETY: every object answers this. AppKit's own elements do not know every question.
+        unsafe { msg_send![object, respondsToSelector: question] }
+    };
+    if !answers(parent, sel!(accessibilityChildren)) {
+        return None;
+    }
+    // SAFETY: the element knows the question, and answers with an array or nil.
+    let children: Option<Retained<NSArray<AnyObject>>> =
+        unsafe { msg_send![parent, accessibilityChildren] };
+    children?.iter().find_map(|child| {
+        if answers(&child, sel!(accessibilityLabel)) {
+            // SAFETY: the element knows the question, and answers with a string or nil.
+            let name: Option<Retained<NSString>> =
+                unsafe { msg_send![&*child, accessibilityLabel] };
+            if name.is_some_and(|name| *name == *label) {
+                return Some(child);
+            }
+        }
+        find_button(&child, label)
+    })
 }
 
 /// Calls back on the main thread when the user picks another keyboard layout.
