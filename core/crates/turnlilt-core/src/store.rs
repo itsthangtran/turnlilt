@@ -1,5 +1,7 @@
 mod ids;
+mod notes;
 mod sessions;
+mod transcripts;
 
 use std::fs::{self, OpenOptions};
 use std::path::Path;
@@ -17,9 +19,9 @@ use sessions::{Fault, Recovery};
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// The store as it was before the version 2 migration. Kept for recovery, never read by the app.
 /// When the name is taken by something else, a number follows it: `.v1-backup-2`.
-/// The backup of a version 2 store ends in `.v2-backup`.
+/// The backup of a later version has its number in the name instead.
 pub const V1_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup";
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 const CREATE_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -106,6 +108,40 @@ const UPGRADE_TO_V3: &str = "
         FOREIGN KEY (session_id, source) REFERENCES session_inputs
     );";
 
+/// Every frame of a source before `transcribed` is in a segment, in a gap or quiet. NULL means that
+/// the session has no transcript. Media rows are not involved, so words outlive the audio.
+const UPGRADE_TO_V4: &str = "
+    ALTER TABLE session_inputs ADD COLUMN transcribed INTEGER CHECK (transcribed <= committed);
+    CREATE TABLE segments (
+        session_id TEXT NOT NULL,
+        id INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        start_frame INTEGER NOT NULL,
+        end_frame INTEGER NOT NULL CHECK (end_frame > start_frame),
+        start_ns INTEGER NOT NULL,
+        end_ns INTEGER NOT NULL CHECK (end_ns >= start_ns),
+        text TEXT NOT NULL,
+        language TEXT,
+        PRIMARY KEY (session_id, id),
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs ON DELETE CASCADE
+    );
+    -- Audio that has no words. Audio that is missing itself is in `gaps`.
+    CREATE TABLE transcript_gaps (
+        session_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        start_frame INTEGER NOT NULL,
+        end_frame INTEGER CHECK (end_frame >= start_frame),
+        start_ns INTEGER NOT NULL,
+        end_ns INTEGER CHECK (end_ns >= start_ns),
+        reason TEXT NOT NULL,
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs ON DELETE CASCADE
+    );
+    CREATE INDEX transcript_gaps_by_input ON transcript_gaps (session_id, source);";
+
+/// What each version from 2 on needs to become the next one.
+const UPGRADES: [(i64, &str); 2] = [(2, UPGRADE_TO_V3), (3, UPGRADE_TO_V4)];
+
 /// Points where the tests interrupt a migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -147,7 +183,7 @@ impl Store {
         match store.version()? {
             0 => store.create()?,
             1 => store.migrate_v1(profile_dir, reached)?,
-            2 => store.migrate_v2(profile_dir, reached)?,
+            old @ 2..SCHEMA_VERSION => store.upgrade(old, profile_dir, reached)?,
             SCHEMA_VERSION => {}
             _ => return Err(CoreError::new(ErrorCode::StoreIncompatible)),
         }
@@ -182,14 +218,16 @@ impl Store {
                 "INSERT INTO preferences VALUES (1, NULL, ?1, 0)",
                 [Shortcut::DEFAULT.to_string()],
             )?;
-            tx.execute_batch(UPGRADE_TO_V3)?;
+            for (_, upgrade) in UPGRADES {
+                tx.execute_batch(upgrade)?;
+            }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()
         };
         self.exclusive().and_then(create).map_err(open_error)
     }
 
-    /// Any failure leaves the version 1 store as it was, or a whole version 2 store.
+    /// Any failure leaves the version 1 store as it was, or a whole store of a later version.
     fn migrate_v1(&mut self, dir: &Path, reached: Reached) -> Result<(), CoreError> {
         let failed = || CoreError::new(ErrorCode::StoreMigrationFailed);
         reached(Stage::Start, &self.conn);
@@ -212,22 +250,29 @@ impl Store {
             tx.commit()
         };
         self.exclusive().and_then(migrate).map_err(|_| failed())?;
-        self.migrate_v2(dir, reached)
+        self.upgrade(2, dir, reached)
     }
 
-    /// Any failure leaves the version 2 store as it was.
-    fn migrate_v2(&mut self, dir: &Path, reached: Reached) -> Result<(), CoreError> {
+    /// Goes one version at a time, each after a backup of its own. Any failure leaves the store
+    /// whole at the version it had reached.
+    fn upgrade(&mut self, from: i64, dir: &Path, reached: Reached) -> Result<(), CoreError> {
         let failed = || CoreError::new(ErrorCode::StoreMigrationFailed);
-        reached(Stage::Start, &self.conn);
-        self.back_up(dir, reached).ok_or_else(failed)?;
-        reached(Stage::BackupReady, &self.conn);
-        let migrate = |tx: Transaction<'_>| {
-            tx.execute_batch(UPGRADE_TO_V3)?;
-            tx.pragma_update(None, "user_version", 3)?;
-            reached(Stage::BeforeCommit, &tx);
-            tx.commit()
-        };
-        self.exclusive().and_then(migrate).map_err(|_| failed())
+        for (version, upgrade) in UPGRADES {
+            if version < from {
+                continue;
+            }
+            reached(Stage::Start, &self.conn);
+            self.back_up(dir, reached).ok_or_else(failed)?;
+            reached(Stage::BackupReady, &self.conn);
+            let migrate = |tx: Transaction<'_>| {
+                tx.execute_batch(upgrade)?;
+                tx.pragma_update(None, "user_version", version + 1)?;
+                reached(Stage::BeforeCommit, &tx);
+                tx.commit()
+            };
+            self.exclusive().and_then(migrate).map_err(|_| failed())?;
+        }
+        Ok(())
     }
 
     /// Writes and checks a copy, and only then gives it its final name, which contains the
@@ -399,7 +444,6 @@ fn open_error(error: rusqlite::Error) -> CoreError {
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
             ErrorCode::StoreInUse
         }
-        Some(rusqlite::ErrorCode::ReadOnly) => ErrorCode::StoreNotWritable,
         _ => ErrorCode::StoreUnavailable,
     };
     CoreError::new(code)

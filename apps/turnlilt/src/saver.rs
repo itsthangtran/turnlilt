@@ -1,11 +1,10 @@
-//! Sends preference changes to the core one at a time, off the main thread, because they wait for
-//! the disk.
+//! Uses the store one job at a time, off the main thread, because a job waits for the disk.
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 
-use turnlilt_core::{Core, CoreError, Preferences};
+use turnlilt_core::Core;
 
 type Save = Box<dyn FnOnce(&Core, &str) + Send>;
 
@@ -32,10 +31,10 @@ impl Saver {
     }
 
     /// `save` gets a request ID. `finished` runs on the saver's thread.
-    pub fn save(
+    pub fn save<T: 'static>(
         &self,
-        save: impl FnOnce(&Core, &str) -> Result<Preferences, CoreError> + Send + 'static,
-        finished: impl FnOnce(Result<Preferences, CoreError>) + Send + 'static,
+        save: impl FnOnce(&Core, &str) -> T + Send + 'static,
+        finished: impl FnOnce(T) + Send + 'static,
     ) {
         let save: Save = Box::new(move |core, request| finished(save(core, request)));
         if let Some(saves) = &self.saves {

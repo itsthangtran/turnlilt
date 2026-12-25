@@ -1,3 +1,5 @@
+mod transcripts;
+
 use std::cell::Cell;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -121,7 +123,7 @@ fn begin(store: &mut Store) -> SessionId {
         .create_attempt(Origin::Start { title: "Note" }, &BOTH, T0)
         .unwrap()
         .session;
-    store.begin_recording(&session, &OPENED, T0).unwrap();
+    store.begin_recording(&session, &OPENED, false, T0).unwrap();
     session
 }
 
@@ -159,7 +161,7 @@ fn operation(
     let mic = |frames| samples(Source::Mic, frames);
     let system = |frames| samples(Source::System, frames);
     match index {
-        2 => store.begin_recording(session, &OPENED, T0),
+        2 => store.begin_recording(session, &OPENED, false, T0),
         3 => store.commit_progress(
             session,
             &[
@@ -634,7 +636,9 @@ fn the_setting_is_pinned_at_start_and_never_changes_earlier_sessions() {
         assert_eq!(attempt.keep_audio, setting);
         store.set_keep_audio(KeepAudio::Off).unwrap();
         let session = attempt.session;
-        store.begin_recording(&session, &OPENED[..1], T0).unwrap();
+        store
+            .begin_recording(&session, &OPENED[..1], false, T0)
+            .unwrap();
         let mic = samples(Source::Mic, 0..10);
         store
             .commit_progress(&session, &[part(Source::Mic, 10, 1, &mic)])
@@ -881,7 +885,7 @@ fn no_file_operation_follows_a_link_or_leaves_the_media_folder() {
     let attempt = store
         .create_attempt(Origin::Start { title: "" }, &BOTH, T0)
         .unwrap();
-    let refused = store.begin_recording(&attempt.session, &OPENED, T0);
+    let refused = store.begin_recording(&attempt.session, &OPENED, false, T0);
     assert_eq!(code(refused), ErrorCode::StoreWriteFailed);
     drop(store);
     let recovery = Store::open(profile.path()).unwrap().take_recovery();
@@ -989,7 +993,9 @@ fn an_input_that_did_not_open_is_a_gap_and_the_meeting_is_saved() {
     store.set_keep_audio(KeepAudio::Days7).unwrap();
     let origin = Origin::SwitchMeeting { title: "Note" };
     let session = store.create_attempt(origin, &BOTH, T0).unwrap().session;
-    store.begin_recording(&session, &OPENED[1..], T0).unwrap();
+    store
+        .begin_recording(&session, &OPENED[1..], false, T0)
+        .unwrap();
     let late = [part(Source::Mic, 1, 1, &[0.0])];
     let refused = store.commit_progress(&session, &late);
     assert_eq!(code(refused), ErrorCode::RequestInvalid);
@@ -1023,7 +1029,7 @@ fn an_empty_attempt_disappears_and_an_earlier_session_stays() {
 
     let kept = store.create_attempt(start, &BOTH, T0).unwrap();
     store
-        .begin_recording(&kept.session, &OPENED[..1], T0)
+        .begin_recording(&kept.session, &OPENED[..1], false, T0)
         .unwrap();
     let refused = store.delete_attempt(&kept.session);
     assert_eq!(code(refused), ErrorCode::RequestInvalid, "it recorded");
@@ -1078,7 +1084,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
     let start = Origin::Start { title: "" };
     let result = store.create_attempt(start, &[], T0).map(drop);
     refused(result, "no input");
-    let result = store.begin_recording(&session, &OPENED, T0);
+    let result = store.begin_recording(&session, &OPENED, false, T0);
     refused(result, "started twice");
     refused(store.stop(&unknown, &end(&[])), "an unknown session");
     let mut commit = |frame, samples: &[f32], overflows: &[Overflow], what: &str| {
@@ -1102,7 +1108,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
     let result = store.create_attempt(start, &twice, T0).map(drop);
     refused(result, "an input twice");
     let attempt = store.create_attempt(start, &BOTH, T0).unwrap().session;
-    let result = store.begin_recording(&attempt, &[(Source::Mic, 0)], T0);
+    let result = store.begin_recording(&attempt, &[(Source::Mic, 0)], false, T0);
     refused(result, "a rate of zero");
     store.delete_attempt(&attempt).unwrap();
     let result = store.stop(&session, &end(&[(Source::Mic, 99)]));

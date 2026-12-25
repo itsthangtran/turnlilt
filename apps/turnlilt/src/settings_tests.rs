@@ -1,0 +1,299 @@
+use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel};
+use std::time::{Duration, Instant};
+
+use rune::{App, AppSpec, Env, Runtime};
+use turnlilt_core::Core;
+
+use super::*;
+use crate::app::Request;
+use crate::testing::{assert_nothing_is_cut, picture, saved_ui, state, ui, window, words};
+
+const TALL: (f32, f32) = (SIZE.0, 320.0);
+
+/// Settings in the app on a real core. The saver waits for the test, so that a test sees the time
+/// in between.
+struct Live {
+    /// Dropped first, because the window then waits for the saver.
+    go_on: Option<Sender<()>>,
+    window: Runtime<Ui>,
+    core: Arc<Core>,
+    _profile: tempfile::TempDir,
+}
+
+impl Live {
+    fn open() -> Self {
+        let profile = tempfile::tempdir().unwrap();
+        let app = App::new(AppSpec::new("Turnlilt", TALL, || ui("none".as_ref()), view));
+        let handle = app.handle();
+        let mut window = app.headless_runtime(TALL, Env::default());
+        let core = Core::open(profile.path());
+        window.update(|ui, tx| {
+            ui.app = Some(handle);
+            ui.opened(core, tx);
+        });
+        let core = Arc::clone(window.state.core.as_ref().unwrap());
+        let mut live = Self {
+            window,
+            core,
+            go_on: None,
+            _profile: profile,
+        };
+        live.draw();
+        live
+    }
+
+    fn draw(&mut self) {
+        crate::testing::settle(&mut self.window);
+    }
+
+    fn pick(&mut self, control: &str, item: Option<&str>) {
+        let (go_on, wait) = channel::<()>();
+        let saver = self.window.state.saver.as_ref().unwrap();
+        saver.save(move |_, _| wait.recv(), |_| {});
+        self.go_on = Some(go_on);
+        self.window.click_by_role("combobox", control);
+        self.window.resolve_popup(item).unwrap();
+        self.draw();
+    }
+
+    fn saving(&self) -> bool {
+        let ui = &self.window.state;
+        ui.saving_shortcut || ui.settings.saving_keep_audio
+    }
+
+    /// Lets the saver work and waits for its answer.
+    fn answer(&mut self) {
+        assert!(self.saving());
+        self.go_on = None;
+        let late = Instant::now() + Duration::from_secs(20);
+        while self.saving() {
+            assert!(Instant::now() < late, "no answer");
+            std::thread::sleep(Duration::from_millis(1));
+            self.draw();
+        }
+        self.draw();
+    }
+
+    fn fail(&mut self, request: Request) {
+        self.window.update(|ui, tx| ui.saved(request, true, tx));
+        self.draw();
+    }
+
+    fn control(&self, name: &str) -> (String, bool) {
+        let it = self.window.find_by_role("combobox", name).unwrap();
+        let texts = self.window.elements();
+        let inside =
+            |text: &rune::ElementInfo| text.path.starts_with(&it.path) && text.text.is_some();
+        let value = texts.into_iter().find(inside).unwrap();
+        (value.text.unwrap(), !it.disabled)
+    }
+
+    fn shortcut(&self) -> Option<Shortcut> {
+        self.core.preferences().unwrap().hide_shortcut
+    }
+
+    fn says(&self, sentence: &str) -> bool {
+        words(&self.window).iter().any(|it| it == sentence)
+    }
+}
+
+const FAILED: &str = "Couldn’t save the shortcut. Try again.";
+const NOT_KEPT: &str = "Couldn’t save this setting. Try again.";
+
+#[test]
+fn a_new_profile_shows_the_default_shortcut() {
+    let live = Live::open();
+    let all = "⌃⇧⌘  Control-Shift-Command".to_owned();
+    assert_eq!(live.control("Shortcut modifiers"), (all, true));
+    assert_eq!(live.control("Shortcut key"), ("H".to_owned(), true));
+    assert!(live.says("Works in every app. It only hides, and never shows them again."));
+}
+
+#[test]
+fn only_the_saved_shortcut_is_shown_and_only_its_controls_wait() {
+    let mut live = Live::open();
+    live.pick("Shortcut key", Some("J"));
+    assert_eq!(live.control("Shortcut key"), ("H".to_owned(), false));
+    assert!(!live.control("Shortcut modifiers").1);
+    assert!(live.control("Keep audio").1);
+    live.answer();
+    assert_eq!(live.control("Shortcut key"), ("J".to_owned(), true));
+    assert_eq!(live.shortcut().unwrap().key, 'J');
+}
+
+#[test]
+fn a_failed_save_keeps_the_saved_value_and_choosing_again_retries() {
+    let mut live = Live::open();
+    let refused = Shortcut {
+        key: 'J',
+        control: false,
+        command: false,
+        ..Shortcut::DEFAULT
+    };
+    live.window
+        .update(|ui, _| ui.set_hide_shortcut(Some(refused)));
+    live.answer();
+    assert_eq!(live.control("Shortcut key"), ("H".to_owned(), true));
+    assert!(live.says(FAILED));
+    live.pick("Shortcut key", Some("K"));
+    assert!(live.says(FAILED), "it stays until a save works");
+    live.answer();
+    assert!(!live.says(FAILED));
+    assert_eq!(live.control("Shortcut key"), ("K".to_owned(), true));
+}
+
+#[test]
+fn off_keeps_the_key_for_when_it_is_turned_on_again() {
+    let mut live = Live::open();
+    live.pick("Shortcut key", Some("J"));
+    live.answer();
+    live.pick("Shortcut modifiers", Some(OFF));
+    live.answer();
+    assert_eq!(live.shortcut(), None);
+    assert_eq!(live.control("Shortcut modifiers"), (OFF.to_owned(), true));
+    assert_eq!(live.control("Shortcut key"), ("J".to_owned(), false));
+    live.pick("Shortcut modifiers", Some("0"));
+    live.answer();
+    let expected = Shortcut {
+        key: 'J',
+        ..MODIFIERS[0]
+    };
+    assert_eq!(live.shortcut(), Some(expected));
+}
+
+#[test]
+fn a_dismissed_menu_changes_nothing() {
+    let mut live = Live::open();
+    for control in ["Shortcut modifiers", "Shortcut key", "Keep audio"] {
+        live.pick(control, None);
+        assert!(live.control(control).1, "{control} saves nothing");
+    }
+    assert!(!live.saving());
+}
+
+#[test]
+fn every_menu_checks_the_saved_value_and_every_choice_is_valid() {
+    let mut live = Live::open();
+    for (control, checked, count) in [
+        ("Shortcut modifiers", "8", 13),
+        ("Shortcut key", "H", 36),
+        ("Keep audio", OFF, 5),
+    ] {
+        live.window.click_by_role("combobox", control);
+        let menu = live.window.popup_menu().unwrap();
+        assert_eq!(menu.selected.as_deref(), Some(checked), "{control}");
+        assert_eq!(menu.entries.len(), count, "{control}");
+        live.window.resolve_popup(None).unwrap();
+    }
+    assert!(MODIFIERS.iter().all(Shortcut::is_valid));
+    let mut shown: Vec<_> = MODIFIERS.iter().map(modifiers).collect();
+    shown.sort();
+    shown.dedup();
+    assert_eq!(shown.len(), MODIFIERS.len());
+}
+
+#[test]
+fn keep_audio_saves_every_value_and_says_what_it_means_for_playback() {
+    let mut live = Live::open();
+    for (value, title) in KEEP_AUDIO.into_iter().rev() {
+        live.pick("Keep audio", Some(title));
+        assert!(!live.control("Keep audio").1);
+        assert!(
+            live.control("Shortcut key").1,
+            "the shortcut can still change"
+        );
+        live.answer();
+        assert_eq!(live.control("Keep audio"), (title.to_owned(), true));
+        assert_eq!(live.core.preferences().unwrap().keep_audio, value);
+        assert!(live.says(audio_help(value)));
+        let plays = audio_help(value).contains("play");
+        let days = title.strip_suffix(" Days");
+        assert!(plays && days.is_none_or(|days| audio_help(value).contains(days)));
+    }
+    live.fail(Request::KeepAudio);
+    assert!(live.says(NOT_KEPT) && !live.says(FAILED));
+    assert_eq!(live.control("Keep audio"), (OFF.to_owned(), true));
+    live.pick("Keep audio", Some("7 Days"));
+    live.answer();
+    assert!(!live.says(NOT_KEPT));
+}
+
+#[test]
+fn changes_accepted_before_quit_are_saved() {
+    let mut live = Live::open();
+    live.pick("Shortcut key", Some("J"));
+    live.go_on = None;
+    live.window.update(|ui, _| {
+        ui.quit();
+    });
+    assert_eq!(live.shortcut().unwrap().key, 'J');
+}
+
+#[test]
+fn the_controls_wait_for_the_profile() {
+    let profile = tempfile::tempdir().unwrap();
+    let window = window(ui(profile.path()), view, TALL, false);
+    let controls = window.elements().into_iter();
+    let controls: Vec<_> = controls.filter(|it| it.role == "combobox").collect();
+    assert_eq!(controls.len(), 3);
+    assert!(controls.iter().all(|it| it.disabled));
+}
+
+/// Every state in which Settings can be, by name.
+const STATES: [(&str, fn() -> Ui); 6] = [
+    ("saved", saved_ui),
+    ("saving", || {
+        let mut ui = saved_ui();
+        ui.saving_shortcut = true;
+        ui.settings.saving_keep_audio = true;
+        ui
+    }),
+    ("failed", || {
+        let mut ui = saved_ui();
+        ui.problems.shortcut_not_saved = true;
+        ui.settings.keep_audio_not_saved = true;
+        ui
+    }),
+    ("conflict", || {
+        let mut ui = saved_ui();
+        ui.problems.shortcut_taken = Some(Shortcut::DEFAULT);
+        state(&mut ui).preferences.keep_audio = KeepAudio::Days90;
+        ui
+    }),
+    ("off", || {
+        let mut ui = saved_ui();
+        let preferences = &mut state(&mut ui).preferences;
+        preferences.hide_shortcut = None;
+        preferences.keep_audio = KeepAudio::UntilDeleted;
+        ui
+    }),
+    ("no-profile", || {
+        let mut ui = ui(std::path::Path::new("none"));
+        ui.problems.profile = Some(crate::messages::UNEXPECTED);
+        ui
+    }),
+];
+
+#[test]
+fn every_state_has_its_own_sentence_and_nothing_is_cut() {
+    let conflict = "⌃⇧⌘H is used by macOS or another app. Choose another shortcut in Settings.";
+    let sentences = [
+        None,
+        None,
+        Some(FAILED),
+        Some(conflict),
+        None,
+        Some(crate::messages::UNEXPECTED),
+    ];
+    for ((name, make), sentence) in STATES.into_iter().zip(sentences) {
+        assert_eq!(make().problem().as_deref(), sentence, "{name}");
+        for dark in [false, true] {
+            let window = window(make(), view, TALL, dark);
+            assert_nothing_is_cut(&window, TALL.0);
+            let shown = words(&window);
+            assert!(sentence.is_none_or(|it| shown.iter().any(|word| word == it)));
+        }
+        picture(&format!("settings-{name}"), view, TALL, make);
+    }
+}

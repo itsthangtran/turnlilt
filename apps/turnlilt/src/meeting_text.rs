@@ -1,0 +1,432 @@
+//! The words and signs for a [`MeetingState`]. Decides nothing about recording: the same state
+//! always gives the same words.
+
+use std::time::{Duration, SystemTime};
+
+use turnlilt_core::session::{
+    Blocker, InputState, MeetingState, Outcome, OutcomeKind, Phase, Problem, Source,
+};
+
+use crate::controls::Icon;
+
+/// The page of System Settings that can remove a blocker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fix {
+    MicrophoneAccess,
+    SystemAudioAccess,
+    Sound,
+    SoftwareUpdate,
+}
+
+impl Fix {
+    pub const fn page(self) -> &'static str {
+        match self {
+            Self::MicrophoneAccess => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+            }
+            Self::SystemAudioAccess => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+            }
+            Self::Sound => "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+            Self::SoftwareUpdate => {
+                "x-apple.systempreferences:com.apple.Software-Update-Settings.extension"
+            }
+        }
+    }
+
+    const fn of(blocker: Blocker) -> Option<Self> {
+        match blocker {
+            Blocker::PermissionDenied { source } => Some(match source {
+                Source::Microphone => Self::MicrophoneAccess,
+                Source::SystemAudio => Self::SystemAudioAccess,
+            }),
+            Blocker::NotConnected { .. } => Some(Self::Sound),
+            Blocker::Unsupported { .. } => Some(Self::SoftwareUpdate),
+            Blocker::CheckTimedOut
+            | Blocker::PlaceMissing
+            | Blocker::SetupNotSaved
+            | Blocker::DidNotOpen { .. }
+            | Blocker::InputMayBeOpen { .. }
+            | Blocker::PreviousNotSaved => None,
+        }
+    }
+}
+
+// Menu bar
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Glyph {
+    /// An SF Symbol. `None` shows the mark alone.
+    pub symbol: Option<&'static str>,
+    /// What VoiceOver says for the menu bar item.
+    pub label: String,
+}
+
+/// A circle means that an input is or may be open. Only the core's indicator decides that.
+pub fn glyph(state: &MeetingState) -> Glyph {
+    let glyph = |symbol, detail: &str| Glyph {
+        symbol,
+        label: match detail {
+            "" => "Turnlilt".to_owned(),
+            _ => format!("Turnlilt, {detail}"),
+        },
+    };
+    if state.indicator {
+        let trouble = Some("exclamationmark.circle");
+        return match &state.problem {
+            Some(Problem::InputMayBeOpen {
+                source: Source::Microphone,
+            }) => glyph(trouble, "the microphone may still be on"),
+            Some(Problem::InputMayBeOpen {
+                source: Source::SystemAudio,
+            }) => glyph(trouble, "system audio may still be recording"),
+            Some(Problem::InputMissing { source }) => glyph(
+                trouble,
+                &format!("recording, {}", spoken(missing(*source, state))),
+            ),
+            Some(Problem::SwitchBlocked { .. }) => glyph(trouble, "recording, couldn’t switch"),
+            Some(Problem::NotStarted { .. } | Problem::NextNotStarted { .. }) | None => {
+                glyph(Some("record.circle"), "recording")
+            }
+        };
+    }
+    let attention = match (&state.problem, state.outcome.as_ref().map(|it| it.kind)) {
+        (
+            Some(Problem::NotStarted {
+                blocker: Blocker::Unsupported { .. },
+            }),
+            _,
+        ) => "recording needs macOS 14.2 or later".to_owned(),
+        (Some(Problem::NotStarted { blocker }), _) => spoken(reason(*blocker)),
+        (Some(Problem::NextNotStarted { .. }), _) => "the next meeting did not start".to_owned(),
+        (_, Some(OutcomeKind::Incomplete)) => "a meeting stopped early".to_owned(),
+        (_, Some(OutcomeKind::NotSaved)) => "a meeting couldn’t be saved".to_owned(),
+        _ => return glyph(None, ""),
+    };
+    glyph(Some("exclamationmark.triangle"), &attention)
+}
+
+/// A sentence as part of a longer label.
+fn spoken(sentence: &str) -> String {
+    let text = sentence.strip_suffix('.').unwrap_or(sentence);
+    let mut rest = text.chars();
+    let first = rest.next().into_iter().flat_map(char::to_lowercase);
+    first.chain(rest).collect()
+}
+
+// Menu
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Menu {
+    /// "Recording · 12 min" or "Saving…".
+    pub header: Option<String>,
+    pub problem: Option<String>,
+    /// Why, when `problem` alone does not say it.
+    pub detail: Option<&'static str>,
+    pub fix: Option<Fix>,
+    /// How the last meeting ended. Only while the panel does not show it.
+    pub outcome: Option<String>,
+    pub outcome_failed: bool,
+    pub offers_start: bool,
+    pub offers_stop: bool,
+    pub offers_switch: bool,
+    pub offers_keep_recording: bool,
+    pub offers_dismiss: bool,
+}
+
+pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu {
+    let header = match state.phase {
+        Phase::Recording => Some(recording(state, now)),
+        Phase::Stopping => Some("Saving…".to_owned()),
+        Phase::Idle | Phase::Preparing => None,
+    };
+    let (problem, detail, blocker) = match &state.problem {
+        Some(Problem::InputMayBeOpen { source }) => {
+            (Some(may_be_open(*source).to_owned()), None, None)
+        }
+        Some(Problem::InputMissing { source }) => {
+            (Some(missing(*source, state).to_owned()), None, None)
+        }
+        Some(Problem::NotStarted { blocker }) => {
+            (Some(reason(*blocker).to_owned()), None, Some(*blocker))
+        }
+        Some(Problem::SwitchBlocked { blocker, .. }) => (
+            Some(switch_blocked(state)),
+            Some(reason(*blocker)),
+            Some(*blocker),
+        ),
+        Some(Problem::NextNotStarted { title, blocker }) => (
+            Some(next_not_started(title.as_str(), state.outcome.as_ref())),
+            // The sentence about the meeting before it already says this.
+            (*blocker != Blocker::PreviousNotSaved).then(|| reason(*blocker)),
+            Some(*blocker),
+        ),
+        None => (None, None, None),
+    };
+    let next_failed = matches!(state.problem, Some(Problem::NextNotStarted { .. }));
+    let outcome = state
+        .outcome
+        .as_ref()
+        .filter(|_| !panel_visible && state.phase == Phase::Idle && !next_failed);
+    let is_action = matches!(
+        state.problem,
+        Some(
+            Problem::NotStarted { .. }
+                | Problem::NextNotStarted { .. }
+                | Problem::SwitchBlocked { .. }
+        )
+    );
+    let fix = blocker.and_then(Fix::of);
+    let records = state.phase == Phase::Recording;
+    Menu {
+        header,
+        problem,
+        detail,
+        fix,
+        outcome: outcome.map(ending),
+        outcome_failed: outcome.is_some_and(|it| it.kind == OutcomeKind::NotSaved),
+        offers_start: state.can_start && fix.is_none(),
+        offers_stop: matches!(state.phase, Phase::Preparing | Phase::Recording),
+        offers_switch: records && state.switch.is_none(),
+        offers_keep_recording: records && state.switch.is_some(),
+        // Saved goes away by itself.
+        offers_dismiss: is_action || outcome.is_some_and(|it| it.kind != OutcomeKind::Saved),
+    }
+}
+
+// Panel
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Controls {
+    /// Hide and Stop, on hover and focus.
+    Meeting,
+    /// Hide, on hover and focus. There is nothing left to stop.
+    Saving,
+    /// Dismiss, always.
+    Outcome,
+}
+
+/// What the panel shows about the recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panel {
+    /// Replaces the heading of the reply. Never cut off.
+    pub message: Option<(Icon, String)>,
+    /// Whether the reply may still show.
+    pub keeps_reply: bool,
+    pub controls: Controls,
+    /// Whether the microphone records.
+    pub microphone: bool,
+}
+
+pub fn panel(state: &MeetingState) -> Panel {
+    let records = state.phase == Phase::Recording;
+    let message = match &state.problem {
+        Some(Problem::InputMayBeOpen { source }) => {
+            Some((Icon::Warning, may_be_open(*source).to_owned()))
+        }
+        Some(Problem::InputMissing { source }) if records => {
+            let rest = match source {
+                Source::Microphone => "Others are still being recorded.",
+                Source::SystemAudio => "Your microphone is still being recorded.",
+            };
+            let lost = missing(*source, state);
+            Some((Icon::Warning, format!("{lost} {rest}")))
+        }
+        Some(Problem::SwitchBlocked { blocker, .. }) => Some((
+            Icon::Warning,
+            format!("{} {}", switch_blocked(state), reason(*blocker)),
+        )),
+        Some(Problem::NextNotStarted { title, .. }) if state.phase == Phase::Idle => {
+            let outcome = state.outcome.as_ref();
+            let failed = outcome.is_some_and(|it| it.kind == OutcomeKind::NotSaved);
+            let sign = if failed { Icon::Error } else { Icon::Warning };
+            Some((sign, next_not_started(title.as_str(), outcome)))
+        }
+        _ if state.phase == Phase::Stopping => Some((Icon::Busy, "Saving…".to_owned())),
+        _ if records => None,
+        _ => state
+            .outcome
+            .as_ref()
+            .map(|outcome| (outcome_icon(outcome.kind), ending(outcome))),
+    };
+    let plain = message.is_none();
+    Panel {
+        message,
+        keeps_reply: records || plain,
+        controls: match state.phase {
+            Phase::Preparing | Phase::Recording => Controls::Meeting,
+            Phase::Stopping => Controls::Saving,
+            Phase::Idle if plain => Controls::Meeting,
+            Phase::Idle => Controls::Outcome,
+        },
+        microphone: plain
+            && state
+                .inputs
+                .iter()
+                .any(|input| input.source == Source::Microphone && input.state == InputState::Open),
+    }
+}
+
+pub const fn outcome_icon(kind: OutcomeKind) -> Icon {
+    match kind {
+        OutcomeKind::Saved => Icon::Done,
+        OutcomeKind::Incomplete => Icon::Warning,
+        OutcomeKind::NotSaved => Icon::Error,
+    }
+}
+
+// Questions
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub question: String,
+    pub detail: String,
+    pub confirm: &'static str,
+    /// The default, which changes nothing.
+    pub cancel: &'static str,
+}
+
+pub fn switch_question(from: &str, to: &str) -> Question {
+    let from = short(from);
+    Question {
+        question: format!("Stop {from} and start {}?", short(to)),
+        detail: format!("{from} will be saved first."),
+        confirm: "Stop and Start",
+        cancel: "Keep Recording",
+    }
+}
+
+// Sentences
+
+/// "Recording · 12 min".
+pub fn recording(state: &MeetingState, now: SystemTime) -> String {
+    let started = state.meeting.as_ref().and_then(|it| it.started_at);
+    let elapsed = started.and_then(|started| now.duration_since(started).ok());
+    format!("Recording · {}", length(elapsed.unwrap_or_default()))
+}
+
+pub const fn may_be_open(source: Source) -> &'static str {
+    match source {
+        Source::Microphone => "The microphone may still be on. Quit Turnlilt to turn it off.",
+        Source::SystemAudio => "System audio may still be recording. Quit Turnlilt to stop it.",
+    }
+}
+
+pub fn missing(source: Source, state: &MeetingState) -> &'static str {
+    let never_opened = state
+        .inputs
+        .iter()
+        .any(|input| input.source == source && input.state == InputState::Missing);
+    match (source, never_opened) {
+        (Source::Microphone, true) => "The microphone didn’t open.",
+        (Source::Microphone, false) => "Microphone disconnected.",
+        (Source::SystemAudio, true) => "System audio didn’t open.",
+        (Source::SystemAudio, false) => "System audio stopped.",
+    }
+}
+
+fn switch_blocked(state: &MeetingState) -> String {
+    let title = state
+        .meeting
+        .as_ref()
+        .map(|meeting| short(meeting.title.as_str()));
+    let title = title.unwrap_or_else(|| "This meeting".to_owned());
+    format!("Couldn’t switch. {title} is still recording.")
+}
+
+fn next_not_started(title: &str, after: Option<&Outcome>) -> String {
+    let next = format!("{} did not start.", short(title));
+    let Some(outcome) = after else { return next };
+    let previous = short(outcome.title.as_str());
+    match outcome.kind {
+        OutcomeKind::Saved => format!("{previous} is saved. {next}"),
+        OutcomeKind::Incomplete => {
+            let at = clock(outcome.length);
+            format!("{previous} stopped at {at}. Everything before that is saved. {next}")
+        }
+        OutcomeKind::NotSaved => format!("{previous} couldn’t be saved. {next}"),
+    }
+}
+
+/// How a meeting ended.
+pub fn ending(outcome: &Outcome) -> String {
+    match outcome.kind {
+        OutcomeKind::Saved => format!("Saved · {}", length(outcome.length)),
+        OutcomeKind::Incomplete => {
+            let at = clock(outcome.length);
+            format!("Stopped at {at}. Everything before that is saved.")
+        }
+        OutcomeKind::NotSaved => "This meeting couldn’t be saved.".to_owned(),
+    }
+}
+
+pub const fn reason(blocker: Blocker) -> &'static str {
+    use Source::{Microphone, SystemAudio};
+    match blocker {
+        Blocker::PermissionDenied { source: Microphone } => "Microphone access is off.",
+        Blocker::PermissionDenied {
+            source: SystemAudio,
+        } => "System audio access is off.",
+        Blocker::NotConnected { source: Microphone } => "No microphone is connected.",
+        Blocker::NotConnected {
+            source: SystemAudio,
+        } => "System audio isn’t available.",
+        Blocker::Unsupported { .. } => "Turnlilt needs macOS 14.2 or later to record a meeting.",
+        Blocker::CheckTimedOut => "The permission check took too long.",
+        Blocker::PlaceMissing => "The folder for this meeting is missing.",
+        Blocker::SetupNotSaved => "The new meeting couldn’t be saved, so recording didn’t start.",
+        Blocker::DidNotOpen { source: Microphone } => {
+            "The microphone didn’t open, so recording didn’t start."
+        }
+        Blocker::DidNotOpen {
+            source: SystemAudio,
+        } => "System audio didn’t open, so recording didn’t start.",
+        Blocker::InputMayBeOpen { source: Microphone } => {
+            "An earlier recording may still be using the microphone."
+        }
+        Blocker::InputMayBeOpen {
+            source: SystemAudio,
+        } => "An earlier recording may still be using system audio.",
+        Blocker::PreviousNotSaved => "The meeting before it wasn’t saved completely.",
+    }
+}
+
+/// Titles come from calendars and can be long. The words around them must stay readable. An accent
+/// that is stored apart from its letter never counts and is never cut off.
+fn short(title: &str) -> String {
+    const LONGEST: usize = 30;
+    let is_accent = |letter: char| ('\u{300}'..='\u{36F}').contains(&letter);
+    let mut letters = title.char_indices().filter(|(_, it)| !is_accent(*it));
+    let Some((cut, _)) = letters.nth(LONGEST - 1) else {
+        return title.to_owned();
+    };
+    match letters.next() {
+        None => title.to_owned(),
+        Some(_) => format!("{}…", title[..cut].trim_end()),
+    }
+}
+
+/// "42 min" or "1 h 5 min". Never rounds up.
+pub fn length(length: Duration) -> String {
+    let minutes = length.as_secs() / 60;
+    match (minutes / 60, minutes % 60) {
+        (0, 0) => "under 1 min".to_owned(),
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+/// "31:02" or "1:31:02".
+pub fn clock(at: Duration) -> String {
+    let seconds = at.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match hours {
+        0 => format!("{minutes}:{seconds:02}"),
+        _ => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
+}
+
+#[cfg(test)]
+#[path = "meeting_text_tests.rs"]
+mod tests;

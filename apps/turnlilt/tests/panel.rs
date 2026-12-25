@@ -23,11 +23,18 @@ fn main() {
     let core = Arc::new(Core::open(profile.path()).unwrap());
     let commands = Rc::new(RefCell::new(Vec::new()));
     let seen = Rc::clone(&commands);
-    let panel = LivePanel::new(main, core, Rc::new(move |command| seen.borrow_mut().push(command)));
+    let panel = LivePanel::new(
+        main,
+        core,
+        Rc::new(move |command| seen.borrow_mut().push(command)),
+    );
     let window = panel.window();
 
     assert!(!window.canBecomeKeyWindow() && !window.canBecomeMainWindow());
-    assert!(!window.canHide(), "closing Settings hides the app, but never the panel");
+    assert!(
+        !window.canHide(),
+        "closing Settings hides the app, but never the panel"
+    );
     assert_eq!(window.title().to_string(), "Suggestions");
 
     let view = window.contentView().unwrap();
@@ -35,28 +42,44 @@ fn main() {
     let mut heights = Vec::new();
     for reply in sample::replies() {
         let spoken = reply.sentences.iter().map(|phrases| phrases.join(" "));
-        let expected: Vec<String> = std::iter::once(reply.context.clone()).chain(spoken).collect();
+        let expected: Vec<String> = std::iter::once(reply.context.clone())
+            .chain(spoken)
+            .collect();
         panel.show(reply);
         heights.push(panel.height());
         let children = children(&view);
         assert_eq!(names(&children, "AXStaticText"), expected);
-        assert_eq!(names(&children, "AXButton"), ["Hide Suggestions", "Stop Meeting"]);
+        assert_eq!(
+            names(&children, "AXButton"),
+            ["Hide Suggestions", "Stop Meeting"]
+        );
     }
     assert_eq!(heights, [50.0, 87.0, 215.0, 296.0]);
 
     let children = children(&view);
     let button = |name: &str| {
-        let button = children.iter().find(|child| text(child, "label") == name).unwrap();
+        let button = children
+            .iter()
+            .find(|child| text(child, "label") == name)
+            .unwrap();
         Retained::clone(button).downcast::<NSView>().unwrap()
     };
     let (hide, stop) = (button("Hide Suggestions"), button("Stop Meeting"));
-    assert_eq!(hide.alphaValue(), 0.0, "invisible until needed, but always in the tree");
+    assert_eq!(
+        hide.alphaValue(),
+        0.0,
+        "invisible until needed, but always in the tree"
+    );
     // SAFETY: a button takes a press.
     assert!(unsafe { msg_send![&*stop, accessibilityPerformPress] });
     assert_eq!(*commands.borrow(), [Command::Stop]);
 
     assert!(window.makeFirstResponder(Some(&hide)));
-    assert_eq!((hide.alphaValue(), stop.alphaValue()), (1.0, 1.0), "focus shows both");
+    assert_eq!(
+        (hide.alphaValue(), stop.alphaValue()),
+        (1.0, 1.0),
+        "focus shows both"
+    );
     assert!(window.makeFirstResponder(None));
     assert_eq!(hide.alphaValue(), 0.0);
     assert!(!window.isVisible(), "a reply never reveals the panel");
@@ -67,12 +90,16 @@ fn children(view: &NSView) -> Vec<Retained<AnyObject>> {
     // SAFETY: a view answers with an array or nil.
     let children: Option<Retained<NSArray<AnyObject>>> =
         unsafe { msg_send![view, accessibilityChildren] };
-    children.map(|children| children.to_vec()).unwrap_or_default()
+    children
+        .map(|children| children.to_vec())
+        .unwrap_or_default()
 }
 
 fn names(elements: &[Retained<AnyObject>], role: &str) -> Vec<String> {
     let part = if role == "AXButton" { "label" } else { "value" };
-    let matching = elements.iter().filter(|element| text(element, "role") == role);
+    let matching = elements
+        .iter()
+        .filter(|element| text(element, "role") == role);
     matching.map(|element| text(element, part)).collect()
 }
 

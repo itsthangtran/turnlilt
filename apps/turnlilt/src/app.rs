@@ -6,18 +6,22 @@ use std::thread::{self, JoinHandle};
 
 use objc2::MainThreadMarker;
 use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, el};
+use turnlilt_core::session::NoteId;
 use turnlilt_core::{
-    Core, CoreError, PanelEvent, PanelState, Preferences, Presentation, Shortcut, State,
+    Core, CoreError, KeepAudio, PanelEvent, PanelState, Preferences, Presentation, Shortcut, State,
     Subscription,
 };
 
 use crate::launch::LaunchOptions;
 use crate::messages;
+use crate::note_window::NotePane;
 use crate::platform::{
     self, HideShortcut, LivePanel, MenuState, Observation, ShortcutStatus, StatusItem,
 };
 use crate::sample::{SampleAction, SampleMeeting};
 use crate::saver::Saver;
+use crate::settings::Settings;
+use crate::sharing_warning::{self, show_warning};
 use crate::windows::{self, WindowId};
 
 /// What the clients show. Lives on the main thread.
@@ -31,13 +35,19 @@ pub struct Ui {
     pub shortcut_taken: bool,
     /// A shortcut change waits for the core.
     pub saving_shortcut: bool,
-    problems: Problems,
+    pub settings: Settings,
+    pub note: NotePane,
+    /// The question about sharing that is on the screen.
+    pub warning: Option<sharing_warning::Open>,
+    pub(crate) problems: Problems,
     /// Set once Quit was chosen. Nothing new is accepted from then on.
     quitting: bool,
     subscription: Option<Subscription>,
-    saver: Option<Saver>,
+    pub(crate) saver: Option<Saver>,
     opening: Option<JoinHandle<()>>,
     sample: SampleMeeting,
+    /// Brings what other threads finished back to the main thread.
+    pub app: Option<AppHandle<Self>>,
     /// Absent in tests, which have no menu bar and open no panel.
     native: Option<Native>,
 }
@@ -54,11 +64,11 @@ struct Native {
 
 /// Only the first one present is shown.
 #[derive(Debug, Default)]
-struct Problems {
-    profile: Option<&'static str>,
-    shortcut_not_saved: bool,
-    placement_not_saved: bool,
-    shortcut_taken: Option<Shortcut>,
+pub(crate) struct Problems {
+    pub profile: Option<&'static str>,
+    pub shortcut_not_saved: bool,
+    pub placement_not_saved: bool,
+    pub shortcut_taken: Option<Shortcut>,
 }
 
 impl Problems {
@@ -109,6 +119,7 @@ pub fn run(options: LaunchOptions) {
         move || {
             let mut ui = Ui::new(options);
             ui.native = Some(Native::new(handle.clone()));
+            ui.app = Some(handle.clone());
             ui.open(handle);
             ui
         }
@@ -153,12 +164,16 @@ impl Ui {
             },
             shortcut_taken: false,
             saving_shortcut: false,
+            settings: Settings::default(),
+            note: NotePane::default(),
+            warning: None,
             problems: Problems::default(),
             quitting: false,
             subscription: None,
             saver: None,
             opening: None,
             sample: SampleMeeting::default(),
+            app: None,
             native: None,
         }
     }
@@ -187,7 +202,7 @@ impl Ui {
         }
     }
 
-    fn opened(&mut self, core: Result<Core, CoreError>, tx: &mut Tx) {
+    pub fn opened(&mut self, core: Result<Core, CoreError>, tx: &mut Tx) {
         self.opening = None;
         if self.quitting {
             return;
@@ -200,10 +215,11 @@ impl Ui {
             return self.fail(messages::UNEXPECTED);
         };
         self.saver = Some(saver);
-        if let Some(native) = &mut self.native {
-            let app = native.app.clone();
+        if let Some(app) = self.app.clone() {
             // Subscribed first, so that no change is missed.
             self.subscription = Some(core.on_change(move || app.update(Self::refresh)));
+        }
+        if let Some(native) = &mut self.native {
             let run = Rc::new(sender(&native.app));
             native.panel = Some(LivePanel::new(native.main, Arc::clone(&core), run));
             if self.options.sample_meeting {
@@ -212,6 +228,7 @@ impl Ui {
         }
         self.core = Some(core);
         self.refresh(tx);
+        self.read_note(None);
         if self.options.sample_meeting {
             self.act(SampleAction::StartMeeting, tx);
         }
@@ -223,11 +240,16 @@ impl Ui {
     }
 
     /// Shows the newest state of the core.
-    pub fn refresh(&mut self, _tx: &mut Tx) {
+    pub fn refresh(&mut self, tx: &mut Tx) {
         let Some(core) = &self.core else { return };
         let state = core.state();
         self.panel = state.panel;
+        let ended = self.note.follow(&state);
         self.state = Some(state);
+        if ended.is_some() {
+            self.read_note(ended);
+        }
+        show_warning(self, self.panel.warning, tx);
         self.register_shortcut();
         self.render();
     }
@@ -326,35 +348,66 @@ impl Ui {
         }
     }
 
+    /// Saves how long new recordings keep their audio. One change at a time.
+    pub fn set_keep_audio(&mut self, keep_audio: KeepAudio) {
+        if !self.settings.saving_keep_audio && self.state.is_some() {
+            self.settings.saving_keep_audio = true;
+            self.save(Request::KeepAudio, move |core, id| {
+                core.set_keep_audio(id, keep_audio)
+            });
+        }
+    }
+
+    /// Reads this note for the note window, or the newest one.
+    fn read_note(&self, note: Option<NoteId>) {
+        let (Some(saver), Some(app)) = (&self.saver, self.app.clone()) else {
+            return;
+        };
+        let read = move |core: &Core, _: &str| match note {
+            Some(note) => core.note(&note).map(Some),
+            None => core.notes().and_then(|notes| {
+                let newest = notes.first();
+                newest.map(|note| core.note(&note.id)).transpose()
+            }),
+        };
+        saver.save(read, move |note| {
+            app.update(move |ui, _| ui.note.opened(note));
+        });
+    }
+
     fn save(
         &self,
         request: Request,
         save: impl FnOnce(&Core, &str) -> Result<Preferences, CoreError> + Send + 'static,
     ) {
-        let (Some(saver), Some(native)) = (&self.saver, &self.native) else {
+        let (Some(saver), Some(app)) = (&self.saver, self.app.clone()) else {
             return;
         };
-        let app = native.app.clone();
         saver.save(save, move |result| {
             app.update(move |ui, tx| ui.saved(request, result.is_err(), tx));
         });
     }
 
-    fn saved(&mut self, request: Request, failed: bool, tx: &mut Tx) {
+    pub fn saved(&mut self, request: Request, failed: bool, tx: &mut Tx) {
         match request {
             Request::Shortcut => {
                 self.saving_shortcut = false;
                 self.problems.shortcut_not_saved = failed;
             }
             Request::Placement => self.problems.placement_not_saved = failed,
+            Request::KeepAudio => {
+                self.settings.saving_keep_audio = false;
+                self.settings.keep_audio_not_saved = failed;
+            }
         }
         self.refresh(tx);
     }
 
     /// Takes everything off the screen, waits for what was accepted and releases the profile.
-    fn quit(&mut self) -> QuitResponse {
+    pub(crate) fn quit(&mut self) -> QuitResponse {
         self.quitting = true;
         self.native = None;
+        self.app = None;
         if let Some(opening) = self.opening.take() {
             let _ = opening.join();
         }
@@ -374,7 +427,8 @@ impl Ui {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Request {
+pub enum Request {
     Shortcut,
+    KeepAudio,
     Placement,
 }

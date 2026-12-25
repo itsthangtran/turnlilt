@@ -32,7 +32,9 @@ rune = { workspace = true, features = [
     "metal-backend",
     "text-edit",
     "text-full",
+    "text-selection",
     "uber-shaders",
+    "virtual-list",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -114,7 +116,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 
 [dev-dependencies]
-rune = { workspace = true, features = ["headless"] }
+rune = { workspace = true, features = ["tooling"] }
 tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
