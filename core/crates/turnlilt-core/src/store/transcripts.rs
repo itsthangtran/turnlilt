@@ -72,7 +72,7 @@ fn commit_part(
     let stored: i64 = tx
         .prepare_cached(
             "SELECT transcribed FROM session_inputs
-             WHERE session_id = ?1 AND source = ?2 AND transcribed <= ?3 AND committed >= ?3
+             WHERE session_id = ?1 AND source = ?2 AND transcribed <= ?3
                  AND (SELECT state FROM sessions WHERE id = ?1) IN ('recording', 'stopping')",
         )?
         .query_row(params![session.0, input, through], |row| row.get(0))?;
@@ -145,6 +145,7 @@ fn commit_part(
         )?;
     }
     step(tx)?;
+    // A table rule refuses text that is ahead of its committed audio.
     tx.execute(
         "UPDATE session_inputs SET transcribed = ?3 WHERE session_id = ?1 AND source = ?2",
         params![session.0, input, through],

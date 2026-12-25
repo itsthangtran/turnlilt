@@ -146,7 +146,6 @@ pub struct Transcript {
     revision: u64,
     last_id: u64,
     open: Vec<Segment>,
-    /// By meeting time.
     finals: Vec<Segment>,
     gaps: Vec<Gap>,
     reach: [Reach; 2],
@@ -199,10 +198,7 @@ impl Transcript {
             let mut segment = self.open.remove(index);
             segment.is_final = true;
             if has_words(&segment) {
-                let at = self
-                    .finals
-                    .partition_point(|other| order(other) < order(&segment));
-                self.finals.insert(at, segment);
+                self.finals.push(segment);
             }
         }
         Applied::Changed
