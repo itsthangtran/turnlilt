@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/platform/panel.rs
 +++ b/apps/turnlilt/src/platform/panel.rs
-@@ -310,6 +310,7 @@
+@@ -338,6 +338,7 @@
      window.setBackgroundColor(Some(&NSColor::clearColor()));
      window.setOpaque(false);
      window.setHasShadow(true);

@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -265,7 +265,7 @@
+@@ -319,7 +319,7 @@
              native.shortcut.register(saved);
              self.shortcut_taken = native.shortcut.status == ShortcutStatus::Unavailable;
          }
@@ -8,4 +8,4 @@
 +        self.problems.shortcut_taken = saved.filter(|_| false);
      }
  
-     fn render(&self) {
+     fn render(&mut self) {

@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -254,6 +254,13 @@
+@@ -308,6 +308,13 @@
          show_warning(self, self.panel.warning, tx);
          self.register_shortcut();
          self.render();

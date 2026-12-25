@@ -9,7 +9,7 @@
          }
  
          #[unsafe(method(canBecomeMainWindow))]
-@@ -227,7 +227,7 @@
+@@ -255,7 +255,7 @@
              NSWindowAnimationBehavior::UtilityWindow
          });
          if !window.isVisible() {

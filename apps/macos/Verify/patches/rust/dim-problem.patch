@@ -1,11 +1,11 @@
 --- a/apps/turnlilt/src/platform/menu.rs
 +++ b/apps/turnlilt/src/platform/menu.rs
-@@ -192,7 +192,7 @@
+@@ -396,7 +396,7 @@
          }
-         self.notice.setTitle(&title);
-         let line = message.map(|message| line(self.main, message));
--        self.notice.setView(line.as_deref());
+         item.setTitle(&title);
+         let line = message.map(|message| line(self.main, message, sign));
+-        item.setView(line.as_deref());
 +        let _ = line;
-         self.notice.setHidden(message.is_none());
      }
  }
+ 

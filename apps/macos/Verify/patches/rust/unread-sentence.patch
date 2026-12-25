@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/platform/panel/content.rs
 +++ b/apps/turnlilt/src/platform/panel/content.rs
-@@ -411,7 +411,9 @@
+@@ -532,7 +532,9 @@
              cue.setFrameOrigin(NSPoint::new(origin.x, origin.y + y));
              state.reply.addSubview(&cue);
              state.reply.addSubview(&sentence);

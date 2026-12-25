@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/platform/panel.rs
 +++ b/apps/turnlilt/src/platform/panel.rs
-@@ -302,7 +302,6 @@
+@@ -330,7 +330,6 @@
              | NSWindowCollectionBehavior::IgnoresCycle,
      );
      window.setHidesOnDeactivate(false);

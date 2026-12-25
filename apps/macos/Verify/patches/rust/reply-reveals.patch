@@ -1,9 +1,9 @@
 --- a/apps/turnlilt/src/platform/panel.rs
 +++ b/apps/turnlilt/src/platform/panel.rs
-@@ -183,6 +183,9 @@
-             announce(window, &reply.spoken());
+@@ -211,6 +211,9 @@
          }
-         self.inner.view.show(reply, visible);
+         let animated = visible && content.icon.is_none();
+         view.show(content, animated);
 +        if self.inner.presentation.get() != Presentation::NoMeeting {
 +            window.orderFrontRegardless();
 +        }

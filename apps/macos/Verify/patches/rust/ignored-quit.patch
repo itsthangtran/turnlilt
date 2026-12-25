@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -407,6 +407,9 @@
+@@ -582,6 +582,9 @@
  
      /// Takes everything off the screen, waits for what was accepted and releases the profile.
      pub(crate) fn quit(&mut self) -> QuitResponse {
@@ -8,5 +8,5 @@
 +            return QuitResponse::Defer;
 +        }
          self.quitting = true;
-         self.native = None;
-         self.app = None;
+         // The sign in the menu bar stays until every input has closed.
+         let _status = self.native.take().map(|native| native.status);

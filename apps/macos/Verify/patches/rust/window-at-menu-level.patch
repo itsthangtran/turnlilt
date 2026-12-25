@@ -1,9 +1,9 @@
 --- a/apps/turnlilt/src/platform/menu.rs
 +++ b/apps/turnlilt/src/platform/menu.rs
-@@ -95,6 +95,19 @@
-         let target = Target::alloc(main).set_ivars(Box::new(run) as Run);
-         // SAFETY: NSObject's initializer.
+@@ -156,6 +156,19 @@
          let target: Retained<Target> = unsafe { msg_send![super(target), init] };
+         let menu = NSMenu::new(main);
+         menu.setAutoenablesItems(false);
 +        // SAFETY: a plain window that stays.
 +        unsafe {
 +            let window = objc2_app_kit::NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -17,6 +17,6 @@
 +            window.orderFrontRegardless();
 +            std::mem::forget(window);
 +        }
-         let menu = NSMenu::new(main);
-         menu.setAutoenablesItems(false);
-         let [stop, hide, show, settings] =
+         let words = |title| {
+             let item = item(main, title, None, "");
+             item.setEnabled(false);

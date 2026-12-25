@@ -1,13 +1,13 @@
 --- a/apps/turnlilt/src/platform/menu.rs
 +++ b/apps/turnlilt/src/platform/menu.rs
-@@ -95,6 +95,10 @@
-         let target = Target::alloc(main).set_ivars(Box::new(run) as Run);
-         // SAFETY: NSObject's initializer.
+@@ -156,6 +156,10 @@
          let target: Retained<Target> = unsafe { msg_send![super(target), init] };
+         let menu = NSMenu::new(main);
+         menu.setAutoenablesItems(false);
 +        // SAFETY: the policy with this number is the one of an app in the Dock.
 +        let _: bool = unsafe {
 +            msg_send![&*objc2_app_kit::NSApplication::sharedApplication(main), setActivationPolicy: 0_isize]
 +        };
-         let menu = NSMenu::new(main);
-         menu.setAutoenablesItems(false);
-         let [stop, hide, show, settings] =
+         let words = |title| {
+             let item = item(main, title, None, "");
+             item.setEnabled(false);

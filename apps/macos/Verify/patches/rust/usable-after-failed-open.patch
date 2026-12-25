@@ -1,11 +1,11 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -278,7 +278,7 @@
-             presentation: self.panel.presentation,
+@@ -357,7 +357,7 @@
              shortcut: native.shortcut.shortcut.filter(|_| active),
-             problem: self.problem().as_deref(),
+             fix_path: refused.map(Fix::path),
+             problem: problem.as_deref(),
 -            settings_enabled: self.state.is_some(),
 +            settings_enabled: true,
          });
+         self.count_down();
      }
- 
