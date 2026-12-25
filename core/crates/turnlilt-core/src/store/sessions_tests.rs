@@ -290,6 +290,15 @@ fn child_dies(root: &TempDir, step: u32, task: &str) -> bool {
     !output.status.success()
 }
 
+fn assert_nothing_to_repair(profile: &Path) {
+    let again = Store::open(profile).unwrap().take_recovery();
+    assert_eq!(again.sessions, [], "only once");
+    assert_eq!(again.media_problems, Vec::<String>::new());
+    // Audio of which nothing was committed is reported every time.
+    let nothing = (committed(profile, "mic"), committed(profile, "system")) == (0, 0);
+    assert!(nothing || again.unlisted.is_empty(), "{again:?}");
+}
+
 /// Opens after a crash that followed `done` operations, and checks what is left.
 fn assert_recovers(profile: &Path, done: usize) {
     // While due files are being deleted, a file may be gone before its row says so.
@@ -323,8 +332,7 @@ fn assert_recovers(profile: &Path, done: usize) {
         "SELECT (SELECT count(*) FROM sessions) || ' ' || (SELECT count(*) FROM notes)",
     );
     assert_eq!(rows, if done < 3 { "0 0" } else { "1 1" });
-    let again = Store::open(profile).unwrap().take_recovery();
-    assert_eq!(again, Recovery::default(), "only once");
+    assert_nothing_to_repair(profile);
 }
 
 #[test]
@@ -373,8 +381,7 @@ fn a_crash_at_every_step_of_recovery_loses_nothing() {
             }
             if !child_dies(&root, deaths, "open") {
                 // It recovered in full, so nothing is left to repair.
-                let again = Store::open(&profile).unwrap().take_recovery();
-                assert_eq!(again, Recovery::default());
+                assert_nothing_to_repair(&profile);
                 assert_audio(&profile, true);
                 break;
             }
@@ -819,6 +826,52 @@ fn a_copy_of_the_store_from_the_middle_of_a_recording_does_not_shorten_it() {
         assert_kept_and_reported(profile.path(), &audio, "a longer recording");
         assert_eq!(media_states(profile.path()), "retained,retained");
     }
+}
+
+#[test]
+fn a_recording_longer_than_its_row_expires_as_a_whole_with_its_row() {
+    let (profile, mut store, session) = recording(KeepAudio::Days7);
+    commit_both(&mut store, &session, 10);
+    drop(store);
+    for (name, _) in media_files(profile.path()) {
+        fs::OpenOptions::new()
+            .append(true)
+            .open(profile.path().join(MEDIA_DIR).join(name))
+            .unwrap()
+            .write_all(&vec![7; RATE as usize * 2 * 11])
+            .unwrap();
+    }
+    let audio = media_files(profile.path());
+    let mut store = Store::open(profile.path()).unwrap();
+    assert_eq!(store.take_recovery().unlisted.len(), 2);
+    let query = "SELECT max(expires_at) FROM media";
+    let due: i64 = store.conn.query_row(query, [], |row| row.get(0)).unwrap();
+    assert_eq!(store.expire_media(due - 1).unwrap(), Expiry::default());
+    assert_eq!(media_files(profile.path()), audio);
+    let expiry = store.expire_media(due).unwrap();
+    assert_eq!((expiry.deleted, expiry.failed), (2, vec![]));
+    assert_eq!(media_files(profile.path()), []);
+}
+
+#[test]
+fn audio_of_a_session_without_a_commit_is_reported() {
+    let (profile, mut store, session) = recording(KeepAudio::UntilDeleted);
+    // The audio of the microphone is written before the other part fails the whole commit.
+    let ten = samples(Source::Mic, 0..10);
+    let parts = [
+        part(Source::Mic, 10, 1, &ten),
+        part(Source::System, 5, 1, &ten),
+    ];
+    let failed = store.commit_progress(&session, &parts);
+    assert_eq!(code(failed), ErrorCode::RequestInvalid);
+    let cutoffs = [(Source::Mic, 10), (Source::System, 0)];
+    let (finished, _) = store.finalize(&session, &end(&cutoffs), true).unwrap();
+    assert_eq!(finished.outcome, Outcome::Failed);
+    drop(store);
+    let audio = media_files(profile.path());
+    let sizes: Vec<_> = audio.iter().map(|(_, bytes)| bytes.len()).collect();
+    assert_eq!(sizes, [HEADER + 20]);
+    assert_kept_and_reported(profile.path(), &audio, "a failed session");
 }
 
 #[test]
