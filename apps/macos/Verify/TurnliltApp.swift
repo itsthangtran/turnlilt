@@ -105,6 +105,20 @@ struct TurnliltApp {
 
     // MARK: Accessibility
 
+    /// AppKit replaced the element, for example the title of a window that it draws again. The old one
+    /// fails every request from then on.
+    private struct Replaced: Error { let attribute: String }
+
+    /// Reads again from the start after an element was replaced, so that no reading is a mix or lacks a part.
+    private func whole<T>(_ read: () throws -> T) throws -> T {
+        var last = ""
+        let value = try poll(reaction) { () throws -> T? in
+            do { return try read() } catch let gone as Replaced { last = gone.attribute; return nil }
+        }
+        guard let value else { throw StepError.environment("reading \(last) of Turnlilt keeps failing") }
+        return value
+    }
+
     /// Nil when the element does not have the attribute. Waits while Turnlilt is too busy to
     /// answer, so that a missing answer is never read as a missing or disabled control.
     private func attribute(_ element: AXUIElement, _ name: String) throws -> CFTypeRef? {
@@ -119,6 +133,7 @@ struct TurnliltApp {
         case .noValue, .attributeUnsupported, .invalidUIElement: return nil
         case .apiDisabled: throw StepError.environment("macOS refused control of Turnlilt")
         case nil: throw StepError.failed("Turnlilt does not answer")
+        case .illegalArgument: throw Replaced(attribute: name)
         case let error?:
             throw StepError.environment("reading \(name) of Turnlilt returned the unexpected error \(error.rawValue)")
         }
@@ -169,7 +184,7 @@ struct TurnliltApp {
     }
 
     private func elements(in window: AXUIElement, role: String) throws -> [AXUIElement] {
-        try tree(window).filter { try text($0, kAXRoleAttribute) == role }
+        try whole { try tree(window).filter { try text($0, kAXRoleAttribute) == role } }
     }
 
     /// What VoiceOver calls a control.
@@ -315,9 +330,11 @@ struct TurnliltApp {
     }
 
     func snapshot() throws -> Snapshot {
-        let readable = try readableWindows() != nil
-        return Snapshot(menu: try items(), panel: try panel(readable: readable), warning: try warning(readable: readable),
-            settings: readable ? try settings() : nil, active: isActive)
+        try whole {
+            let readable = try readableWindows() != nil
+            return Snapshot(menu: try items(), panel: try panel(readable: readable), warning: try warning(readable: readable),
+                settings: readable ? try settings() : nil, active: isActive)
+        }
     }
 
     /// Every distinct state until nothing changes any more, or until `done` holds.
