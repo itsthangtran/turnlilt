@@ -5,9 +5,11 @@
 
 mod error;
 mod media;
+pub mod notes;
 mod placement;
 mod shortcut;
 mod store;
+pub mod transcript;
 mod visibility;
 
 use std::path::Path;
@@ -121,6 +123,16 @@ impl Core {
             let placement = lock(&self.panel).placement.saved.clone();
             store.save_placement(&placement)
         })
+    }
+
+    /// Every note, newest first. Reads the disk, so call it off the main thread.
+    pub fn notes(&self) -> Result<Vec<notes::NoteSummary>, CoreError> {
+        lock(&self.store).notes()
+    }
+
+    /// One note with the words of its sessions. Reads the disk, so call it off the main thread.
+    pub fn note(&self, id: &notes::NoteId) -> Result<notes::Note, CoreError> {
+        lock(&self.store).note(id)
     }
 
     fn write(

@@ -70,7 +70,7 @@ stored! {
         UntilDeleted = "until_deleted",
     }
 
-    pub(crate) enum Source {
+    pub enum Source {
         Mic = "mic",
         System = "system",
     }
@@ -114,10 +114,10 @@ impl KeepAudio {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SessionId(pub(super) String);
+pub struct SessionId(pub(super) String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NoteId(pub(super) String);
+pub struct NoteId(pub(super) String);
 
 /// The user action behind a session, which also decides the note that holds it.
 #[derive(Debug, Clone, Copy)]
@@ -305,11 +305,13 @@ impl Store {
     }
 
     /// `opened` lists each open input with its sample rate. The others get a gap for the whole
-    /// session. `now` is the time at which the session clock is zero.
+    /// session. `now` is the time at which the session clock is zero. With `transcript`, the
+    /// session is complete only once every accepted frame is transcribed or in a stated gap.
     pub(crate) fn begin_recording(
         &mut self,
         session: &SessionId,
         opened: &[(Source, u32)],
+        transcript: bool,
         now: UnixMillis,
     ) -> Result<(), CoreError> {
         let mut created = Vec::new();
@@ -351,6 +353,12 @@ impl Store {
                  WHERE session_id = ?1 AND rate IS NULL",
                 [&session.0],
             )?;
+            if transcript {
+                tx.execute(
+                    "UPDATE session_inputs SET transcribed = 0 WHERE session_id = ?1",
+                    [&session.0],
+                )?;
+            }
             Ok(())
         });
         if result.is_err() {
@@ -523,7 +531,7 @@ impl Store {
         Ok(())
     }
 
-    fn change<T>(
+    pub(super) fn change<T>(
         &mut self,
         work: impl FnOnce(&Transaction<'_>, &mut Media) -> Result<T, Fault>,
     ) -> Result<T, CoreError> {
@@ -685,36 +693,74 @@ fn stop(tx: &Transaction<'_>, session: &SessionId, end: &CaptureEnd) -> Result<(
     Ok(())
 }
 
+/// Everything in the row of `sessions` before this time is saved: up to the first missing end, or
+/// all that is committed.
+pub(super) const SAVED_NS: &str = "coalesce(
+    (SELECT min(start_ns) FROM (
+        SELECT session_id, start_ns, reason FROM gaps
+        UNION ALL SELECT session_id, start_ns, reason FROM transcript_gaps)
+     WHERE session_id = sessions.id AND reason = 'interrupted'),
+    (SELECT max((
+        SELECT session_ns FROM clock_marks AS mark
+        WHERE mark.session_id = input.session_id AND mark.source = input.source
+            AND mark.frame <= input.committed
+        ORDER BY frame DESC, session_ns DESC LIMIT 1))
+     FROM session_inputs AS input WHERE input.session_id = sessions.id),
+    0)";
+
 /// Decides the outcome from the stored offsets alone, marks missing tails and starts the expiry.
 fn finish(tx: &Transaction<'_>, session: &SessionId, incomplete: bool) -> Result<Finished, Fault> {
+    type Input = (Source, i64, Option<i64>, Option<i64>);
     let inputs = tx
         .prepare(
-            "SELECT source, committed, cutoff, coalesce((
-                 SELECT max(session_ns) FROM clock_marks AS mark
-                 WHERE mark.session_id = input.session_id AND mark.source = input.source
-                     AND mark.frame <= input.committed), 0)
-             FROM session_inputs AS input WHERE session_id = ?1",
+            "SELECT source, committed, cutoff, transcribed
+             FROM session_inputs WHERE session_id = ?1",
         )?
         .query_map([&session.0], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
-        .collect::<rusqlite::Result<Vec<(Source, i64, Option<i64>, i64)>>>()?;
-    let mut last_ns = 0;
-    let mut first_missing_ns = None;
-    let mut any = false;
-    for (source, committed, cutoff, ns) in inputs {
-        any |= committed > 0;
-        last_ns = last_ns.max(ns);
-        if cutoff != Some(committed) {
-            first_missing_ns = Some(first_missing_ns.map_or(ns, |first: i64| first.min(ns)));
+        .collect::<rusqlite::Result<Vec<Input>>>()?;
+    let mut missing = false;
+    for (source, committed, cutoff, transcribed) in &inputs {
+        if *cutoff != Some(*committed) {
+            missing = true;
             tx.execute(
                 "INSERT INTO gaps (session_id, source, start_frame, end_frame, start_ns, reason)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'interrupted')",
-                params![session.0, source, committed, cutoff, ns],
+                 VALUES (?1, ?2, ?3, ?4, coalesce((
+                     SELECT max(session_ns) FROM clock_marks
+                     WHERE session_id = ?1 AND source = ?2 AND frame <= ?3), 0), 'interrupted')",
+                params![session.0, source, committed, cutoff],
+            )?;
+        }
+        if transcribed.is_some() && transcribed != cutoff {
+            missing = true;
+            // The last mark can lie before the last words, which are there.
+            tx.execute(
+                "INSERT INTO transcript_gaps
+                     (session_id, source, start_frame, end_frame, start_ns, reason)
+                 SELECT ?1, ?2, ?3, ?4, coalesce(max(ns), 0), 'interrupted' FROM (
+                     SELECT session_ns AS ns FROM clock_marks
+                     WHERE session_id = ?1 AND source = ?2 AND frame <= ?3
+                     UNION ALL
+                     SELECT end_ns FROM segments WHERE session_id = ?1 AND source = ?2
+                     UNION ALL
+                     SELECT end_ns FROM transcript_gaps WHERE session_id = ?1 AND source = ?2)",
+                params![session.0, source, transcribed, cutoff],
             )?;
         }
     }
-    let outcome = match (incomplete || first_missing_ns.is_some(), any) {
+    let any = tx.query_row(
+        // Without audio, the words are all there is to recover.
+        "SELECT CASE WHEN keep_audio = 'off'
+                 AND EXISTS (SELECT 1 FROM session_inputs
+                             WHERE session_id = ?1 AND transcribed IS NOT NULL)
+             THEN EXISTS (SELECT 1 FROM segments WHERE session_id = ?1)
+             ELSE EXISTS (SELECT 1 FROM session_inputs WHERE session_id = ?1 AND committed > 0)
+         END FROM sessions WHERE id = ?1",
+        [&session.0],
+        |row| row.get(0),
+    )?;
+    let outcome = match (incomplete || missing, any) {
         (false, _) => Outcome::Saved,
         (true, true) => Outcome::Recoverable,
         (true, false) => Outcome::Failed,
@@ -734,7 +780,11 @@ fn finish(tx: &Transaction<'_>, session: &SessionId, incomplete: bool) -> Result
     Ok(Finished {
         session: session.clone(),
         outcome,
-        saved_ns: first_missing_ns.unwrap_or(last_ns),
+        saved_ns: tx.query_row(
+            &format!("SELECT {SAVED_NS} FROM sessions WHERE id = ?1"),
+            [&session.0],
+            |row| row.get(0),
+        )?,
     })
 }
 
@@ -809,11 +859,11 @@ fn in_state(tx: &Transaction<'_>, query: &str) -> Result<Vec<SessionId>, Fault> 
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn frames(count: u64) -> Result<i64, Fault> {
+pub(super) fn frames(count: u64) -> Result<i64, Fault> {
     i64::try_from(count).map_err(|_| Fault::Refused)
 }
 
-fn one(changed: usize) -> Result<(), Fault> {
+pub(super) fn one(changed: usize) -> Result<(), Fault> {
     if changed == 1 {
         Ok(())
     } else {
