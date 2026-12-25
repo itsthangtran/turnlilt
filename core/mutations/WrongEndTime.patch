@@ -1,0 +1,14 @@
+Property: RecordedEndIsTrue
+The store gets the start as the end time.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -348,7 +348,7 @@
+                 session: capture.saved.session,
+                 complete: capture.complete,
+                 cutoffs,
+-                ended_at: end.at,
++                ended_at: capture.started_at,
+                 reason: end.reason,
+             });
+         }

@@ -12,13 +12,38 @@ use std::thread;
 use super::host::{Device, Timer};
 use super::properties::{LIVENESS, SAFETY, Violation};
 use super::reachability::SITUATIONS;
-use super::world::{Devices, Step, World};
+use super::world::{Devices, Ending, Step, Store, World};
 use crate::session::*;
 
 const SEEDS: Range<u64> = 0..10_000;
 const STEPS: usize = 60;
 const SESSIONS: usize = 4;
-const ENDINGS: [Devices; 3] = [Devices::Prompt, Devices::Late, Devices::Silent];
+const ENDINGS: [Ending; 7] = [
+    stopped(Devices::Prompt),
+    stopped(Devices::Late),
+    stopped(Devices::Silent),
+    quits(Devices::Prompt, Store::Works),
+    quits(Devices::Silent, Store::Works),
+    quits(Devices::Prompt, Store::Stuck),
+    quits(Devices::Silent, Store::Stuck),
+];
+
+const fn stopped(devices: Devices) -> Ending {
+    Ending {
+        devices,
+        store: Store::Works,
+        stops_first: true,
+    }
+}
+
+/// Quit in the middle of whatever happens.
+const fn quits(devices: Devices, store: Store) -> Ending {
+    Ending {
+        devices,
+        store,
+        stops_first: false,
+    }
+}
 
 /// SplitMix64.
 struct Random(u64);
@@ -147,12 +172,12 @@ fn possible(world: &World, random: &mut Random) -> Vec<(usize, Step)> {
 /// A failed order: how everything ended, or `None` if a step itself broke the property.
 struct Failure {
     steps: Vec<Step>,
-    ending: Option<Devices>,
+    ending: Option<Ending>,
     violation: Violation,
 }
 
 /// Replays the steps, then lets everything end in each way that is asked for.
-fn failure(only: Option<&'static str>, steps: &[Step], endings: &[Devices]) -> Option<Failure> {
+fn failure(only: Option<&'static str>, steps: &[Step], endings: &[Ending]) -> Option<Failure> {
     let world = World::run(only, steps);
     let failed = |ending, violation| Failure {
         steps: steps.to_vec(),
@@ -162,11 +187,11 @@ fn failure(only: Option<&'static str>, steps: &[Step], endings: &[Devices]) -> O
     if let Some(violation) = world.violation {
         return Some(failed(None, violation));
     }
-    endings.iter().find_map(|devices| {
+    endings.iter().find_map(|ending| {
         let mut world = world.clone();
-        world.settle(*devices);
+        world.settle(*ending);
         let violation = world.violation?;
-        Some(failed(Some(*devices), violation))
+        Some(failed(Some(*ending), violation))
     })
 }
 
@@ -193,13 +218,13 @@ fn run(
             violation,
         });
     }
-    for devices in ENDINGS {
+    for ending in ENDINGS {
         let mut end = world.clone();
-        end.settle(devices);
+        end.settle(ending);
         if let Some(violation) = end.violation {
             return Some(Failure {
                 steps,
-                ending: Some(devices),
+                ending: Some(ending),
                 violation,
             });
         }

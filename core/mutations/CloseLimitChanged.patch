@@ -1,0 +1,14 @@
+Property: RequestsHaveDeadlines
+A close may take twenty seconds before the user is warned.
+
+--- a/core/crates/turnlilt-core/src/session/types.rs
++++ b/core/crates/turnlilt-core/src/session/types.rs
+@@ -9,7 +9,7 @@
+ /// How long one input may take to open. Then it counts as failed, and as possibly open.
+ pub const OPEN_DEADLINE: Duration = Duration::from_secs(5);
+ /// How long one input may take to close. Then it counts as possibly open.
+-pub const CLOSE_DEADLINE: Duration = Duration::from_secs(2);
++pub const CLOSE_DEADLINE: Duration = Duration::from_secs(20);
+ /// How long accepted frames may take to commit after the cutoff. Then the save is incomplete.
+ pub const DRAIN_DEADLINE: Duration = Duration::from_secs(5);
+ /// How long the local check of a switch destination may take. Then the switch is blocked.

@@ -3,6 +3,7 @@
 
 mod history;
 mod host;
+mod messages;
 mod orders;
 mod properties;
 mod reachability;
@@ -17,7 +18,7 @@ use crate::visibility::{Presentation, Visibility};
 use crate::{PanelEvent, PanelState};
 use host::Timer;
 use world::Step::{self, *};
-use world::World;
+use world::{PRIVATE, World};
 
 const RECORD: [Step; 8] = [
     Start(Both),
@@ -122,7 +123,7 @@ fn a_saved_meeting_reports_its_length_until_it_is_acknowledged() {
     let outcome = world.state().outcome.clone().expect("an outcome");
     assert_eq!(outcome.kind, OutcomeKind::Saved);
     assert_eq!(outcome.length, Duration::from_secs(1));
-    assert_eq!(outcome.title, "Started");
+    assert_eq!(outcome.title.as_str(), "Private start");
     assert!(world.state().can_start && !world.state().indicator);
     play(&mut world, &[AcknowledgeOlder]);
     assert!(world.state().outcome.is_some(), "an older panel closed");
@@ -265,6 +266,55 @@ fn a_blocked_switch_names_its_destination_and_keeps_recording() {
 }
 
 #[test]
+fn a_blocked_switch_is_named_before_a_lost_input_until_it_is_acknowledged() {
+    let mut world = recording();
+    play(&mut world, &[Ends(Microphone), DeviceReplies(Microphone)]);
+    play(&mut world, &[Closes(Microphone), DeviceReplies(Microphone)]);
+    let source = Microphone;
+    assert_eq!(problem(&world), Some(Problem::InputMissing { source }));
+    play(&mut world, &[Step::Switch(SwitchKind::Meeting, Both)]);
+    let title = world.state().switch.clone().expect("a switch").title;
+    play(&mut world, &[DestinationChecked(false)]);
+    let blocker = Blocker::PlaceMissing;
+    let blocked = Problem::SwitchBlocked { title, blocker };
+    assert_eq!(problem(&world), Some(blocked));
+    play(&mut world, &[Acknowledge]);
+    assert_eq!(problem(&world), Some(Problem::InputMissing { source }));
+}
+
+#[test]
+fn no_title_appears_in_debug_output() {
+    let switch = Step::Switch(SwitchKind::Meeting, Both);
+    let mut world = World::new(None);
+    world.log = Some(String::new());
+    play(&mut world, &RECORD);
+    play(
+        &mut world,
+        &[StoreRuns(true), switch, DestinationChecked(false)],
+    );
+    play(&mut world, &[switch, DestinationChecked(true)]);
+    play(&mut world, &SAVE);
+    play(&mut world, &[DestinationChecked(false), Resume(Both), Stop]);
+    let log = world.log.expect("a log");
+    for reached in [
+        "Start {",
+        "Resume {",
+        "Switch {",
+        "Prepare {",
+        "CheckDestination {",
+        "Meeting {",
+        "PendingSwitch {",
+        "SwitchBlocked {",
+        "NextNotStarted {",
+        "Outcome {",
+    ] {
+        assert!(log.contains(reached), "{reached} is not in the log");
+    }
+    assert!(log.contains("title: <user text>"));
+    assert!(!log.contains(PRIVATE), "a title is in the log");
+}
+
+#[test]
 fn a_destination_that_fails_the_second_check_leaves_the_saved_outcome() {
     let mut world = recording();
     play(&mut world, &[Step::Switch(SwitchKind::Meeting, Both)]);
@@ -293,6 +343,13 @@ fn nothing_starts_after_the_mac_slept() {
     play(&mut world, &SAVE);
     assert_eq!(world.state().generation, Generation(1));
     assert_eq!(world.state().switch, None);
+
+    // During the first check it is cancelled as by Stop, without a message.
+    let mut world = recording();
+    play(&mut world, &ready[..1]);
+    play(&mut world, &[Sleep]);
+    assert_eq!(world.state().switch, None);
+    assert_eq!(problem(&world), None);
 
     let mut world = World::new(None);
     play(&mut world, &RECORD[..6]);

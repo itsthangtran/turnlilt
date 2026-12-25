@@ -1,0 +1,17 @@
+Property: ProblemIsExplained
+Every refused switch claims that its check took too long.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -804,9 +804,10 @@
+             }
+             Err(blocker) if rechecked => self.next_not_started(switch.destination, blocker),
+             Err(blocker) => {
++                let _ = blocker;
+                 self.problem = Some(Problem::SwitchBlocked {
+                     title: switch.destination.setup.title,
+-                    blocker,
++                    blocker: Blocker::CheckTimedOut,
+                 });
+             }
+         }
