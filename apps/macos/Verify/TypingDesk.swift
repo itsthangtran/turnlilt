@@ -41,8 +41,12 @@ final class TypingDesk {
     private var typing = Typing(sent: 0, received: 0, matches: false, resignedKey: 0, resignedActive: 0,
         awayTicks: 0, panelTicks: 0, panelInFrontTicks: 0, fullscreen: false)
     private var entered = false
+    private(set) var hasLeft = false
 
     init() {
+        // For this process only, and never stored. While a fullscreen window hides the menu bar, macOS
+        // does not offer the items in it to the Accessibility API.
+        UserDefaults.standard.setVolatileDomain(["AppleMenuBarVisibleInFullscreen": true], forName: UserDefaults.argumentDomain)
         window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 500),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.title = "Turnlilt Verify call"
@@ -55,6 +59,9 @@ final class TypingDesk {
         window.makeFirstResponder(field)
         NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.entered = true }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hasLeft = true }
         }
         window.toggleFullScreen(nil)
     }
@@ -112,6 +119,9 @@ final class TypingDesk {
             if let call = order.firstIndex(of: CGWindowID(window.windowNumber)), front < call { typing.panelInFrontTicks += 1 }
         }
     }
+
+    /// Call this after `stop`. The change of Space would close a menu that the next step opens.
+    func leaveFullscreen() { window.toggleFullScreen(nil) }
 
     func stop() -> Typing {
         timer?.invalidate()

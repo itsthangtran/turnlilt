@@ -242,7 +242,11 @@ struct Step: Sendable {
             from: Data(contentsOf: dir.appendingPathComponent("app.json")))[0])
         let pid = app.pid
         onMain { desk.watch(pid) }
-        defer { result.typing = onMain { desk.stop() } }
+        defer {
+            result.typing = onMain { desk.stop() }
+            onMain { desk.leaveFullscreen() }
+            _ = poll(20) { onMain { desk.hasLeft } ? true : nil }
+        }
         result.settled = try app.waitForStart()
         try act(app, &result, desk)
     }
@@ -278,7 +282,14 @@ struct Step: Sendable {
     /// An accessibility press is not a real click, so macOS can refuse to activate Turnlilt for it.
     private func settingsInFront(_ app: TurnliltApp, _ desk: TypingDesk?) throws {
         guard let desk else { throw StepError.environment("only the focus step has a call") }
-        try require("macOS did not let Turnlilt Settings come to the front") { app.isActive && !onMain { desk.hasKeyboard } }
+        // It has to last, because macOS can pick another app at the end of a change of Space.
+        var since: Date?
+        try require("macOS did not let Turnlilt Settings come to the front") {
+            guard app.isActive && !onMain({ desk.hasKeyboard }) else { since = nil; return false }
+            let start = since ?? Date()
+            since = start
+            return Date().timeIntervalSince(start) > 1
+        }
     }
 
     private func act(_ app: TurnliltApp, _ result: inout StepResult, _ desk: TypingDesk? = nil) throws {
@@ -299,7 +310,6 @@ struct Step: Sendable {
             case "activate":
                 try app.activate()
                 try settingsInFront(app, desk)
-            case "settingsInFront": try settingsInFront(app, desk)
             case "switchTo": // `title` is `call` or `other`
                 guard let desk else { throw StepError.environment("only the focus step has a call") }
                 if title == "call" {

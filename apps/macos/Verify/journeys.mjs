@@ -46,7 +46,6 @@ const picture = (title) => ({ do: 'capture', title });
 const shortcut = (title) => ({ do: 'shortcut', title });
 const switchTo = (title) => ({ do: 'switchTo', title });
 const activate = { do: 'activate' };
-const settingsInFront = { do: 'settingsInFront' };
 const closeSettings = { do: 'closeSettings' };
 const keyboard = (title) => ({ do: 'keyboard', title });
 
@@ -563,9 +562,10 @@ export const JOURNEYS = {
     unlocked: true,
     async run(t) {
       await t.whileOtherAppRuns(async () => {
+        // macOS brings Settings to the front only for a real click, so `activate` stands in for one.
         const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
-          keyboard('here'), menu('End Sharing'), menu(SETTINGS), settingsInFront, closeSettings, keyboard('here'),
-          switchTo('other'), menu(SETTINGS), settingsInFront, switchTo('call'), activate, closeSettings, keyboard('here'));
+          keyboard('here'), menu('End Sharing'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
+          switchTo('other'), menu(SETTINGS), activate, switchTo('call'), activate, closeSettings, keyboard('here'));
         // The first `keyboard` that is not reached is the last action.
         const reached = (index) => seen.actions[index]?.reached === true;
         t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
@@ -636,4 +636,5 @@ export const FAULTS = {
   'setting-reveals': { journey: 'shortcut-change', check: 'stays-hidden' },
   'panel-hides-with-settings': { journey: 'focus-returns', check: 'panel-stays' },
   'settings-keep-keyboard': { journey: 'focus-returns', check: 'back-after-settings' },
+  'settings-stay-behind': { journey: 'focus-returns', check: 'back-to-last-app' },
 };
