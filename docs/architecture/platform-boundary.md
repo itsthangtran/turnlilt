@@ -7,8 +7,8 @@
 | | |
 | --- | --- |
 | True on `main` | The app is Swift. It reaches the core through `turnlilt-bindings`. There is no capture. |
-| Decided, not yet on `main` | A Rust app draws the interface with Rune, falls back to AppKit from Rust for a window that needs it, and calls the core without bindings. Capture is written in Rust in that app. The Swift app and `turnlilt-bindings` go once the Rune app passes every S01 journey. |
-| Not decided | Whether the panel is a Rune window or AppKit from Rust, which a hosted probe settles. Whether a thin Swift layer stays, which the S03 speech comparison settles. |
+| Decided, not yet on `main` | A Rust app draws Settings and the main window with Rune. The panel, the menu bar item and the global shortcut use [macOS directly from Rust](../decisions/README.md#adr-012-replace-the-swift-interface-with-rune). The app calls the core without bindings. Capture is written in Rust in that app. The Swift app and `turnlilt-bindings` go once the Rune app passes every S01 journey. |
+| Not decided | Whether a thin Swift layer stays. That depends on the S03 speech comparison. |
 
 Below, “native app”, “adapter” and “bridge” describe the same duties for either app. In the Rune app, the bridge is the core's public Rust API. The core still depends on no interface, device or platform code.
 

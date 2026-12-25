@@ -73,7 +73,13 @@ The reasons are that agents can build and check the interface headlessly, that t
 - Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
 - M1 has no Windows or Linux app.
 
-**Open: the panel.** One more hosted probe decides whether the panel is a Rune window. It is written with AppKit from Rust if a button is missing from the accessibility tree, if a press does not reach its action, or if Hide, Show or Stop blocks the main thread for more than 100 ms.
+**Three parts use AppKit or Carbon from Rust, not Rune.** Settings and the main window use Rune.
+
+- **The live panel.** Rune reports an element as focused only while its window is the key window, and the panel never is, so VoiceOver could not learn that Hide or Stop has focus. The source shows this and a hosted probe on macOS 15 agreed. In the source, Rune also does not report when assistive technology moves the window, so that position would not be saved. Pressing a button and speed were not the problem. Move the panel to Rune only when the journeys show both behaviors in a window that is never key.
+- **The menu bar item and its menu.** Rune's menu dims a disabled line, and the line that explains a problem needs a contrast of 7:1.
+- **The global shortcut.** It uses Carbon.
+
+Not proven yet: focus in an ordinary Rune window, and anything beside a fullscreen call.
 
 Known limits at the pinned commit:
 
