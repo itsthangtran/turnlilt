@@ -31,7 +31,9 @@ identity; with several, set `TURNLILT_SIGN_IDENTITY` to the certificate SHA-1. N
 window, and no app can have the keyboard. Journeys that need either are in the group `@unlocked`. If one of them is
 requested while the screen is locked, `run` exits 2 before the first journey. Never keep the Mac awake or change its lock
 settings to get around this. Ask the owner to unlock it, then run the group in one go. If the owner
-agrees to leave the Mac unlocked, `caffeinate -d -i` may keep the screen on for that one command.
+agrees to leave the Mac unlocked, a separate `caffeinate -d -i -t <seconds>` may keep the screen
+on for that time. Never start `verify.sh` through `caffeinate`: it stays behind as a child of the runner, and cleanup then
+reports a process that did not stop.
 
 | Exit code | Meaning |
 | --- | --- |

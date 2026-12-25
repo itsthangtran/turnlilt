@@ -120,7 +120,7 @@ struct TurnliltApp {
         case .apiDisabled: throw StepError.environment("macOS refused control of Turnlilt")
         case nil: throw StepError.failed("Turnlilt does not answer")
         case let error?:
-            throw StepError.environment("reading Turnlilt returned the unexpected error \(error.rawValue)")
+            throw StepError.environment("reading \(name) of Turnlilt returned the unexpected error \(error.rawValue)")
         }
     }
 
@@ -146,9 +146,12 @@ struct TurnliltApp {
         }
     }
 
-    /// The element and everything in it, in reading order.
+    /// The element and everything in it, in reading order, without what is inside a button. macOS
+    /// lets a system process draw part of the zoom button. That part names Turnlilt as its owner,
+    /// but the permission does not cover it. A refusal anywhere else still ends the step.
     private func tree(_ element: AXUIElement) throws -> [AXUIElement] {
-        try [element] + children(element).flatMap(tree)
+        if try text(element, kAXRoleAttribute) == kAXButtonRole { return [element] }
+        return try [element] + children(element).flatMap(tree)
     }
 
     /// Nil while the screen is locked. macOS then names the application itself in place of every
