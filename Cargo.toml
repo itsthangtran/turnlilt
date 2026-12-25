@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core/crates/turnlilt-core", "core/crates/turnlilt-bindings", "apps/turnlilt"]
+members = ["core/crates/turnlilt-core", "core/crates/turnlilt-bindings", "apps/macos/capture", "apps/turnlilt"]
 
 [workspace.package]
 version = "0.1.0"

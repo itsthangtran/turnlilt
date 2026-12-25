@@ -102,7 +102,7 @@ function run(command, args, options) {
 function copySources() {
   rmSync(COPY, { recursive: true, force: true });
   mkdirSync(COPY, { recursive: true });
-  for (const path of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'core/crates']) {
+  for (const path of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'core/crates', 'apps/macos/capture']) {
     cpSync(join(ROOT, path), join(COPY, path), { recursive: true });
   }
 }

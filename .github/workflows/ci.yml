@@ -129,6 +129,11 @@ jobs:
         if: runner.os == 'Linux'
         run: node scripts/check-mutations.mjs 2>&1 | tee ci-logs/session-mutations.txt
 
+      # Separate from the suite above, which must run every case.
+      - name: Test the audio ring under loom
+        if: runner.os == 'Linux'
+        run: RUSTFLAGS="--cfg loom" cargo test --locked --release -p turnlilt-core --lib audio:: 2>&1 | tee ci-logs/loom.txt
+
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -150,7 +155,8 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        # The Mac app builds only on a Mac. The macos-app job lints it.
+        run: cargo clippy --locked --workspace --exclude turnlilt-app --all-targets --all-features -- -D warnings
 
   macos-app:
     name: Mac build and Swift tests
@@ -166,6 +172,18 @@ jobs:
           rustup toolchain install
           mkdir -p ci-logs
           { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
+
+      - name: Rust app dependency gate
+        run: node scripts/check-app-dependencies.mjs 2>&1 | tee ci-logs/app-gate.txt
+
+      - name: Rust app lint and tests
+        run: |
+          cargo clippy --locked -p turnlilt-app --all-targets -- -D warnings 2>&1 | tee ci-logs/app-clippy.txt
+          cargo test --locked -p turnlilt-app 2>&1 | tee ci-logs/app-test.txt
+
+      # Uses a made-up device. No test opens a real one.
+      - name: Test capture
+        run: cargo test --locked -p turnlilt-capture-macos 2>&1 | tee ci-logs/capture-test.txt
 
       - name: Build and sign app
         run: apps/macos/scripts/build.sh 2>&1 | tee ci-logs/macos-build.txt

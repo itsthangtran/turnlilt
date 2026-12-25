@@ -1,0 +1,55 @@
+# Runs the Rust app on the oldest macOS that GitHub hosts. Runs only by hand or on a probe branch.
+# GitHub removed its macOS 14 image, so this cannot prove the minimum of 14.0. A run here proves
+# macOS 15; for 14 there are only static checks (scripts/check-app-dependencies.mjs --binary).
+name: Oldest macOS
+
+on:
+  push:
+    branches: ["probe/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  launch:
+    name: Launch on macOS 15
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustc -Vv && sw_vers
+      - name: Dependency gate
+        run: node scripts/check-app-dependencies.mjs
+      - name: Build and sign
+        run: apps/turnlilt/scripts/build.sh
+      - name: Check the program
+        run: node scripts/check-app-dependencies.mjs --binary apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt
+      - name: Launch, one menu bar item, quit
+        run: swift apps/turnlilt/scripts/launch-check.swift apps/turnlilt/.build/Turnlilt.app
+      # Measures the panel and reports every requirement that fails. A shared runner is slow, so
+      # its times are a first reading and no result for a user's Mac.
+      - name: Panel probe
+        if: always()
+        run: |
+          export MACOSX_DEPLOYMENT_TARGET=14.0
+          status=0
+          for mode in "" --described; do
+            echo "== panel_probe $mode"
+            PROBE_SAMPLE="$RUNNER_TEMP/hang$mode.txt" cargo run --locked --release -p turnlilt-app --example panel_probe -- $mode || status=$?
+            if [ -f "$RUNNER_TEMP/hang$mode.txt" ]; then
+              grep -E "rune|AppKit|lock" "$RUNNER_TEMP/hang$mode.txt" | head -60 || true
+            fi
+          done
+          exit "$status"
