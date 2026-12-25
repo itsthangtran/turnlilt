@@ -1387,6 +1387,38 @@ function selfTest() {
         expect(JSON.stringify(said) === JSON.stringify(output), `said: ${said.join(' ')}`);
       });
     }
+    // One pull request moves the app to Rust and adds the suite list. main has neither, only the old
+    // job name. Each row: the hosted Mac build job under its new name, then the refusal or none.
+    for (const [name, code, plant] of [
+      ['green', undefined, () => {}],
+      ['without a runner', undefined, head('success', 'starved')],
+      ['queued', undefined, head('success', 'queued')],
+      ['red', 'macos-failed', head('success', 'failure')],
+      ['running', 'macos-running', head('success', 'running')],
+      ['missing', 'macos-missing', head('success')],
+      ['green after a failure on main', 'main-red', main(['success', 'failure'])],
+      ['without a runner after a failure under the old name', 'macos-failed-before', (w) => {
+        head('success', 'starved')(w);
+        w.earlierRuns = [ciRun(19, 'success', 'failure')];
+      }],
+    ]) {
+      test(`move to Rust with the first suite list, new job ${name}`, (world) => {
+        withApp(world);
+        world.suites.main = undefined;
+        saveManifest(world);
+        run(world.io, ['verdict', '7', '--result', 'pass', '--checks', `journeys,${CHECKS_CHANGED}`, '--manifest', world.file('manifest.json')]);
+        plant(world);
+        if (world.headRuns[0].jobs[1]) renameJob(world.headRuns[0]);
+        let refused;
+        try {
+          run(world.io, MERGE);
+        } catch (error) {
+          if (!(error instanceof Refusal)) throw error;
+          refused = error.code;
+        }
+        expect(refused === code, `expected ${code}, got ${refused}`);
+      });
+    }
     // A pull request that breaks the list fails here, before the gate on main refuses every manifest.
     test('suite list of this checkout', () => parseSuites(fs.readFileSync(path.join(import.meta.dirname, '..', SUITE_LIST), 'utf8')));
     test('manifest pass without a finish time after a fail', (world) => {
