@@ -18,13 +18,15 @@ use objc2::runtime::{AnyObject, Imp, Sel};
 use objc2::{ClassType, MainThreadMarker, ffi, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSColor, NSImage,
-    NSImageSymbolConfiguration, NSModalPanelWindowLevel, NSWindow, NSWindowCollectionBehavior,
-    NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
+    NSImageSymbolConfiguration, NSModalPanelWindowLevel, NSStatusWindowLevel, NSWindow,
+    NSWindowCollectionBehavior, NSWorkspace, NSWorkspaceDidWakeNotification,
+    NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
     NSArray, NSDistributedNotificationCenter, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer,
     ns_string,
 };
+use objc2_quartz_core::CATransaction;
 use rune::Color;
 
 use crate::theme::Palette;
@@ -56,6 +58,17 @@ pub fn give_keyboard_back() {
     if app.isActive() {
         app.hide(None);
     }
+}
+
+/// Takes every window off the screen now, because the event loop stands still during Quit. The sign
+/// in the menu bar is a window too, and stays.
+pub fn take_windows_off(main: MainThreadMarker) {
+    for window in NSApplication::sharedApplication(main).windows() {
+        if window.level() != NSStatusWindowLevel {
+            window.orderOut(None);
+        }
+    }
+    CATransaction::flush();
 }
 
 /// Keeps a window on the screen when the app hides, and out of what macOS restores at launch.

@@ -442,6 +442,19 @@ fn the_menu_follows_the_meeting() {
         !missing.offers_dismiss,
         "it stays true until the meeting ends"
     );
+    for (source, words) in [
+        (
+            MIC,
+            "The microphone may still be on. Quit Turnlilt to turn it off.",
+        ),
+        (
+            SYSTEM,
+            "System audio may still be recording. Quit Turnlilt to stop it.",
+        ),
+    ] {
+        let open = menu(&during(Problem::InputMayBeOpen { source }), true, now());
+        assert_eq!(open.problem.as_deref(), Some(words));
+    }
 }
 
 #[test]

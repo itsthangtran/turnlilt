@@ -11,7 +11,7 @@ fn space_and_return_in_a_new_window_change_nothing() {
     type Open = fn(&mut Ui, &mut Tx);
     // What opens the window, and what then has the keyboard.
     let windows: [(Open, &str); 3] = [
-        (|_, tx| open(tx, WindowId::Settings), "modifiers"),
+        (|ui, tx| open(ui, tx, WindowId::Settings), "modifiers"),
         (|ui, tx| ui.panel_event(PanelEvent::Show, tx), "cancel"),
         (
             |ui, tx| switch_question::ask(ui, sample::destination(None), tx),
@@ -63,4 +63,48 @@ fn space_and_return_in_a_new_window_change_nothing() {
             }
         }
     }
+}
+
+#[test]
+fn choosing_settings_again_brings_the_open_window_to_the_front() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = recording_app(profile.path());
+    let choose = |app: &mut Runtime<Ui>| {
+        app.update(|ui, tx| open(ui, tx, WindowId::Settings));
+        app.frame(0.0);
+        assert_eq!(app.shared_window_keys(), ["settings"]);
+    };
+    choose(&mut app);
+    // The user is in the call, and Settings is behind it.
+    app.with_window("settings", |window| window.window_focus(false));
+    assert_eq!(app.focused_window_key(), None);
+    choose(&mut app);
+    assert_eq!(app.focused_window_key(), Some("settings"));
+    app.request_close_window("settings");
+    app.frame(0.0);
+    assert!(app.shared_window_keys().is_empty());
+    choose(&mut app);
+}
+
+#[test]
+fn a_closed_question_keeps_the_meeting() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = recording_app(profile.path());
+    let recorded = |app: &Runtime<Ui>| {
+        let state = app.state.core.as_ref().unwrap().state();
+        (
+            state.meeting.phase,
+            state.meeting.generation,
+            state.meeting.switch.clone(),
+        )
+    };
+    let before = recorded(&app);
+    app.update(|ui, tx| switch_question::ask(ui, sample::destination(None), tx));
+    app.frame(0.0);
+    let question = app.shared_window_keys()[0].to_owned();
+    app.request_close_window(&question);
+    app.frame(0.0);
+    assert!(app.shared_window_keys().is_empty() && app.state.leaving.is_none());
+    assert_eq!(recorded(&app), before);
+    assert_eq!(before.0, Phase::Recording);
 }

@@ -1,11 +1,10 @@
 --- a/apps/turnlilt/src/windows.rs
 +++ b/apps/turnlilt/src/windows.rs
-@@ -61,7 +61,7 @@
-             .macos_window(
-                 MacWindowOptions::default().collection_behavior(platform::MOVE_TO_ACTIVE_SPACE),
-             )
--            .on_close(|_, _| platform::give_keyboard_back())
-+            .on_close(|_, _| ())
-     }
+@@ -60,7 +60,6 @@
+ 
+ fn closed(ui: &mut Ui, id: WindowId) {
+     *id.window(ui) = None;
+-    platform::give_keyboard_back();
  }
  
+ /// Opens the window, or brings the open one to the front.

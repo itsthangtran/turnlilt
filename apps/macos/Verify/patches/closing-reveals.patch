@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/platform.rs
 +++ b/apps/turnlilt/src/platform.rs
-@@ -56,6 +56,11 @@
+@@ -58,6 +58,11 @@
      if app.isActive() {
          app.hide(None);
      }
@@ -11,4 +11,4 @@
 +    }
  }
  
- /// Keeps a window on the screen when the app hides, and out of what macOS restores at launch.
+ /// Takes every window off the screen now, because the event loop stands still during Quit. The sign

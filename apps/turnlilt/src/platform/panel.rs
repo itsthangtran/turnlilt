@@ -92,6 +92,8 @@ struct Inner {
     presentation: Cell<Presentation>,
     /// Set while Turnlilt itself moves the window.
     placing: Cell<bool>,
+    /// Whether the user holds the primary button. Tests answer for the mouse.
+    is_mouse_down: Cell<fn() -> bool>,
     /// Runs while the user holds the panel. A held panel is left alone.
     drag: RefCell<Option<Retained<NSTimer>>>,
     main: MainThreadMarker,
@@ -114,6 +116,7 @@ impl LivePanel {
             run,
             presentation: Cell::new(Presentation::NoMeeting),
             placing: Cell::new(false),
+            is_mouse_down: Cell::new(is_mouse_down),
             drag: RefCell::new(None),
             main,
         });
@@ -166,6 +169,11 @@ impl LivePanel {
 
     pub fn window(&self) -> &NSWindow {
         &self.inner.window
+    }
+
+    /// Asks `is_mouse_down` instead of the mouse.
+    pub fn use_mouse(&self, is_mouse_down: fn() -> bool) {
+        self.inner.is_mouse_down.set(is_mouse_down);
     }
 
     /// The height that shows all of the reply.
@@ -265,15 +273,14 @@ impl Inner {
 
     /// A move counts as the user's only while the primary button is down.
     fn window_moved(self: &Rc<Self>) {
-        if self.placing.get() || self.drag.borrow().is_some() || !is_mouse_down() {
+        if self.placing.get() || self.drag.borrow().is_some() || !self.is_mouse_down.get()() {
             return;
         }
         let inner = Rc::downgrade(self);
         let check = RcBlock::new(move |_: NonNull<NSTimer>| {
-            if is_mouse_down() {
-                return;
-            }
-            if let Some(inner) = inner.upgrade() {
+            if let Some(inner) = inner.upgrade()
+                && !inner.is_mouse_down.get()()
+            {
                 inner.end_drag();
                 inner.user_moved();
             }

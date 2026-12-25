@@ -55,8 +55,13 @@ impl Drop for Saver {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::Duration;
+
     use turnlilt_core::Shortcut;
+
+    use super::*;
 
     #[test]
     fn accepted_saves_finish_in_order_before_the_profile_closes() {
@@ -86,5 +91,23 @@ mod tests {
         drop(Arc::try_unwrap(core).ok().unwrap());
         let core = Core::open(profile.path()).unwrap();
         assert_eq!(core.preferences().unwrap().hide_shortcut.unwrap().key, 'C');
+    }
+
+    #[test]
+    fn the_end_waits_for_a_save_that_is_still_running() {
+        let profile = tempfile::tempdir().unwrap();
+        let core = Arc::new(Core::open(profile.path()).unwrap());
+        let saver = Saver::new(core).unwrap();
+        let saved = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&saved);
+        saver.save(
+            move |_, _| {
+                thread::sleep(Duration::from_millis(300)); // a slow disk
+                done.store(true, Ordering::Relaxed);
+            },
+            |()| {},
+        );
+        drop(saver);
+        assert!(saved.load(Ordering::Relaxed));
     }
 }

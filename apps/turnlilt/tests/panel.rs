@@ -1,52 +1,81 @@
-//! The live panel without a screen. AppKit needs the main thread, so this runs without the test
-//! harness. No window is shown. The outside journeys prove focus and clicks.
+//! The live panel, the shortcut and Quit without a screen. AppKit needs the main thread, so this runs
+//! without the test harness. Nobody sees a window. The outside journeys prove focus and clicks.
 #![allow(unsafe_code)] // asks for accessibility values as assistive technology does
 
 use std::cell::RefCell;
+use std::ffi::c_void;
+use std::path::Path;
+use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, msg_send};
-use objc2_app_kit::{NSApplication, NSView};
-use objc2_foundation::{NSArray, NSString};
-use turnlilt_app::app::Command;
+use objc2_app_kit::{NSApplication, NSView, NSWindow};
+use objc2_foundation::{NSArray, NSDate, NSPoint, NSRunLoop, NSString};
+use turnlilt_app::app::{self, Command};
 use turnlilt_app::controls::Icon;
 use turnlilt_app::meeting_text::Controls;
-use turnlilt_app::platform::LivePanel;
+use turnlilt_app::platform::{self, LivePanel};
 use turnlilt_app::reply::Content;
 use turnlilt_app::sample;
 use turnlilt_core::Core;
 
+const TESTS: [(&str, fn()); 5] = [
+    (
+        "the_panel_says_and_does_what_the_state_allows",
+        the_panel_says_and_does_what_the_state_allows,
+    ),
+    (
+        "the_first_click_counts_and_the_text_does_not_stop_a_drag",
+        the_first_click_counts_and_the_text_does_not_stop_a_drag,
+    ),
+    (
+        "a_drag_is_reported_once_when_the_button_is_released",
+        a_drag_is_reported_once_when_the_button_is_released,
+    ),
+    ("the_shortcut_only_ever_hides", the_shortcut_only_ever_hides),
+    (
+        "quit_takes_open_windows_off_the_screen",
+        quit_takes_open_windows_off_the_screen,
+    ),
+];
+
 /// Prints what the test harness prints, because CI and `verify.sh` count the tests in it.
 fn main() {
-    println!("running 1 test");
-    let passed = std::panic::catch_unwind(the_panel_says_and_does_what_the_state_allows).is_ok();
-    let (word, passed, failed) = if passed {
-        ("ok", 1, 0)
-    } else {
-        ("FAILED", 0, 1)
-    };
-    println!("test the_panel_says_and_does_what_the_state_allows ... {word}\n");
+    println!("running {} tests", TESTS.len());
+    let mut failed = 0;
+    for (name, test) in TESTS {
+        let passed = std::panic::catch_unwind(test).is_ok();
+        println!("test {name} ... {}", if passed { "ok" } else { "FAILED" });
+        failed += usize::from(!passed);
+    }
+    let word = if failed == 0 { "ok" } else { "FAILED" };
+    let passed = TESTS.len() - failed;
     println!(
-        "test result: {word}. {passed} passed; {failed} failed; 0 ignored; 0 measured; 0 filtered out;"
+        "\ntest result: {word}. {passed} passed; {failed} failed; 0 ignored; 0 measured; 0 filtered out;"
     );
     std::process::exit(if failed == 0 { 0 } else { 101 });
 }
 
-fn the_panel_says_and_does_what_the_state_allows() {
+/// The panel, and what it reported so far.
+type Reported = Rc<RefCell<Vec<Command>>>;
+
+fn panel(profile: &Path) -> (LivePanel, Reported) {
     let main = MainThreadMarker::new().expect("tests without the harness run on the main thread");
     let _app = NSApplication::sharedApplication(main);
-    let profile = tempfile::tempdir().unwrap();
-    let core = Arc::new(Core::open(profile.path()).unwrap());
-    let commands = Rc::new(RefCell::new(Vec::new()));
+    let core = Arc::new(Core::open(profile).unwrap());
+    let commands = Reported::default();
     let seen = Rc::clone(&commands);
-    let panel = LivePanel::new(
-        main,
-        core,
-        Rc::new(move |command| seen.borrow_mut().push(command)),
-    );
+    let run = Rc::new(move |command| seen.borrow_mut().push(command));
+    (LivePanel::new(main, core, run), commands)
+}
+
+fn the_panel_says_and_does_what_the_state_allows() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, commands) = panel(profile.path());
     let window = panel.window();
 
     assert!(!window.canBecomeKeyWindow() && !window.canBecomeMainWindow());
@@ -139,6 +168,114 @@ fn the_panel_says_and_does_what_the_state_allows() {
     let children = self::children(&view);
     assert_eq!(names(&children, "AXButton"), ["Hide Suggestions"]);
     assert!(!window.isVisible(), "a reply never reveals the panel");
+}
+
+fn the_first_click_counts_and_the_text_does_not_stop_a_drag() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    let [.., longest] = sample::replies();
+    panel.show(longest.into());
+    let view = panel.window().contentView().unwrap();
+    view.layoutSubtreeIfNeeded();
+    let buttons = children(&view)
+        .into_iter()
+        .filter(|child| text(child, "role") == "AXButton");
+    for button in buttons {
+        let button = button.downcast::<NSView>().unwrap();
+        assert!(button.acceptsFirstMouse(None));
+    }
+    // AppKit starts a drag from any view that allows it.
+    assert!(panel.window().isMovableByWindowBackground());
+    let mut y = 4.0;
+    while y < view.bounds().size.height {
+        let hit = view.hitTest(NSPoint::new(120.0, y)).unwrap();
+        assert!(hit.mouseDownCanMoveWindow(), "{hit:?} at {y}");
+        y += 12.0;
+    }
+}
+
+fn a_drag_is_reported_once_when_the_button_is_released() {
+    static IS_DOWN: AtomicBool = AtomicBool::new(true);
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, commands) = panel(profile.path());
+    panel.use_mouse(|| IS_DOWN.load(Ordering::Relaxed));
+    for step in 1..=3 {
+        let place = NSPoint::new(200.0 + 20.0 * f64::from(step), 200.0);
+        panel.window().setFrameOrigin(place);
+        run_loop(0.03);
+    }
+    assert_eq!(*commands.borrow(), [], "nothing is saved during the drag");
+    IS_DOWN.store(false, Ordering::Relaxed);
+    for _ in 0..100 {
+        run_loop(0.01);
+    }
+    assert_eq!(*commands.borrow(), [Command::PanelMoved]);
+    // Without the button it is macOS that moves the panel, and nothing is saved.
+    panel.window().setFrameOrigin(NSPoint::new(300.0, 200.0));
+    run_loop(0.1);
+    assert_eq!(commands.borrow().len(), 1);
+}
+
+fn the_shortcut_only_ever_hides() {
+    let main = MainThreadMarker::new().unwrap();
+    let commands = Reported::default();
+    let seen = Rc::clone(&commands);
+    let shortcut = app::hide_shortcut(main, move |command| seen.borrow_mut().push(command));
+    for presses in 1..=3 {
+        press_hot_key();
+        assert_eq!(*commands.borrow(), vec![Command::Hide; presses]);
+    }
+    drop(shortcut);
+    press_hot_key();
+    assert_eq!(commands.borrow().len(), 3);
+}
+
+fn quit_takes_open_windows_off_the_screen() {
+    let main = MainThreadMarker::new().unwrap();
+    let app = NSApplication::sharedApplication(main);
+    // SAFETY: the test keeps the window, so closing must not release it as well.
+    let window = unsafe {
+        let window = NSWindow::new(main);
+        window.setReleasedWhenClosed(false);
+        window
+    };
+    window.setAlphaValue(0.0); // nobody sees this test
+    window.orderFrontRegardless();
+    assert!(window.isVisible() && app.windows().containsObject(&window));
+    platform::take_windows_off(main);
+    assert!(!window.isVisible());
+}
+
+fn run_loop(seconds: f64) {
+    let end = NSDate::dateWithTimeIntervalSinceNow(seconds);
+    NSRunLoop::currentRunLoop().runUntilDate(&end);
+}
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn CreateEvent(
+        allocator: *const c_void,
+        class: u32,
+        kind: u32,
+        time: f64,
+        attributes: u32,
+        event: *mut *mut c_void,
+    ) -> i32;
+    fn SendEventToEventTarget(event: *mut c_void, target: *mut c_void) -> i32;
+    fn GetApplicationEventTarget() -> *mut c_void;
+    fn ReleaseEvent(event: *mut c_void);
+}
+
+/// What macOS sends for a press of a registered shortcut.
+fn press_hot_key() {
+    let mut event = ptr::null_mut();
+    // SAFETY: kEventHotKeyPressed, created, sent and released here on the main thread.
+    unsafe {
+        let class = u32::from_be_bytes(*b"keyb");
+        assert_eq!(CreateEvent(ptr::null(), class, 5, 0.0, 0, &mut event), 0);
+        SendEventToEventTarget(event, GetApplicationEventTarget());
+        ReleaseEvent(event);
+    }
 }
 
 fn children(view: &NSView) -> Vec<Retained<AnyObject>> {

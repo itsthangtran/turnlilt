@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use objc2::MainThreadMarker;
-use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, el};
+use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, WindowHandle, el};
 use turnlilt_core::session::{Destination, Generation, OutcomeKind, Phase};
 use turnlilt_core::{
     Core, CoreError, KeepAudio, PanelEvent, PanelState, Preferences, Presentation, Shortcut, State,
@@ -41,6 +41,7 @@ pub struct Ui {
     /// A shortcut change waits for the core.
     pub saving_shortcut: bool,
     pub settings: Settings,
+    pub(crate) settings_window: Option<WindowHandle>,
     /// The question about sharing that is on the screen.
     pub warning: Option<sharing_warning::Open>,
     pub(crate) problems: Problems,
@@ -174,6 +175,11 @@ fn sender(app: &AppHandle<Ui>) -> impl Fn(Command) + Clone + 'static {
     move |command| app.update(move |ui, tx| ui.run(command, tx))
 }
 
+/// The shortcut only ever hides, so that a press by mistake shows nothing to the call.
+pub fn hide_shortcut(main: MainThreadMarker, run: impl Fn(Command) + 'static) -> HideShortcut {
+    HideShortcut::new(main, move || run(Command::Hide))
+}
+
 impl Native {
     fn new(app: AppHandle<Ui>) -> Self {
         let main = MainThreadMarker::new().expect("the interface starts on the main thread");
@@ -183,7 +189,7 @@ impl Native {
             main,
             status: StatusItem::new(main, run),
             panel: None,
-            shortcut: HideShortcut::new(main, move || hide(Command::Hide)),
+            shortcut: hide_shortcut(main, hide),
             timer: None,
             menu_opens: None,
             _sleep: None,
@@ -208,6 +214,7 @@ impl Ui {
             shortcut_taken: false,
             saving_shortcut: false,
             settings: Settings::default(),
+            settings_window: None,
             warning: None,
             problems: Problems::default(),
             quitting: false,
@@ -429,7 +436,7 @@ impl Ui {
             return;
         }
         match command {
-            Command::Settings => windows::open(tx, WindowId::Settings),
+            Command::Settings => windows::open(self, tx, WindowId::Settings),
             Command::Hide => self.panel_event(PanelEvent::Hide, tx),
             Command::Show => self.panel_event(PanelEvent::Show, tx),
             Command::Stop => self.meeting(tx, Core::stop_meeting),
@@ -559,7 +566,10 @@ impl Ui {
     pub(crate) fn quit(&mut self) -> QuitResponse {
         self.quitting = true;
         // The sign in the menu bar stays until every input has closed.
-        let _status = self.native.take().map(|native| native.status);
+        let _status = self.native.take().map(|native| {
+            platform::take_windows_off(native.main);
+            native.status
+        });
         self.app = None;
         // First, so that a save that hangs keeps no input open.
         if let Some(core) = &self.core {

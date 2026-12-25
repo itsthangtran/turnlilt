@@ -1,11 +1,11 @@
 --- a/apps/turnlilt/src/windows.rs
 +++ b/apps/turnlilt/src/windows.rs
-@@ -59,7 +59,7 @@
-         spec.chrome(TITLED)
-             .centered()
-             .macos_window(
--                MacWindowOptions::default().collection_behavior(platform::MOVE_TO_ACTIVE_SPACE),
-+                MacWindowOptions::default(),
-             )
-             .on_close(|_, _| platform::give_keyboard_back())
+@@ -53,7 +53,7 @@
+         // Comes to the Space the user is in. Otherwise it would pull the user out of a fullscreen
+         // call, and closing it would leave the keyboard in another Space.
+         spec.chrome(TITLED).centered().macos_window(
+-            MacWindowOptions::default().collection_behavior(platform::MOVE_TO_ACTIVE_SPACE),
++            MacWindowOptions::default(),
+         )
      }
+ }
