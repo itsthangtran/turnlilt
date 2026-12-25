@@ -2,6 +2,7 @@
 
 use std::ops::Deref;
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::audio::CaptureInput;
@@ -37,7 +38,7 @@ pub const fn can_capture(options: &LaunchOptions) -> bool {
 }
 
 /// The core of the open profile. It always quits before it is dropped, so that a recording ends as a
-/// complete meeting, whatever ends the app. The core limits how long that takes.
+/// complete meeting, whatever ends the app.
 pub struct OpenCore(Arc<Core>);
 
 impl OpenCore {
@@ -63,12 +64,28 @@ impl Deref for OpenCore {
 
 impl Drop for OpenCore {
     fn drop(&mut self) {
-        let (changed, changes) = mpsc::channel();
-        let _subscription = self.on_change(move || {
-            let _ = changed.send(());
-        });
         self.quit();
-        while !self.state().may_exit && changes.recv().is_ok() {}
+        may_exit_within(self, LONGEST_END);
+    }
+}
+
+/// The core closes its inputs and saves in less. The app ends without its word after that.
+const LONGEST_END: Duration = Duration::from_secs(12);
+
+fn may_exit_within(core: &Core, limit: Duration) -> bool {
+    let (changed, changes) = mpsc::channel();
+    let _subscription = core.on_change(move || {
+        let _ = changed.send(());
+    });
+    let end = Instant::now() + limit;
+    loop {
+        if core.state().may_exit {
+            return true;
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if changes.recv_timeout(left).is_err() {
+            return false;
+        }
     }
 }
 
@@ -84,13 +101,21 @@ pub fn open_core(options: &LaunchOptions) -> Result<OpenCore, CoreError> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use turnlilt_core::State;
     use turnlilt_core::session::{OutcomeKind, Phase};
 
     use super::*;
     use crate::sample;
+
+    #[test]
+    fn the_end_of_the_app_does_not_wait_forever() {
+        let profile = tempfile::tempdir().unwrap();
+        let core = Core::open(profile.path()).unwrap();
+        let limit = Duration::from_millis(50);
+        assert!(!may_exit_within(&core, limit), "nobody told it to quit");
+        core.quit();
+        assert!(may_exit_within(&core, LONGEST_END));
+    }
 
     #[test]
     fn a_sample_meeting_records_switches_and_is_saved() {
