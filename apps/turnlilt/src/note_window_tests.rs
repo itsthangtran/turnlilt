@@ -2,13 +2,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use rune::Runtime;
-use turnlilt_core::KeptAudio;
 use turnlilt_core::notes::{NoteSummary, SessionState, SessionSummary};
 use turnlilt_core::session::{
     Generation, InputState, InputStatus, Meeting, MeetingState, NoteId, Outcome, OutcomeKind,
     Phase, Problem, SavedSetup, SessionId, Source as Input,
 };
 use turnlilt_core::transcript::{GapReason, Segment};
+use turnlilt_core::{Core, KeptAudio};
 
 use super::*;
 use crate::note_samples::{MIC, OTHERS, START, gap, said, saying, talk, view as transcript};
@@ -133,7 +133,7 @@ const STATES: [(&str, fn() -> Ui, &[&str]); 17] = [
     ("recoverable", || stored(SessionState::Recoverable, talking(), Some(GapReason::Incomplete)),
         &["Saved up to 31:02.", "The rest of the meeting isn’t in this note.", "Transcript incomplete from 10:31", "Not confirmed"]),
     ("failed", || stored(SessionState::Failed, Vec::new(), None), &["This meeting couldn’t be saved."]),
-    ("no-speech", || stored(SessionState::Saved, Vec::new(), None), &["No speech was recognized in this meeting."]),
+    ("no-speech", || stored(SessionState::Saved, Vec::new(), None), &["This note has no transcript."]),
     ("long-title", || {
         let mut ui = stored(SessionState::Recoverable, talk(), None);
         ui.note.stored.as_mut().unwrap().title = LONG.into();
@@ -317,6 +317,14 @@ fn stays(window: &mut Runtime<Ui>, id: u64, what: &str, change: impl FnOnce(&mut
     }
 }
 
+/// Scrolls up by this much, as a trackpad does, until nothing moves.
+fn scroll(window: &mut Runtime<Ui>, by: f32) {
+    window.wheel(300.0, 400.0, by);
+    for _ in 0..90 {
+        window.frame(1.0 / 60.0);
+    }
+}
+
 /// The first settled row that starts inside the transcript.
 fn reading(window: &Runtime<Ui>) -> u64 {
     let top = element(window, "transcript").unwrap().rect[1];
@@ -328,10 +336,9 @@ fn reading(window: &Runtime<Ui>) -> u64 {
 #[test]
 fn the_text_that_is_read_never_moves() {
     let mut window = shown(live(Phase::Recording, None, long_talk()), false);
-    window.wheel(300.0, 400.0, 2400.0);
-    settle(&mut window);
+    scroll(&mut window, 2400.0);
     let row = reading(&window);
-    assert!((5..55).contains(&row), "in the middle: {row}");
+    assert!((5..50).contains(&row), "in the middle: {row}");
     let long = "A late sentence that takes more than one line in the window, because someone \
                 explained every part of it at length and nobody interrupted.";
     let start = row as i64 * 10 - 5;
@@ -391,8 +398,7 @@ fn a_partial_at_the_top_edge_does_not_hold_the_position() {
         if by.abs() < 1.0 {
             break;
         }
-        window.wheel(300.0, 400.0, by);
-        settle(&mut window);
+        scroll(&mut window, by);
     }
     let row = reading(&window);
     assert_eq!(row, 31);

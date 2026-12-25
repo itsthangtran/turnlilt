@@ -361,7 +361,7 @@ pub fn stored_header(
         empty: if failed {
             ""
         } else {
-            "No speech was recognized in this meeting."
+            "This note has no transcript."
         },
     }
 }
