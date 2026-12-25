@@ -38,6 +38,12 @@ jobs:
         run: node scripts/check-app-dependencies.mjs --binary apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt
       - name: Launch, one menu bar item, quit
         run: swift apps/turnlilt/scripts/launch-check.swift apps/turnlilt/.build/Turnlilt.app
+      # The memory of the Swift app, on the same machine and in the same state.
+      - name: The Swift app for comparison
+        if: always()
+        run: |
+          apps/macos/scripts/build.sh > /dev/null
+          swift apps/turnlilt/scripts/launch-check.swift apps/macos/.build/Turnlilt.app
       # Measures the panel and reports every requirement that fails. A shared runner is slow, so
       # its times are a first reading and no result for a user's Mac.
       - name: Panel probe
@@ -45,7 +51,7 @@ jobs:
         run: |
           export MACOSX_DEPLOYMENT_TARGET=14.0
           status=0
-          for mode in --window "" --faint "--faint --described"; do
+          for mode in --window "--window --release-gpu" "" --faint "--faint --described"; do
             echo "== panel_probe $mode"
             rm -f "$RUNNER_TEMP/hang.txt"
             PROBE_SAMPLE="$RUNNER_TEMP/hang.txt" cargo run --locked --release -p turnlilt-app --example panel_probe -- $mode || status=$?

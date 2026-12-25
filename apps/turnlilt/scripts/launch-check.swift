@@ -45,6 +45,10 @@ guard wait(20, for: { !app.isRunning || layers(of: app.processIdentifier).contai
 _ = wait(2, for: { false })
 let items = layers(of: app.processIdentifier).filter { $0 == menuBar }.count
 let panels = layers(of: app.processIdentifier).filter { $0 == Int(CGWindowLevelForKey(.floatingWindow)) }.count
+let memory = Process()
+memory.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
+memory.arguments = [String(app.processIdentifier)]
+if (try? memory.run()) != nil { memory.waitUntilExit() }
 print("info window layers: \(layers(of: app.processIdentifier))")
 guard FileManager.default.fileExists(atPath: profile.appendingPathComponent("turnlilt.sqlite3").path) else {
     app.terminate()
