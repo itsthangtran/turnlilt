@@ -1,3 +1,4 @@
+mod ids;
 mod sessions;
 
 use std::fs::{self, OpenOptions};
@@ -9,6 +10,9 @@ use crate::media::{Media, sync_dir};
 use crate::{CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut};
 pub use sessions::KeepAudio;
 use sessions::Recovery;
+pub(crate) use sessions::{
+    CaptureEnd, EndReason, Origin, Outcome, Overflow, Progress, Source, UnixMillis,
+};
 
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// The store as it was before the version 2 migration. Kept for recovery, never read by the app.

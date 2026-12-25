@@ -316,6 +316,8 @@ impl Session {
                 generation: self.generation,
                 session: capture.saved.session,
                 cutoffs,
+                ended_at: now,
+                reason,
             });
         }
         out.deadline(drain, DRAIN_DEADLINE);
@@ -596,6 +598,7 @@ impl Coordinator {
             operation: prepare,
             generation: session.generation,
             note: session.note,
+            switched: session.switched,
             setup: session.details.clone(),
         });
     }
