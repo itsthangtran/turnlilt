@@ -61,9 +61,9 @@ check. Do not move the pin to v1.8.0: that project replaces the jar in place whe
 | `RecordingCanSave` | A failed write ends the recording. | The user talks while nothing is saved. | `WriteFailureKeepsRecording` |
 | `GapIsNotIncomplete` | Only a failed write, a drain timeout or the loss of the last open input makes a meeting incomplete. One lost input never does, nor does a late answer from it. | A good note looks damaged and blocks a switch. | `GapMarksIncomplete`, `GapEndsRecording`, `GapSpoilsMeetingAtStop`, `GapSpoilsMeetingAtSwitch`, `CloseTimeoutSpoilsMeeting`, `LateAnswerSpoilsMeeting` |
 | `IndicatorIsHonest` | The core asks for the indicator exactly while it knows of an input that is or may be open. | The user thinks the microphone is off. | `IndicatorOffAtDeadline` |
-| `StoreReportsTruth` | The store reports complete, partial or failed by what it holds, after the inputs settle. | Recovery is promised without data. | `RecoveryPromisedWithoutData` |
+| `StoreReportsTruth` | The store reports complete, partial or failed by what it holds, after the inputs settle and a running commit ends. No commit begins after a failure or timeout, and no save is complete after one. | Recovery is promised without data, or a timed-out meeting looks Saved. | `RecoveryPromisedWithoutData`, `CommitAfterDeadline`, `LateCommitCompletesMeeting` |
 | `SavedIsComplete` | Saved appears only when the store holds every accepted frame. | The user trusts an incomplete note. | `PartialShownAsSaved` |
-| `OutcomeMatchesStore` | Recoverable, Failed and Cancelled match the store. | Recoverable data is reported as lost. | `RecoverableDataHidden` |
+| `OutcomeMatchesStore` | Recoverable, Failed and Cancelled match the store, including a commit that landed after the drain deadline. | Recoverable data is reported as lost. | `RecoverableDataHidden`, `LateCommitIgnored` |
 | `FinishedSessionIsFinal` | Nothing that arrives later changes a finished session. | A saved note changes by itself. | `LateCloseSpoilsNote` |
 | `SwitchKeepsItsOrder` | A switch is checked, finishes the meeting, is rechecked and starts. No other switch replaces it. | The app switches to the wrong meeting. | `CompetingSwitchAdmitted` |
 | `CheckOnlyWhileRecording` | A switch is ignored while Preparing, and a capture fault cancels its check. | A switch acts on a meeting that is not recording. | `SwitchWhilePreparing`, `FaultKeepsSwitch` |
@@ -102,7 +102,8 @@ draws. The message that an input may still be open is not modeled.
 - One action in the model is one indivisible step of the coordinator, store or adapter. S02 must keep these steps atomic or
   split them in the model.
 - The last four properties need fairness: the core takes its next step and handles a result that has arrived, the setup,
-  open, close and drain deadlines or results come, the local destination check answers, and the store reports an outcome.
+  open, close and drain deadlines or results come, the local destination check answers, a commit that has begun ends, and the
+  store reports an outcome. On a disk that never answers, Saving can therefore last past the drain deadline.
   The model does not assume that the OS answers an open or confirms a close, that the drain finishes or that the user acts.
   Only the second half of `InputsEventuallyClose` adds that the OS answers. It then requires every input to close.
 - Repeated actions that the design ignores are guards, because they change nothing.
@@ -113,7 +114,10 @@ draws. The message that an input may still be open is not modeled.
   - The destination check is blocked while an earlier input may still be open, so the current meeting keeps recording.
   - The core learns that an input opened late only when the answer arrives. Until then the input counts as possibly open.
 
-**Not covered:** Rust or Swift code, the audio path and its buffers, timing, process crash and recovery, app quit or restart, grant
+Sleep and Quit have no action of their own. Sleep while recording is `LoseInput` for each input. Quit is `Stop`, and so is sleep
+during a preparation or a pending switch. That the app then exits, or stays idle after waking, is not modeled.
+
+**Not covered:** Rust or Swift code, the audio path and its buffers, timing, process crash and recovery, app exit or restart, grant
 revocation, ASR revisions, live replies, summaries, retention, panel visibility, how setup is resolved, the same-Space check
 for Resume and a Folder switch, discarding live memory, and matching an event to its occurrence. A late setup commit after
 Stop is not modeled as a separate reply. Nothing requires a recording or a drain to make progress.
@@ -137,13 +141,12 @@ property changed meaning. Fix either before trusting a pass.
 
 ## Coverage
 
-Confirmed against the documents at commit `27e85b2` plus the lifecycle rules added together with this model: the wait for
-earlier opens, the open and close deadlines, partial inputs, ignored actions, the Folder switch steps and the fault during a
-check.
-Expect only those in this output until the commit moves:
+Confirmed against the documents at commit `d22325a` plus the lifecycle rules added together with the late commit: missing or
+denied inputs at the check, a commit that runs past the drain deadline, sleep and Quit. Expect only those in this output until
+the commit moves, and in `platform-boundary.md` the note about ADR-012, which changes no session rule:
 
 ```sh
-git diff 27e85b2 -- docs/architecture/session-lifecycle.md docs/architecture/platform-boundary.md docs/lld.md docs/product-design.md
+git diff d22325a -- docs/architecture/session-lifecycle.md docs/architecture/platform-boundary.md docs/lld.md docs/product-design.md
 ```
 
 Move this commit forward only after you compare each changed rule with its action.
@@ -159,7 +162,8 @@ Move this commit forward only after you compare each changed rule with its actio
 | `Stop`, `AttemptCancelled` | [Stop and finalization](../../../docs/architecture/session-lifecycle.md#stop-and-finalization), [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules) |
 | `AcceptFrame` | [Audio data path](../../../docs/architecture/platform-boundary.md#audio-data-path) |
 | `LoseInput` | [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting), UX-08 in [Acceptance scenarios](../../../docs/product-design.md#acceptance-scenarios) |
-| `CommitFrame`, `DrainTimeout`, `Finalize`, `ShowOutcome` | [Stop and finalization](../../../docs/architecture/session-lifecycle.md#stop-and-finalization) |
+| `BeginCommit`, `CommitLands`, `Finalize`, `ShowOutcome` | [Stop and finalization](../../../docs/architecture/session-lifecycle.md#stop-and-finalization) |
+| `DrainTimeout`, `LateCommitFails`, and `CommitLands` after the deadline | [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules), drain deadline |
 | `WriteFails` | [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules), retention off |
 | `Resume`, and when `Start` is ignored | [Continuation](../../../docs/architecture/session-lifecycle.md#continuation), UX-04 |
 | `RequestSwitch`, `CancelSwitch`, `PreflightBlocked`, `PreflightReady` | [Switch Meeting](../../../docs/architecture/session-lifecycle.md#switch-meeting), steps 1 and 2, UX-19, UX-20. Folder switch: [Continuation](../../../docs/architecture/session-lifecycle.md#continuation), UX-13 |
@@ -189,7 +193,7 @@ The run only deletes, inverts or narrows lines that exist. It cannot find a wron
 that also marks the meeting incomplete. For each variable that a new or changed action sets, ask which property limits that
 change, and plant a wrong effect as a fault.
 
-These 12 edits survive, because they change nothing that the design can do. Any other survivor is a rule without a check: add
+These 14 edits survive, because they change nothing that the design can do. Any other survivor is a rule without a check: add
 a property and a fault for it.
 
 | Edit | Why it changes nothing |
@@ -197,6 +201,7 @@ a property and a fault for it.
 | `InputsSettled`: without `open` | The action that ends or gives up a session has already asked every open input to close. `LateOpenNeverRecords` checks that. |
 | `RequestSwitch`: no reset of `destOk` | It is already true when no switch is pending. `TypeOK` checks that. |
 | `AcceptFrame`: input condition deleted, or without `closing` or `unconfirmed` (3 edits) | The cutoff already rejects every frame from an input that is not open. `CutoffIsFrozen` checks that. The states stay in the model so that `FrameAfterCutoff` can deliver late frames. |
+| `CommitLands`, `LateCommitFails`: without the running commit (2 edits) | With no commit running, both change nothing. |
 | `Finalize`: without the Stopping condition | A recording session always has an open input, so its inputs are never settled. |
 | `PreflightReady`: without the Recording condition | A check exists only while recording. `CheckOnlyWhileRecording` checks that. |
 | `DropSwitch`: no late reply after a cancelled recheck | The design ignores every late reply. `StaleCheckAccepted` tests one from the first check. A late reply from a recheck is not tested separately. |

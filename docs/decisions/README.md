@@ -2,7 +2,9 @@
 
 ## ADR-001: macOS native first
 
-**Accepted.** Use Swift with SwiftUI for the main window and AppKit for the recommendation panel. Prioritize the two-display call experience over a cross-platform shell. Verify focus, fullscreen and device permissions in the signed app. Do not infer a supported OS floor from an upstream recorder.
+**Accepted. Swift and SwiftUI are superseded by [ADR-012](#adr-012-replace-the-swift-interface-with-rune).** macOS first, the two-display call, checks in the signed app and the release order still hold.
+
+Use Swift with SwiftUI for the main window and AppKit for the recommendation panel. Prioritize the two-display call experience over a cross-platform shell. Verify focus, fullscreen and device permissions in the signed app. Do not infer a supported OS floor from an upstream recorder.
 
 ADR-010 assigns application logic to Rust. This decision still governs native UI and release order.
 
@@ -42,7 +44,9 @@ This adds cost controls, cancellation and [separate disclosure](../architecture/
 
 ## ADR-010: Shared Rust core with native applications
 
-**Accepted.** Implement the session coordinator and shared product logic once in Rust. Keep SwiftUI, AppKit and OS integrations in the macOS application. A Swift-only core would simplify the first build but make later clients duplicate or migrate recording and privacy rules. A shared UI would compromise the native experience in ADR-001.
+**Accepted. The separate native interface is superseded by [ADR-012](#adr-012-replace-the-swift-interface-with-rune).** The shared Rust core, its independence from any interface and the three-OS core matrix still hold.
+
+Implement the session coordinator and shared product logic once in Rust. Keep SwiftUI, AppKit and OS integrations in the macOS application. A Swift-only core would simplify the first build but make later clients duplicate or migrate recording and privacy rules. A shared UI would compromise the native experience in ADR-001.
 
 [TablePro’s staged migration](../references.md#tablepro-shared-core-and-native-clients) illustrates the cost of replacing an existing client’s data ownership. Start with one application-owned Rust instance across views and keep its dependency graph free of native adapters. Rust clients can use the core directly.
 
@@ -50,6 +54,51 @@ Accept the cost of two toolchains and a [three-OS core matrix](../verification.m
 
 ## ADR-011: Typed in-process native integration
 
-**Accepted.** Use a [typed in-process boundary](../architecture/platform-boundary.md) for native commands, queries, events and platform effects. Keep raw audio on a bounded data path. Do not add a local HTTP server or daemon for app integration. An in-process fault can affect the whole app. Reconsider process isolation for a specific runtime only with evidence that it needs a separate failure boundary.
+**Accepted. The generated bindings and the audio transport comparison are superseded by [ADR-012](#adr-012-replace-the-swift-interface-with-rune).** The in-process boundary, its typed messages, the bounded audio path and the ban on a local server still hold.
+
+Use a [typed in-process boundary](../architecture/platform-boundary.md) for native commands, queries, events and platform effects. Keep raw audio on a bounded data path. Do not add a local HTTP server or daemon for app integration. An in-process fault can affect the whole app. Reconsider process isolation for a specific runtime only with evidence that it needs a separate failure boundary.
 
 The [TablePro spike](../references.md#tablepro-shared-core-and-native-clients) motivates evaluating generated bindings for commands independently of a specialized C path for high-volume data. It does not prove audio safety. Choose control bindings only after the S00 lifecycle and packaging comparison. Evaluate audio transport separately in S02. The choice must not move business rules into a bridge or export native framework types to the core.
+
+## ADR-012: Replace the Swift interface with Rune
+
+**Accepted by owner decision of 2026-12-25. Not yet true on `main`, which still ships the Swift app.** Within M1, write the Mac interface in Rust with [Rune](https://github.com/anomalyco/rune), a pre-release Rust interface framework. This supersedes the Swift and SwiftUI choice in ADR-001, the separate native interface in ADR-010, and the bindings and audio transport comparison in ADR-011.
+
+The reasons are that agents can build and check the interface headlessly, that the product uses one language, that a path to Windows and Linux opens later, and the look. The costs are an API that can change without notice, custom-drawn controls that must earn accessibility and native behavior, repeating S01, and a later M1.
+
+- Rune never enters `turnlilt-core`. The Rune app calls the core's public Rust API directly.
+- Pin Rune to one commit with its network features off. Do not fork it.
+- Where a window fails the focus, VoiceOver, menu bar or macOS 14 requirements, write that window with AppKit from Rust.
+- The Swift app stays until the Rune app passes every S01 journey. Then remove it together with `turnlilt-bindings`.
+- Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
+- M1 has no Windows or Linux app.
+
+**The live panel and the menu bar item with its menu are AppKit written in Rust. The global shortcut is our own Carbon code, also in Rust.** Rune draws Settings, the sharing warning and the main window.
+
+**Panel.** The probe of a Rune panel failed in a [hosted run on macOS 15](https://github.com/itsthangtran/turnlilt/actions/runs/51756505691). It tried three variants:
+
+| Variant | Passed | Failed |
+| --- | --- | --- |
+| Default, buttons fully transparent until hover | Window properties | Hide and Stop were missing from the accessibility tree, so no check that needs a button ran |
+| `--faint`, buttons almost transparent | Buttons in the tree, press in 5.9 ms, hide, show and stop in at most 44.8 ms, idle CPU | Focus |
+| `--faint --described`, also with a role description on every element | Buttons in the tree, press in 9.3 ms, hide, show and stop in at most 35.4 ms | Focus. Idle CPU was 1.03% while visible, against a limit of 1%. |
+
+In the two faint variants the app stayed inactive without a key window. Two behaviors that S01 requires rule Rune out, because it cannot serve them in a window that is never key:
+
+- It reports every element as not focused, so VoiceOver could not learn that Hide or Stop has focus. The source shows this, and focus failed in both variants that reached the check.
+- It does not report a move made by assistive technology, so that position would not be saved. This comes from the source and was not measured.
+
+The panel may move to Rune once the journeys that drive the app from outside show both behaviors.
+
+**Menu.** At the pinned commit, Rune's tray cannot show a line that is readable and not an action. macOS dims a disabled line to a contrast of about 1.8:1 in Light and 2.2:1 in Dark, computed from the system colors and not measured. The line that explains a problem needs 7:1. An enabled line is readable, but Rune always gives it an action, so it closes the menu on a click and VoiceOver offers it as a choice. Placing our own view inside Rune's menu was rejected, because Rune may replace the item while the menu is open. The menu may move to Rune once its tray can show such a line.
+
+**Global shortcut.** In the source of the pinned commit, Rune maps a letter to its position on a US keyboard, so on another layout the shortcut can sit on a different key than Settings shows. If macOS refuses an exclusive registration and lists the shortcut as switched off, Rune registers a shared one without telling the app, so another app can hold it too. Neither was tested in a run.
+
+**Open.** Focus of controls in an ordinary Rune window is not measured yet. If VoiceOver cannot learn it there, reconsider this decision for Rune. Nothing beside a fullscreen call is proven yet either.
+
+Known limits at the pinned commit:
+
+- **Network framework.** Rune always links a monitor that reads whether a network exists, and has no feature to leave it out. The monitor opens no connection and starts only if the app asks for that status, which Turnlilt never does. The check that arrives with the app allows only the 12 functions of this monitor and fails on any other network function, or if the app asks for the status.
+- **macOS 14.** The minimum stays 14.0 on static evidence only: the program declares 14.0 and links nothing newer. GitHub no longer hosts macOS 14, so no run proves it. The oldest hosted run is macOS 15. Report macOS 14 as unverified until a run exists.
+- **Accessibility.** Rune removes a control with an opacity of 0.01 or less from the accessibility tree. Never hide a control that VoiceOver must reach by making it transparent.
+- **Size.** The program is many times larger than the Swift one.

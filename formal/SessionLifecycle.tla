@@ -32,6 +32,7 @@ VARIABLES
   acc,       \* acc[s][i]: offset of the last accepted frame
   cut,       \* cut[s][i]: frozen offset, or NoCut while the gate is open
   com,       \* com[s][i]: offset of the last committed frame
+  req,       \* req[s][i]: offset that the running commit covers, or com[s][i] when none runs
   save,      \* save[s]: what the store has really done
   bad,       \* bad[s]: preparation is aborted, or the capture is incomplete
   lamp,      \* The capture indicator that the core last asked for
@@ -42,7 +43,7 @@ VARIABLES
   userStop   \* The user pressed Stop and has not started anything since
 
 idVars     == <<n, kind, sid, note, grant>>
-capVars    == <<setup, acc, cut, com, save, bad>>
+capVars    == <<setup, acc, cut, com, req, save, bad>>
 switchVars == <<sw, swKind, destOk, stale>>
 vars       == <<idVars, st, dev, capVars, lamp, switchVars, userStop>>
 
@@ -80,7 +81,8 @@ TypeOK ==
   /\ dev \in [Sessions -> [Inputs -> HandleStates]]
   /\ acc \in [Sessions -> [Inputs -> 0..MaxFrames]]
   /\ cut \in [Sessions -> [Inputs -> {NoCut} \cup 0..MaxFrames]]
-  /\ \A s \in Sessions, i \in Inputs : com[s][i] \in 0..acc[s][i]
+  /\ req \in [Sessions -> [Inputs -> 0..MaxFrames]]
+  /\ \A s \in Sessions, i \in Inputs : com[s][i] \in 0..req[s][i] /\ req[s][i] <= acc[s][i]
   /\ save \in [Sessions -> {"none", "pending", "expired", "complete", "partial", "failed"}]
   /\ bad \in [Sessions -> BOOLEAN]
   /\ lamp \in BOOLEAN
@@ -104,6 +106,7 @@ Init ==
   /\ acc = [s \in Sessions |-> [i \in Inputs |-> 0]]
   /\ cut = [s \in Sessions |-> [i \in Inputs |-> NoCut]]
   /\ com = [s \in Sessions |-> [i \in Inputs |-> 0]]
+  /\ req = [s \in Sessions |-> [i \in Inputs |-> 0]]
   /\ save = [s \in Sessions |-> "none"]
   /\ bad = [s \in Sessions |-> FALSE]
   /\ lamp = FALSE
@@ -235,7 +238,7 @@ Stop ==
           /\ bad' = IF Fault = "GapSpoilsMeetingAtStop" /\ st[n] = "Recording"
                     THEN [bad EXCEPT ![n] = @ \/ \E i \in Inputs : dev[n][i] # "open"] ELSE bad
      ELSE UNCHANGED <<st, dev, cut, bad>>
-  /\ UNCHANGED <<idVars, setup, acc, com, save, lamp>>
+  /\ UNCHANGED <<idVars, setup, acc, com, req, save, lamp>>
 
 (* Preparation *)
 
@@ -243,7 +246,7 @@ Stop ==
 SetupCommitted(s) ==
   /\ st[s] = "Preparing"
   /\ setup' = [setup EXCEPT ![s] = TRUE]
-  /\ UNCHANGED <<idVars, st, dev, acc, cut, com, save, bad, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, st, dev, acc, cut, com, req, save, bad, lamp, switchVars, userStop>>
 
 \* Denied permission, missing Space or a failed setup write.
 SetupBlocked(s) ==
@@ -307,7 +310,7 @@ OpenResult(s, i) ==
   /\ lamp' = TRUE
   /\ bad' = IF Fault = "LateAnswerSpoilsMeeting" /\ st[s] = "Recording"
             THEN [bad EXCEPT ![s] = TRUE] ELSE bad
-  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, switchVars, userStop>>
 
 \* The second case never arises in the design. It lets the fault LateOpenAccepted clean up.
 AwaitsClose(s, i) ==
@@ -321,7 +324,7 @@ CloseDone(s, i) ==
   /\ lamp' = OthersKnownOpen(s, i)
   /\ bad' = IF Fault = "LateCloseSpoilsNote" /\ st[s] \in Terminal
             THEN [bad EXCEPT ![s] = TRUE] ELSE bad
-  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, switchVars, userStop>>
 
 CloseTimeout(s, i) ==
   /\ AwaitsClose(s, i)
@@ -329,7 +332,7 @@ CloseTimeout(s, i) ==
   /\ lamp' = (lamp /\ Fault # "IndicatorOffAtDeadline")
   /\ bad' = IF Fault = "CloseTimeoutSpoilsMeeting" /\ st[s] = "Recording"
             THEN [bad EXCEPT ![s] = TRUE] ELSE bad
-  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, switchVars, userStop>>
 
 \* Every request is answered or has timed out, and enough inputs are open. An input that is
 \* not open gets its cutoff now.
@@ -341,7 +344,7 @@ CaptureReady(s) ==
   /\ st' = [st EXCEPT ![s] = "Recording"]
   /\ save' = [save EXCEPT ![s] = "pending"]
   /\ cut' = [cut EXCEPT ![s] = [i \in Inputs |-> IF dev[s][i] = "open" THEN NoCut ELSE 0]]
-  /\ UNCHANGED <<idVars, setup, dev, acc, com, bad, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, setup, dev, acc, com, req, bad, lamp, switchVars, userStop>>
 
 \* No input is left, or a switch destination lost one.
 AbortPreparation(s) ==
@@ -351,7 +354,7 @@ AbortPreparation(s) ==
      \/ lost # {} /\ NeedsEveryInput(s)
   /\ bad' = [bad EXCEPT ![s] = TRUE]
   /\ CloseOpenInputs(s)
-  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, save, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, st, setup, acc, cut, com, req, save, lamp, switchVars, userStop>>
 
 NotStarted(s) ==
   /\ st[s] = "Preparing"
@@ -370,7 +373,7 @@ AcceptFrame(s, i) ==
   /\ acc[s][i] < MaxFrames
   /\ cut[s][i] = NoCut \/ Fault = "FrameAfterCutoff"
   /\ acc' = [acc EXCEPT ![s][i] = @ + 1]
-  /\ UNCHANGED <<idVars, st, setup, dev, cut, com, save, bad, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, st, setup, dev, cut, com, req, save, bad, lamp, switchVars, userStop>>
 
 \* Leave Recording because of a fault. A switch that was still being checked is dropped.
 EndCapture(s) ==
@@ -394,48 +397,67 @@ LoseInput(s, i) ==
                /\ bad' = IF Fault = "GapMarksIncomplete" THEN [bad EXCEPT ![s] = TRUE] ELSE bad
                /\ UNCHANGED <<st, switchVars>>
           ELSE EndCapture(s)
-  /\ UNCHANGED <<idVars, setup, acc, com, save, lamp, userStop>>
+  /\ UNCHANGED <<idVars, setup, acc, com, req, save, lamp, userStop>>
 
 (* Saving *)
 
-\* Transcribe and commit one more accepted frame. Used while recording and in the drain.
-CommitFrame(s, i) ==
-  /\ save[s] = "pending"
-  /\ com[s][i] < acc[s][i]
-  /\ com' = [com EXCEPT ![s][i] = @ + 1]
-  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, save, bad, lamp, switchVars, userStop>>
+\* Start one transaction for the accepted frames of some inputs. Used while recording and in
+\* the drain. The store runs one at a time.
+BeginCommit(s, some) ==
+  /\ save[s] = "pending" \/ (Fault = "CommitAfterDeadline" /\ save[s] = "expired")
+  /\ req[s] = com[s]
+  /\ req' = [req EXCEPT ![s] = [i \in Inputs |-> IF i \in some THEN acc[s][i] ELSE @[i]]]
+  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, save, bad, lamp, switchVars, userStop>>
 
-\* Stops the capture if it is still running.
+\* The running commit ends well. It may have begun before the drain deadline and end after it.
+CommitLands(s) ==
+  /\ req[s] # com[s]
+  /\ com' = [com EXCEPT ![s] = req[s]]
+  /\ bad' = IF Fault = "LateCommitCompletesMeeting" /\ save[s] = "expired" /\ req[s] = acc[s]
+            THEN [bad EXCEPT ![s] = FALSE] ELSE bad
+  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, req, save, lamp, switchVars, userStop>>
+
+\* The running commit fails after the drain deadline. The capture is already over.
+LateCommitFails(s) ==
+  /\ save[s] = "expired"
+  /\ req[s] # com[s]
+  /\ req' = [req EXCEPT ![s] = com[s]]
+  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, save, bad, lamp, switchVars, userStop>>
+
+\* Stops the capture if it is still running. A running commit is the write that failed.
 WriteFails(s) ==
   /\ save[s] = "pending"
   /\ save' = [save EXCEPT ![s] = "expired"]
+  /\ req' = [req EXCEPT ![s] = com[s]]
   /\ IF Fault = "WriteFailureKeepsRecording"
      THEN UNCHANGED <<st, dev, cut, switchVars>> /\ bad' = [bad EXCEPT ![s] = TRUE]
      ELSE /\ CloseOpenInputs(s)
           /\ EndCapture(s)
   /\ UNCHANGED <<idVars, setup, acc, com, lamp, userStop>>
 
+\* No further commit begins. One that is already running can still land.
 DrainTimeout(s) ==
   /\ Fault # "NoDrainDeadline"
   /\ st[s] = "Stopping"
   /\ save[s] = "pending"
   /\ save' = [save EXCEPT ![s] = "expired"]
   /\ bad' = [bad EXCEPT ![s] = TRUE]
-  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, req, lamp, switchVars, userStop>>
 
-\* The store finishes the transcript and media status in one transaction. An unconfirmed
-\* close does not hold it up.
+\* The store finishes the transcript and media status in one transaction, after a running
+\* commit has ended. An unconfirmed close does not hold it up.
 Finalize(s) ==
   /\ st[s] = "Stopping"
   /\ InputsSettled(s)
   /\ Fault = "StopWaitsForClose" => \A i \in Inputs : dev[s][i] # "unconfirmed"
+  /\ req[s] = com[s] \/ Fault = "LateCommitIgnored"
   /\ \/ save[s] = "expired"
      \/ save[s] = "pending" /\ com[s] = acc[s]
   /\ save' = [save EXCEPT ![s] =
-       IF save[s] = "pending" /\ ~bad[s] THEN "complete"
+       IF (save[s] = "pending" \/ Fault = "LateCommitCompletesMeeting") /\ ~bad[s] THEN "complete"
        ELSE IF (\E i \in Inputs : com[s][i] > 0) \/ Fault = "RecoveryPromisedWithoutData"
             THEN "partial" ELSE "failed"]
-  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, bad, lamp, switchVars, userStop>>
+  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, req, bad, lamp, switchVars, userStop>>
 
 \* The session receives the outcome. A pending switch goes on only after a complete save
 \* with every input closed.
@@ -492,7 +514,7 @@ PreflightReady ==
   /\ IF Fault = "SwitchNeverCutsOff" THEN UNCHANGED cut ELSE FreezeOffsets(n)
   /\ bad' = IF Fault = "GapSpoilsMeetingAtSwitch"
             THEN [bad EXCEPT ![n] = @ \/ \E i \in Inputs : dev[n][i] # "open"] ELSE bad
-  /\ UNCHANGED <<idVars, setup, acc, com, save, lamp, swKind, destOk, stale, userStop>>
+  /\ UNCHANGED <<idVars, setup, acc, com, req, save, lamp, swKind, destOk, stale, userStop>>
 
 \* A reply from a cancelled switch arrives and is rejected.
 StaleCheckReply ==
@@ -524,6 +546,7 @@ Progress ==
     \/ NotStarted(s)
     \/ AttemptCancelled(s)
     \/ DrainTimeout(s)
+    \/ CommitLands(s)
     \/ Finalize(s)
     \/ ShowOutcome(s)
     \/ \E i \in Inputs : OpenTimeout(s, i)
@@ -546,15 +569,16 @@ Next ==
   \/ \E s \in Sessions :
        \/ SetupCommitted(s) \/ SetupBlocked(s) \/ OpenInputs(s) \/ WaitingStartBlocked(s)
        \/ CaptureReady(s) \/ AbortPreparation(s) \/ NotStarted(s)
+       \/ (\E some \in SUBSET Inputs : BeginCommit(s, some))
+       \/ CommitLands(s) \/ LateCommitFails(s)
        \/ WriteFails(s) \/ DrainTimeout(s) \/ Finalize(s)
        \/ ShowOutcome(s) \/ AttemptCancelled(s)
        \/ \E i \in Inputs :
             \/ OsOpens(s, i) \/ OsOpenFails(s, i) \/ OpenTimeout(s, i) \/ OpenResult(s, i)
             \/ CloseDone(s, i) \/ CloseTimeout(s, i) \/ AcceptFrame(s, i) \/ LoseInput(s, i)
-            \/ CommitFrame(s, i)
 
 \* Not assumed: that the OS ever answers an open or confirms a close, that the drain ever
-\* finishes, or that the user does anything.
+\* finishes, or that the user does anything. A commit that has begun does end.
 Spec == Init /\ [][Next]_vars /\ WF_vars(Progress) /\ WF_vars(CheckAnswers)
 
 ---------------------------------------------------------------------------
@@ -711,17 +735,24 @@ IndicatorIsHonest ==
 ---------------------------------------------------------------------------
 (* Safety: saving *)
 
-\* The store reports only what it holds. It commits nothing after a failure or timeout.
+\* The store reports only what it holds. One commit runs at a time and none begins after a
+\* failure or timeout. After a timeout only the commit that was already running can land, and
+\* the final save comes after it. After a failed write nothing lands. A save that failed or
+\* timed out is never complete, even if a late commit saved everything.
 StoreReportsTruth ==
   [][ \A s \in Sessions :
-        /\ com'[s] # com[s] => save[s] = "pending"
+        /\ com'[s] # com[s] => save[s] \in {"pending", "expired"} /\ com'[s] = req[s]
+        /\ req'[s] # req[s] => \/ save[s] = "pending" /\ req[s] = com[s]
+                               \/ req'[s] = com[s] /\ save'[s] = "expired"
         /\ save'[s] # save[s] =>
              \/ save[s] = "none" /\ save'[s] = "pending" /\ st'[s] = "Recording"
-             \/ save[s] = "pending" /\ save'[s] = "expired" /\ bad'[s]
+             \/ /\ save[s] = "pending" /\ save'[s] = "expired" /\ bad'[s]
+                /\ st[s] = "Recording" => req'[s] = com'[s]
              \/ /\ save[s] \in {"pending", "expired"}
+                /\ req[s] = com[s]
                 /\ st[s] = "Stopping"
                 /\ NothingInUse(s)
-                /\ save'[s] = (IF ~bad[s] THEN "complete"
+                /\ save'[s] = (IF save[s] = "pending" /\ ~bad[s] THEN "complete"
                                ELSE IF \E i \in Inputs : com[s][i] > 0 THEN "partial" ELSE "failed")
                 /\ save[s] = "pending" => com[s] = acc[s] ]_vars
 
@@ -729,19 +760,20 @@ StoreReportsTruth ==
 SavedIsComplete ==
   \A s \in Sessions : st[s] = "Saved" => save[s] = "complete" /\ com[s] = acc[s]
 
-\* The other outcomes match the store too. Recoverable data is never reported as lost.
+\* The other outcomes match the store too. Recoverable data is never reported as lost, even
+\* if it landed after the drain deadline.
 OutcomeMatchesStore ==
   \A s \in Sessions :
-    /\ st[s] = "Recoverable" => save[s] = "partial"
+    /\ st[s] = "Recoverable" => save[s] = "partial" /\ \E i \in Inputs : com[s][i] > 0
     /\ st[s] = "Cancelled" => save[s] = "none"
-    /\ st[s] = "Failed" => save[s] \in {"none", "failed"}
+    /\ st[s] = "Failed" => save[s] \in {"none", "failed"} /\ \A i \in Inputs : com[s][i] = 0
 
 \* Nothing that arrives later changes a finished session.
 FinishedSessionIsFinal ==
   [][ \A s \in Sessions :
         st[s] \in Terminal =>
           UNCHANGED <<st[s], kind[s], sid[s], note[s], grant[s], setup[s], acc[s], cut[s],
-                      com[s], save[s], bad[s]>> ]_vars
+                      com[s], req[s], save[s], bad[s]>> ]_vars
 
 ---------------------------------------------------------------------------
 (* Safety: switching *)
@@ -862,6 +894,15 @@ NeverFaultDuringCheck ==
   [][ ~(sw = "preflight" /\ sw' = "none" /\ Current = "Recording" /\ bad'[n]) ]_vars
 NeverRecoverable ==
   ~ \E s \in Sessions : st[s] = "Recoverable"
+NeverCommitSkipsAnInput ==
+  [][ ~ \E s \in Sessions, i \in Inputs :
+          save'[s] = "pending" /\ req'[s] # req[s] /\ req'[s][i] < acc[s][i] ]_vars
+NeverOnlyLateCommitIsKept ==
+  [][ ~ \E s \in Sessions :
+          /\ save[s] = "expired" /\ \A i \in Inputs : com[s][i] = 0
+          /\ com'[s] # com[s] ]_vars
+NeverLateCommitFails ==
+  [][ ~ \E s \in Sessions : save[s] = "expired" /\ req'[s] # req[s] ]_vars
 NeverFailedAfterCapture ==
   ~ \E s \in Sessions : st[s] = "Failed" /\ save[s] = "failed"
 NeverSavedWithFrames ==
