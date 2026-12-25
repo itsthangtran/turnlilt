@@ -1,15 +1,10 @@
-diff --git a/apps/macos/Sources/Turnlilt/PanelController.swift b/apps/macos/Sources/Turnlilt/PanelController.swift
---- a/apps/macos/Sources/Turnlilt/PanelController.swift
-+++ b/apps/macos/Sources/Turnlilt/PanelController.swift
-@@ -70,7 +70,10 @@ final class PanelController: NSObject, NSWindowDelegate {
-             isPlacing = false
+--- a/apps/turnlilt/src/platform/panel.rs
++++ b/apps/turnlilt/src/platform/panel.rs
+@@ -260,6 +260,7 @@
+         });
+         if !window.isVisible() {
+             window.orderFrontRegardless();
++            (self.run)(Command::PanelMoved);
          }
-         panel.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
--        if !panel.isVisible { panel.orderFrontRegardless() }
-+        if !panel.isVisible {
-+            panel.orderFrontRegardless()
-+            userMoved()
-+        }
      }
  
-     /// The system may already have moved the window to a remaining display. That is not a choice

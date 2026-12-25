@@ -1,12 +1,11 @@
-diff --git a/apps/macos/Sources/Turnlilt/LivePanel.swift b/apps/macos/Sources/Turnlilt/LivePanel.swift
---- a/apps/macos/Sources/Turnlilt/LivePanel.swift
-+++ b/apps/macos/Sources/Turnlilt/LivePanel.swift
-@@ -235,7 +235,7 @@ final class LivePanelView: NSView {
- 
-     /// Transparent, never removed, so VoiceOver can always reach them.
-     private func updateControls() {
--        let show = hovered || hide.isFocused || stop.isFocused
-+        let show = hovered
-         guard show != controlsShown else { return }
-         controlsShown = show
-         needsLayout = true
+--- a/apps/turnlilt/src/platform/panel/content.rs
++++ b/apps/turnlilt/src/platform/panel/content.rs
+@@ -681,7 +681,7 @@
+         let state = self.ivars();
+         let focused = self.has_focus();
+         let outcome = state.shown.borrow().controls == Controls::Outcome;
+-        let show = state.hovered.get() || focused || outcome;
++        let show = state.hovered.get() || (false && focused) || outcome;
+         if show == state.controls_shown.get() {
+             return;
+         }

@@ -1,12 +1,11 @@
-diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
---- a/apps/macos/Sources/Turnlilt/main.swift
-+++ b/apps/macos/Sources/Turnlilt/main.swift
-@@ -65,7 +65,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
-         menu.hide.run = { [weak panel] in panel?.send(.hide) }
-         menu.show.run = { [weak panel] in panel?.send(.show) }
-         menu.stop.run = { [weak panel] in panel?.stop() }
--        if options.sampleMeeting {
-+        if true {
-             let sample = SampleMeeting(panel: panel)
-             self.sample = sample
-             menu.addSample(sample.makeMenu())
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -267,7 +267,7 @@
+         if let Some(native) = &mut self.native {
+             let run = Rc::new(sender(&native.app));
+             native.panel = Some(LivePanel::new(native.main, Arc::clone(&core), run));
+-            if self.options.sample_meeting {
++            if true {
+                 native.status.add_sample();
+             }
+             // Straight to the core, because the Mac sleeps when these have returned.

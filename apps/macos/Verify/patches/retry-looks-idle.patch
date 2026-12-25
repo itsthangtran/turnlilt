@@ -1,12 +1,11 @@
-diff --git a/apps/macos/Sources/Turnlilt/SettingsWindow.swift b/apps/macos/Sources/Turnlilt/SettingsWindow.swift
---- a/apps/macos/Sources/Turnlilt/SettingsWindow.swift
-+++ b/apps/macos/Sources/Turnlilt/SettingsWindow.swift
-@@ -94,7 +94,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
-         let index = Self.combinations.firstIndex { $0.modifiers == shortcut?.modifiers }
-         modifiers.show(index.map { $0 + 1 } ?? 0)
-         key.show(shortcut.flatMap { Self.keys.firstIndex(of: $0.key) } ?? key.indexOfSelectedItem)
--        let ready = preferences.state != nil && !preferences.isSavingShortcut
-+        let ready = preferences.state != nil && (!preferences.isSavingShortcut || text != nil)
-         modifiers.isEnabled = ready
-         key.isEnabled = ready && shortcut != nil
-         problem.stringValue = text ?? ""
+--- a/apps/turnlilt/src/settings.rs
++++ b/apps/turnlilt/src/settings.rs
+@@ -220,7 +220,7 @@
+     let saved = ui.preferences();
+     let shortcut = saved.and_then(|saved| saved.hide_shortcut);
+     let held = shortcut.as_ref().map_or(OFF.to_owned(), modifiers);
+-    let ready = saved.is_some() && !ui.saving_shortcut;
++    let ready = saved.is_some() && (!ui.saving_shortcut || ui.problem().is_some());
+     let shortcut_controls = row()
+         .gap(8.0)
+         .child(

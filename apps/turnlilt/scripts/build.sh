@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds, packages and signs the Rust Turnlilt.app and prints its path.
+# Builds, packages and signs Turnlilt.app and prints its path.
 #
 #   apps/turnlilt/scripts/build.sh                                   # ad hoc signature
 #   TURNLILT_SIGN_IDENTITY=<certificate SHA-1> apps/turnlilt/scripts/build.sh
@@ -15,8 +15,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$cargo_out/release/Turnlilt" "$app/Contents/MacOS/Turnlilt"
 strip -x "$app/Contents/MacOS/Turnlilt" # a third of the file is local names
-# The same bundle as the Swift app: one identity, one profile.
-cp "$root/apps/macos/Resources/Info.plist" "$app/Contents/Info.plist"
+cp "$root/apps/turnlilt/Info.plist" "$app/Contents/Info.plist"
 codesign --force --options runtime --timestamp=none \
   --sign "${TURNLILT_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"

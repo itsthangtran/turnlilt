@@ -1,17 +1,14 @@
-diff --git a/apps/macos/Sources/Turnlilt/SettingsWindow.swift b/apps/macos/Sources/Turnlilt/SettingsWindow.swift
-index d630d45..8a60af8 100644
---- a/apps/macos/Sources/Turnlilt/SettingsWindow.swift
-+++ b/apps/macos/Sources/Turnlilt/SettingsWindow.swift
-@@ -90,6 +90,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
+--- a/apps/turnlilt/src/settings.rs
++++ b/apps/turnlilt/src/settings.rs
+@@ -116,6 +116,11 @@
+             self.settings.key = Some(saved.key);
+         }
+         self.set_hide_shortcut(shortcut);
++        if let Some(state) = &self.state {
++            let mut state = turnlilt_core::State::clone(state);
++            state.preferences.hide_shortcut = shortcut;
++            self.state = Some(std::sync::Arc::new(state));
++        }
      }
  
-     func render(problem text: String?) {
-+        if preferences.isSavingShortcut {
-+            modifiers.show(modifiers.indexOfSelectedItem)
-+            key.show(key.indexOfSelectedItem)
-+            modifiers.isEnabled = false
-+            return
-+        }
-         let shortcut = preferences.state?.hideShortcut
-         let index = Self.combinations.firstIndex { $0.modifiers == shortcut?.modifiers }
-         modifiers.show(index.map { $0 + 1 } ?? 0)
+     fn saved_shortcut(&self) -> Option<Shortcut> {

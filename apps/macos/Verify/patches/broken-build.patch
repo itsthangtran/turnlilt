@@ -1,6 +1,8 @@
-diff --git a/apps/macos/Sources/Turnlilt/Planted.swift b/apps/macos/Sources/Turnlilt/Planted.swift
+diff --git a/apps/turnlilt/build.rs b/apps/turnlilt/build.rs
 new file mode 100644
 --- /dev/null
-+++ b/apps/macos/Sources/Turnlilt/Planted.swift
-@@ -0,0 +1,1 @@
-+let planted: Int = "not a number"
++++ b/apps/turnlilt/build.rs
+@@ -0,0 +1,3 @@
++fn main() {
++    panic!("planted");
++}

@@ -19,7 +19,23 @@ use turnlilt_app::reply::Content;
 use turnlilt_app::sample;
 use turnlilt_core::Core;
 
+/// Prints what the test harness prints, because CI and `verify.sh` count the tests in it.
 fn main() {
+    println!("running 1 test");
+    let passed = std::panic::catch_unwind(the_panel_says_and_does_what_the_state_allows).is_ok();
+    let (word, passed, failed) = if passed {
+        ("ok", 1, 0)
+    } else {
+        ("FAILED", 0, 1)
+    };
+    println!("test the_panel_says_and_does_what_the_state_allows ... {word}\n");
+    println!(
+        "test result: {word}. {passed} passed; {failed} failed; 0 ignored; 0 measured; 0 filtered out;"
+    );
+    std::process::exit(if failed == 0 { 0 } else { 101 });
+}
+
+fn the_panel_says_and_does_what_the_state_allows() {
     let main = MainThreadMarker::new().expect("tests without the harness run on the main thread");
     let _app = NSApplication::sharedApplication(main);
     let profile = tempfile::tempdir().unwrap();
@@ -123,7 +139,6 @@ fn main() {
     let children = self::children(&view);
     assert_eq!(names(&children, "AXButton"), ["Hide Suggestions"]);
     assert!(!window.isVisible(), "a reply never reveals the panel");
-    println!("the live panel: ok");
 }
 
 fn children(view: &NSView) -> Vec<Retained<AnyObject>> {

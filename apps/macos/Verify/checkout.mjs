@@ -7,7 +7,7 @@ import path from 'node:path';
 import { capture, must } from './processes.mjs';
 import { CI_ENV, SUITES } from './suites.mjs';
 
-const IGNORED_PRODUCTS = /^apps\/macos\/(?:\.build|\.swiftpm|Generated)\/|(?:^|\/)\.DS_Store$/;
+const IGNORED_PRODUCTS = /^apps\/(?:macos|turnlilt)\/\.build\/|(?:^|\/)\.DS_Store$/;
 
 /** Why a clean `git status` in `root` does not mean that the files are those of the commit, or null. */
 export function hiddenChange(root, inputs) {
@@ -96,10 +96,10 @@ export function ciChange(workflow, pinned) {
   const env = Object.entries(CI_ENV).map(([name, value]) => `  ${name}: ${/^\d+$/.test(value) ? `"${value}"` : value}\n`).join('');
   const expected = [
     `cmd=(${SUITES.core.command.join(' ')})`,
-    `run: ${SUITES.build.command.join(' ')} 2>&1 | tee ci-logs/macos-build.txt`,
+    `run: ${SUITES.build.command.join(' ')} 2>&1 | tee ci-logs/app-build.txt`,
     `${SUITES.capture.command.join(' ')} 2>&1 | tee ci-logs/capture-test.txt`,
-    `run: ${SUITES['capture-lint'].command.join(' ')}`,
-    `${SUITES.swift.command.join(' ')} 2>&1 | tee ci-logs/swift-test.txt`,
+    ...['capture-lint', 'app-lint'].map((id) => `run: ${SUITES[id].command.join(' ')}`),
+    `${SUITES.app.command.join(' ')} 2>&1 | tee ci-logs/app-test.txt`,
   ];
   const trimmed = before.map((line) => line.trim().replace(/^- /, ''));
   return pinned.startsWith(`env:\n${env}defaults:\n`) && expected.every((line) => trimmed.includes(line)) ? null

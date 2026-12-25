@@ -1,11 +1,16 @@
-diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
---- a/apps/macos/Sources/Turnlilt/main.swift
-+++ b/apps/macos/Sources/Turnlilt/main.swift
-@@ -78,6 +78,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
-     private func render() {
-         menu.settings.isEnabled = preferences.state != nil && panel != nil
-         shortcut.register(preferences.state?.hideShortcut)
-+        if preferences.state?.revision ?? 0 > 1 { panel?.panel.orderFrontRegardless() }
-         let conflict = shortcut.status == .unavailable
-             ? shortcut.shortcut.map { "\($0.symbols)\($0.key) is used by macOS or another app. Choose another shortcut in Settings." }
-             : nil
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -308,6 +308,13 @@
+         show_warning(self, self.panel.warning, tx);
+         self.register_shortcut();
+         self.render();
++        let changed = self.preferences().is_some_and(|saved| saved.revision > 1);
++        if let (true, Some(panel)) = (
++            changed,
++            self.native.as_ref().and_then(|native| native.panel.as_ref()),
++        ) {
++            panel.window().orderFrontRegardless();
++        }
+     }
+ 
+     /// Holds the saved shortcut. Tries again when another app had it.

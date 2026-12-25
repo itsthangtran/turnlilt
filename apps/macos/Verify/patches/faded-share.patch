@@ -1,11 +1,11 @@
-diff --git a/apps/macos/Sources/Turnlilt/PanelController.swift b/apps/macos/Sources/Turnlilt/PanelController.swift
---- a/apps/macos/Sources/Turnlilt/PanelController.swift
-+++ b/apps/macos/Sources/Turnlilt/PanelController.swift
-@@ -64,7 +64,6 @@ final class PanelController: NSObject, NSWindowDelegate {
-             settling = nil
-             panel.makeFirstResponder(nil)
+--- a/apps/turnlilt/src/platform/panel.rs
++++ b/apps/turnlilt/src/platform/panel.rs
+@@ -237,7 +237,7 @@
+             self.end_drag();
+             window.makeFirstResponder(None);
              // A fade would leave the reply in the first frames that others see.
--            if presentation == .hiddenForSharing { panel.animationBehavior = .none }
-             panel.orderOut(nil)
-             return
-         }
+-            if self.presentation.get() == Presentation::HiddenForSharing {
++            if false {
+                 window.setAnimationBehavior(NSWindowAnimationBehavior::None);
+             }
+             window.orderOut(None);

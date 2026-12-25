@@ -1,12 +1,12 @@
-diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
---- a/apps/macos/Sources/Turnlilt/main.swift
-+++ b/apps/macos/Sources/Turnlilt/main.swift
-@@ -107,7 +107,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
-     }
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -582,6 +582,9 @@
  
-     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
--        close()
-+        return .terminateCancel
-         Task {
-             await finish()
-             sender.reply(toApplicationShouldTerminate: true)
+     /// Takes everything off the screen, waits for what was accepted and releases the profile.
+     pub(crate) fn quit(&mut self) -> QuitResponse {
++        if !self.quitting {
++            return QuitResponse::Defer;
++        }
+         self.quitting = true;
+         // The sign in the menu bar stays until every input has closed.
+         let _status = self.native.take().map(|native| native.status);

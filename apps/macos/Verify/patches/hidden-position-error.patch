@@ -1,12 +1,11 @@
-diff --git a/apps/macos/Sources/Turnlilt/StatusMenu.swift b/apps/macos/Sources/Turnlilt/StatusMenu.swift
---- a/apps/macos/Sources/Turnlilt/StatusMenu.swift
-+++ b/apps/macos/Sources/Turnlilt/StatusMenu.swift
-@@ -68,7 +68,7 @@ final class StatusMenu {
-         case .read: set(.profile, error.map(Self.message))
-         case .shortcut: set(.shortcutSave, error.map { _ in "Couldn’t save the shortcut. Try again." })
-         case .placement:
--            set(.placementSave, error.map { _ in "Couldn’t save the panel position. Move the panel to try again." })
-+            break
-         }
-     }
- 
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -571,7 +571,7 @@
+                 self.saving_shortcut = false;
+                 self.problems.shortcut_not_saved = failed;
+             }
+-            Request::Placement => self.problems.placement_not_saved = failed,
++            Request::Placement => (),
+             Request::KeepAudio => {
+                 self.settings.saving_keep_audio = false;
+                 self.settings.keep_audio_not_saved = failed;

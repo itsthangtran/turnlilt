@@ -33,14 +33,10 @@ function png(width, height, color) {
 /** A fault whose journey cannot run on this screen would otherwise go stale unnoticed. */
 function testPatches(report) {
   const patches = path.join(import.meta.dirname, 'patches');
-  const inFolder = (folder) => fs.readdirSync(path.join(patches, folder), { withFileTypes: true })
-    .filter((entry) => entry.isFile()).map((entry) => path.join(folder, path.parse(entry.name).name));
-  const rust = inFolder('rust');
-  const files = inFolder('');
-  const used = new Set(['mismatched-core', ...Object.keys(FAULTS), ...Object.entries(SUITE_FAULTS).map(([id, { patch = id }]) => patch)]);
-  report('every patch belongs to a fault', files.toSorted().join() === [...used].toSorted().join()
-    && rust.every((file) => Object.hasOwn(FAULTS, path.basename(file))));
-  for (const id of [...files, ...rust]) {
+  const files = fs.readdirSync(patches).map((file) => path.parse(file).name);
+  const used = new Set([...Object.keys(FAULTS), ...Object.entries(SUITE_FAULTS).map(([id, { patch = id }]) => patch)]);
+  report('every patch belongs to a fault', files.toSorted().join() === [...used].toSorted().join());
+  for (const id of files) {
     report(`${id}.patch applies`, capture('/usr/bin/git', ['apply', '--check', path.join(patches, `${id}.patch`)],
       { cwd: path.join(import.meta.dirname, '../../..') }) !== null);
   }
@@ -49,10 +45,6 @@ function testPatches(report) {
 function testCounts(report) {
   const cargo = (counts, tests = 3) => `running ${tests} tests\ntest result: ok. ${counts}; finished in 0.00s\n`;
   const clean = cargo('3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out');
-  const xctest = (line) => `Test Suite 'All tests' started at 1.\nTest Suite 'All tests' passed at 2.\n\t ${line} (0 unexpected) in 1.0 (1.0) seconds\n`;
-  const testing = (line, tests = '') => `◇ Test run started.\n${tests}${line} after 0.001 seconds.\n`;
-  const none = testing('✔ Test run with 0 tests in 0 suites passed');
-  const four = xctest('Executed 4 tests, with 0 failures');
   // Each row: name, suite, output, then the failed check with passed, failed and skipped, and the exit code.
   for (const [name, id, output, expected, code = 0] of [
     ['clean core output', 'core', clean + clean, [undefined, 6, 0, 0]],
@@ -64,16 +56,8 @@ function testCounts(report) {
     ['core suites without tests', 'core', cargo('0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out', 0), ['tests-ran', 0, 0, 0]],
     ['a core command that fails after its tests', 'core', clean, ['command-succeeded', 3, 0, 0], 101],
     ['an ignored capture test', 'capture', cargo('2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'), ['none-skipped', 2, 0, 1]],
-    ['clean Swift output', 'swift', four + none, [undefined, 4, 0, 0]],
-    ['both Swift test libraries', 'swift', four + testing('✔ Test run with 2 tests in 1 suite passed'), [undefined, 6, 0, 0]],
-    ['a skipped XCTest', 'swift', xctest('Executed 4 tests, with 1 test skipped and 0 failures') + none, ['none-skipped', 3, 0, 1]],
-    ['a skipped Swift Testing test', 'swift', four + testing('✔ Test run with 2 tests in 0 suites passed', '➜ Test later() skipped.\n'), ['none-skipped', 5, 0, 1]],
-    ['a failed Swift Testing test', 'swift', four + testing('✘ Test run with 2 tests in 0 suites failed', '✘ Test bad() failed after 0.001 seconds with 1 issue.\n'), ['none-failed', 5, 1, 0]],
-    ['another word about skipping', 'swift', `${four}${none}2 cases were skipped\n`, ['none-skipped', 4, 0, 1]],
-    ['an XCTest run that crashed', 'swift', `Test Suite 'All tests' started at 1.\n${none}`, ['summary-readable']],
-    ['an XCTest summary in another format', 'swift', xctest('Ran 4 tests, all good') + none, ['summary-readable']],
-    ['a Swift Testing run that crashed', 'swift', `${four}◇ Test run started.\n`, ['summary-readable']],
-    ['Swift suites without tests', 'swift', xctest('Executed 0 tests, with 0 failures') + none, ['tests-ran', 0, 0, 0]],
+    ['a failed app test', 'app', clean + cargo('2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out'), ['none-failed', 5, 1, 0]],
+    ['an app suite that prints no summary', 'app', `${clean}the live panel: ok\nrunning 1 test\n`, ['summary-readable']],
     ['a failed build', 'build', 'error', ['command-succeeded'], 1],
     ['a build without output', 'build', '', ['log-written']],
     ['a clean lint, which has no counts', 'capture-lint', 'Finished', [undefined]],
@@ -87,29 +71,30 @@ function testCiCommands(report, root) {
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
   const pinned = fs.readFileSync(path.join(import.meta.dirname, 'ci-commands.txt'), 'utf8');
   report('ci.yml runs the commands that a complete run repeats', ciChange(workflow, pinned) === null);
-  const mac = '      - name: Swift tests\n';
+  const mac = '      - name: Build and sign app\n';
   const step = (text) => [mac, `      - ${text}\n${mac}`];
   const action = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1';
   for (const [name, noticed, [from, to]] of [
     ['another core command', true, ['-p turnlilt-core)', '--workspace)']],
     ['another argument where the core command runs', true, ['"${cmd[@]}" 2>&1', '"${cmd[@]}" --all-features 2>&1']],
     ['another capture command', true, ['-p turnlilt-capture-macos 2>&1', '-p turnlilt-capture-macos --lib 2>&1']],
+    ['another app lint command', true, ['-p turnlilt-app --all-targets', '-p turnlilt-app']],
     ['another lint command', true, ['-p turnlilt-capture-macos --all-targets', '-p turnlilt-capture-macos']],
-    ['another Swift command', true, ['swift test --package-path', 'swift test --parallel --package-path']],
+    ['another app test command', true, ['-p turnlilt-app 2>&1 | tee ci-logs/app-test', '-p turnlilt-app --lib 2>&1 | tee ci-logs/app-test']],
     ['another build command', true, ['build.sh 2>&1', 'build.sh --release 2>&1']],
     ['another value in the environment', true, ['CARGO_INCREMENTAL: "0"', 'CARGO_INCREMENTAL: "1"']],
     ['a new variable in the environment', true, ['env:\n', 'env:\n  RUSTFLAGS: -Dwarnings\n']],
     ['another shell', true, ['shell: bash', 'shell: sh']],
     ['an environment for the Mac job', true, ['    runs-on: macos-15\n', '    runs-on: macos-15\n    env:\n      SDKROOT: x\n']],
-    ['a new step with cargo run', true, step('run: cargo run -p turnlilt-bindings')],
+    ['a new step with cargo run', true, step('run: cargo run -p turnlilt-app')],
     ['a new step with node', true, step('run: node scripts/check.mjs')],
-    ['a new step with swift build', true, step('run: swift build --package-path apps/macos')],
+    ['a new step with swift build', true, step('run: swift build --package-path apps/other')],
     ['a new step with cargo +nightly test', true, step('run: cargo +nightly test')],
     ['a new named step', true, step('name: More\n        run: |\n          true')],
     ['a new step in braces', true, step('{ run: "true" }')],
     ['a new step with a quoted key', true, step('"run": "true"')],
     ['a renamed job', true, ['  macos-app:\n', '  macos:\n']],
-    ['a test in a Linux job', false, ['  lint:\n', '  more:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: cargo test -p turnlilt-bindings\n\n  lint:\n']],
+    ['a test in a Linux job', false, ['  lint:\n', '  more:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: cargo test -p turnlilt-core\n\n  lint:\n']],
     ['a script in a Linux job', false, ['        run: cargo fmt', '        run: scripts/lint.sh && cargo fmt']],
     ['an action update', false, [action, 'actions/checkout@0000000000000000000000000000000000000000 # v8.0.0']],
     ['a new action with a list', false, step('uses: actions/cache@0 # v9\n        with:\n          path: |\n            a: b\n            c')],

@@ -1,8 +1,6 @@
 /target/
 /apps/macos/.build/
 /apps/turnlilt/.build/
-/apps/macos/.swiftpm/
-/apps/macos/Generated/
 /.evidence/
 # Pinned downloads.
 /.tools/

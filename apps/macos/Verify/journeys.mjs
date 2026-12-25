@@ -389,18 +389,6 @@ export const JOURNEYS = {
     },
   },
 
-  'component-mismatch': {
-    summary: 'An app linked to a core with another interface says so and opens nothing.',
-    mismatched: true,
-    async run(t) {
-      const profile = t.profile('profile');
-      const app = t.launch(profile);
-      checkProblem(t, 'mismatch', await t.step(app, 'inspect'), 'Turnlilt components don’t match. Rebuild the app.');
-      await t.quit(app);
-      t.check('profile-not-created', !t.exists(profile), 'the core was never opened');
-    },
-  },
-
   // Everything below needs an unlocked screen: behind the lock macOS hides what is in a window from
   // Turnlilt Verify, and no app can have the keyboard.
 
@@ -684,7 +672,6 @@ export const FAULTS = {
   'damaged-store-replaced': { journey: 'profile-unreadable', check: 'error-shown' },
   'shared-profile': { journey: 'profile-in-use', check: 'in-use-shown' },
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
-  'accepts-mismatched-core': { journey: 'component-mismatch', check: 'mismatch-shown' },
   'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
   'unread-sentence': { journey: 'readable-samples', check: 'light-three-complete' },
   'position-not-saved': { journey: 'drag-and-relaunch', check: 'position-saved' },

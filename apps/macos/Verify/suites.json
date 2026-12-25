@@ -2,7 +2,7 @@
   "build": {
     "kind": "command",
     "log": "build.log",
-    "command": ["apps/macos/scripts/build.sh"]
+    "command": ["apps/turnlilt/scripts/build.sh"]
   },
   "core": {
     "kind": "test",
@@ -19,10 +19,14 @@
     "log": "capture-lint.log",
     "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-capture-macos", "--all-targets", "--all-features", "--", "-D", "warnings"]
   },
-  "swift": {
+  "app": {
     "kind": "test",
-    "log": "swift-tests.log",
-    "command": ["swift", "test", "--package-path", "apps/macos"],
-    "needs": "build"
+    "log": "app-tests.log",
+    "command": ["cargo", "test", "--locked", "--no-fail-fast", "-p", "turnlilt-app"]
+  },
+  "app-lint": {
+    "kind": "command",
+    "log": "app-lint.log",
+    "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-app", "--all-targets", "--", "-D", "warnings"]
   }
 }
