@@ -2,11 +2,33 @@
 //!
 //! Words are replaced in place, and rows are found by their keys, so whatever the user is reading
 //! stays where it is while text above and below it changes.
+//!
+//! # What the live words need
+//!
+//! The core does not publish the words of a running meeting yet. This is what it has to give, and
+//! the one call that then has to be added.
+//!
+//! - **Call:** `ui.note.hear(generation, &view)` in `Ui::refresh`, after `ui.note.follow(&state)`.
+//!   `follow` must know the meeting first, because `hear` drops the words of any other. So the words
+//!   have to be readable at the same moment as [`State`], for example as
+//!   `State::transcript: Option<Arc<TranscriptView>>` for the meeting in `State::meeting`.
+//! - **View:** all of it every time, as `Transcript::view` returns it, and no differences: every
+//!   final, every open segment that has words, and every gap, also one that is still open.
+//! - **Revision:** grows with every change within one generation. A view that is not newer is
+//!   dropped. A new generation may begin again.
+//! - **Time:** `start_ns` counts from `Meeting::started_at`, which is also what the store saves as
+//!   the start of the session. Without `started_at` the words are dropped.
+//! - **Segment IDs:** stay the same from the first partial to the stored transcript. Rows are found
+//!   by them, so the text that is read stays in place when the meeting ends.
+//! - **Wake:** `Core::on_change` when words changed, a few times a second at most. Every call builds
+//!   the rows of the whole meeting again. Only the newest view counts, so any may be left out.
+//! - **End:** the last words come while the phase is still `Stopping`. Nothing is taken after `Idle`.
+//!   The app then reads `Core::note(outcome.saved.note)` once, which must already have every final.
 
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use rune::{Cx, El, GrowthSpec, HourCycle, ScrollSpec, Tx, col, el, row, text};
+use rune::{Cx, El, GrowthSpec, HourCycle, ScrollSpec, Tx, col, row, text};
 use turnlilt_core::notes::{Note, NoteSummary};
 use turnlilt_core::session::{Generation, MeetingState, NoteId, OutcomeKind, Phase};
 use turnlilt_core::transcript::TranscriptView;
@@ -113,14 +135,17 @@ impl NotePane {
         self.stored = Some(stored.summary);
     }
 
-    /// Shows the newest words of the running meeting. A view that is older than the one shown, or
-    /// that belongs to an earlier meeting, changes nothing.
-    pub fn hear(&mut self, generation: Generation, started_at: i64, transcript: &TranscriptView) {
-        if let Some(live) = &self.live {
-            let shown = (live.generation, live.revision);
-            if (generation, transcript.revision) <= shown {
-                return;
-            }
+    /// Shows the newest words of the meeting that is on. A view that is older than the one shown, or
+    /// that belongs to another or an ended meeting, changes nothing.
+    pub fn hear(&mut self, generation: Generation, transcript: &TranscriptView) {
+        let started_at = self
+            .meeting()
+            .filter(|it| it.generation == generation)
+            .and_then(|it| it.meeting.as_ref()?.started_at);
+        let Some(started_at) = started_at else { return };
+        let shown = self.live.as_ref().map(|live| live.revision);
+        if shown.is_some_and(|shown| transcript.revision <= shown) {
+            return;
         }
         self.live = Some(Live {
             generation,
@@ -128,7 +153,7 @@ impl NotePane {
         });
         self.stored = None;
         self.rows = note::rows(&[Part {
-            started_at,
+            started_at: epoch_ms(started_at),
             ended: false,
             transcript,
         }]);
@@ -180,7 +205,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         None => "Your meeting notes appear here.",
     };
     let has_rows = header.is_some() && !pane.rows.is_empty();
-    let page = focus_first(col(), "stop")
+    let page = focus_first(col(), "transcript")
         .key("note")
         .w_full()
         .h_full()
@@ -190,9 +215,19 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             centered(message(it.sign, &it.title, it.detail.as_deref(), &colors).key("kept-audio"))
                 .pt(12.0)
         }));
+    // The part for reading takes the first focus, also while it is empty. Then no key can stop the
+    // meeting before the user has moved to that button.
+    let reading = col()
+        .key("transcript")
+        .role("region")
+        .label_static("Transcript")
+        .grow(1.0)
+        .w_full()
+        .focusable(true)
+        .focus_ring(2.0, -3.0, colors.base.accent);
     if !has_rows {
         return page.child(
-            el().grow(1.0).w_full().center().padding(24.0).child(
+            reading.center().padding(24.0).child(
                 text(empty)
                     .font(LABEL)
                     .color(colors.base.text_secondary)
@@ -202,12 +237,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         );
     }
     page.child(
-        col()
-            .key("transcript")
-            .role("region")
-            .label_static("Transcript")
-            .grow(1.0)
-            .w_full()
+        reading
             .items_center()
             .scroll(ScrollSpec {
                 stick_bottom: pane.stored.is_none(),

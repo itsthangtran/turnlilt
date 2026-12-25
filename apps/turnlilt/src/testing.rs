@@ -86,6 +86,12 @@ pub fn element(window: &Runtime<Ui>, key: &str) -> Option<ElementInfo> {
     elements.find(|it| it.key.as_deref() == Some(key))
 }
 
+/// The key of the element that has the keyboard.
+pub fn focused(window: &Runtime<Ui>) -> Option<String> {
+    let mut elements = window.elements().into_iter();
+    elements.find(|it| it.focused)?.key
+}
+
 /// Every text that the window draws.
 pub fn words(window: &Runtime<Ui>) -> Vec<String> {
     let elements = window.elements();

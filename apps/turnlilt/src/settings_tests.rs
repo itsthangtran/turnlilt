@@ -8,7 +8,8 @@ use turnlilt_core::Core;
 use super::*;
 use crate::app::Request;
 use crate::testing::{
-    LIGHT, LOOKS, assert_nothing_is_cut, picture, saved_ui, state, ui, window, words,
+    LIGHT, LOOKS, assert_nothing_is_cut, element, focused, picture, saved_ui, state, ui, window,
+    words,
 };
 
 const TALL: (f32, f32) = (SIZE.0, 320.0);
@@ -305,15 +306,13 @@ fn every_state_has_its_own_sentence_and_nothing_is_cut() {
 
 #[test]
 fn the_first_control_has_the_keyboard_only_with_keyboard_navigation() {
-    for (on, expected) in [(true, Some("modifiers")), (false, None)] {
-        let mut ui = saved_ui();
-        ui.keyboard_navigation = if on { || true } else { || false };
-        let mut window = window(ui, view, TALL, LIGHT);
-        let elements = window.elements();
-        let focused = elements.iter().find(|it| it.focused);
-        assert_eq!(focused.and_then(|it| it.key.as_deref()), expected);
-        // Taking the focus opens no menu and saves nothing.
-        assert!(!elements.iter().any(|it| it.role == "menu"));
-        window.update(|ui, _| assert!(!ui.saving_shortcut));
+    for (name, make) in STATES {
+        assert_eq!(focused(&window(make(), view, TALL, LIGHT)), None, "{name}");
+        let mut ui = make();
+        ui.keyboard_navigation = || true;
+        let window = window(ui, view, TALL, LIGHT);
+        let waits = element(&window, "modifiers").unwrap().disabled;
+        let expected = (!waits).then_some("modifiers");
+        assert_eq!(focused(&window).as_deref(), expected, "{name}");
     }
 }

@@ -72,3 +72,7 @@ pub fn open(tx: &mut Tx, id: WindowId) {
     }
     tx.open_shared_window(id.spec());
 }
+
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod tests;
