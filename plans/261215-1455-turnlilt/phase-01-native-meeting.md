@@ -65,19 +65,19 @@ The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers de
 
 ## S01 review
 
-**2026-12-25: author's record, not accepted.** The unlocked journeys now pass, and a fullscreen test call kept the keyboard throughout. The letters in it were synthetic. S01 stays open until the device checks pass and an independent verifier confirms the commit. All replies, meetings and sharing signals were made up. Nothing was recorded or sent.
+**2026-12-25: author's record, not accepted.** The unlocked journeys now pass, and a fullscreen test call kept the keyboard throughout. The letters in it were synthetic, and the call kept the menu bar visible, which is not the usual setup. With the bar hidden nothing is proven. S01 stays open until the device checks pass and an independent verifier confirms the commit. All replies, meetings and sharing signals were made up. Nothing was recorded or sent.
 
-An independent review of `71d1632` failed the locked scope on two points: a display change after Quit had begun could bring the panel back, and `shortcut-change` would have failed on a correct app. Both are fixed, and so are its smaller findings, listed below. A second review, of `606c113`, found that closing Settings could bring the wrong app in front of the call when the user had switched apps meanwhile. That is fixed too.
+An independent review of `71d1632` failed the locked scope on two points: a display change after Quit had begun could bring the panel back, and `shortcut-change` would have failed on a correct app. Both are fixed, and so are its smaller findings, listed below. A second review, of `606c113`, found that closing Settings could bring the wrong app in front of the call when the user had switched apps meanwhile. That is fixed too. A third review, of `4ad2d81`, found the titles of Hide and Stop cut off, two manifest hashes swapped in this record, and the condition on the menu bar left out. All three are corrected.
 
 Runs at the named commits, on macOS 27.3 (26C62), Xcode 27.3 (27C47), Swift 6.4.4, Rust 1.100.1, arm64, one external 1920 × 1080 display:
 
-| Check | Outcome | Manifest SHA-256 (first 16) |
+| Check | Outcome | Run and manifest SHA-256 (first 16) |
 | --- | --- | --- |
-| `verify.sh run @any-screen` at `57273c8` | Pass, 16 journeys with 175 checks | `e93e13fc509597f3` |
-| `verify.sh faults @any-screen` at `727999a` | 30 of 30 planted faults caught, each at its named check | `04356b571a3cd10c` |
-| `verify.sh run @unlocked` at `a92fac7` | Pass, 10 journeys with 143 checks | `165fbf7f6b3a259d` |
-| `verify.sh faults @unlocked` at `a92fac7` | 18 of 18 planted faults caught, each at its named check | `0d760f62f00a5eac` |
-| Core and Swift tests | 55 and 26 passed | |
+| `verify.sh run` at `237551f` | Pass, 26 journeys with 328 checks | `20261225T033053Z-518b91`, `6dfbbc87c560f05f` |
+| `verify.sh faults panel-controls focus focus-returns` at `237551f` | 7 of 7 planted faults caught, each at its named check | `20261225T033450Z-34b962`, `d1ed0cc16414aad3` |
+| `verify.sh faults @unlocked` at `4ad2d81` | 18 of 18 caught, each at its named check | `20261225T024102Z-b79143`, `00d0c7c753f572ab` |
+| `verify.sh faults @any-screen` at `4ad2d81` | 30 of 30 caught, each at its named check | `20261225T025444Z-b37ced`, `5814138d3dc5ff77` |
+| Core and Swift tests | 55 and 27 passed | |
 
 | Finding | Change | Fails without it |
 | --- | --- | --- |
@@ -91,6 +91,8 @@ Runs at the named commits, on macOS 27.3 (26C62), Xcode 27.3 (27C47), Swift 6.4.
 | No fault for the waiting state on retry | Restored | Fault `retry-looks-idle` |
 | Settings showed a new shortcut for a moment before it was saved, found by the first unlocked run | The controls show, and tell VoiceOver, only the saved value | `testSettingsShowOnlyTheCommittedShortcut`, fault `early-shortcut` |
 | Settings pulled the user out of a fullscreen call when it was open in another Space, and closing it left the keyboard there | It comes to the Space the user is in | Fault `settings-stay-behind` |
+| The titles of Hide and Stop were cut off | Their frames include the margin that AppKit keeps around a button | `testTitlesOfTheButtonsAreNotCut` |
+| No check closed Settings while the panel was hidden | Tests only. The app was correct. | Fault `closing-reveals` |
 
 Settings hides the app when it closes, so macOS gives the keyboard to the app that the user was in last. The panel and the sharing warning cannot be hidden this way, which `testClosingSettingsHidesTheAppButNeverThePanel` checks. `focus-returns` opens Settings from one app, moves to the call, returns and closes, and the call gets the keyboard. The journey activates Turnlilt itself, because macOS does not bring Settings to the front for an accessibility press. That a real click does so is a device check.
 
@@ -99,6 +101,7 @@ Behind the lock macOS shows the verification app the menu and the size of each w
 **Device checks, not run:**
 
 - Real typing in a fullscreen call while the panel changes, with real clicks and a mouse drag. The `focus` journey uses synthetic letters and accessibility actions.
+- A fullscreen call with the menu bar hidden, which is the usual setup: the call keeps the keyboard while the panel changes and after Settings closes.
 - Choosing Settings… with a real click during a fullscreen call: the window comes to the front in the same Space.
 - Pressing the Hide shortcut in another app, and Return and Escape in the warning.
 - Unplugging and reconnecting a second display while the panel is visible and hidden, and a Mac with a camera display. Display choice is tested with made-up display lists only.
