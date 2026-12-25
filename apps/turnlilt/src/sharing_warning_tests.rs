@@ -95,7 +95,7 @@ fn show_can_be_chosen_with_the_keyboard() {
         window.key(KeyEvent::from(Key::Tab));
         window.frame(0.0);
         assert!(element(window, "show").unwrap().focused);
-        window.key(KeyEvent::from(Key::Char(' ')));
+        window.key(KeyEvent::from(Key::Text(" ".into())));
         window.frame(0.0);
     });
     finished(&mut app, true, "Space");
