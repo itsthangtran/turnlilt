@@ -584,13 +584,13 @@ fn at_the_end_the_newest_words_stay_in_view() {
 
 #[test]
 fn stop_has_the_keyboard_only_with_keyboard_navigation() {
-    let cases: [(fn() -> bool, Ui, Option<&str>); 3] = [
-        (|| true, live(Phase::Recording, None, talk()), Some("stop")),
-        (|| false, live(Phase::Recording, None, talk()), None),
-        (|| true, stored(SessionState::Saved, talk(), None), None),
+    let cases = [
+        (true, live(Phase::Recording, None, talk()), Some("stop")),
+        (false, live(Phase::Recording, None, talk()), None),
+        (true, stored(SessionState::Saved, talk(), None), None),
     ];
-    for (navigation, mut ui, expected) in cases {
-        ui.keyboard_navigation = navigation;
+    for (on, mut ui, expected) in cases {
+        ui.keyboard_navigation = if on { || true } else { || false };
         let window = shown(ui, LIGHT);
         let elements = window.elements();
         let focused = elements.iter().find(|it| it.focused);
