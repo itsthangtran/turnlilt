@@ -74,17 +74,37 @@ pub const fn rgb(value: u32) -> Color {
 
 pub const RADIUS: f32 = 12.0;
 
-pub const OPENER: TextStyle = style(22.0, 29.0, 500.0);
-pub const FOLLOW: TextStyle = style(19.0, 26.0, 400.0);
-pub const CONTEXT: TextStyle = style(11.0, 14.0, 400.0);
-pub const BODY: TextStyle = style(13.0, 16.0, 400.0);
+/// A size of text, also for the panel in AppKit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextSize {
+    pub size: f64,
+    pub line_height: f64,
+    pub medium: bool,
+}
 
-pub const fn style(size: f32, line_height: f32, weight: f32) -> TextStyle {
-    TextStyle {
+pub const OPENER_SIZE: TextSize = text_size(22.0, 29.0, true);
+pub const FOLLOW_SIZE: TextSize = text_size(19.0, 26.0, false);
+pub const CONTEXT_SIZE: TextSize = text_size(11.0, 14.0, false);
+
+const fn text_size(size: f64, line_height: f64, medium: bool) -> TextSize {
+    TextSize {
         size,
-        weight,
-        family: Family::Sans,
         line_height,
+        medium,
+    }
+}
+
+pub const OPENER: TextStyle = style(OPENER_SIZE);
+pub const FOLLOW: TextStyle = style(FOLLOW_SIZE);
+pub const CONTEXT: TextStyle = style(CONTEXT_SIZE);
+pub const BODY: TextStyle = style(text_size(13.0, 16.0, false));
+
+const fn style(size: TextSize) -> TextStyle {
+    TextStyle {
+        size: size.size as f32,
+        weight: if size.medium { 500.0 } else { 400.0 },
+        family: Family::Sans,
+        line_height: size.line_height as f32,
         ..rune::tok::type_::BODY
     }
 }

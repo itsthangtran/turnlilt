@@ -42,7 +42,8 @@ fn during(phase: Phase, problem: Option<Problem>) -> Ui {
         source,
         state: InputState::Open,
     };
-    let mut state = MeetingState {
+    let mut state = core_state();
+    state.meeting = MeetingState {
         revision: 1,
         generation: Generation(1),
         phase,
@@ -55,7 +56,7 @@ fn during(phase: Phase, problem: Option<Problem>) -> Ui {
         switch: None,
     };
     if phase != Phase::Idle {
-        state.meeting = Some(Meeting {
+        state.meeting.meeting = Some(Meeting {
             title: "Weekly Sync".into(),
             saved: None,
             started_at: Some(at(0)),
@@ -63,8 +64,12 @@ fn during(phase: Phase, problem: Option<Problem>) -> Ui {
     }
     let mut ui = ui(Path::new("none"));
     ui.note.offset = Some(0);
-    ui.note.meeting = Some(state);
+    ui.note.state = Some(Arc::new(state));
     ui
+}
+
+fn newest(ui: &mut Ui) -> &mut State {
+    Arc::make_mut(ui.note.state.as_mut().unwrap())
 }
 
 fn live(phase: Phase, problem: Option<Problem>, words: Vec<Segment>) -> Ui {
@@ -124,7 +129,7 @@ const STATES: [(&str, fn() -> Ui, &[&str]); 17] = [
     ("saving", || live(Phase::Stopping, None, talk()), &["Saving…"]),
     ("saved", || {
         let mut ui = stored(SessionState::Saved, talk(), None);
-        ui.note.meeting.as_mut().unwrap().outcome = Some(outcome(NoteId([1; 16])));
+        newest(&mut ui).meeting.outcome = Some(outcome(NoteId([1; 16])));
         ui
     }, &["Saved · 42 min"]),
     ("reopened", || stored(SessionState::Saved, talk(), None), &["Mon, 14 Dec · 10:00–10:42"]),
@@ -141,7 +146,7 @@ const STATES: [(&str, fn() -> Ui, &[&str]); 17] = [
     }, &[LONG]),
     ("kept-audio", || {
         let mut ui = stored(SessionState::Saved, talk(), None);
-        ui.note.kept_audio = vec![KeptAudio { last_written: Some(at(0)), bytes: 48_000_000 }];
+        newest(&mut ui).kept_audio = vec![KeptAudio { last_written: Some(at(0)), bytes: 48_000_000 }];
         ui
     }, &["Audio was kept without its note.", "Recorded until Mon, 14 Dec, 10:00 · 48 MB. It’s still on this Mac."]),
 ];
@@ -171,7 +176,7 @@ fn every_state_says_what_is_true_and_cuts_nothing() {
             }
             assert_nothing_is_cut(&window, SIZE.0);
             let stops = window.find_by_role("button", "Stop Meeting").is_ok();
-            let phase = window.state.note.meeting.as_ref().map(|it| it.phase);
+            let phase = window.state.note.meeting().map(|it| it.phase);
             let runs = matches!(phase, Some(Phase::Preparing | Phase::Recording));
             assert_eq!(stops, runs, "{name}");
         }
@@ -187,7 +192,7 @@ fn every_state_says_what_is_true_and_cuts_nothing() {
 fn the_outcome_of_another_meeting_is_not_shown() {
     let mut ui = stored(SessionState::Saved, talk(), None);
     let other = outcome(NoteId([9; 16]));
-    ui.note.meeting.as_mut().unwrap().outcome = Some(other);
+    newest(&mut ui).meeting.outcome = Some(other);
     let words = words(&shown(ui, false));
     assert!(!words.iter().any(|it| it == "Saved · 42 min"));
 }
@@ -235,13 +240,17 @@ fn saved_note() -> Note {
 fn the_window_follows_a_meeting_and_reads_its_note_once_it_ended() {
     let mut pane = NotePane::default();
     let mut state = core_state();
-    assert_eq!(pane.follow(&state), None);
+    assert_eq!(pane.follow(&Arc::new(state.clone())), None);
     pane.opened(Ok(Some(saved_note())));
     assert!(!pane.rows().is_empty(), "the newest note is reopened");
 
-    state.meeting = during(Phase::Recording, None).note.meeting.unwrap();
+    state.meeting = during(Phase::Recording, None)
+        .note
+        .meeting()
+        .unwrap()
+        .clone();
     state.meeting.revision = 2;
-    assert_eq!(pane.follow(&state), None);
+    assert_eq!(pane.follow(&Arc::new(state.clone())), None);
     assert!(pane.rows().is_empty(), "the old words are gone");
     pane.opened(Ok(Some(saved_note())));
     assert!(
@@ -257,10 +266,18 @@ fn the_window_follows_a_meeting_and_reads_its_note_once_it_ended() {
     ended.meeting.meeting = None;
     let note = NoteId([1; 16]);
     ended.meeting.outcome = Some(outcome(note));
-    assert_eq!(pane.follow(&ended), Some(note));
-    assert_eq!(pane.follow(&ended), None, "it is read once");
+    assert_eq!(pane.follow(&Arc::new(ended.clone())), Some(note));
+    assert_eq!(
+        pane.follow(&Arc::new(ended.clone())),
+        None,
+        "it is read once"
+    );
     assert_eq!(pane.rows().len(), heard, "the words stay until it is read");
-    assert_eq!(pane.follow(&state), None, "an older state changes nothing");
+    assert_eq!(
+        pane.follow(&Arc::new(state.clone())),
+        None,
+        "an older state changes nothing"
+    );
     assert!(!pane.records());
     let clock = Clock {
         offset: Some(0),
@@ -283,7 +300,7 @@ fn a_meeting_that_was_not_saved_has_no_note_to_read() {
     let mut lost = outcome(NoteId([1; 16]));
     lost.kind = OutcomeKind::NotSaved;
     state.meeting.outcome = Some(lost);
-    assert_eq!(pane.follow(&state), None);
+    assert_eq!(pane.follow(&Arc::new(state.clone())), None);
 }
 
 // Reading position

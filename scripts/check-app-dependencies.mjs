@@ -28,7 +28,8 @@ const REVIEWED = new Set([
   'rune-shell', 'rune-staging', 'rune-svg', 'rune-text', 'rune-text-fonts', 'rune-text-raster', 'rune-text-types',
   'rune-transfer', 'rune-unicode', 'rune-vector', 'rune-window', 'bytemuck', 'libc', 'procwatch', 'raw-window-handle',
   // AppKit, called from src/platform
-  'block2', 'objc2', 'objc2-app-kit', 'objc2-core-foundation', 'objc2-encode', 'objc2-foundation',
+  'block2', 'objc2', 'objc2-app-kit', 'objc2-core-foundation', 'objc2-core-graphics', 'objc2-encode', 'objc2-foundation',
+  'objc2-quartz-core',
 ]);
 
 const LICENSES = new Set([

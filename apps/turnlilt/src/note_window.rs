@@ -3,6 +3,7 @@
 //! Words are replaced in place, and rows are found by their keys, so whatever the user is reading
 //! stays where it is while text above and below it changes.
 
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use rune::{Cx, El, GrowthSpec, HourCycle, ScrollSpec, Tx, col, el, row, text};
@@ -18,7 +19,7 @@ use crate::meeting_text;
 use crate::note::{
     self, Clock, Content, Header, Missing, Part, Row, SpeechState, epoch_ms, gap_text, speaker,
 };
-use turnlilt_core::{CoreError, KeptAudio, State};
+use turnlilt_core::{CoreError, State};
 
 pub const SIZE: (f32, f32) = (760.0, 640.0);
 pub const MIN_SIZE: (f32, f32) = (480.0, 400.0);
@@ -31,9 +32,7 @@ const LINE: f32 = 56.0;
 #[derive(Default)]
 pub struct NotePane {
     /// The newest state of the core.
-    pub meeting: Option<MeetingState>,
-    /// Recordings that no note knows about.
-    pub kept_audio: Vec<KeptAudio>,
+    state: Option<Arc<State>>,
     stored: Option<NoteSummary>,
     /// The newest note is there but cannot be read.
     unreadable: bool,
@@ -50,9 +49,9 @@ struct Live {
 
 impl NotePane {
     /// Takes a state of the core. Returns the note to read once a meeting has ended.
-    pub fn follow(&mut self, state: &State) -> Option<NoteId> {
+    pub fn follow(&mut self, state: &Arc<State>) -> Option<NoteId> {
         let new = &state.meeting;
-        let old = self.meeting.as_ref();
+        let old = self.meeting();
         if old.is_some_and(|old| old.revision > new.revision) {
             return None;
         }
@@ -62,8 +61,7 @@ impl NotePane {
         if new.phase != Phase::Idle && shown != Some(new.generation) {
             self.clear();
         }
-        self.meeting = Some(new.clone());
-        self.kept_audio.clone_from(&state.kept_audio);
+        self.state = Some(Arc::clone(state));
         let outcome = new.outcome.as_ref().filter(|_| has_ended)?;
         (outcome.kind != OutcomeKind::NotSaved).then_some(outcome.saved.note)
     }
@@ -75,9 +73,12 @@ impl NotePane {
         self.rows.clear();
     }
 
+    fn meeting(&self) -> Option<&MeetingState> {
+        self.state.as_ref().map(|state| &state.meeting)
+    }
+
     fn records(&self) -> bool {
-        let phase = self.meeting.as_ref().map(|it| it.phase);
-        phase.is_some_and(|phase| phase != Phase::Idle)
+        self.meeting().is_some_and(|it| it.phase != Phase::Idle)
     }
 
     /// The answer to a request for a note. A meeting that started in between keeps the window.
@@ -137,7 +138,7 @@ impl NotePane {
     }
 
     fn header(&self, clock: &Clock, now: SystemTime) -> Option<Header> {
-        let meeting = self.meeting.as_ref();
+        let meeting = self.meeting();
         if let Some(live) = meeting.and_then(|state| note::live_header(state, now)) {
             return Some(live);
         }
@@ -160,15 +161,17 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let now_ms = epoch_ms(now);
     let pane = &ui.note;
     if let Some(started) = pane
-        .meeting
-        .as_ref()
+        .meeting()
         .and_then(|it| it.meeting.as_ref()?.started_at)
     {
         // The line says whole minutes, so it changes once a minute.
         let passed = now_ms - epoch_ms(started);
         cx.wake_at_unix(now_ms + 60_000 - passed.rem_euclid(60_000));
     }
-    let kept = note::kept_audio(&pane.kept_audio, &clock, now);
+    let kept = pane
+        .state
+        .as_ref()
+        .and_then(|state| note::kept_audio(&state.kept_audio, &clock, now));
     let header = pane.header(&clock, now);
     let empty = match &header {
         Some(header) => header.empty,

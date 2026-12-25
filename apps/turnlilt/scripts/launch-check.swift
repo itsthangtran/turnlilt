@@ -44,6 +44,7 @@ guard wait(20, for: { !app.isRunning || layers(of: app.processIdentifier).contai
 }
 _ = wait(2, for: { false })
 let items = layers(of: app.processIdentifier).filter { $0 == menuBar }.count
+let panels = layers(of: app.processIdentifier).filter { $0 == Int(CGWindowLevelForKey(.floatingWindow)) }.count
 print("info window layers: \(layers(of: app.processIdentifier))")
 guard FileManager.default.fileExists(atPath: profile.appendingPathComponent("turnlilt.sqlite3").path) else {
     app.terminate()
@@ -60,4 +61,5 @@ guard app.terminationReason == .exit, app.terminationStatus == 0 else {
     fail("the app ended with \(app.terminationReason.rawValue), status \(app.terminationStatus)")
 }
 guard items == 1 else { fail("\(items) menu bar items, expected 1") }
-print("ok   started, one menu bar item, profile opened, not active, clean quit")
+guard panels == 1 else { fail("\(panels) panels, expected 1") }
+print("ok   started, one menu bar item, one panel, profile opened, not active, clean quit")

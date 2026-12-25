@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/platform/panel/content.rs
++++ b/apps/turnlilt/src/platform/panel/content.rs
+@@ -523,7 +523,7 @@
+         let focused = [&state.hide, &state.stop]
+             .iter()
+             .any(|button| button.ivars().focused.get());
+-        let show = state.hovered.get() || focused;
++        let show = state.hovered.get() || (false && focused);
+         if show == state.controls_shown.get() {
+             return;
+         }

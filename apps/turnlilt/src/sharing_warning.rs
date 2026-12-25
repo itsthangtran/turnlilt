@@ -7,7 +7,7 @@
 use rune::{
     Align, Cx, El, MacWindowOptions, SharedWindowSpec, Tx, WindowHandle, WindowOptions, col, text,
 };
-use turnlilt_core::{PanelEvent, PanelState};
+use turnlilt_core::PanelEvent;
 
 use crate::app::Ui;
 use crate::controls::{Colors, HELP, STRONG, button, default_button};
@@ -58,6 +58,12 @@ fn spec(warning: u64) -> SharedWindowSpec<Ui> {
         )
         .min_size((SIZE.0, 0.0))
         .fit_content_height()
+        .centered()
+        .on_created(|window| {
+            if let Some(number) = window.window_number() {
+                platform::keep_when_hidden(number);
+            }
+        })
         .on_close(|ui, tx| {
             if let Some(warning) = asked(tx.window_key()) {
                 answer(ui, warning, false, tx);
@@ -79,15 +85,6 @@ fn answer(ui: &mut Ui, warning: u64, show: bool, tx: &mut Tx) {
         PanelEvent::CancelShow { warning }
     };
     ui.panel_event(event, tx);
-}
-
-impl Ui {
-    /// Reports something about the panel to the core, and follows what the core then allows.
-    pub fn panel_event(&mut self, event: PanelEvent, tx: &mut Tx) -> Option<PanelState> {
-        let state = self.core.as_ref()?.panel_event(event);
-        show_warning(self, state.warning, tx);
-        Some(state)
-    }
 }
 
 pub fn view(_: &Ui, cx: &mut Cx<Ui>) -> El {

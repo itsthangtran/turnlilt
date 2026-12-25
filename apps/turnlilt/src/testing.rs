@@ -1,10 +1,11 @@
 //! Draws windows without a screen. It proves layout and words, never focus.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use rune::tooling::HeadlessStepperConfig;
 use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
-use turnlilt_core::Core;
+use turnlilt_core::{Core, State};
 
 use crate::app::Ui;
 use crate::launch::LaunchOptions;
@@ -18,12 +19,17 @@ pub fn ui(profile: &Path) -> Ui {
     })
 }
 
+/// The state of the core that the app shows, to change it.
+pub fn state(ui: &mut Ui) -> &mut State {
+    Arc::make_mut(ui.state.as_mut().unwrap())
+}
+
 /// A window with the preferences of a new profile.
 pub fn saved_ui() -> Ui {
     let profile = tempfile::tempdir().unwrap();
     let core = Core::open(profile.path()).unwrap();
     let mut ui = ui(profile.path());
-    ui.preferences = Some(core.preferences().unwrap());
+    ui.state = Some(core.state());
     ui
 }
 

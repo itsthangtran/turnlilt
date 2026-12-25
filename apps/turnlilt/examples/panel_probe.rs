@@ -1,10 +1,12 @@
 //! Measures a Rune overlay as the live panel. Prints one line per finding and ends by itself.
 //!
-//!   panel_probe [--described] [--stress-seconds 20] [--idle-seconds 10]
+//!   panel_probe [--window | [--faint] [--described]] [--stress-seconds 20] [--idle-seconds 10]
 //!
 //! It opens a panel, so it needs an unlocked screen and a quiet Mac. It registers no shortcut,
 //! reads only its own process and never stays: a hard deadline ends it. `--described` gives every
-//! element its own role description, which may avoid the deadlock of Rune issue 11862.
+//! element its own role description, which may avoid the deadlock of Rune issue 11862. `--faint`
+//! draws Hide and Stop at an opacity of 0.02 instead of 0, because Rune leaves everything up to 0.01
+//! out of the accessibility tree. `--window` checks an ordinary window with one button instead.
 //!
 //! Exit codes: 0 measured, 1 a requirement failed, 3 the main thread hung.
 #![allow(unsafe_code)] // sends AppKit messages to accessibility objects without a Rust type
@@ -24,14 +26,17 @@ use objc2_foundation::{NSArray, NSOperationQueue, NSPoint, NSRect, NSSize, NSStr
 use rune::{App, AppSpec, Cx, El, OverlayHandle, OverlayOptions, OverlaySpec, col, el, row, text};
 use turnlilt_app::theme::{self, Palette};
 
+const WINDOW: &str = "Turnlilt window probe";
 const HANG: Duration = Duration::from_secs(5);
 /// A longer wait on Hide, Show or Stop is a failed requirement.
 const STALL: Duration = Duration::from_millis(100);
 const DEADLINE: Duration = Duration::from_secs(180);
 
 static DESCRIBED: AtomicBool = AtomicBool::new(false);
+static FAINT: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
 static STOPS: AtomicU64 = AtomicU64::new(0);
+static SAVES: AtomicU64 = AtomicU64::new(0);
 static HIDES: AtomicU64 = AtomicU64::new(0);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static STAGE: Mutex<&str> = Mutex::new("launch");
@@ -103,7 +108,11 @@ fn view(reply: &Reply, cx: &mut Cx<Reply>) -> El {
         .child(
             row()
                 .gap(6.0)
-                .opacity(if shown { 1.0 } else { 0.0 })
+                .opacity(match (shown, FAINT.load(Relaxed)) {
+                    (true, _) => 1.0,
+                    (false, true) => 0.02,
+                    (false, false) => 0.0,
+                })
                 .child(button(0, "Hide", "Hide Suggestions", &HIDES))
                 .child(button(1, "Stop", "Stop Meeting", &STOPS)),
         );
@@ -299,6 +308,123 @@ fn worst(times: &mut [Duration]) -> String {
     )
 }
 
+/// What assistive technology and the outside journeys need of a button. False without one.
+fn controls(number: isize, name: &'static str, count: &'static AtomicU64) -> bool {
+    stage("tree");
+    let found = wait_until(HANG, || {
+        on_main(move |main| find(&panel(main, number), name).is_some())
+    });
+    let tree = on_main(move |main| {
+        let mut lines = Vec::new();
+        walk(&panel(main, number), &mut |object| {
+            let parts = ["role", "roleDescription", "label", "title", "value"];
+            lines.push(parts.map(|part| string(object, part)).join(" | "));
+        });
+        lines
+    });
+    for line in &tree {
+        println!("info element: {line}");
+    }
+    check(
+        "button in the tree",
+        found.is_some(),
+        format!("{} elements", tree.len()),
+    );
+    if found.is_none() {
+        return false;
+    }
+
+    stage("hit test");
+    let (hit, right) = on_main(move |main| {
+        let window = panel(main, number);
+        let Some(button) = find(&window, name) else {
+            return ("the button is gone".into(), false);
+        };
+        // SAFETY: the frame of an element, then the element at its center.
+        let (center, hit) = unsafe {
+            let frame: NSRect = msg_send![&*button, accessibilityFrame];
+            let center = NSPoint::new(
+                frame.origin.x + frame.size.width / 2.0,
+                frame.origin.y + frame.size.height / 2.0,
+            );
+            let hit: Option<Retained<AnyObject>> =
+                msg_send![&*window, accessibilityHitTest: center];
+            (center, hit)
+        };
+        let bounds = window.frame();
+        let (x, y) = (center.x - bounds.origin.x, center.y - bounds.origin.y);
+        let inside =
+            (0.0..bounds.size.width).contains(&x) && (0.0..bounds.size.height).contains(&y);
+        let hit = hit.map(|hit| string(&hit, "label") + &string(&hit, "title"));
+        let right = inside && hit.as_deref() == Some(name);
+        (
+            format!("found {hit:?}, frame inside the window: {inside}"),
+            right,
+        )
+    });
+    check("hit test at the button", right, hit);
+
+    stage("press and focus");
+    let before = count.load(Relaxed);
+    let taken = press(number, name);
+    let ran = wait_until(HANG, || count.load(Relaxed) > before);
+    check(
+        "press through accessibility",
+        ran.is_some(),
+        format!("accepted {taken}, ran after {ran:.1?}"),
+    );
+    on_main(move |main| {
+        if let Some(button) = find(&panel(main, number), name) {
+            // SAFETY: a setter of every element.
+            let () = unsafe { msg_send![&*button, setAccessibilityFocused: true] };
+        }
+    });
+    let focused = wait_until(Duration::from_secs(1), || {
+        on_main(move |main| {
+            // SAFETY: a getter of every element.
+            find(&panel(main, number), name)
+                .is_some_and(|button| unsafe { msg_send![&*button, isAccessibilityFocused] })
+        })
+    });
+    check(
+        "focus through accessibility",
+        focused.is_some(),
+        format!("after {focused:.1?}"),
+    );
+    true
+}
+
+fn window_view(_: &(), _: &mut Cx<()>) -> El {
+    col().w_full().h_full().padding(24.0).child(
+        el().key("save")
+            .px(12.0)
+            .h(24.0)
+            .label("Save")
+            .focusable(true)
+            .on_press(|_: &mut ()| {
+                SAVES.fetch_add(1, Relaxed);
+            })
+            .child(text("Save").a11y_hidden()),
+    )
+}
+
+fn ordinary_window() {
+    stage("open the window");
+    let number = || {
+        on_main(|main| {
+            let windows = NSApplication::sharedApplication(main).windows();
+            let mut visible = windows
+                .iter()
+                .filter(|window| window.isVisible() && window.title().to_string() == WINDOW);
+            visible.next().map(|window| window.windowNumber())
+        })
+    };
+    if wait_until(HANG, || number().is_some()).is_none() {
+        return check("window", false, "not visible");
+    }
+    controls(number().expect("seen just now"), "Save", &SAVES);
+}
+
 fn scenario(handle: &OverlayHandle<Reply>, started: Instant, stress: Duration, still: Duration) {
     stage("first show");
     handle.show();
@@ -345,113 +471,44 @@ fn scenario(handle: &OverlayHandle<Reply>, started: Instant, stress: Duration, s
     });
     check("properties", right, facts);
 
-    stage("tree");
-    let reads = wait_until(HANG, || {
-        on_main(move |main| find(&panel(main, number), "Stop Meeting").is_some())
-    });
-    let tree = on_main(move |main| {
-        let mut lines = Vec::new();
-        walk(&panel(main, number), &mut |object| {
-            lines.push(
-                ["role", "roleDescription", "label", "title", "value"]
-                    .map(|name| string(object, name))
-                    .join(" | "),
-            );
-        });
-        lines
-    });
-    for line in &tree {
-        println!("info element: {line}");
+    if !controls(number, "Stop Meeting", &STOPS) {
+        return println!("info no Stop button, so nothing that needs one was checked");
     }
-    check(
-        "tree while Hide and Stop are transparent",
-        reads.is_some(),
-        format!("{} elements", tree.len()),
-    );
-
-    stage("hit test");
-    let hit = on_main(move |main| {
-        let panel = panel(main, number);
-        let Some(button) = find(&panel, "Stop Meeting") else {
-            return "no button".into();
-        };
-        // SAFETY: the frame of an element, then the element at its center.
-        unsafe {
-            let frame: NSRect = msg_send![&*button, accessibilityFrame];
-            let center = NSPoint::new(
-                frame.origin.x + frame.size.width / 2.0,
-                frame.origin.y + frame.size.height / 2.0,
-            );
-            let bounds = panel.frame();
-            let (x, y) = (center.x - bounds.origin.x, center.y - bounds.origin.y);
-            let inside =
-                (0.0..bounds.size.width).contains(&x) && (0.0..bounds.size.height).contains(&y);
-            let hit: Option<Retained<AnyObject>> = msg_send![&*panel, accessibilityHitTest: center];
-            let name = hit
-                .map(|hit| string(&hit, "label") + &string(&hit, "title"))
-                .unwrap_or_default();
-            format!("{name} (inside the panel: {inside})")
-        }
-    });
-    check(
-        "hit test at Stop",
-        hit.starts_with("Stop Meeting") && hit.ends_with("true)"),
-        hit,
-    );
-
-    stage("press and focus");
-    let before = STOPS.load(Relaxed);
-    let taken = press(number, "Stop Meeting");
-    let ran = wait_until(HANG, || STOPS.load(Relaxed) > before);
-    check(
-        "press through accessibility",
-        ran.is_some_and(|time| time < STALL),
-        format!("accepted {taken}, ran after {ran:.1?}"),
-    );
-    on_main(move |main| {
-        if let Some(button) = find(&panel(main, number), "Hide Suggestions") {
-            // SAFETY: a setter of every element.
-            let () = unsafe { msg_send![&*button, setAccessibilityFocused: true] };
-        }
-    });
-    let focused = wait_until(Duration::from_secs(1), || {
-        on_main(move |main| {
-            // SAFETY: a getter of every element.
-            find(&panel(main, number), "Hide Suggestions")
-                .is_some_and(|button| unsafe { msg_send![&*button, isAccessibilityFocused] })
-        })
-    });
     let quiet = on_main(|main| {
         let app = NSApplication::sharedApplication(main);
         !app.isActive() && app.keyWindow().is_none()
     });
-    check(
-        "focus through accessibility",
-        focused.is_some(),
-        format!("after {focused:.1?}"),
-    );
     check("the app stays inactive without a key window", quiet, quiet);
 
     stage("hide, show and stop");
     let (mut hides, mut shows, mut stops) = (Vec::new(), Vec::new(), Vec::new());
     let visible = move || on_main(move |main| panel(main, number).isVisible());
+    let mut finished = true;
     let stall = longest_stall(|| {
         for _ in 0..40 {
-            let start = Instant::now();
             handle.hide();
-            wait_until(HANG, || !visible()).unwrap_or_else(|| hung());
-            hides.push(start.elapsed());
-            let start = Instant::now();
+            let hide = wait_until(HANG, || !visible());
             handle.show();
-            wait_until(HANG, visible).unwrap_or_else(|| hung());
-            shows.push(start.elapsed());
+            let show = wait_until(HANG, visible);
             let (start, before) = (Instant::now(), STOPS.load(Relaxed));
             press(number, "Stop Meeting");
-            wait_until(HANG, || STOPS.load(Relaxed) > before).unwrap_or_else(|| hung());
-            stops.push(start.elapsed());
+            let stop = wait_until(HANG, || STOPS.load(Relaxed) > before).map(|_| start.elapsed());
+            let (Some(hide), Some(show), Some(stop)) = (hide, show, stop) else {
+                // The main thread still answers, or `on_main` would have ended the probe.
+                println!("info gave up: hide {hide:?}, show {show:?}, stop {stop:?}");
+                finished = false;
+                return;
+            };
+            hides.push(hide);
+            shows.push(show);
+            stops.push(stop);
             sleep(Duration::from_millis(50));
         }
     });
+    check("40 rounds of hide, show and stop", finished, finished);
+    if hides.is_empty() {
+        return;
+    }
     for (name, times) in [
         ("hide", &mut hides),
         ("show", &mut shows),
@@ -558,6 +615,10 @@ fn main() {
         seconds("--stress-seconds", 20),
         seconds("--idle-seconds", 10),
     );
+    FAINT.store(
+        arguments.iter().any(|argument| argument == "--faint"),
+        Relaxed,
+    );
     DESCRIBED.store(
         arguments.iter().any(|argument| argument == "--described"),
         Relaxed,
@@ -570,15 +631,23 @@ fn main() {
         );
         process::exit(3);
     });
-    let spec = AppSpec::without_init("Turnlilt panel probe", (100.0, 100.0), |_: &(), _| el());
-    let mut app = App::new(AppSpec {
+    let spec = AppSpec::without_init(WINDOW, (320.0, 120.0), window_view);
+    let app = App::new(AppSpec {
         families: ("system-ui", "ui-monospace"),
         ..spec
     })
     .accessory()
-    .windowless()
     .args([])
     .init(|| ());
+    if arguments.iter().any(|argument| argument == "--window") {
+        thread::spawn(|| {
+            ordinary_window();
+            process::exit(i32::from(FAILED.load(Relaxed)));
+        });
+        app.run();
+        return;
+    }
+    let mut app = app.windowless();
     let spec = OverlaySpec::new("panel", (440.0, 260.0), view)
         .interactive(true)
         .options(OverlayOptions::default())

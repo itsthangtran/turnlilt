@@ -1,20 +1,22 @@
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::sync::mpsc::{Sender, channel};
+use std::time::{Duration, Instant};
 
-use rune::Runtime;
+use rune::{App, AppSpec, Env, Runtime};
 use turnlilt_core::Core;
 
 use super::*;
-use crate::disk::{Answer, Disk};
-use crate::testing::{assert_nothing_is_cut, picture, saved_ui, settle, ui, window, words};
+use crate::app::Request;
+use crate::testing::{assert_nothing_is_cut, picture, saved_ui, state, ui, window, words};
 
 const TALL: (f32, f32) = (SIZE.0, 320.0);
 
-/// Settings on a real core. Answers wait in the channel, so a test sees the time in between.
+/// Settings in the app on a real core. The saver waits for the test, so that a test sees the time
+/// in between.
 struct Live {
+    /// Dropped first, because the window then waits for the saver.
+    go_on: Option<Sender<()>>,
     window: Runtime<Ui>,
-    answers: Receiver<Answer>,
     core: Arc<Core>,
     _profile: tempfile::TempDir,
 }
@@ -22,47 +24,60 @@ struct Live {
 impl Live {
     fn open() -> Self {
         let profile = tempfile::tempdir().unwrap();
-        let core = Arc::new(Core::open(profile.path()).unwrap());
-        let (tell, answers) = channel();
-        let mut ui = ui(profile.path());
-        ui.preferences = Some(core.preferences().unwrap());
-        let done = move |answer| tell.send(answer).unwrap();
-        ui.disk = Some(Disk::start(Arc::clone(&core), done).unwrap());
-        Self {
-            window: window(ui, view, TALL, false),
-            answers,
+        let app = App::new(AppSpec::new("Turnlilt", TALL, || ui("none".as_ref()), view));
+        let handle = app.handle();
+        let mut window = app.headless_runtime(TALL, Env::default());
+        let core = Core::open(profile.path());
+        window.update(|ui, tx| {
+            ui.app = Some(handle);
+            ui.opened(core, tx);
+        });
+        let core = Arc::clone(window.state.core.as_ref().unwrap());
+        let mut live = Self {
+            window,
             core,
+            go_on: None,
             _profile: profile,
-        }
+        };
+        live.draw();
+        live
+    }
+
+    fn draw(&mut self) {
+        crate::testing::settle(&mut self.window);
     }
 
     fn pick(&mut self, control: &str, item: Option<&str>) {
+        let (go_on, wait) = channel::<()>();
+        let saver = self.window.state.saver.as_ref().unwrap();
+        saver.save(move |_, _| wait.recv(), |_| {});
+        self.go_on = Some(go_on);
         self.window.click_by_role("combobox", control);
         self.window.resolve_popup(item).unwrap();
-        settle(&mut self.window);
+        self.draw();
     }
 
-    fn answered(&self) -> (Change, Result<Preferences, CoreError>) {
-        match self.answers.recv_timeout(Duration::from_secs(10)).unwrap() {
-            Answer::Saved(change, result) => (change, result),
-            other => panic!("{other:?}"),
-        }
+    fn saving(&self) -> bool {
+        let ui = &self.window.state;
+        ui.saving_shortcut || ui.settings.saving_keep_audio
     }
 
+    /// Lets the saver work and waits for its answer.
     fn answer(&mut self) {
-        let (change, result) = self.answered();
-        self.reply(change, result);
+        assert!(self.saving());
+        self.go_on = None;
+        let late = Instant::now() + Duration::from_secs(20);
+        while self.saving() {
+            assert!(Instant::now() < late, "no answer");
+            std::thread::sleep(Duration::from_millis(1));
+            self.draw();
+        }
+        self.draw();
     }
 
-    fn reply(&mut self, change: Change, result: Result<Preferences, CoreError>) {
-        self.window.update(|ui, _| ui.saved(change, result));
-        settle(&mut self.window);
-    }
-
-    fn fail(&mut self) {
-        let (change, _) = self.answered();
-        let error = self.core.set_hide_shortcut("", None).unwrap_err();
-        self.reply(change, Err(error));
+    fn fail(&mut self, request: Request) {
+        self.window.update(|ui, tx| ui.saved(request, true, tx));
+        self.draw();
     }
 
     fn control(&self, name: &str) -> (String, bool) {
@@ -110,8 +125,15 @@ fn only_the_saved_shortcut_is_shown_and_only_its_controls_wait() {
 #[test]
 fn a_failed_save_keeps_the_saved_value_and_choosing_again_retries() {
     let mut live = Live::open();
-    live.pick("Shortcut key", Some("J"));
-    live.fail();
+    let refused = Shortcut {
+        key: 'J',
+        control: false,
+        command: false,
+        ..Shortcut::DEFAULT
+    };
+    live.window
+        .update(|ui, _| ui.set_hide_shortcut(Some(refused)));
+    live.answer();
     assert_eq!(live.control("Shortcut key"), ("H".to_owned(), true));
     assert!(live.says(FAILED));
     live.pick("Shortcut key", Some("K"));
@@ -147,7 +169,7 @@ fn a_dismissed_menu_changes_nothing() {
         live.pick(control, None);
         assert!(live.control(control).1, "{control} saves nothing");
     }
-    assert!(live.answers.try_recv().is_err());
+    assert!(!live.saving());
 }
 
 #[test]
@@ -165,7 +187,7 @@ fn every_menu_checks_the_saved_value_and_every_choice_is_valid() {
         live.window.resolve_popup(None).unwrap();
     }
     assert!(MODIFIERS.iter().all(Shortcut::is_valid));
-    let mut shown: Vec<_> = MODIFIERS.iter().map(symbols).collect();
+    let mut shown: Vec<_> = MODIFIERS.iter().map(modifiers).collect();
     shown.sort();
     shown.dedup();
     assert_eq!(shown.len(), MODIFIERS.len());
@@ -189,8 +211,7 @@ fn keep_audio_saves_every_value_and_says_what_it_means_for_playback() {
         let days = title.strip_suffix(" Days");
         assert!(plays && days.is_none_or(|days| audio_help(value).contains(days)));
     }
-    live.pick("Keep audio", Some("7 Days"));
-    live.fail();
+    live.fail(Request::KeepAudio);
     assert!(live.says(NOT_KEPT) && !live.says(FAILED));
     assert_eq!(live.control("Keep audio"), (OFF.to_owned(), true));
     live.pick("Keep audio", Some("7 Days"));
@@ -202,7 +223,10 @@ fn keep_audio_saves_every_value_and_says_what_it_means_for_playback() {
 fn changes_accepted_before_quit_are_saved() {
     let mut live = Live::open();
     live.pick("Shortcut key", Some("J"));
-    live.window.update(|ui, _| ui.disk = None);
+    live.go_on = None;
+    live.window.update(|ui, _| {
+        ui.quit();
+    });
     assert_eq!(live.shortcut().unwrap().key, 'J');
 }
 
@@ -221,33 +245,32 @@ const STATES: [(&str, fn() -> Ui); 6] = [
     ("saved", saved_ui),
     ("saving", || {
         let mut ui = saved_ui();
-        ui.settings.shortcut.running = true;
-        ui.settings.keep_audio.running = true;
+        ui.saving_shortcut = true;
+        ui.settings.saving_keep_audio = true;
         ui
     }),
     ("failed", || {
         let mut ui = saved_ui();
-        ui.settings.shortcut.failed = true;
-        ui.settings.keep_audio.failed = true;
+        ui.problems.shortcut_not_saved = true;
+        ui.settings.keep_audio_not_saved = true;
         ui
     }),
     ("conflict", || {
         let mut ui = saved_ui();
-        ui.shortcut_taken = true;
-        ui.preferences.as_mut().unwrap().keep_audio = KeepAudio::Days90;
+        ui.problems.shortcut_taken = Some(Shortcut::DEFAULT);
+        state(&mut ui).preferences.keep_audio = KeepAudio::Days90;
         ui
     }),
     ("off", || {
         let mut ui = saved_ui();
-        let preferences = ui.preferences.as_mut().unwrap();
+        let preferences = &mut state(&mut ui).preferences;
         preferences.hide_shortcut = None;
         preferences.keep_audio = KeepAudio::UntilDeleted;
-        ui.shortcut_taken = true;
         ui
     }),
     ("no-profile", || {
         let mut ui = ui(std::path::Path::new("none"));
-        ui.problem = Some(crate::messages::REQUEST_FAILED);
+        ui.problems.profile = Some(crate::messages::UNEXPECTED);
         ui
     }),
 ];
@@ -261,10 +284,10 @@ fn every_state_has_its_own_sentence_and_nothing_is_cut() {
         Some(FAILED),
         Some(conflict),
         None,
-        Some(crate::messages::REQUEST_FAILED),
+        Some(crate::messages::UNEXPECTED),
     ];
     for ((name, make), sentence) in STATES.into_iter().zip(sentences) {
-        assert_eq!(make().shortcut_problem().as_deref(), sentence, "{name}");
+        assert_eq!(make().problem().as_deref(), sentence, "{name}");
         for dark in [false, true] {
             let window = window(make(), view, TALL, dark);
             assert_nothing_is_cut(&window, TALL.0);

@@ -56,6 +56,7 @@ impl WindowId {
         // Comes to the Space the user is in. Otherwise it would pull the user out of a fullscreen
         // call, and closing it would leave the keyboard in another Space.
         spec.chrome(TITLED)
+            .centered()
             .macos_window(
                 MacWindowOptions::default().collection_behavior(platform::MOVE_TO_ACTIVE_SPACE),
             )

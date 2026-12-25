@@ -3,7 +3,6 @@
 
 pub mod app;
 pub mod controls;
-pub mod disk;
 pub mod launch;
 pub mod meeting_text;
 pub mod messages;
@@ -12,6 +11,9 @@ pub mod note;
 mod note_samples;
 pub mod note_window;
 pub mod platform;
+pub mod reply;
+pub mod sample;
+pub mod saver;
 pub mod settings;
 pub mod sharing_warning;
 #[cfg(test)]

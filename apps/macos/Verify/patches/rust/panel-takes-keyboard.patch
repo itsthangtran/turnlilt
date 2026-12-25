@@ -1,0 +1,20 @@
+--- a/apps/turnlilt/src/platform/panel.rs
++++ b/apps/turnlilt/src/platform/panel.rs
+@@ -57,7 +57,7 @@
+     impl PanelWindow {
+         #[unsafe(method(canBecomeKeyWindow))]
+         fn can_become_key(&self) -> bool {
+-            false
++            true
+         }
+ 
+         #[unsafe(method(canBecomeMainWindow))]
+@@ -227,7 +227,7 @@
+             NSWindowAnimationBehavior::UtilityWindow
+         });
+         if !window.isVisible() {
+-            window.orderFrontRegardless();
++            window.makeKeyAndOrderFront(None);
+         }
+     }
+ 

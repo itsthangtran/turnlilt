@@ -1,14 +1,11 @@
 //! Settings: the shortcut for Hide Suggestions, and how long new recordings keep their audio. The
 //! controls show what the core has saved, never what the user just asked for.
 
-use std::borrow::Cow;
-
 use rune::{Cx, El, PopupMenu, Tx, col, el, row, text};
-use turnlilt_core::{CoreError, KeepAudio, Preferences, Shortcut};
+use turnlilt_core::{KeepAudio, Shortcut};
 
 use crate::app::Ui;
 use crate::controls::{Colors, HELP, LABEL, field_problem, pop_up_button};
-use crate::disk::{Change, Job};
 
 pub const SIZE: (f32, f32) = (560.0, 200.0);
 const LABELS: f32 = 176.0;
@@ -16,18 +13,12 @@ const LABELS: f32 = 176.0;
 /// What Settings knows beyond the saved preferences.
 #[derive(Debug, Default)]
 pub struct Settings {
-    pub shortcut: Save,
-    pub keep_audio: Save,
+    /// A Keep Audio change waits for the core.
+    pub saving_keep_audio: bool,
+    /// Stays until a save works. Choosing again is the only way to retry.
+    pub keep_audio_not_saved: bool,
     /// The last saved key, which stays in its menu while the shortcut is off.
     key: Option<char>,
-}
-
-/// One setting on its way to the disk. Choosing a value again is the only way to retry, and a
-/// failure stays until a save works.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Save {
-    pub running: bool,
-    pub failed: bool,
 }
 
 /// Every combination with Control or Command, simplest first.
@@ -81,15 +72,11 @@ fn keys() -> impl Iterator<Item = char> {
     ('A'..='Z').chain('0'..='9')
 }
 
-/// "⌃⇧⌘".
-pub fn symbols(shortcut: &Shortcut) -> String {
-    held(shortcut).map(|(symbol, _)| symbol).collect()
-}
-
 /// "⌃⇧⌘  Control-Shift-Command".
 fn modifiers(shortcut: &Shortcut) -> String {
+    let symbols: String = held(shortcut).map(|(symbol, _)| symbol).collect();
     let words: Vec<_> = held(shortcut).map(|(_, word)| word).collect();
-    format!("{}  {}", symbols(shortcut), words.join("-"))
+    format!("{symbols}  {}", words.join("-"))
 }
 
 fn held(shortcut: &Shortcut) -> impl Iterator<Item = (char, &'static str)> {
@@ -124,69 +111,26 @@ const fn audio_help(keep_audio: KeepAudio) -> &'static str {
 }
 
 impl Ui {
-    /// Asks the core to save a setting. Ignored while the last choice for it is being saved.
-    pub fn choose(&mut self, change: Change) {
-        let (Some(disk), Some(preferences)) = (&self.disk, &self.preferences) else {
-            return;
-        };
-        let save = match change {
-            Change::HideShortcut(_) => &mut self.settings.shortcut,
-            Change::KeepAudio(_) => &mut self.settings.keep_audio,
-        };
-        if save.running {
-            return;
+    fn choose_shortcut(&mut self, shortcut: Option<Shortcut>) {
+        if let Some(saved) = self.saved_shortcut() {
+            self.settings.key = Some(saved.key);
         }
-        save.running = true;
-        if let Some(shortcut) = preferences.hide_shortcut {
-            self.settings.key = Some(shortcut.key);
-        }
-        disk.submit(Job::Save(change));
+        self.set_hide_shortcut(shortcut);
     }
 
-    /// The core answered a [`Self::choose`].
-    pub fn saved(&mut self, change: Change, result: Result<Preferences, CoreError>) {
-        let save = match change {
-            Change::HideShortcut(_) => &mut self.settings.shortcut,
-            Change::KeepAudio(_) => &mut self.settings.keep_audio,
-        };
-        *save = Save {
-            running: false,
-            failed: result.is_err(),
-        };
-        if let Ok(preferences) = result {
-            self.changed(preferences);
-        }
-    }
-
-    /// What is wrong with the profile or the shortcut. One at a time, the most serious first.
-    pub fn shortcut_problem(&self) -> Option<Cow<'static, str>> {
-        if let Some(problem) = self.problem {
-            return Some(problem.into());
-        }
-        if self.settings.shortcut.failed {
-            return Some("Couldn’t save the shortcut. Try again.".into());
-        }
-        let taken = self.preferences.as_ref()?.hide_shortcut?;
-        self.shortcut_taken.then(|| {
-            format!(
-                "{}{} is used by macOS or another app. Choose another shortcut in Settings.",
-                symbols(&taken),
-                taken.key
-            )
-            .into()
-        })
+    fn saved_shortcut(&self) -> Option<Shortcut> {
+        self.preferences()?.hide_shortcut
     }
 
     pub fn keep_audio_problem(&self) -> Option<&'static str> {
         self.settings
-            .keep_audio
-            .failed
+            .keep_audio_not_saved
             .then_some("Couldn’t save this setting. Try again.")
     }
 
     fn shortcut_key(&self) -> char {
-        let saved = self.preferences.as_ref().and_then(|it| it.hide_shortcut);
-        saved.map_or(self.settings.key.unwrap_or('A'), |shortcut| shortcut.key)
+        self.saved_shortcut()
+            .map_or(self.settings.key.unwrap_or('A'), |shortcut| shortcut.key)
     }
 
     fn choose_modifiers(&mut self, picked: &str) {
@@ -202,19 +146,19 @@ impl Ui {
                 })
             }
         };
-        self.choose(Change::HideShortcut(shortcut));
+        self.choose_shortcut(shortcut);
     }
 
     fn choose_key(&mut self, picked: &str) {
-        let saved = self.preferences.as_ref().and_then(|it| it.hide_shortcut);
+        let saved = self.saved_shortcut();
         if let (Some(held), Some(key)) = (saved, picked.chars().next()) {
-            self.choose(Change::HideShortcut(Some(Shortcut { key, ..held })));
+            self.choose_shortcut(Some(Shortcut { key, ..held }));
         }
     }
 
     fn choose_keep_audio(&mut self, picked: &str) {
         if let Some((keep_audio, _)) = KEEP_AUDIO.iter().find(|(_, title)| *title == picked) {
-            self.choose(Change::KeepAudio(*keep_audio));
+            self.set_keep_audio(*keep_audio);
         }
     }
 }
@@ -236,7 +180,7 @@ fn menu(
 }
 
 fn modifiers_menu(ui: &Ui) -> PopupMenu {
-    let saved = ui.preferences.as_ref().and_then(|it| it.hide_shortcut);
+    let saved = ui.saved_shortcut();
     let titles = MODIFIERS.iter().map(modifiers).enumerate();
     let titles = titles.map(|(index, title)| (index.to_string(), title));
     let index = saved.and_then(|saved| {
@@ -259,7 +203,7 @@ fn key_menu(ui: &Ui) -> PopupMenu {
 }
 
 fn keep_audio_title(ui: &Ui) -> &'static str {
-    let saved = ui.preferences.as_ref().map(|it| it.keep_audio);
+    let saved = ui.preferences().map(|it| it.keep_audio);
     let title = KEEP_AUDIO.iter().find(|(value, _)| Some(*value) == saved);
     title.map_or(OFF, |(_, title)| title)
 }
@@ -273,10 +217,10 @@ fn keep_audio_menu(ui: &Ui) -> PopupMenu {
 
 pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let colors = Colors::of(cx);
-    let saved = ui.preferences.as_ref();
+    let saved = ui.preferences();
     let shortcut = saved.and_then(|saved| saved.hide_shortcut);
     let held = shortcut.as_ref().map_or(OFF.to_owned(), modifiers);
-    let ready = saved.is_some() && !ui.settings.shortcut.running;
+    let ready = saved.is_some() && !ui.saving_shortcut;
     let shortcut_controls = row()
         .gap(8.0)
         .child(
@@ -308,7 +252,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             "keep-audio",
             "Keep audio",
             keep_audio_title(ui),
-            saved.is_some() && !ui.settings.keep_audio.running,
+            saved.is_some() && !ui.settings.saving_keep_audio,
             &colors,
         ),
         "keep-audio",
@@ -327,7 +271,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             "Hide Suggestions shortcut:",
             shortcut_controls,
             "Works in every app. It only hides, and never shows them again.",
-            ui.shortcut_problem().as_deref(),
+            ui.problem().as_deref(),
             &colors,
         ))
         .child(setting(

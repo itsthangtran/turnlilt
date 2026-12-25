@@ -1,0 +1,20 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -206,7 +206,7 @@
+             self.subscription = Some(core.on_change(move || app.update(Self::refresh)));
+             let run = Rc::new(sender(&native.app));
+             native.panel = Some(LivePanel::new(native.main, Arc::clone(&core), run));
+-            if self.options.sample_meeting {
++            if true {
+                 native.status.add_sample();
+             }
+         }
+@@ -267,7 +267,7 @@
+             Command::Hide => self.panel_event(PanelEvent::Hide, tx),
+             Command::Show => self.panel_event(PanelEvent::Show, tx),
+             Command::Stop => {
+-                if self.options.sample_meeting {
++                if true {
+                     self.panel_event(self.sample.stop(), tx);
+                 } else if let Some(core) = &self.core {
+                     core.stop_meeting();

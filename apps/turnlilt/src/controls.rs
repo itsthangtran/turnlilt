@@ -78,18 +78,27 @@ impl Colors {
     }
 }
 
-pub const LABEL: TextStyle = theme::style(13.0, 18.0, 400.0);
-pub const STRONG: TextStyle = theme::style(13.0, 18.0, 600.0);
-pub const HELP: TextStyle = theme::style(11.0, 15.0, 400.0);
+const fn style(size: f32, line_height: f32, weight: f32) -> TextStyle {
+    TextStyle {
+        size,
+        weight,
+        line_height,
+        ..theme::BODY
+    }
+}
+
+pub const LABEL: TextStyle = style(13.0, 18.0, 400.0);
+pub const STRONG: TextStyle = style(13.0, 18.0, 600.0);
+pub const HELP: TextStyle = style(11.0, 15.0, 400.0);
 pub const TIME: TextStyle = TextStyle {
     features: "'tnum' 1",
     ..HELP
 };
-pub const SPEAKER: TextStyle = theme::style(12.0, 16.0, 600.0);
-pub const SPEECH: TextStyle = theme::style(14.0, 21.0, 400.0);
+pub const SPEAKER: TextStyle = style(12.0, 16.0, 600.0);
+pub const SPEECH: TextStyle = style(14.0, 21.0, 400.0);
 pub const NOTE_TITLE: TextStyle = TextStyle {
     family: Family::Named("ui-serif, New York"),
-    ..theme::style(26.0, 39.0, 600.0)
+    ..style(26.0, 39.0, 600.0)
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

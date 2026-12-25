@@ -1,0 +1,13 @@
+--- a/apps/turnlilt/src/platform/panel.rs
++++ b/apps/turnlilt/src/platform/panel.rs
+@@ -216,6 +216,10 @@
+         };
+         let frame = displays::unflip(frame, displays::top(self.main));
+         if self.drag.borrow().is_none() && window.frame() != frame {
++            let mut frame = frame;
++            if window.isVisible() {
++                frame.origin = window.frame().origin;
++            }
+             self.placing.set(true);
+             window.setFrame_display(frame, true);
+             self.placing.set(false);
