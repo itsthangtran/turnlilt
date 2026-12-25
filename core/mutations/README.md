@@ -78,7 +78,7 @@ One call to `apply()` can take several steps of the model, for example the last 
 | `IndicatorIsHonest` | `publish()`, computed from the inputs each time | `IndicatorOffAtDeadline` |
 | `StoreReportsTruth` | `finalize_when_ready()`, `end_commits()`. The store tests cover the other half. | `CommitAfterDeadline`, `FinalizeBeforeDrained`, `DrainAfterFailedWrite` |
 | `SavedIsComplete` | `finalized()` | `PartialShownAsSaved` |
-| `OutcomeMatchesStore` | `finalized()` | `RecoverableDataHidden`, `RecoveryPromisedWithoutData`, `LateCommitIgnored` |
+| `OutcomeMatchesStore` | `finalized()` | `RecoverableDataHidden`, `RecoveryPromisedWithoutData`, `LateCommitIgnored`, `LaterOutcomeAcknowledged` |
 | `FinishedSessionIsFinal` | `finalized()`, and no event reaches an ended session | `LateCloseSpoilsNote` |
 | `SwitchKeepsItsOrder` | `request_switch()` | `CompetingSwitchAdmitted` |
 | `CheckOnlyWhileRecording` | `request_switch()`, `drop_unready_switch()` | `SwitchWhilePreparing`, `FaultKeepsSwitch` |
@@ -97,7 +97,7 @@ These rules have no counterpart in the model:
 | --- | --- | --- |
 | `RequestsHaveDeadlines` | Each check, open, close and drain sets its own fixed deadline. The test repeats the limits. | `CloseWithoutDeadline`, `CloseLimitChanged` |
 | `EveryChangeIsPublished` | Clients get each change once, with the next revision. | `ChangeNotPublished` |
-| `ProblemIsExplained` | The state shows exactly the message that fits: first an input that may be open, then a failed Start or refused switch with its reason, then a missing input. | `FailedStartUnexplained`, `LostInputHidesBlockedSwitch`, `WrongReasonShown`, `SleepLeavesMessage` |
+| `ProblemIsExplained` | The state shows exactly the message that fits: first an input that may be open, then a failed Start or refused switch with its reason, then a missing input. A message goes only once the user could see it. | `FailedStartUnexplained`, `LostInputHidesBlockedSwitch`, `WrongReasonShown`, `SleepLeavesMessage`, `HiddenMessageAcknowledged`, `LaterMessageAcknowledged`, `RefusalEndsWithMeeting` |
 | `ConfirmedSetupIsUsed` | Only the inputs that the user selected are checked, and only the destination that they confirmed. The state shows their titles. | `UnselectedInputChecked`, `OtherDestinationRechecked` |
 | `RecordedEndIsTrue` | The store and the user get the times at which the recording began and ended, and the store gets the reason. | `WrongEndTime` |
 | `PanelFollowsMeeting` | The panel stays with its meeting until the outcome is acknowledged. A switch keeps a manual Hide. | `HideLostAtSwitch`, `PanelLeftOpen` |

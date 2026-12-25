@@ -25,6 +25,7 @@ pub enum Step {
     /// Keep Recording for a switch that is over.
     KeepRecordingLate,
     Acknowledge,
+    /// Of the state before the current one.
     AcknowledgeOlder,
     Stop,
     Sleep,
@@ -257,13 +258,15 @@ impl World {
             Step::KeepRecordingLate => self.user(Event::KeepRecording {
                 switch: OperationId(0),
             }),
-            Step::Acknowledge => self.user(Event::Acknowledge { generation }),
+            Step::Acknowledge => {
+                let revision = self.state().revision;
+                self.user(Event::Acknowledge { revision })
+            }
             Step::AcknowledgeOlder => {
-                let Some(older) = generation.0.checked_sub(1) else {
+                let Some(revision) = self.state().revision.checked_sub(1) else {
                     return false;
                 };
-                let generation = Generation(older);
-                self.user(Event::Acknowledge { generation })
+                self.user(Event::Acknowledge { revision })
             }
             Step::Stop => self.user(Event::Stop),
             Step::Sleep => self.user(Event::Sleep),

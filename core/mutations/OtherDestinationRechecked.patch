@@ -3,7 +3,7 @@ The second check is about another destination than the user confirmed.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -751,7 +751,9 @@
+@@ -759,7 +759,9 @@
          } else if result != SaveResult::Complete {
              self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
          } else {

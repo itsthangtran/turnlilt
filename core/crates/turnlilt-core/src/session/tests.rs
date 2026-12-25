@@ -283,6 +283,72 @@ fn a_blocked_switch_is_named_before_a_lost_input_until_it_is_acknowledged() {
 }
 
 #[test]
+fn a_message_behind_an_open_input_survives_the_acknowledgement_of_another() {
+    let microphone_closes = [Closes(Microphone), DeviceReplies(Microphone)];
+    let switch = Step::Switch(SwitchKind::Meeting, Both);
+    let may_be_open = Problem::InputMayBeOpen { source: Microphone };
+
+    // The next meeting did not start.
+    let mut world = recording();
+    play(&mut world, &[switch]);
+    let title = world.state().switch.clone().expect("a switch").title;
+    play(&mut world, &[DestinationChecked(true)]);
+    play(&mut world, &[Step::Deadline(Timer::Close(Microphone))]);
+    play(&mut world, &SAVE[2..]);
+    assert_eq!(problem(&world), Some(may_be_open.clone()));
+    play(&mut world, &[Acknowledge]);
+    assert_eq!(world.state().outcome, None);
+    play(&mut world, &microphone_closes);
+    let source = Microphone;
+    let blocker = Blocker::InputMayBeOpen { source };
+    let not_started = Problem::NextNotStarted { title, blocker };
+    assert_eq!(problem(&world), Some(not_started));
+    play(&mut world, &[Acknowledge]);
+    assert_eq!(problem(&world), None);
+
+    // A switch was refused while the meeting recorded. A fault or sleep may end the meeting before
+    // the user knows.
+    let endings: [&[Step]; 3] = [
+        &[],
+        &[Ends(SystemAudio), DeviceReplies(SystemAudio)],
+        &[Sleep],
+    ];
+    for ending in endings {
+        let mut world = recording();
+        play(&mut world, &[Ends(Microphone), DeviceReplies(Microphone)]);
+        play(&mut world, &[Step::Deadline(Timer::Close(Microphone))]);
+        play(&mut world, &[switch]);
+        let title = world.state().switch.clone().expect("a switch").title;
+        play(&mut world, &[DestinationChecked(false)]);
+        assert_eq!(problem(&world), Some(may_be_open.clone()));
+        play(&mut world, &[Acknowledge]);
+        play(&mut world, ending);
+        play(&mut world, &microphone_closes);
+        let blocker = Blocker::PlaceMissing;
+        let refused = if ending.is_empty() {
+            Problem::SwitchBlocked { title, blocker }
+        } else {
+            Problem::NextNotStarted { title, blocker }
+        };
+        assert_eq!(problem(&world), Some(refused));
+    }
+}
+
+#[test]
+fn a_panel_that_closes_by_itself_leaves_a_message_that_came_later() {
+    let mut world = recording();
+    play(&mut world, &[Step::Switch(SwitchKind::Meeting, Both)]);
+    play(&mut world, &[DestinationChecked(true)]);
+    play(&mut world, &SAVE);
+    let revision = world.state().revision; // The panel shows Saved.
+    play(&mut world, &[DestinationChecked(false)]);
+    stop(&mut world, Event::Acknowledge { revision });
+    assert_eq!(world.state().outcome, None);
+    let message = problem(&world);
+    assert!(matches!(message, Some(Problem::NextNotStarted { .. })));
+}
+
+#[test]
 fn no_title_appears_in_debug_output() {
     let switch = Step::Switch(SwitchKind::Meeting, Both);
     let mut world = World::new(None);
