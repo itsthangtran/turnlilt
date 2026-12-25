@@ -204,10 +204,16 @@ pub(crate) fn during_callback(client: usize, work: impl FnOnce()) {
     enter(client as u64, |_| work());
 }
 
-/// Whether both numbers name the same slot.
+/// Clears the counts of a released slot, like the next input in it. Taking the slot for real would
+/// depend on the other tests.
 #[cfg(test)]
-pub(crate) fn share_a_slot(client: usize, other: usize) -> bool {
-    client % SLOTS == other % SLOTS
+pub(crate) fn reuse_slot(client: usize) {
+    let _table = table();
+    let slot = slot(client as u64);
+    // Otherwise another input has it already and has cleared them.
+    if slot.token.load(Ordering::SeqCst) == 0 {
+        slot.overloads.store(0, Ordering::Relaxed);
+    }
 }
 
 impl Drop for Registration {
