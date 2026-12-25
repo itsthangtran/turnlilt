@@ -74,11 +74,10 @@ Version 3 adds "results", from commands that verify.sh runs itself at the manife
   core   {"outcome": "pass", "passed": 12, "failed": 0, "skipped": 0, "log": "core-tests.log"}
   swift  the same fields, for the Swift tests
   build  {"outcome": "pass", "log": "build.log"}
-The suites are SUITES in apps/macos/Verify/suites.mjs, read from GitHub at the head commit, never
-from the manifest. Any other test suite has the fields of core. One without "count" in that list,
-such as a lint, only passes or fails, and has the fields of build. Its command must not contain the
-word "test", so a test suite cannot lose its count. A new suite needs no change here. Keep one suite
-per line, as this script reads that file as text and does not run it.
+The suites are in apps/macos/Verify/suites.json, which verify.sh also reads. This script takes it
+from GitHub at the head commit, never from the manifest. A suite of kind "test" has the fields of
+core. One of kind "command", such as a lint, only passes or fails, and has the fields of build. A new
+suite needs no change here. Any difference from main's list is printed and needs "checks-changed".
 Ignored and filtered tests count as skipped. Each log is a listed evidence file. This script refuses
 a version 3 pass unless every listed suite and no other has a result, all passed, tests ran in each
 test suite, and none failed or was skipped.
@@ -92,10 +91,16 @@ const FIXES_MAIN = 'fixes-main';
 // Job names in ci.yml. main has no result under a new name, and a missing result refuses every merge.
 // So to rename a job, first merge a gate that accepts both names, at the head and on main. Then
 // rename the job. Remove the old name here once main has a result under the new one.
-const MACOS_JOBS = ['Core (macos-15)', 'Mac build and Swift tests'];
+//
+// Two names in one entry are the same job or suite before and after the app moves from Swift to
+// Rust. Exactly one of them must exist. Second step, once main has a hosted result under the new job
+// name: remove 'Mac build and Swift tests' and 'swift' here, with their self-test cases.
+const MACOS_JOBS = [['Core (macos-15)'], ['Mac build and Swift tests', 'Mac build and tests']];
 const MACOS_LABEL = 'macos-15';
-const SUITE_LIST = 'apps/macos/Verify/suites.mjs';
-const MACOS_SUITES = ['core', 'swift', 'build']; // What the two macOS jobs always run.
+const SUITE_LIST = 'apps/macos/Verify/suites.json';
+const SUITE_FIELDS = ['kind', 'log', 'command', 'needs'];
+/** What the two macOS jobs always run: a kind, then the names of the suite. */
+const MACOS_SUITES = [['command', 'build'], ['test', 'core'], ['test', 'swift', 'app']];
 const GATE_FILES = ['merge-gate.mjs', 'check-repository-rules.mjs'];
 const DESCRIPTION_LIMIT = 140; // GitHub rejects longer status descriptions.
 
@@ -129,8 +134,7 @@ const REFUSALS = {
   'failed-run': 'the run or one of its journeys did not pass',
   'dirty-tree': 'the run did not start from a clean tree',
   'partial-set': 'the run did not cover every journey; run verify.sh run without names',
-  'suites-unreadable': `${SUITE_LIST} at the head commit does not list ${MACOS_SUITES.join(', ')} and any other suite on one line each`,
-  'suite-uncounted': `${SUITE_LIST} at the head commit lists a suite that runs tests without counting them; give it a count`,
+  'suites-invalid': `${SUITE_LIST} must give each suite the kind test or command, a log and a command, and list the build, the core tests and one suite of app tests`,
   'suite-unknown': `the manifest has a result for a suite that ${SUITE_LIST} at the head commit does not list`,
   'results-unproven': 'the manifest does not show every listed suite passing, with tests run and none failed or skipped',
   'missing-file': 'an evidence file is missing',
@@ -249,7 +253,7 @@ function readManifest(file) {
   return { manifest, screen, file: fs.realpathSync(file), hash: sha256(bytes) };
 }
 
-function requireProof(io, pr, { manifest, file: manifestFile }) {
+function requireProof(io, pr, { manifest, file: manifestFile }, checks) {
   const dir = path.dirname(manifestFile);
   if (manifest.kind !== 'run') refuse('wrong-kind');
   if (manifest.outcome !== 'pass') refuse('failed-run');
@@ -261,7 +265,11 @@ function requireProof(io, pr, { manifest, file: manifestFile }) {
   for (const { id } of journeys) {
     if (!files.some((file) => file.path === `${id}/journey.json`)) refuse('missing-file', `${id}/journey.json is not listed`);
   }
-  if (manifest.schemaVersion === 3) requireResults(manifest, readSuites(io, pr));
+  if (manifest.schemaVersion === 3) {
+    const suites = readSuites(io, pr.api, pr.head);
+    requireReviewedSuites(io, pr, suites, checks);
+    requireResults(manifest, suites);
+  }
   for (const { path: name, bytes, sha256: hash } of files) {
     const file = path.resolve(dir, name);
     if (name.startsWith('..') || path.relative(dir, file) !== name) refuse('outside-evidence');
@@ -272,46 +280,62 @@ function requireProof(io, pr, { manifest, file: manifestFile }) {
   }
 }
 
-/**
- * The suites that the runner lists at the head commit, each with whether it runs tests. Without
- * `count` a suite is a command that only passes or fails, so one that runs tests must not lack it.
- * Reads the file as text, because importing it would run the pull request's code here. Any line it
- * cannot read is refused, so no suite is missed.
- */
-function readSuites(io, pr) {
-  const { type, content } = get(io, `${pr.api}/contents/${SUITE_LIST}?ref=${pr.head}`);
-  if (type !== 'file') refuse('suites-unreadable');
+/** The suites that the runner lists at this commit. */
+function readSuites(io, api, ref) {
+  const { type, content } = get(io, `${api}/contents/${SUITE_LIST}?ref=${ref}`);
+  if (type !== 'file') refuse('suites-invalid', type);
   return parseSuites(Buffer.from(content, 'base64').toString('utf8'));
 }
 
 function parseSuites(text) {
-  const list = /^export const SUITES = \{\n(.*?)^\};$/ms.exec(text);
-  if (!list || text.match(/\bSUITES\s*=/g).length !== 1) refuse('suites-unreadable');
-  const suites = list[1].split('\n').filter((line) => line && !line.startsWith('  // ')).map((line) => {
-    const entry = /^ {2}(?:([a-z][a-z0-9]*)|'([a-z][a-z0-9-]*)'): \{ log: .*\},$/.exec(line);
-    if (!entry || line.match(/\blog:/g).length !== 1) refuse('suites-unreadable');
-    const id = entry[1] ?? entry[2];
-    const runsTests = /\bcount:/.test(line);
-    const command = /, command: \[([^\]]*)\]/.exec(line)?.[1] ?? refuse('suites-unreadable');
-    if (!runsTests && (id === 'core' || id === 'swift' || /test/i.test(command))) refuse('suite-uncounted', id);
-    return [id, runsTests];
+  let suites;
+  try {
+    suites = JSON.parse(text) ?? {};
+  } catch {
+    refuse('suites-invalid', 'not JSON');
+  }
+  for (const [id, suite] of Object.entries(suites)) {
+    const { kind, log, command, needs } = suite ?? {};
+    if (!/^[a-z][a-z0-9-]*$/.test(id) || !['test', 'command'].includes(kind) || typeof log !== 'string'
+      || !Array.isArray(command) || !command.length || !command.every((part) => typeof part === 'string')
+      || (needs !== undefined && !Object.hasOwn(suites, needs))
+      || !Object.keys(suite).every((field) => SUITE_FIELDS.includes(field))) refuse('suites-invalid', id);
+  }
+  for (const [kind, ...names] of MACOS_SUITES) {
+    const listed = names.filter((name) => Object.hasOwn(suites, name));
+    if (listed.length !== 1 || suites[listed[0]].kind !== kind) refuse('suites-invalid', names.join(' or '));
+  }
+  return suites;
+}
+
+/** Names every difference from main's list, so that no suite is dropped or weakened unseen. */
+function requireReviewedSuites(io, pr, suites, checks) {
+  const { dir, base } = path.posix.parse(SUITE_LIST);
+  // main has no list until the runner reads it. Remove this case in the second step above.
+  const isOnMain = get(io, `${pr.api}/git/trees/${BASE}:${dir}`).tree.some((entry) => entry.path === base);
+  const before = isOnMain ? readSuites(io, pr.api, BASE) : {};
+  const changes = [...new Set([...Object.keys(before), ...Object.keys(suites)])].flatMap((id) => {
+    if (!Object.hasOwn(suites, id)) return [`removes ${id}`];
+    if (!Object.hasOwn(before, id)) return [`adds ${id} (${suites[id].kind})`];
+    return SUITE_FIELDS.filter((field) => JSON.stringify(before[id][field]) !== JSON.stringify(suites[id][field]))
+      .map((field) => (field === 'kind' ? `changes ${id} from ${before[id].kind} to ${suites[id].kind}` : `changes the ${field} of ${id}`));
   });
-  const byId = new Map(suites);
-  if (byId.size !== suites.length || !MACOS_SUITES.every((id) => byId.has(id))) refuse('suites-unreadable');
-  return byId;
+  if (!changes.length) return;
+  io.say(`Suites compared with ${BASE}: ${changes.join(', ')}.`);
+  if (!checks.includes(CHECKS_CHANGED)) refuse('checks-unreviewed', SUITE_LIST);
 }
 
 /** Requires the test and build results that can stand in for a hosted macOS job. */
 function requireResults({ results, files }, suites) {
-  const unknown = Object.keys(results ?? {}).find((id) => !suites.has(id));
+  const unknown = Object.keys(results ?? {}).find((id) => !Object.hasOwn(suites, id));
   if (unknown) refuse('suite-unknown', unknown);
-  for (const [id, runsTests] of suites) {
+  for (const [id, { kind }] of Object.entries(suites)) {
     const result = results?.[id];
     if (result?.outcome !== 'pass') refuse('results-unproven', id);
     const { passed, failed, skipped } = result;
     const counted = Number.isInteger(passed) && passed > 0 && failed === 0 && skipped === 0;
     const uncounted = [passed, failed, skipped].every((count) => count === undefined);
-    if (!(runsTests ? counted : uncounted)) refuse('results-unproven', `${id} counts`);
+    if (!(kind === 'test' ? counted : uncounted)) refuse('results-unproven', `${id} counts`);
     if (!files.some((file) => file.path === result.log && file.bytes > 0)) refuse('missing-file', `the ${id} log is not listed or is empty`);
   }
 }
@@ -366,7 +390,7 @@ function verdict(io, number, { result, manifest: manifestFile, noAppChange, chec
   };
   const status = statusFor(record);
   if (result === 'pass') {
-    if (proof) requireProof(io, pr, proof);
+    if (proof) requireProof(io, pr, proof, checks);
     requireCoveredFiles(io, pr, record);
     // Without a manifest, the checkout is what ties the verifier's work to this commit.
     if (!proof && (io.git(['rev-parse', 'HEAD']).trim() !== pr.head
@@ -392,7 +416,7 @@ function requireGreenChecks(io, pr, statuses) {
   if (!required.length) refuse('check-missing');
   const runs = getPages(io, `${pr.api}/commits/${pr.head}/check-runs`).flatMap((page) => page.check_runs);
   // requireMacosJobs judges the macOS jobs, whether or not GitHub requires them.
-  for (const { context, app_id: app } of required.filter((check) => !MACOS_JOBS.includes(check.context))) {
+  for (const { context, app_id: app } of required.filter((check) => !MACOS_JOBS.flat().includes(check.context))) {
     const fromApp = app > 0; // otherwise any source may report it
     // A rerun replaces the earlier run, so only the newest one counts.
     const run = runs.filter(({ name, app: source }) => name === context && (!fromApp || source.id === app))
@@ -427,9 +451,12 @@ function attemptState({ status, conclusion, runner_id: runnerId, runner_name: ru
   return conclusion === 'cancelled' && runnerId === 0 && runnerName === '' && Array.isArray(steps) && steps.length === 0 ? 'no-runner' : 'failed';
 }
 
-/** The state of a named job over all its attempts. One without a runner must not hide an earlier failure. */
-function jobState(jobs, name) {
-  const attempts = jobs.filter((job) => job.name === name).sort(byNewest);
+/** The attempts of a job under any of its names, newest first. */
+const attemptsOf = (jobs, names) => jobs.filter((job) => names.includes(job.name)).sort(byNewest);
+
+/** The state of a job over all its attempts. One without a runner must not hide an earlier failure. */
+function jobState(jobs, names) {
+  const attempts = attemptsOf(jobs, names);
   const isOnlyOne = (job) => attempts.filter((other) => other.run_id === job.run_id && other.run_attempt === job.run_attempt).length === 1;
   if (!attempts.every((job) => isOnlyOne(job) && job.labels?.length === 1 && job.labels[0] === MACOS_LABEL)) return 'ambiguous';
   const states = attempts.map(attemptState);
@@ -450,9 +477,9 @@ function newestResults(io, api, runs, { pushesCancel }) {
   for (const [index, run] of runs.entries()) {
     const jobs = readJobs(io, api, run)
       .filter((job) => job.status === 'completed' && !(pushesCancel && wasReplaced(job, run, runs.slice(0, index))));
-    for (const name of MACOS_JOBS) {
-      const state = jobState(jobs, name);
-      if (!results.has(name) && !['missing', 'no-runner'].includes(state)) results.set(name, state === 'success' ? 'success' : 'failed');
+    for (const names of MACOS_JOBS) {
+      const state = jobState(jobs, names);
+      if (!results.has(names) && !['missing', 'no-runner'].includes(state)) results.set(names, state === 'success' ? 'success' : 'failed');
     }
     if (results.size === MACOS_JOBS.length) break;
   }
@@ -479,25 +506,36 @@ function readBranchRuns(io, pr, headRuns) {
 function requireMacosJobs(io, pr, { checks, paths, proof }) {
   const runs = getAll(io, `${pr.api}/${WORKFLOW}?head_sha=${pr.head}`, 'workflow_runs');
   const jobs = runs.flatMap((run) => readJobs(io, pr.api, run));
-  const states = MACOS_JOBS.map((name) => [name, jobState(jobs, name)]);
-  for (const [name, state] of states) {
+  const states = MACOS_JOBS.map((names) => [names, jobState(jobs, names)]);
+  const nameOf = (names) => attemptsOf(jobs, names)[0]?.name ?? names.join(' or ');
+  for (const [names, state] of states) {
+    const name = nameOf(names);
     if (state === 'missing') refuse('macos-missing', name);
     if (state === 'ambiguous') refuse('macos-ambiguous', name);
     if (state === 'running') refuse('macos-running', name);
     if (state === 'failed') refuse('macos-failed', name);
   }
-  const main = newestResults(io, pr.api, readMainRuns(io, pr.api), { pushesCancel: false });
-  const red = MACOS_JOBS.find((name) => main.get(name) === 'failed');
-  if (red && !(checks.includes(FIXES_MAIN) && states.every(([, state]) => state === 'success'))) refuse('main-red', red);
-  const unknown = MACOS_JOBS.find((name) => !main.has(name));
-  if (unknown) refuse('main-unknown', unknown);
-  const starved = states.filter(([, state]) => state !== 'success').map(([name]) => name);
+  const mainRuns = readMainRuns(io, pr.api);
+  const main = newestResults(io, pr.api, mainRuns, { pushesCancel: false });
+  const red = MACOS_JOBS.find((names) => main.get(names) === 'failed');
+  if (red && !(checks.includes(FIXES_MAIN) && states.every(([, state]) => state === 'success'))) refuse('main-red', nameOf(red));
+  const unknown = MACOS_JOBS.find((names) => !main.has(names));
+  if (unknown) refuse('main-unknown', nameOf(unknown));
+  const mainJobs = readJobs(io, pr.api, mainRuns[0]);
+  for (const names of MACOS_JOBS) {
+    const before = attemptsOf(mainJobs, names)[0]?.name;
+    if (before === nameOf(names)) continue;
+    io.say(`Hosted macOS job compared with ${BASE}: ${nameOf(names)} replaces ${before ?? 'none'}.`);
+    if (!checks.includes(CHECKS_CHANGED)) refuse('checks-unreviewed', nameOf(names));
+  }
+  const starved = states.filter(([, state]) => state !== 'success').map(([names]) => names);
   if (!starved.length) return;
   const local = proof ? proof.manifest.schemaVersion === 3 : paths.every((file) => NOT_IN_MACOS_JOBS.some((pattern) => pattern.test(file)));
-  if (!local) refuse('macos-unproven', starved[0]);
+  if (!local) refuse('macos-unproven', nameOf(starved[0]));
   const earlier = newestResults(io, pr.api, readBranchRuns(io, pr, runs), { pushesCancel: true });
-  for (const name of starved) {
-    if (earlier.get(name) === 'failed') refuse('macos-failed-before', name);
+  for (const names of starved) {
+    const name = nameOf(names);
+    if (earlier.get(names) === 'failed') refuse('macos-failed-before', name);
     io.say(`${name} got no runner. ${proof ? 'The local results in the manifest stand in for it.' : 'It uses none of the changed files.'}`);
   }
 }
@@ -508,13 +546,12 @@ function rerunMain(io, { dryRun }) {
   const [run] = readMainRuns(io, api);
   if (!run) refuse('main-unknown');
   const jobs = readJobs(io, api, run);
-  const waiting = MACOS_JOBS.filter((name) => jobState(jobs, name) === 'no-runner');
+  const waiting = MACOS_JOBS.filter((names) => jobState(jobs, names) === 'no-runner').map((names) => attemptsOf(jobs, names)[0]);
   if (!waiting.length) io.say(`Nothing to rerun: every macOS job of ${BASE}'s newest CI run got a runner or does not exist.`);
   else if (run.status !== 'completed') io.say(`${BASE}'s newest CI run has not finished. Try again later.`);
-  else if (dryRun) io.say(`Dry run: would rerun ${waiting.join(' and ')} on ${run.head_sha}.`);
+  else if (dryRun) io.say(`Dry run: would rerun ${waiting.map(({ name }) => name).join(' and ')} on ${run.head_sha}.`);
   else {
-    for (const [index, name] of waiting.entries()) {
-      const { id } = jobs.filter((job) => job.name === name).sort(byNewest)[0];
+    for (const [index, { id, name }] of waiting.entries()) {
       try {
         io.gh(['api', '--method', 'POST', `${api}/actions/jobs/${id}/rerun`]);
       } catch (error) {
@@ -554,7 +591,7 @@ function merge(io, number, { dryRun }) {
   if (record.manifestSha256) {
     proof = readManifest(path.resolve(io.root, record.manifest));
     if (proof.hash !== record.manifestSha256) refuse('tampered-evidence', 'manifest.json');
-    requireProof(io, pr, proof);
+    requireProof(io, pr, proof, record.checks);
   }
   const paths = requireCoveredFiles(io, pr, record);
   requireGreenChecks(io, pr, statuses);
@@ -655,22 +692,24 @@ const ATTEMPTS = {
   skipped: { status: 'completed', conclusion: 'skipped', runner_id: 0, runner_name: '', steps: [] },
 };
 const minute = (count) => new Date(Date.UTC(2026, 0, 1, 0, count)).toISOString();
-const attempt = (id, job, kind, number = 1) => ({ id, run_attempt: number, name: MACOS_JOBS[job], labels: [MACOS_LABEL], ...ATTEMPTS[kind] });
+const attempt = (id, job, kind, number = 1) => ({ id, run_attempt: number, name: MACOS_JOBS[job][0], labels: [MACOS_LABEL], ...ATTEMPTS[kind] });
 /** A CI run that starts at minute `id` of a fixed day. Its jobs end half a minute later. */
 const ciRun = (id, ...kinds) => ({
   id, event: 'push', status: 'completed', head_sha: HEAD, created_at: minute(id), pull_requests: [], head_repository: { id: 3 },
   jobs: kinds.map((kind, job) => ({ ...attempt(id * 10 + job, job, kind), started_at: minute(id), completed_at: minute(id + 0.5) })),
 });
 
-/** suites.mjs with these lines in its list. */
-const suiteList = (...lines) => `/** Suites. */\nexport const SUITES = {\n${lines.map((line) => `  ${line}\n`).join('')}};\n\nexport const other = {\n};\n`;
-const SUITE_LINES = [
-  "build: { log: 'build.log', command: ['build.sh'] },",
-  "core: { log: 'core-tests.log', command: ['cargo', 'test'], count: countCargo },",
-  "swift: { log: 'swift-tests.log', command: ['swift', 'test'], count: countSwift, needs: 'build' },",
-];
-const CAPTURE_LINE = "capture: { log: 'capture-tests.log', command: ['cargo', 'test'], count: countCargo },";
-const LINT_LINE = "'capture-lint': { log: 'capture-lint.log', command: ['cargo', 'clippy', '--all-targets'] },";
+const SUITES = {
+  build: { kind: 'command', log: 'build.log', command: ['build.sh'] },
+  core: { kind: 'test', log: 'core-tests.log', command: ['cargo', 'test'] },
+  swift: { kind: 'test', log: 'swift-tests.log', command: ['swift', 'test'], needs: 'build' },
+};
+const CAPTURE_SUITES = {
+  ...SUITES,
+  capture: { kind: 'test', log: 'capture-tests.log', command: ['cargo', 'test'] },
+  'capture-lint': { kind: 'command', log: 'capture-lint.log', command: ['cargo', 'clippy'] },
+};
+const APP_SUITES = { build: SUITES.build, core: SUITES.core, app: { kind: 'test', log: 'app-tests.log', command: ['cargo', 'test'] } };
 
 /** An acceptable pull request, its evidence and a fake gh and git. A case then breaks one thing. */
 function fakeWorld(dir) {
@@ -686,7 +725,7 @@ function fakeWorld(dir) {
     headRuns: [ciRun(20, 'success', 'success')],
     earlierRuns: [],
     mainRuns: [ciRun(10, 'success', 'success')],
-    suites: { type: 'file', text: suiteList(...SUITE_LINES) },
+    suites: { head: SUITES, main: SUITES, type: 'file' }, // a string is the text of the file
     unlisted: {}, // entries that GitHub counts but does not return, by list
     scripts: GATE_FILES.map((name) => ({ path: name, sha: blobHash(path.join(import.meta.dirname, name)) })),
     checkRuns: [{ id: 10, name: 'Core', status: 'completed', conclusion: 'success', app: { id: 5 } }],
@@ -695,7 +734,7 @@ function fakeWorld(dir) {
     writes: [],
     said: [],
   };
-  const files = ['build.log', 'core-tests.log', 'swift-tests.log', 'capture-tests.log', 'capture-lint.log', ...JOURNEY_IDS.map((id) => `${id}/journey.json`)].map((name) => {
+  const files = ['build.log', 'core-tests.log', 'swift-tests.log', 'capture-tests.log', 'capture-lint.log', 'app-tests.log', ...JOURNEY_IDS.map((id) => `${id}/journey.json`)].map((name) => {
     const data = `evidence for ${name}\n`;
     fs.mkdirSync(path.dirname(world.file(name)), { recursive: true });
     fs.writeFileSync(world.file(name), data);
@@ -706,13 +745,17 @@ function fakeWorld(dir) {
     environment: { screen: 'locked' }, finishedAt: '2020-01-01T00:00:00.000Z',
     journeys: JOURNEY_IDS.map((id) => ({ id, outcome: 'pass' })), files,
   };
+  const suiteFile = (list, type) => ({
+    type, content: Buffer.from(typeof list === 'string' ? list : JSON.stringify(list, null, 2)).toString('base64').replace(/.{60}/g, '$&\n'),
+  });
   const answers = {
     'repos/{owner}/{repo}': () => ({ full_name: 'o/r', owner: { id: 1 } }),
     'repos/o/r/pulls/7': () => world.pr,
     'repos/o/r/git/trees/main:scripts': () => ({ tree: world.scripts }),
     'repos/o/r/branches/main/protection/required_status_checks': () => ({ checks: world.required }),
-    [`repos/o/r/contents/apps/macos/Verify/suites.mjs?ref=${HEAD}`]: () => (
-      { type: world.suites.type, content: Buffer.from(world.suites.text).toString('base64').replace(/.{60}/g, '$&\n') }),
+    [`repos/o/r/contents/apps/macos/Verify/suites.json?ref=${HEAD}`]: () => suiteFile(world.suites.head, world.suites.type),
+    'repos/o/r/contents/apps/macos/Verify/suites.json?ref=main': () => suiteFile(world.suites.main, 'file'),
+    'repos/o/r/git/trees/main:apps/macos/Verify': () => ({ tree: [{ path: 'suites.mjs' }, ...(world.suites.main ? [{ path: 'suites.json' }] : [])] }),
     'repos/o/r/actions/workflows/ci.yml/runs?branch=main': () => ({ workflow_runs: world.mainRuns }),
   };
   const counted = (key, list, first = []) => {
@@ -782,7 +825,7 @@ const version3 = (world) => {
 /** The same for a head commit that has the capture crate and lists its tests and its lint. */
 const withCapture = (world) => {
   version3(world);
-  world.suites.text = suiteList(...SUITE_LINES, '// The capture crate.', CAPTURE_LINE, LINT_LINE);
+  Object.assign(world.suites, { head: CAPTURE_SUITES, main: CAPTURE_SUITES });
   world.manifest.results.capture = { outcome: 'pass', passed: 9, failed: 0, skipped: 0, log: 'capture-tests.log' };
   world.manifest.results['capture-lint'] = { outcome: 'pass', log: 'capture-lint.log' };
 };
@@ -790,10 +833,18 @@ const badResults = (change) => (world) => {
   withCapture(world);
   change(world.manifest.results, world);
 };
-const badSuites = (text, type = 'file') => (world) => {
+const headSuites = (list, type = 'file') => (world) => {
   version3(world);
-  world.suites = { type, text };
+  Object.assign(world.suites, { head: list, type });
 };
+/** The same as version3 for the Rust app, compared with a main that still has the Swift app. */
+const withApp = (world) => {
+  headSuites(APP_SUITES)(world);
+  const { swift, ...others } = world.manifest.results;
+  world.manifest.results = { ...others, app: { ...swift, log: 'app-tests.log' } };
+};
+/** Names the Mac build job of this run as after the move to Rust. */
+const renameJob = (run) => { run.jobs[1].name = MACOS_JOBS[1][1]; };
 
 // [refusal code, what is planted, how, arguments when not a pass with the manifest]
 const VERDICT_CASES = [
@@ -824,35 +875,42 @@ const VERDICT_CASES = [
     delete r.capture;
     Object.assign(w.manifest, { suites: ['core', 'swift', 'build'], SUITES: { core: {}, swift: {}, build: {} } });
   })],
-  ['results-unproven', 'missing result of a suite with a quoted name', (w) => {
-    version3(w);
-    w.suites.text = suiteList(...SUITE_LINES, CAPTURE_LINE.replace('capture', "'speech-model'"));
-  }],
   ...['core', 'swift', 'capture'].map((id) => ['results-unproven', `${id} tests without any count`, badResults((r) => {
     r[id] = { outcome: 'pass', log: r[id].log };
   })]),
   ...['build', 'capture-lint'].flatMap((id) => ['passed', 'failed', 'skipped'].map((field) => [
     'results-unproven', `${id} command with a ${field} count`, badResults((r) => { r[id][field] = 0; })])),
-  ...[SUITE_LINES[1], SUITE_LINES[2], CAPTURE_LINE].map((line) => ['suite-uncounted', `test suite listed without a count: ${line.split(':')[0]}`,
-    badSuites(suiteList(...SUITE_LINES.filter((other) => other !== line), line.replace(/ count: \w+,?/, '')))]),
-  ['suite-uncounted', 'core listed as another command', badSuites(suiteList(SUITE_LINES[0], "core: { log: 'x', command: ['cargo', 'check'] },", SUITE_LINES[2]))],
-  ['suite-uncounted', 'swift listed as another command', badSuites(suiteList(SUITE_LINES[0], SUITE_LINES[1], "swift: { log: 'x', command: ['swift', 'build'] },"))],
-  ['suite-uncounted', 'script that runs tests without a count', badSuites(suiteList(...SUITE_LINES, "speech: { log: 'x', command: ['scripts/runTests.sh'] },"))],
-  ['suites-unreadable', 'suite without a command', badSuites(suiteList(...SUITE_LINES, "speech: { log: 'x' },"))],
   ['suite-unknown', 'capture result at a head commit without the crate', (w) => {
     withCapture(w);
-    w.suites.text = suiteList(...SUITE_LINES);
+    Object.assign(w.suites, { head: SUITES, main: SUITES });
   }],
   ['suite-unknown', 'failed result of an unknown suite', badResults((r) => { r.other = { outcome: 'fail' }; })],
-  ...MACOS_SUITES.map((id) => ['suites-unreadable', `suite list without ${id}`,
-    badSuites(suiteList(...SUITE_LINES.filter((line) => !line.startsWith(id))))]),
-  ['suites-unreadable', 'suite list that is a symlink', badSuites(suiteList(...SUITE_LINES), 'symlink')],
-  ['suites-unreadable', 'file without a suite list', badSuites('export const OTHER = {\n};\n')],
-  ['suites-unreadable', 'second suite list', badSuites(`${suiteList(...SUITE_LINES)}SUITES = {};\n`)],
-  ['suites-unreadable', 'suite listed twice', badSuites(suiteList(...SUITE_LINES, SUITE_LINES[1]))],
-  ['suites-unreadable', 'two suites on one line', badSuites(suiteList(...SUITE_LINES.slice(0, 2), `${SUITE_LINES[2]} ${CAPTURE_LINE}`))],
-  ...['...EXTRA,', "['capture']: { log: 'x' },", 'capture,', 'capture: {', '/* capture */'].map((line) => [
-    'suites-unreadable', `suite list with the line ${line}`, badSuites(suiteList(...SUITE_LINES, line))]),
+  ...Object.keys(SUITES).map((id) => ['suites-invalid', `suite list without ${id}`,
+    headSuites(Object.fromEntries(Object.entries(SUITES).filter(([other]) => other !== id)))]),
+  ...['core', 'swift', 'build'].map((id) => ['suites-invalid', `${id} listed as the other kind`,
+    headSuites({ ...SUITES, [id]: { ...SUITES[id], kind: SUITES[id].kind === 'test' ? 'command' : 'test' } })]),
+  ['suites-invalid', 'both the Swift and the Rust app tests', headSuites({ ...SUITES, app: APP_SUITES.app })],
+  ['suites-invalid', 'Rust app tests listed as a command', headSuites({ ...APP_SUITES, app: { ...APP_SUITES.app, kind: 'command' } })],
+  ['suites-invalid', 'suite list that is a symlink', headSuites(SUITES, 'symlink')],
+  ...['export const SUITES = {};', 'null', '[]', '"build"', '3'].map((text) => ['suites-invalid', `suite list with the text ${text}`, headSuites(text)]),
+  ...[
+    { kind: 'lint' }, { kind: undefined }, { kind: ['test'] }, { count: 'countCargo' }, { skip: true }, { log: undefined }, { log: 3 },
+    { command: undefined }, { command: 'cargo test' }, { command: [] }, { command: ['cargo', 3] }, { needs: 'other' }, { needs: null },
+  ].map((change) => ['suites-invalid', `suite with ${JSON.stringify(change)} for ${Object.keys(change)}`,
+    headSuites({ ...SUITES, speech: { ...SUITES.core, ...change } })]),
+  ['suites-invalid', 'suite that is null', headSuites({ ...SUITES, speech: null })],
+  ['suites-invalid', 'suite name with a space', headSuites({ ...SUITES, 'a b': SUITES.core })],
+  ...[
+    ['removed suite', (w) => { w.suites.main = CAPTURE_SUITES; }],
+    ['suite changed to a command', (w) => {
+      withCapture(w);
+      w.suites.head = { ...CAPTURE_SUITES, capture: { ...CAPTURE_SUITES.capture, kind: 'command' } };
+    }],
+    ['changed suite command', (w) => { w.suites.head = { ...SUITES, core: { ...SUITES.core, command: ['cargo', 'test', '--lib'] } }; }],
+    ['added suite', (w) => { withCapture(w); w.suites.main = SUITES; }],
+    ['first suite list', (w) => { w.suites.main = undefined; }],
+    ['Rust app tests in place of the Swift ones', withApp],
+  ].map(([name, plant]) => ['checks-unreviewed', `${name} without a review`, (w) => { version3(w); plant(w); }]),
   ...['core', 'swift', 'capture'].flatMap((id) => [
     ['results-unproven', `no ${id} tests`, badResults((r) => { r[id].passed = 0; })],
     ['results-unproven', `${id} count as text`, badResults((r) => { r[id].passed = '12'; })],
@@ -1014,7 +1072,7 @@ const MERGE_CASES = [
   ['macos-missing', 'renamed macOS job', (w) => { w.headRuns[0].jobs[1].name = 'Mac build'; }, 'version3'],
   ['macos-missing', 'macOS result from another app', (w) => {
     w.headRuns[0].jobs.pop();
-    w.checkRuns.push({ id: 11, name: MACOS_JOBS[1], status: 'completed', conclusion: 'success', app: { id: 6 } });
+    w.checkRuns.push({ id: 11, name: MACOS_JOBS[1][0], status: 'completed', conclusion: 'success', app: { id: 6 } });
   }, 'version3'],
   ['macos-failed', 'rerun without a runner after a failure', (w) => {
     head('failure', 'success')(w);
@@ -1064,7 +1122,30 @@ const MERGE_CASES = [
   }, 'version3'],
   ['main-unknown', 'no macOS result on main', main(['starved', 'success'], ['queued', 'success'])],
   ['main-unknown', 'no runs on main', main()],
-  ['results-unproven', 'suite listed at the head commit without a result', (w) => { w.suites.text = suiteList(...SUITE_LINES, CAPTURE_LINE); }, 'version3'],
+  ['results-unproven', 'suite listed at the head commit without a result', (w) => {
+    Object.assign(w.suites, { head: CAPTURE_SUITES, main: CAPTURE_SUITES });
+  }, 'version3'],
+  ['checks-unreviewed', 'suite removed from the list after the verdict', (w) => { w.suites.main = CAPTURE_SUITES; }, 'version3'],
+  ['checks-unreviewed', 'renamed macOS job without a review', (w) => renameJob(w.headRuns[0])],
+  ['checks-unreviewed', 'macOS job back under its old name without a review', (w) => renameJob(w.mainRuns[0])],
+  ['macos-ambiguous', 'macOS job under both names', (w) => {
+    w.headRuns[0].jobs.push({ ...w.headRuns[0].jobs[1], id: 300, name: MACOS_JOBS[1][1] });
+  }],
+  ['macos-failed', 'failure under the new job name', (w) => {
+    head('success', 'failure')(w);
+    renameJob(w.headRuns[0]);
+  }, 'version3'],
+  ['macos-failed-before', 'failure under the old job name in an earlier run', (w) => {
+    head('success', 'starved')(w);
+    renameJob(w.headRuns[0]);
+    renameJob(w.mainRuns[0]);
+    w.earlierRuns = [ciRun(19, 'success', 'failure')];
+  }, 'version3'],
+  ['main-red', 'failure under the old job name on main', (w) => {
+    renameJob(w.headRuns[0]);
+    main(['success', 'starved'], ['success', 'failure'])(w);
+    renameJob(w.mainRuns[0]);
+  }],
   ['private-text', 'machine path in the title', (w) => { w.pr.title = `fix ${PRIVATE_PATH}`; }],
   ['private-text', 'email address in a commit message', (w) => { w.commits[0].commit.message += `\n${PRIVATE_EMAIL}`; }],
   ['commits-incomplete', 'commit list cut short', (w) => { w.pr.commits = 2; }],
@@ -1216,8 +1297,8 @@ function selfTest() {
       ['running jobs on main after a green run', 'manifest', main(['running', 'queued'], ['success', 'success'])],
       ['older failure on main before a success', 'manifest', main(['starved', 'success'], ['success', 'failure'], ['failure', 'success'])],
       ['starved job that GitHub still requires', 'version3', (w) => {
-        w.required.push({ context: MACOS_JOBS[0], app_id: 5 });
-        w.checkRuns.push({ id: 11, name: MACOS_JOBS[0], status: 'completed', conclusion: 'cancelled', app: { id: 5 } });
+        w.required.push({ context: MACOS_JOBS[0][0], app_id: 5 });
+        w.checkRuns.push({ id: 11, name: MACOS_JOBS[0][0], status: 'completed', conclusion: 'cancelled', app: { id: 5 } });
         head('starved', 'success')(w);
       }],
       ['fix for a red main', 'manifest', (w) => {
@@ -1276,8 +1357,36 @@ function selfTest() {
       head('starved', 'starved')(world);
       run(world.io, MERGE);
     });
-    // A pull request that changes the shape of the list fails here, before the gate on main refuses every manifest.
-    test('suite list of this checkout', () => parseSuites(fs.readFileSync(path.join(import.meta.dirname, '..', SUITE_LIST), 'utf8')));
+    for (const [name, plant, output] of [
+      ['move of the app to Rust', (w) => { withApp(w); renameJob(w.headRuns[0]); }, [
+        'Suites compared with main: removes swift, adds app (test).',
+        'Hosted macOS job compared with main: Mac build and tests replaces Mac build and Swift tests.']],
+      ['removed test suite and command that became a test', (w) => {
+        const { capture, ...head } = CAPTURE_SUITES;
+        withCapture(w);
+        w.suites.head = { ...head, 'capture-lint': { ...head['capture-lint'], kind: 'test', log: 'capture-tests.log' } };
+        w.manifest.results['capture-lint'] = w.manifest.results.capture;
+        delete w.manifest.results.capture;
+      }, ['Suites compared with main: removes capture, changes capture-lint from command to test, changes the log of capture-lint.']],
+      ['first suite list', (w) => { version3(w); w.suites.main = undefined; }, [
+        'Suites compared with main: adds build (command), adds core (test), adds swift (test).']],
+      ['Rust app after the move', (w) => {
+        withApp(w);
+        w.suites.main = APP_SUITES;
+        renameJob(w.headRuns[0]);
+        renameJob(w.mainRuns[0]);
+      }, []],
+    ]) {
+      test(`accepted ${name}`, (world) => {
+        plant(world);
+        saveManifest(world);
+        const checks = ['--checks', output.length ? `journeys,${CHECKS_CHANGED}` : 'journeys'];
+        run(world.io, ['verdict', '7', '--result', 'pass', ...checks, '--manifest', world.file('manifest.json')]);
+        run(world.io, MERGE);
+        const said = [...new Set(world.said.filter((line) => line.includes('compared with main')))];
+        expect(JSON.stringify(said) === JSON.stringify(output), `said: ${said.join(' ')}`);
+      });
+    }
     test('manifest pass without a finish time after a fail', (world) => {
       delete world.manifest.finishedAt;
       saveManifest(world);
