@@ -17,6 +17,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::error::{CoreError, ErrorCode};
 
+pub use input::{CaptureInput, EndCause, InputEvent, InputProblem, Report};
+
+mod input;
 #[cfg(all(test, loom))]
 mod interleavings;
 #[cfg(all(test, not(loom)))]
@@ -95,7 +98,7 @@ pub enum Push {
 pub struct Batch {
     /// The source's own number for the first frame.
     pub offset: u64,
-    /// When the first frame was captured, in the units of the caller.
+    /// When the first frame was captured, in nanoseconds on the clock that all inputs share.
     pub host_time: u64,
     /// What is missing directly before this batch.
     pub gap: Option<Gap>,
@@ -199,7 +202,13 @@ pub struct Producer {
 
 impl Producer {
     /// Offers one batch. `offset` counts the source's frames and must rise. A jump is a gap.
-    pub fn push(&mut self, samples: &[f32], offset: u64, host_time: u64) -> Push {
+    /// `host_time` is in nanoseconds on one clock that all inputs share. The samples come from an
+    /// iterator, so that the callback can mix channels straight into the ring.
+    pub fn push<I>(&mut self, samples: I, offset: u64, host_time: u64) -> Push
+    where
+        I: IntoIterator<Item = f32, IntoIter: ExactSizeIterator>,
+    {
+        let samples = samples.into_iter();
         let shared = &*self.shared;
         let word = shared.word.load(Ordering::Relaxed);
         let frames = samples.len() as u64;
