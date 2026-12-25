@@ -5,25 +5,32 @@ mod displays;
 mod menu;
 mod observe;
 mod panel;
+mod settings_page;
 mod shortcut;
 
 use std::ptr::NonNull;
+use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSColor,
-    NSModalPanelWindowLevel, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSColor, NSImage,
+    NSImageSymbolConfiguration, NSModalPanelWindowLevel, NSWindow, NSWindowCollectionBehavior,
+    NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
-use objc2_foundation::{NSArray, NSDistributedNotificationCenter, NSString, ns_string};
+use objc2_foundation::{
+    NSArray, NSDistributedNotificationCenter, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer,
+    ns_string,
+};
 use rune::Color;
 
 use crate::theme::Palette;
 pub use menu::{MenuState, StatusItem};
 pub use observe::Observation;
 pub use panel::LivePanel;
+pub use settings_page::open_settings_page;
 pub use shortcut::{HideShortcut, Status as ShortcutStatus};
 
 pub const MOVE_TO_ACTIVE_SPACE: usize = NSWindowCollectionBehavior::MoveToActiveSpace.0;
@@ -133,13 +140,59 @@ fn palette(appearance: &NSAppearance) -> Palette {
     Palette::current(best.is_some_and(|best| *best == *dark), contrast)
 }
 
-/// Follows the appearance of the view that uses it.
-fn warning_color() -> Retained<NSColor> {
-    let provider = RcBlock::new(|appearance: NonNull<NSAppearance>| {
+/// A color of the palette that follows the appearance of the view that uses it.
+fn following(ink: fn(&Palette) -> Color) -> Retained<NSColor> {
+    let provider = RcBlock::new(move |appearance: NonNull<NSAppearance>| {
         // SAFETY: AppKit passes a live appearance.
-        let color = color(palette(unsafe { appearance.as_ref() }).warning);
+        let color = color(ink(&palette(unsafe { appearance.as_ref() })));
         NonNull::new(Retained::autorelease_ptr(color)).expect("a retained object is never null")
     });
     // SAFETY: the provider returns a valid color.
     unsafe { NSColor::colorWithName_dynamicProvider(None, &provider) }
+}
+
+/// An SF Symbol.
+fn symbol(name: &str, size: f64) -> Option<Retained<NSImage>> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        None,
+    )?;
+    // The value of NSFontWeightRegular.
+    let size = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, 0.0);
+    image.imageWithSymbolConfiguration(&size)
+}
+
+/// Calls back once on the main thread. Ends with its owner.
+pub struct Timer(Retained<NSTimer>);
+
+impl Timer {
+    pub fn after(_: MainThreadMarker, delay: Duration, then: impl Fn() + 'static) -> Self {
+        let block = RcBlock::new(move |_: NonNull<NSTimer>| then());
+        // SAFETY: the timer runs on this thread's run loop, so its block never leaves the thread.
+        // Common modes include the one of an open menu.
+        unsafe {
+            let timer =
+                NSTimer::timerWithTimeInterval_repeats_block(delay.as_secs_f64(), false, &block);
+            NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+            Self(timer)
+        }
+    }
+}
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        self.0.invalidate();
+    }
+}
+
+/// Calls back on the main thread before the Mac sleeps, and after it woke.
+pub fn observe_sleep(sleeps: impl Fn() + 'static, wakes: impl Fn() + 'static) -> [Observation; 2] {
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: AppKit posts both on the main thread.
+    unsafe {
+        [
+            Observation::new(&center, NSWorkspaceWillSleepNotification, None, sleeps),
+            Observation::new(&center, NSWorkspaceDidWakeNotification, None, wakes),
+        ]
+    }
 }

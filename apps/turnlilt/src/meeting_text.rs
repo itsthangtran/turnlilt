@@ -19,17 +19,18 @@ pub enum Fix {
 }
 
 impl Fix {
-    pub const fn page(self) -> &'static str {
+    /// How to get there by hand, for when macOS does not open the page.
+    pub const fn path(self) -> &'static str {
         match self {
             Self::MicrophoneAccess => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+                "Couldn’t open System Settings. Go to Privacy & Security > Microphone there."
             }
             Self::SystemAudioAccess => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+                "Couldn’t open System Settings. Go to Privacy & Security > Screen & System Audio Recording there."
             }
-            Self::Sound => "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+            Self::Sound => "Couldn’t open System Settings. Go to Sound there.",
             Self::SoftwareUpdate => {
-                "x-apple.systempreferences:com.apple.Software-Update-Settings.extension"
+                "Couldn’t open System Settings. Go to General > Software Update there."
             }
         }
     }
@@ -60,6 +61,15 @@ pub struct Glyph {
     pub symbol: Option<&'static str>,
     /// What VoiceOver says for the menu bar item.
     pub label: String,
+}
+
+impl Default for Glyph {
+    fn default() -> Self {
+        Self {
+            symbol: None,
+            label: "Turnlilt".to_owned(),
+        }
+    }
 }
 
 /// A circle means that an input is or may be open. Only the core's indicator decides that.
@@ -124,6 +134,8 @@ pub struct Menu {
     /// Why, when `problem` alone does not say it.
     pub detail: Option<&'static str>,
     pub fix: Option<Fix>,
+    /// An input that this recording lost, when `problem` is about something else.
+    pub lost: Option<&'static str>,
     /// How the last meeting ended. Only while the panel does not show it.
     pub outcome: Option<String>,
     pub outcome_failed: bool,
@@ -183,6 +195,7 @@ pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu 
         problem,
         detail,
         fix,
+        lost: also_lost(state),
         outcome: outcome.map(ending),
         outcome_failed: outcome.is_some_and(|it| it.kind == OutcomeKind::NotSaved),
         offers_start: state.can_start && fix.is_none(),
@@ -248,6 +261,11 @@ pub fn panel(state: &MeetingState) -> Panel {
             .outcome
             .as_ref()
             .map(|outcome| (outcome_icon(outcome.kind), ending(outcome))),
+    };
+    let message = match (message, also_lost(state)) {
+        (Some((icon, message)), Some(lost)) => Some((icon, format!("{message} {lost}"))),
+        (None, Some(lost)) => Some((Icon::Warning, lost.to_owned())),
+        (message, None) => message,
     };
     let plain = message.is_none();
     Panel {
@@ -323,6 +341,19 @@ pub fn missing(source: Source, state: &MeetingState) -> &'static str {
         (Source::SystemAudio, true) => "System audio didn’t open.",
         (Source::SystemAudio, false) => "System audio stopped.",
     }
+}
+
+/// The core names one problem at a time. A gap in the recording must show beside any other.
+fn also_lost(state: &MeetingState) -> Option<&'static str> {
+    let named = match state.problem {
+        Some(Problem::InputMissing { source } | Problem::InputMayBeOpen { source }) => Some(source),
+        _ => None,
+    };
+    let mut inputs = state.inputs.iter();
+    let lost = inputs.find(|input| {
+        matches!(input.state, InputState::Missing | InputState::Lost) && Some(input.source) != named
+    })?;
+    (state.phase == Phase::Recording).then(|| missing(lost.source, state))
 }
 
 fn switch_blocked(state: &MeetingState) -> String {

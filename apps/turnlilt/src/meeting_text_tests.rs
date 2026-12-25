@@ -529,3 +529,33 @@ fn times_never_round_up() {
         );
     }
 }
+
+#[test]
+fn a_lost_input_shows_beside_every_other_message() {
+    let with_lost = |mut state: MeetingState| {
+        let mut inputs = state.inputs.iter_mut();
+        inputs.find(|input| input.source == MIC).unwrap().state = InputState::Lost;
+        state
+    };
+    let only_lost = missing(MIC, &recording_for(60));
+    for problem in [
+        None,
+        Some(Problem::InputMayBeOpen { source: SYSTEM }),
+        Some(Problem::SwitchBlocked {
+            title: "Design Review".into(),
+            blocker: Blocker::PlaceMissing,
+        }),
+    ] {
+        let state = with_lost(MeetingState {
+            problem,
+            ..recording_for(60)
+        });
+        assert_eq!(menu(&state, true, now()).lost, Some(only_lost));
+        let shown = panel(&state);
+        let (_, message) = shown.message.unwrap();
+        assert!(message.ends_with(only_lost), "{message}");
+        assert!(!shown.microphone);
+    }
+    let itself = with_lost(during(Problem::InputMissing { source: MIC }));
+    assert_eq!(menu(&itself, true, now()).lost, None, "said only once");
+}

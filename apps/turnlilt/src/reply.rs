@@ -1,5 +1,8 @@
 //! What the live panel shows.
 
+use crate::controls::Icon;
+use crate::meeting_text::{Controls, Panel};
+
 /// One to three sentences, each split at natural pauses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reply {
@@ -22,14 +25,62 @@ impl Reply {
             &[],
         )
     }
+}
 
+/// A reply, with what the user must know about the recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Content {
+    /// The heading of the reply, or a message, which is never cut off.
+    pub context: String,
+    /// Marks `context` as a message.
+    pub icon: Option<Icon>,
+    pub sentences: Vec<Vec<String>>,
+    pub controls: Controls,
+    /// Whether the microphone records. A static sign, not a level.
+    pub microphone: bool,
+}
+
+impl Content {
+    pub fn new(reply: &Reply, meeting: Panel) -> Self {
+        let (icon, context) = match meeting.message {
+            Some((icon, message)) => (Some(icon), message),
+            None => (None, reply.context.clone()),
+        };
+        Self {
+            context,
+            icon,
+            sentences: if meeting.keeps_reply {
+                reply.sentences.clone()
+            } else {
+                Vec::new()
+            },
+            controls: meeting.controls,
+            microphone: meeting.microphone,
+        }
+    }
+
+    /// What VoiceOver announces when this appears: a message and a reply, but not a mere heading.
     /// Without pauses at the line breaks.
     pub fn spoken(&self) -> String {
-        let sentences: Vec<_> = self
-            .sentences
-            .iter()
-            .map(|phrases| phrases.join(" "))
-            .collect();
-        sentences.join(" ")
+        let message = self.icon.map(|_| self.context.clone());
+        let sentences = self.sentences.iter().map(|phrases| phrases.join(" "));
+        message
+            .into_iter()
+            .chain(sentences)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+impl From<Reply> for Content {
+    /// Without a real recording.
+    fn from(reply: Reply) -> Self {
+        Self {
+            context: reply.context,
+            icon: None,
+            sentences: reply.sentences,
+            controls: Controls::Meeting,
+            microphone: false,
+        }
     }
 }

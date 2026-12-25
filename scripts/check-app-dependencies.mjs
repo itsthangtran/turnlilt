@@ -30,10 +30,15 @@ const REVIEWED = new Set([
   // AppKit, called from src/platform
   'block2', 'objc2', 'objc2-app-kit', 'objc2-core-foundation', 'objc2-core-graphics', 'objc2-encode', 'objc2-foundation',
   'objc2-quartz-core',
+  // our own capture crate and the system frameworks that it calls
+  'turnlilt-capture-macos', 'mach2', 'objc2-av-foundation', 'objc2-core-audio', 'objc2-core-audio-types',
 ]);
+
+const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos']);
 
 const LICENSES = new Set([
   'MIT', 'Zlib', 'MIT OR Apache-2.0', 'MIT/Apache-2.0', 'Zlib OR Apache-2.0 OR MIT', 'MIT OR Apache-2.0 OR Zlib',
+  'BSD-2-Clause OR MIT OR Apache-2.0', // mach2
   'MIT AND OFL-1.1', // rune-text-fonts. OFL covers only the fonts of the `embedded-fonts` feature, which is off.
   'MIT AND BSD-3-Clause', // rune-svg
 ]);
@@ -65,7 +70,7 @@ function inspectGraph(out) {
     if (names.has(name) || name === APP) continue;
     names.add(name);
     if (!REVIEWED.has(name)) problems.push(`${name}: not reviewed. Remove it, or add it to REVIEWED in scripts/check-app-dependencies.mjs for review`);
-    if (name !== 'turnlilt-core' && !LICENSES.has(license.replace(/ \(\*\)$/, ''))) problems.push(`${name}: license ${license || 'missing'} is not reviewed`);
+    if (!OURS.has(name) && !LICENSES.has(license.replace(/ \(\*\)$/, ''))) problems.push(`${name}: license ${license || 'missing'} is not reviewed`);
     if (/^rune(?:-|$)/.test(name)) {
       if (!source.includes(`rev=${RUNE_REV}`)) problems.push(`${name}: not from the pinned commit of Rune`);
       const wrong = features.replace(/ \(\*\)$/, '').split(',').filter((f) => name === 'rune' && FORBIDDEN_FEATURES.test(f));
