@@ -14,7 +14,7 @@ Accepted 2026-12-25.
 | Q2 | With Keep Audio off, Saved covers times and gaps only until S03 adds the transcript. The README says so. |
 | Q3 | No Open Note or Recover Note until S03 has a window for them. |
 | Q4 | Start is blocked while a selected input is missing. This Mac has no microphone, so tests use synthetic input. |
-| Q5 | Sleep ends the recording and shows “Stopped at …”. Waking never starts one. |
+| Q5 | Sleep ends the recording and shows “Stopped at …”. It also cancels a preparation or pending switch. Waking never starts a recording. |
 | Q6 | Quit while recording does not ask. It stops, saves and quits. |
 | Q7 | Kept audio is uncompressed in M1, about 690 MB per hour for both tracks. It is off by default. |
 
