@@ -32,6 +32,12 @@ pub const JOIN_ALL_SPACES: usize = NSWindowCollectionBehavior::CanJoinAllSpaces.
     | NSWindowCollectionBehavior::FullScreenAuxiliary.0;
 pub const MODAL_PANEL_LEVEL: isize = NSModalPanelWindowLevel;
 
+/// Whether "Keyboard navigation" is on in System Settings.
+pub fn keyboard_navigation() -> bool {
+    MainThreadMarker::new()
+        .is_some_and(|main| NSApplication::sharedApplication(main).isFullKeyboardAccessEnabled())
+}
+
 /// Hides the app if it is active. macOS then gives the keyboard back to the app that the user was
 /// in last, which it knows best. The live panel stays, because it cannot be hidden this way.
 pub fn give_keyboard_back() {
