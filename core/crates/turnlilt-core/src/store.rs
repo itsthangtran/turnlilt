@@ -9,10 +9,10 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use crate::media::{Media, sync_dir};
 use crate::{CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut};
 pub use sessions::KeepAudio;
-use sessions::Recovery;
 pub(crate) use sessions::{
     CaptureEnd, EndReason, Origin, Outcome, Overflow, Progress, Source, UnixMillis,
 };
+use sessions::{Fault, Recovery};
 
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// The store as it was before the version 2 migration. Kept for recovery, never read by the app.
@@ -151,9 +151,12 @@ impl Store {
             SCHEMA_VERSION => {}
             _ => return Err(CoreError::new(ErrorCode::StoreIncompatible)),
         }
-        store
-            .recover()
-            .map_err(|_| CoreError::new(ErrorCode::StoreUnavailable))?;
+        store.recover().map_err(|fault| {
+            CoreError::new(match fault {
+                Fault::Write => ErrorCode::StoreNotWritable,
+                Fault::Refused | Fault::Damaged => ErrorCode::StoreUnavailable,
+            })
+        })?;
         Ok(store)
     }
 
@@ -396,6 +399,7 @@ fn open_error(error: rusqlite::Error) -> CoreError {
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
             ErrorCode::StoreInUse
         }
+        Some(rusqlite::ErrorCode::ReadOnly) => ErrorCode::StoreNotWritable,
         _ => ErrorCode::StoreUnavailable,
     };
     CoreError::new(code)

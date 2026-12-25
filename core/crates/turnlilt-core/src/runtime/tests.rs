@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use super::{Platform, Recovered, State};
+use super::{KeptAudio, Platform, Recovered, State};
 use crate::audio::{
     CaptureInput, EndCause, InputEvent, InputProblem, Producer, Push, Report, audio_port,
 };
@@ -810,6 +810,38 @@ fn due_audio_is_deleted_every_hour_and_a_failure_is_shown() {
 }
 
 #[test]
+fn audio_that_the_store_does_not_know_is_kept_and_shown_once_per_recording() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    rig.stop();
+    assert_eq!(rig.core.state().kept_audio, []);
+    drop(rig);
+    // As after an empty store took the place of the old one.
+    fs::remove_file(profile.path().join(DATABASE_FILE)).unwrap();
+    let rig = Rig::open(&profile);
+    let state = rig.core.state();
+    let [
+        KeptAudio {
+            last_written: Some(_),
+            bytes,
+        },
+    ] = state.kept_audio[..]
+    else {
+        panic!("{state:?}");
+    };
+    assert_eq!(bytes, 2 * (HEADER as u64 + 2 * RATE));
+    rig.advance(365 * 24 * HOUR);
+    rig.record(Inputs::Both);
+    rig.stop();
+    drop(rig);
+    let files = fs::read_dir(profile.path().join(MEDIA_DIR)).unwrap();
+    assert_eq!(files.count(), 2);
+}
+
+#[test]
 fn a_client_may_call_the_core_while_it_wakes_and_hears_nothing_after_it_left() {
     let profile = TempDir::new().unwrap();
     let rig = Arc::new(Rig::open(&profile));
@@ -908,7 +940,9 @@ fn a_killed_process_loses_only_what_was_not_committed() {
             let kept = kept(&profile, source);
             let query = format!("SELECT committed FROM session_inputs WHERE source = '{source}'");
             let committed: Vec<i64> = stored(&profile, &query);
-            assert_eq!(kept.len() as u64, committed[0].cast_unsigned());
+            // The rest was written and not committed. It does not count.
+            assert!(kept.len() as u64 >= committed[0].cast_unsigned());
+            assert!(committed[0].cast_unsigned() >= 2 * RATE);
             let frames: Vec<u64> = (0..2 * RATE).collect();
             assert_eq!(kept[..frames.len()], values(&frames));
         }

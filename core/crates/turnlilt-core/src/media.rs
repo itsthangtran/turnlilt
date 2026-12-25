@@ -1,11 +1,15 @@
 //! Kept meeting audio: one CAF file per source with 16-bit mono samples.
 //!
 //! The size in the file header stays open, so a file that was cut off at any point still plays.
-//! The store says how many frames count. This module never decides that.
+//! The store says how many frames count. A file may hold more, and is never shortened.
+//!
+//! Every operation works only on a regular file with a name that Turnlilt gives out, directly in
+//! the media folder. It follows no link, and it checks again each time.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub(crate) const MEDIA_DIR: &str = "media";
 const HEADER_BYTES: usize = 68;
@@ -28,14 +32,18 @@ impl Media {
         }
     }
 
-    /// Starts an empty file and makes its name durable.
+    /// Starts an empty file and makes its name durable. Never opens anything that exists.
     pub(crate) fn create(&mut self, name: &str, rate: u32) -> io::Result<()> {
-        match fs::create_dir(&self.dir) {
-            Ok(()) => sync_dir(&self.profile_dir)?,
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+        if !self.has_folder()? {
+            fs::create_dir(&self.dir)?;
+            sync_dir(&self.profile_dir)?;
         }
-        let mut file = File::create(self.dir.join(name))?;
+        // Left behind by an attempt that failed.
+        self.delete_empty(name)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.dir.join(name))?;
         file.write_all(&header(rate))?;
         file.sync_all()?;
         sync_dir(&self.dir)?;
@@ -67,48 +75,89 @@ impl Media {
         self.open.retain(|(open, _)| open != name);
     }
 
-    /// Cuts the file back to `frames` frames. False when it is missing or holds fewer.
-    pub(crate) fn trim(&self, name: &str, frames: u64) -> io::Result<bool> {
-        let path = self.dir.join(name);
-        let found = match fs::metadata(&path) {
-            Ok(file) => file.len(),
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
-        };
-        if found > length(frames) {
-            let file = OpenOptions::new().write(true).open(path)?;
-            file.set_len(length(frames))?;
-            file.sync_all()?;
-        }
-        Ok(found >= length(frames))
-    }
-
-    /// Succeeds only when the file is gone for good. A file that is already missing counts.
-    pub(crate) fn delete(&mut self, name: &str) -> io::Result<()> {
-        self.close(name);
-        match fs::remove_file(self.dir.join(name)) {
-            Ok(()) => sync_dir(&self.dir),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+    /// Whether the media folder exists. An error if anything else, such as a link, has its name.
+    fn has_folder(&self) -> io::Result<bool> {
+        match fs::symlink_metadata(&self.dir) {
+            Ok(found) if found.is_dir() => Ok(true),
+            Ok(_) => Err(ErrorKind::NotADirectory.into()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
     }
 
-    /// Names in the media directory that only this app gives out. Anything else there is not ours.
+    /// `None` when there is no such file. An error if it is not one that this module made.
+    fn find(&self, name: &str) -> io::Result<Option<fs::Metadata>> {
+        if !is_ours(name) {
+            return Err(ErrorKind::InvalidInput.into());
+        }
+        if !self.has_folder()? {
+            return Ok(None);
+        }
+        match fs::symlink_metadata(self.dir.join(name)) {
+            Ok(found) if found.is_file() => Ok(Some(found)),
+            Ok(_) => Err(ErrorKind::InvalidInput.into()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// How many whole frames the file holds. `None` when it is missing or lacks its header.
+    pub(crate) fn frames(&self, name: &str) -> io::Result<Option<u64>> {
+        let found = self.find(name)?;
+        Ok(found.and_then(|file| Some(file.len().checked_sub(length(0))? / FRAME_BYTES)))
+    }
+
+    /// Deletes a recording. Succeeds only when it is gone for good, and one that is already missing
+    /// counts. Call it only when the user or the row of the file asks for it.
+    pub(crate) fn delete(&mut self, name: &str) -> io::Result<()> {
+        self.close(name);
+        if self.find(name)?.is_none() {
+            return Ok(());
+        }
+        // Removes a name and never what a link points to.
+        fs::remove_file(self.dir.join(name))?;
+        sync_dir(&self.dir)
+    }
+
+    /// Deletes a file that holds no audio. False when it holds some, and then it stays.
+    pub(crate) fn delete_empty(&mut self, name: &str) -> io::Result<bool> {
+        if self.find(name)?.is_some_and(|file| file.len() > length(0)) {
+            return Ok(false);
+        }
+        self.delete(name).map(|()| true)
+    }
+
+    /// Everything in the media folder with a name that Turnlilt gives out.
     pub(crate) fn names(&self) -> io::Result<Vec<String>> {
-        let entries = match fs::read_dir(&self.dir) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            entries => entries?,
-        };
         let mut names = Vec::new();
-        for entry in entries {
-            if let Ok(name) = entry?.file_name().into_string()
-                && is_ours(&name)
-            {
-                names.push(name);
+        if self.has_folder()? {
+            for entry in fs::read_dir(&self.dir)? {
+                if let Ok(name) = entry?.file_name().into_string()
+                    && is_ours(&name)
+                {
+                    names.push(name);
+                }
             }
         }
         Ok(names)
     }
+
+    pub(crate) fn describe(&self, name: &str) -> io::Result<Option<AudioFile>> {
+        Ok(self.find(name)?.map(|file| AudioFile {
+            name: name.to_owned(),
+            bytes: file.len(),
+            modified: file.modified().ok(),
+        }))
+    }
+}
+
+/// A recording on the disk, to show to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AudioFile {
+    /// Its name in the media folder.
+    pub(crate) name: String,
+    pub(crate) bytes: u64,
+    pub(crate) modified: Option<SystemTime>,
 }
 
 /// `session` is the 32 hexadecimal digits of a session ID.

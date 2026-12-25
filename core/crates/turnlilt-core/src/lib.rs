@@ -22,8 +22,8 @@ use std::time::Instant;
 
 pub use error::{CoreError, ErrorCode};
 pub use placement::{Display, PanelPlacement, Rect, RelativeBounds};
+pub use runtime::{KeptAudio, Platform, Recovered, State};
 use runtime::{NoCapture, Runtime, Shared};
-pub use runtime::{Platform, Recovered, State};
 use session::{Destination, Event, Generation, MeetingSetup, NoteId, OperationId};
 pub use shortcut::Shortcut;
 use store::Store;
