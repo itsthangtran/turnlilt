@@ -4,6 +4,7 @@
 //! Native clients reach it through `turnlilt-bindings`; this crate never depends on them.
 
 mod error;
+mod media;
 mod placement;
 pub mod session;
 mod shortcut;
@@ -22,7 +23,7 @@ use placement::Placement;
 pub use placement::{Display, PanelPlacement, Rect, RelativeBounds};
 pub use shortcut::Shortcut;
 use store::Store;
-pub use store::{DATABASE_FILE, V1_BACKUP_FILE};
+pub use store::{DATABASE_FILE, KeepAudio, V1_BACKUP_FILE};
 pub use text::UserText;
 use visibility::Visibility;
 pub use visibility::{PanelEvent, PanelState, Presentation};
@@ -34,6 +35,8 @@ pub struct Preferences {
     pub placement: PanelPlacement,
     /// `None` when the user turned the shortcut off.
     pub hide_shortcut: Option<Shortcut>,
+    /// Applies to new recordings only.
+    pub keep_audio: KeepAudio,
     /// Increases with every committed change. Clients drop states older than the one shown.
     pub revision: u64,
 }
