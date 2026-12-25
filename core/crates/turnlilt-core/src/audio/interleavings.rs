@@ -1,6 +1,9 @@
 //! Runs the ring under loom, which tries every order of the threads' atomic operations that the
 //! memory model allows, within the bound below.
 //!
+//! It cannot show a load that sees a later store. The pair of orderings on `read_frames` and
+//! `read_records` prevents exactly that, so no test fails without it.
+//!
 //!   RUSTFLAGS="--cfg loom" cargo test --release -p turnlilt-core --lib audio::
 
 use std::sync::Arc;
@@ -15,7 +18,7 @@ fn produce(mut producer: Producer, batches: &[u64], first: u64) -> (u64, u64) {
     let (mut offset, mut accepted, mut dropped) = (first, 0, 0);
     for &frames in batches {
         let samples: Vec<f32> = (offset..offset + frames).map(|at| at as f32).collect();
-        match producer.push(&samples, offset, offset * 10) {
+        match producer.push(samples, offset, offset * 10) {
             Push::Accepted => accepted += frames,
             Push::Dropped => dropped += frames,
             Push::Refused => {}
