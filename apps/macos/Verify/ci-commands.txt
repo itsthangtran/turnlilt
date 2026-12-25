@@ -42,6 +42,7 @@ core:
             echo "| $RUNNER_OS | $RUNNER_ARCH | $(rustc -V) | \`${cmd[*]}\` | $passed | $failed | $skipped | $outcome |"
           } | tee -a "$GITHUB_STEP_SUMMARY" ci-logs/core-summary.md
           [ "$outcome" = pass ]
+        run: node scripts/check-mutations.mjs 2>&1 | tee ci-logs/session-mutations.txt
 macos-app:
         run: |
           rustup toolchain install
