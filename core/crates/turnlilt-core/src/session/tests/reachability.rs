@@ -29,6 +29,7 @@ pub const SITUATIONS: &[&str] = &[
     "NeverStopWhileWaitingForLateOpen",
     "NeverFaultDuringCheck",
     "NeverRecoverable",
+    "NeverCommitSkipsAnInput",
     "NeverOnlyLateCommitIsKept",
     "NeverFailedAfterCapture",
     "NeverSavedWithFrames",

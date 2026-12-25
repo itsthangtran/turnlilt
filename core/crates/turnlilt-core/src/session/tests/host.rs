@@ -94,6 +94,8 @@ pub struct Host {
     pub store_replies: VecDeque<Event>,
     /// Commits that landed after `EndCommits` as the only data of their session.
     pub only_late_commit: bool,
+    /// A commit began that left out accepted frames of another input.
+    pub commit_skipped_input: bool,
     /// A session was removed although it had recorded.
     pub removed_recording: bool,
     ids: u8,
@@ -236,6 +238,10 @@ impl Host {
                 })
                 .collect();
             if !offsets.is_empty() {
+                self.commit_skipped_input = Source::ALL.into_iter().any(|source| {
+                    let committed = row.committed.get(&source).copied().unwrap_or(0);
+                    !inputs.contains(source) && accepted(row.generation, source) > committed
+                });
                 self.commit = Some((row.generation, offsets));
                 return true;
             }

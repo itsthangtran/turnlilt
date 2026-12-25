@@ -573,7 +573,13 @@ fn outcome_matches_store(c: &Change) -> bool {
         let shown = shown.is_some_and(|outcome| outcome.generation == session.generation);
         shown == session.recorded
     });
-    matches && appears
+    // A Start clears the outcome before it. A switch shows it until its destination records.
+    let started = c.new_session().is_some_and(|session| !session.switched());
+    let replaced = implies(
+        started || c.after.state.phase == Phase::Recording,
+        shown.is_none(),
+    );
+    matches && appears && replaced
 }
 
 fn finished_session_is_final(c: &Change) -> bool {
@@ -601,7 +607,9 @@ fn finished_session_is_final(c: &Change) -> bool {
 fn switch_keeps_its_order(c: &Change) -> bool {
     match (&c.before.state.switch, &c.after.state.switch) {
         (None, Some(after)) => {
-            after.phase == SwitchPhase::Checking && matches!(c.event, Event::Switch { .. })
+            let confirmed = matches!(c.event, Event::Switch { from, .. }
+                if *from == c.before.state.generation);
+            after.phase == SwitchPhase::Checking && confirmed
         }
         (Some(before), Some(after)) => {
             let same =
@@ -651,7 +659,13 @@ fn switch_dropped_for_a_reason(c: &Change) -> bool {
         return true;
     }
     match switch.phase {
-        SwitchPhase::Checking => true,
+        SwitchPhase::Checking => match c.event {
+            Event::KeepRecording { switch: kept } => *kept == switch.id,
+            Event::DestinationChecked { operation, .. } | Event::Deadline { operation } => {
+                Some(*operation) == c.before.destination_check
+            }
+            _ => c.after.state.phase != Phase::Recording,
+        },
         SwitchPhase::Finishing => {
             let incomplete = |session: &SessionSeen| {
                 session
@@ -760,7 +774,8 @@ fn every_change_is_published(c: &Change) -> bool {
     }
 }
 
-/// Something that may be open is always named, and an attempt that failed says why.
+/// Something that may be open is always named, an attempt that failed says why, and a refused
+/// switch is mentioned only while the meeting still records.
 fn problem_is_explained(c: &Change) -> bool {
     let problem = c.after.state.problem.as_ref();
     let open = matches!(problem, Some(Problem::InputMayBeOpen { .. }));
@@ -776,7 +791,13 @@ fn problem_is_explained(c: &Change) -> bool {
         && c.after
             .newest()
             .is_some_and(|session| !session.all(InputSeen::usable));
-    open == c.after.input_in_doubt() && implies(failed || dropped || missing, problem.is_some())
+    let still_true = implies(
+        matches!(problem, Some(Problem::SwitchBlocked { .. })),
+        c.after.state.phase == Phase::Recording,
+    );
+    open == c.after.input_in_doubt()
+        && still_true
+        && implies(failed || dropped || missing, problem.is_some())
 }
 
 fn panel_follows_meeting(c: &Change) -> bool {
