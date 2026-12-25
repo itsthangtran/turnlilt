@@ -5,5 +5,8 @@ pub mod app;
 pub mod launch;
 pub mod messages;
 pub mod platform;
+pub mod reply;
+pub mod sample;
+pub mod saver;
 pub mod theme;
 pub mod windows;

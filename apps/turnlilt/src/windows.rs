@@ -6,6 +6,7 @@
 use rune::{Cx, El, SharedWindowSpec, Tx, col, text};
 
 use crate::app::Ui;
+use crate::messages;
 use crate::platform;
 use crate::theme::{self, Palette};
 
@@ -52,10 +53,10 @@ pub fn open(tx: &mut Tx, id: WindowId) {
 
 fn settings(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let palette = Palette::current(cx.system_dark(), cx.system_increased_contrast());
-    let shortcut = ui.preferences.as_ref().map(|preferences| {
+    let shortcut = ui.preferences().map(|preferences| {
         preferences
             .hide_shortcut
-            .map_or("Off".to_owned(), |shortcut| shortcut.to_string())
+            .map_or("Off".to_owned(), messages::symbols)
     });
     col()
         .w_full()
@@ -72,7 +73,7 @@ fn settings(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             .color(palette.text_primary),
         )
         .children(
-            ui.problem
+            ui.problem()
                 .map(|problem| text(problem).font(theme::BODY).color(palette.warning)),
         )
 }
@@ -95,11 +96,11 @@ mod tests {
                 profile: profile.path().to_owned(),
                 sample_meeting: false,
             });
-            ui.preferences = Some(core.preferences().unwrap());
+            ui.state = Some(core.state());
             let mut window = Runtime::new(ui, settings, (420.0, 140.0), Env::new(dark, 2.0));
             window.frame(0.0);
             let tree = format!("{:?}", window.accessibility_tree());
-            assert!(tree.contains("control+shift+command+H"), "{tree}");
+            assert!(tree.contains("⌃⇧⌘H"), "{tree}");
         }
     }
 }

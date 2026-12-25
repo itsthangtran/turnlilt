@@ -1,14 +1,60 @@
-//! Words for errors. The same error always gets the same words.
+//! Words for errors and shortcuts. The same error always gets the same words.
 
-use turnlilt_core::{CoreError, ErrorCode};
+use turnlilt_core::{CoreError, Shortcut};
+
+pub const UNEXPECTED: &str = "Turnlilt couldn’t complete this request.";
+pub const SHORTCUT_NOT_SAVED: &str = "Couldn’t save the shortcut. Try again.";
+pub const PLACEMENT_NOT_SAVED: &str =
+    "Couldn’t save the panel position. Move the panel to try again.";
 
 /// Why the profile could not be opened or read.
 pub fn profile_problem(error: &CoreError) -> &'static str {
-    match error.code() {
-        ErrorCode::StoreInUse => "Another copy of Turnlilt is using this profile.",
-        ErrorCode::StoreIncompatible => "This profile needs a newer version of Turnlilt.",
-        ErrorCode::StoreMigrationFailed => "Couldn’t update this profile. Your data is unchanged.",
-        ErrorCode::StoreUnavailable => "Turnlilt couldn’t read this profile.",
-        _ => "Turnlilt couldn’t complete this request.",
+    match error.code().as_str() {
+        "store.in_use" => "Another copy of Turnlilt is using this profile.",
+        "store.incompatible" => "This profile needs a newer version of Turnlilt.",
+        "store.migration_failed" => "Couldn’t update this profile. Your data is unchanged.",
+        "store.unavailable" => "Turnlilt couldn’t read this profile.",
+        "store.not_writable" => "Turnlilt can’t write to this profile. Your data is unchanged.",
+        _ => UNEXPECTED,
+    }
+}
+
+pub fn shortcut_taken(shortcut: Shortcut) -> String {
+    format!(
+        "{} is used by macOS or another app. Choose another shortcut in Settings.",
+        symbols(shortcut)
+    )
+}
+
+/// As in a menu: ⌃⇧⌘H.
+pub fn symbols(shortcut: Shortcut) -> String {
+    let held = [
+        (shortcut.control, '⌃'),
+        (shortcut.alt, '⌥'),
+        (shortcut.shift, '⇧'),
+        (shortcut.command, '⌘'),
+    ];
+    held.iter()
+        .filter(|(held, _)| *held)
+        .map(|(_, symbol)| *symbol)
+        .chain([shortcut.key])
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shortcut_reads_as_in_a_menu() {
+        assert_eq!(symbols(Shortcut::DEFAULT), "⌃⇧⌘H");
+        let shortcut = Shortcut {
+            key: '7',
+            control: false,
+            alt: true,
+            shift: false,
+            command: true,
+        };
+        assert_eq!(symbols(shortcut), "⌥⌘7");
     }
 }

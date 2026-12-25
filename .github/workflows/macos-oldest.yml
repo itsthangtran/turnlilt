@@ -45,11 +45,12 @@ jobs:
         run: |
           export MACOSX_DEPLOYMENT_TARGET=14.0
           status=0
-          for mode in "" --described; do
+          for mode in --window "" --faint "--faint --described"; do
             echo "== panel_probe $mode"
-            PROBE_SAMPLE="$RUNNER_TEMP/hang$mode.txt" cargo run --locked --release -p turnlilt-app --example panel_probe -- $mode || status=$?
-            if [ -f "$RUNNER_TEMP/hang$mode.txt" ]; then
-              grep -E "rune|AppKit|lock" "$RUNNER_TEMP/hang$mode.txt" | head -60 || true
+            rm -f "$RUNNER_TEMP/hang.txt"
+            PROBE_SAMPLE="$RUNNER_TEMP/hang.txt" cargo run --locked --release -p turnlilt-app --example panel_probe -- $mode || status=$?
+            if [ -f "$RUNNER_TEMP/hang.txt" ]; then
+              grep -E "rune|AppKit|lock" "$RUNNER_TEMP/hang.txt" | head -60 || true
             fi
           done
           exit "$status"
