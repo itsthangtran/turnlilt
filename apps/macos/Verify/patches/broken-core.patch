@@ -1,0 +1,9 @@
+diff --git a/core/crates/turnlilt-core/src/lib.rs b/core/crates/turnlilt-core/src/lib.rs
+--- a/core/crates/turnlilt-core/src/lib.rs
++++ b/core/crates/turnlilt-core/src/lib.rs
+@@ -229,3 +229,5 @@
+ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+ }
++
++const _: () = "planted";

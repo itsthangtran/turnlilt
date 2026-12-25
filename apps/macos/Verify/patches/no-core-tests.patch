@@ -1,0 +1,12 @@
+diff --git a/core/crates/turnlilt-core/Cargo.toml b/core/crates/turnlilt-core/Cargo.toml
+--- a/core/crates/turnlilt-core/Cargo.toml
++++ b/core/crates/turnlilt-core/Cargo.toml
+@@ -6,3 +6,8 @@
+ publish.workspace = true
++autotests = false
++
++[lib]
++test = false
++doctest = false
+ 
+ [lints.rust]

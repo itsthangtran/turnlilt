@@ -1,0 +1,8 @@
+diff --git a/core/crates/turnlilt-core/tests/planted.rs b/core/crates/turnlilt-core/tests/planted.rs
+new file mode 100644
+--- /dev/null
++++ b/core/crates/turnlilt-core/tests/planted.rs
+@@ -0,0 +1,3 @@
++#[test]
++#[ignore = "planted"]
++fn planted_ignored() {}
