@@ -8,12 +8,12 @@
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{Row, Transaction, params};
 
-use super::sessions::{Fault, SessionId, frames, one};
+use super::sessions::{Fault, SessionId, Source, frames, one};
 use super::{Store, step};
-use crate::CoreError;
 use crate::transcript::{
-    Gap, GapReason, Language, Segment, SegmentId, Text, TranscriptPart, TranscriptView,
+    Gap, GapReason, Language, Segment, SegmentId, TranscriptPart, TranscriptView,
 };
+use crate::{CoreError, UserText};
 
 impl GapReason {
     const STORED: [(Self, &str); 7] = [
@@ -68,13 +68,14 @@ fn commit_part(
     part: &TranscriptPart,
 ) -> Result<(), Fault> {
     let through = frames(part.through)?;
+    let input = Source::from(part.source);
     let stored: i64 = tx
         .prepare_cached(
             "SELECT transcribed FROM session_inputs
              WHERE session_id = ?1 AND source = ?2 AND transcribed <= ?3 AND committed >= ?3
                  AND (SELECT state FROM sessions WHERE id = ?1) IN ('recording', 'stopping')",
         )?
-        .query_row(params![session.0, part.source, through], |row| row.get(0))?;
+        .query_row(params![session.0, input, through], |row| row.get(0))?;
     if through == stored {
         // Nothing new, or the last commit again. Then every segment is there already.
         for segment in &part.segments {
@@ -112,7 +113,7 @@ fn commit_part(
             .execute(params![
                 session.0,
                 frames(segment.id.0)?,
-                segment.source,
+                input,
                 segment.revision,
                 start,
                 end,
@@ -134,7 +135,7 @@ fn commit_part(
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 session.0,
-                gap.source,
+                input,
                 first,
                 last,
                 gap.start_ns,
@@ -146,7 +147,7 @@ fn commit_part(
     step(tx)?;
     tx.execute(
         "UPDATE session_inputs SET transcribed = ?3 WHERE session_id = ?1 AND source = ?2",
-        params![session.0, part.source, through],
+        params![session.0, input, through],
     )?;
     Ok(())
 }
@@ -167,13 +168,13 @@ pub(super) fn read(
         .query_map([&session.0], |row| {
             Ok(Segment {
                 id: SegmentId(count(row, 0)?),
-                source: row.get(1)?,
+                source: row.get::<_, Source>(1)?.into(),
                 revision: row.get(2)?,
                 start_frame: count(row, 3)?,
                 end_frame: count(row, 4)?,
                 start_ns: row.get(5)?,
                 end_ns: row.get(6)?,
-                text: Text::from(row.get_ref(7)?.as_str()?),
+                text: UserText::from(row.get_ref(7)?.as_str()?),
                 language: row.get_ref(8)?.as_str_or_null()?.and_then(Language::new),
                 is_final: true,
             })
@@ -196,7 +197,7 @@ pub(super) fn read(
             let end: Option<i64> = row.get(3)?;
             let end_ns: Option<i64> = row.get(4)?;
             Ok(Gap {
-                source: row.get(0)?,
+                source: row.get::<_, Source>(0)?.into(),
                 start_frame: count(row, 1)?,
                 start_ns: row.get(2)?,
                 // Without a time the gap lasts until the end, whatever frames are known.

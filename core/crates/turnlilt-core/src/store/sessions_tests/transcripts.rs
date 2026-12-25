@@ -12,7 +12,7 @@ const SECRET: &str = "the merger is on Friday";
 fn segment(id: u64, source: Source, frames: std::ops::Range<u64>, text: &str) -> Segment {
     Segment {
         id: SegmentId(id),
-        source,
+        source: source.into(),
         revision: 3,
         start_frame: frames.start,
         end_frame: frames.end,
@@ -26,7 +26,7 @@ fn segment(id: u64, source: Source, frames: std::ops::Range<u64>, text: &str) ->
 
 fn words(source: Source, through: u64, segments: &[Segment]) -> TranscriptPart {
     TranscriptPart {
-        source,
+        source: source.into(),
         through,
         segments: segments.to_vec(),
         gaps: Vec::new(),
@@ -35,11 +35,11 @@ fn words(source: Source, through: u64, segments: &[Segment]) -> TranscriptPart {
 
 fn left_out(source: Source, frames: std::ops::Range<u64>, reason: GapReason) -> TranscriptPart {
     TranscriptPart {
-        source,
+        source: source.into(),
         through: frames.end,
         segments: Vec::new(),
         gaps: vec![Gap {
-            source,
+            source: source.into(),
             start_frame: frames.start,
             start_ns: frames.start as i64,
             end: Some((frames.end, frames.end as i64)),
@@ -95,7 +95,7 @@ fn texts(view: &TranscriptView) -> Vec<&str> {
 fn tails(view: &TranscriptView) -> [Option<u64>; 2] {
     [Source::Mic, Source::System].map(|source| {
         let mut tails = view.gaps.iter().filter(|gap| {
-            gap.source == source && gap.reason == GapReason::Incomplete && gap.end.is_none()
+            gap.source == source.into() && gap.reason == GapReason::Incomplete && gap.end.is_none()
         });
         let first = tails.next().map(|gap| gap.start_frame);
         assert_eq!(tails.next(), None, "one tail for each source");
@@ -283,11 +283,11 @@ fn a_failure_at_every_step_changes_no_words_and_can_be_repeated() {
 fn a_stored_final_is_never_replaced() {
     let (_profile, mut store, session) = transcribing(KeepAudio::Off);
     let (mic, system) = (Source::Mic, Source::System);
-    let first = words(mic, 60, &[segment(1, mic, 10..50, "one")]);
-    store.commit_transcript(&session, &[first.clone()]).unwrap();
+    let first = [words(mic, 60, &[segment(1, mic, 10..50, "one")])];
+    store.commit_transcript(&session, &first).unwrap();
     let before = view(&store);
     // The caller may not know that the commit landed.
-    store.commit_transcript(&session, &[first]).unwrap();
+    store.commit_transcript(&session, &first).unwrap();
     assert_eq!(view(&store), before);
     let mut partial = words(mic, 90, &[segment(2, mic, 60..80, "x")]);
     partial.segments[0].is_final = false;
@@ -425,7 +425,7 @@ fn words_stay_when_the_audio_expires_or_disappears() {
 #[test]
 fn an_empty_attempt_leaves_no_words_and_notes_are_listed_newest_first() {
     let (_profile, mut store, first) = transcribing(KeepAudio::Off);
-    let first_note = store.notes().unwrap()[0].id.clone();
+    let first_note = store.notes().unwrap()[0].id;
     assert_eq!(
         store.notes().unwrap()[0].sessions[0].state,
         SessionState::Recording
@@ -439,24 +439,31 @@ fn an_empty_attempt_leaves_no_words_and_notes_are_listed_newest_first() {
 
     let start = Origin::Start { title: "Newer" };
     let newer = store.create_attempt(start, &BOTH, T0 + 1).unwrap();
-    let resume = Origin::Resume { note: &first_note };
+    let resume = Origin::Resume {
+        note: &first_note.into(),
+    };
     let second = store.create_attempt(resume, &BOTH, T0 + 2).unwrap();
+    let newer_note = (&newer.note).try_into().unwrap();
     let notes = store.notes().unwrap();
-    let ids: Vec<_> = notes.iter().map(|note| &note.id).collect();
-    assert_eq!(ids, [&newer.note, &first_note]);
+    let ids: Vec<_> = notes.iter().map(|note| note.id).collect();
+    assert_eq!(ids, [newer_note, first_note]);
     assert_eq!(notes[0].title.as_str(), "Newer");
-    let sessions: Vec<_> = notes[1].sessions.iter().map(|s| (&s.id, s.state)).collect();
+    let sessions: Vec<_> = notes[1]
+        .sessions
+        .iter()
+        .map(|session| (session.id.into(), session.state))
+        .collect();
     assert_eq!(
         sessions,
         [
-            (&first, SessionState::Failed),
-            (&second.session, SessionState::Preparing)
+            (first, SessionState::Failed),
+            (second.session, SessionState::Preparing)
         ]
     );
     assert_eq!(store.note(&first_note).unwrap().transcripts.len(), 2);
 
     store.delete_attempt(&newer.session).unwrap();
-    let gone = store.note(&newer.note);
+    let gone = store.note(&newer_note);
     assert_eq!(code(gone), ErrorCode::RequestInvalid);
 }
 

@@ -38,7 +38,7 @@ fn speech_gap(source: Source, frames: std::ops::Range<u64>) -> Gap {
 #[test]
 fn a_newer_result_replaces_the_text_until_the_final() {
     let mut transcript = Transcript::default();
-    let id = transcript.open(Source::Mic, 10, 10);
+    let id = transcript.open(Source::Microphone, 10, 10);
     assert_eq!(texts(&transcript.view()), [""; 0], "nothing to show yet");
     assert_eq!(
         transcript.apply(update(id, 1, 20, "ship", false)),
@@ -79,9 +79,9 @@ fn a_newer_result_replaces_the_text_until_the_final() {
 #[test]
 fn the_order_is_meeting_time_whichever_source_is_later() {
     let mut transcript = Transcript::default();
-    let first = transcript.open(Source::System, 0, 5);
-    say(&mut transcript, Source::Mic, 10..20, "second");
-    say(&mut transcript, Source::Mic, 30..40, "third");
+    let first = transcript.open(Source::SystemAudio, 0, 5);
+    say(&mut transcript, Source::Microphone, 10..20, "second");
+    say(&mut transcript, Source::Microphone, 30..40, "third");
     transcript.apply(update(first, 1, 9, "first", false));
     assert_eq!(texts(&transcript.view()), ["first", "second", "third"]);
     transcript.apply(update(first, 2, 9, "first!", true));
@@ -91,12 +91,12 @@ fn the_order_is_meeting_time_whichever_source_is_later() {
 #[test]
 fn text_waits_for_its_audio_and_for_earlier_segments() {
     let mut transcript = Transcript::default();
-    let open = transcript.open(Source::Mic, 10, 10);
-    say(&mut transcript, Source::Mic, 30..40, "later");
-    say(&mut transcript, Source::System, 5..90, "other");
-    transcript.heard(Source::Mic, 60);
-    transcript.heard(Source::System, 95);
-    let both = |mic, system| [(Source::Mic, mic), (Source::System, system)];
+    let open = transcript.open(Source::Microphone, 10, 10);
+    say(&mut transcript, Source::Microphone, 30..40, "later");
+    say(&mut transcript, Source::SystemAudio, 5..90, "other");
+    transcript.heard(Source::Microphone, 60);
+    transcript.heard(Source::SystemAudio, 95);
+    let both = |mic, system| [(Source::Microphone, mic), (Source::SystemAudio, system)];
 
     // Quiet before the open segment, and nothing of the other source, whose audio is not there.
     let parts = transcript.take_unsaved(&both(100, 80));
@@ -104,7 +104,7 @@ fn text_waits_for_its_audio_and_for_earlier_segments() {
         .iter()
         .map(|part| (part.source, part.through))
         .collect();
-    assert_eq!(reach, [(Source::Mic, 10), (Source::System, 5)]);
+    assert_eq!(reach, [(Source::Microphone, 10), (Source::SystemAudio, 5)]);
     assert!(parts.iter().all(|part| part.segments.is_empty()));
 
     transcript.apply(update(open, 1, 20, "earlier", true));
@@ -120,9 +120,9 @@ fn text_waits_for_its_audio_and_for_earlier_segments() {
     assert!(transcript.take_unsaved(&both(100, 100)).is_empty());
 
     // Speech that turns out to begin earlier cannot reach into what is stored.
-    let id = transcript.open(Source::Mic, 50, 50);
+    let id = transcript.open(Source::Microphone, 50, 50);
     transcript.apply(update(id, 1, 55, "again", true));
-    transcript.heard(Source::Mic, 80);
+    transcript.heard(Source::Microphone, 80);
     let parts = transcript.take_unsaved(&both(100, 100));
     let segment = &parts[0].segments[0];
     assert!(segment.start_frame == 60 && segment.end_frame > 60);
@@ -131,10 +131,10 @@ fn text_waits_for_its_audio_and_for_earlier_segments() {
 #[test]
 fn a_segment_without_words_or_with_a_failed_engine_is_finished() {
     let mut transcript = Transcript::default();
-    let id = transcript.open(Source::Mic, 10, 10);
-    transcript.gap(speech_gap(Source::Mic, 10..20));
-    transcript.heard(Source::Mic, 50);
-    let committed = [(Source::Mic, 50)];
+    let id = transcript.open(Source::Microphone, 10, 10);
+    transcript.gap(speech_gap(Source::Microphone, 10..20));
+    transcript.heard(Source::Microphone, 50);
+    let committed = [(Source::Microphone, 50)];
     assert_eq!(transcript.take_unsaved(&committed)[0].through, 10);
     transcript.apply(update(id, 1, 20, " ", true));
     let parts = transcript.take_unsaved(&committed);
@@ -152,14 +152,14 @@ fn lost_audio_is_shown_and_left_to_the_capture_to_store() {
     transcript.gap(Gap {
         reason: GapReason::InputLost,
         end: None,
-        ..speech_gap(Source::Mic, 10..20)
+        ..speech_gap(Source::Microphone, 10..20)
     });
     transcript.gap(Gap {
         reason: GapReason::AudioLost,
-        ..speech_gap(Source::System, 4..4)
+        ..speech_gap(Source::SystemAudio, 4..4)
     });
-    transcript.heard(Source::Mic, 50);
-    let parts = transcript.take_unsaved(&[(Source::Mic, 50)]);
+    transcript.heard(Source::Microphone, 50);
+    let parts = transcript.take_unsaved(&[(Source::Microphone, 50)]);
     assert!(parts[0].gaps.is_empty());
     let starts: Vec<_> = transcript
         .view()
@@ -187,7 +187,7 @@ fn every_final_reaches_the_store_once_and_in_order() {
         let (mut heard, mut committed, mut taken) = ([0; 2], [0; 2], [0; 2]);
         let mut open: Vec<(SegmentId, u64)> = Vec::new();
         let (mut expected, mut stored) = (Vec::new(), Vec::new());
-        let sources = [Source::Mic, Source::System];
+        let sources = [Source::Microphone, Source::SystemAudio];
         for step in 0..60 {
             let source = sources[random(2) as usize];
             let at = source as usize;
@@ -288,19 +288,19 @@ fn frames_follow_the_marks_and_not_the_nominal_rate() {
 #[test]
 fn debug_output_never_contains_the_words() {
     let mut transcript = Transcript::default();
-    let id = transcript.open(Source::Mic, 0, 0);
+    let id = transcript.open(Source::Microphone, 0, 0);
     let partial = update(id, 1, 5, SECRET, false);
-    let mut output = format!("{partial:?} {:#?}", Text::from(SECRET.to_owned()));
+    let mut output = format!("{partial:?} {:#?}", UserText::from(SECRET.to_owned()));
     transcript.apply(partial);
     output += &format!("{transcript:?} {:?}", transcript.view());
     transcript.apply(update(id, 2, 5, SECRET, true));
-    transcript.heard(Source::Mic, 5);
+    transcript.heard(Source::Microphone, 5);
     output += &format!("{transcript:#?} {:?}", transcript.view());
-    output += &format!("{:?}", transcript.take_unsaved(&[(Source::Mic, 5)]));
+    output += &format!("{:?}", transcript.take_unsaved(&[(Source::Microphone, 5)]));
     for word in SECRET.split(' ').filter(|word| word.len() > 3) {
         assert!(!output.contains(word), "{word}");
     }
-    assert!(output.contains("23 bytes"));
+    assert!(output.contains("<user text>"));
 }
 
 #[test]

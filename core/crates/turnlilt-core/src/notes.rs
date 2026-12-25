@@ -1,13 +1,13 @@
 //! Stored notes, for lists and for reopening. Times of day are milliseconds since 1970.
 
-pub use crate::store::{NoteId, SessionId};
-use crate::transcript::{Text, TranscriptView};
+use crate::UserText;
+pub use crate::session::{NoteId, SessionId};
+use crate::transcript::TranscriptView;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteSummary {
     pub id: NoteId,
-    /// As private as the words, so `Debug` hides it too.
-    pub title: Text,
+    pub title: UserText,
     pub created_at: i64,
     /// In the order they were recorded.
     pub sessions: Vec<SessionSummary>,

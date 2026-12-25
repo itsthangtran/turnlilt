@@ -70,7 +70,7 @@ stored! {
         UntilDeleted = "until_deleted",
     }
 
-    pub enum Source {
+    pub(crate) enum Source {
         Mic = "mic",
         System = "system",
     }
@@ -114,10 +114,10 @@ impl KeepAudio {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionId(pub(super) String);
+pub(crate) struct SessionId(pub(super) String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NoteId(pub(super) String);
+pub(crate) struct NoteId(pub(super) String);
 
 /// The user action behind a session, which also decides the note that holds it.
 #[derive(Debug, Clone, Copy)]

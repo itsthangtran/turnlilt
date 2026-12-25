@@ -1,3 +1,4 @@
+mod ids;
 mod notes;
 mod sessions;
 mod transcripts;
@@ -9,8 +10,8 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 
 use crate::media::{Media, sync_dir};
 use crate::{CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut};
+pub use sessions::KeepAudio;
 use sessions::{Fault, Recovery};
-pub use sessions::{KeepAudio, NoteId, SessionId, Source};
 
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// The store as it was before the version 2 migration. Kept for recovery, never read by the app.

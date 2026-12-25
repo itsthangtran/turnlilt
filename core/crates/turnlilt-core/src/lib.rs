@@ -10,6 +10,7 @@ mod placement;
 pub mod session;
 mod shortcut;
 mod store;
+mod text;
 pub mod transcript;
 mod visibility;
 
@@ -25,6 +26,7 @@ pub use placement::{Display, PanelPlacement, Rect, RelativeBounds};
 pub use shortcut::Shortcut;
 use store::Store;
 pub use store::{DATABASE_FILE, KeepAudio, V1_BACKUP_FILE};
+pub use text::UserText;
 use visibility::Visibility;
 pub use visibility::{PanelEvent, PanelState, Presentation};
 

@@ -7,42 +7,8 @@
 //! Frames are offsets within one source, at the rate of its device. Times are nanoseconds from the
 //! start of the recording.
 
-use std::fmt;
-use std::sync::Arc;
-
-pub use crate::store::Source;
-
-/// Spoken words. `Debug` shows only their length, so that they never reach a log or an error.
-#[derive(Clone, PartialEq, Eq, Default)]
-pub struct Text(Arc<str>);
-
-impl Text {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    fn is_blank(&self) -> bool {
-        self.0.trim().is_empty()
-    }
-}
-
-impl From<&str> for Text {
-    fn from(text: &str) -> Self {
-        Self(text.into())
-    }
-}
-
-impl From<String> for Text {
-    fn from(text: String) -> Self {
-        Self(text.into())
-    }
-}
-
-impl fmt::Debug for Text {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Text({} bytes)", self.0.len())
-    }
-}
+use crate::UserText;
+pub use crate::session::Source;
 
 /// A language tag such as `vi` or `en-IN`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +46,7 @@ pub struct Segment {
     pub end_frame: u64,
     pub start_ns: i64,
     pub end_ns: i64,
-    pub text: Text,
+    pub text: UserText,
     pub language: Option<Language>,
     /// Never changes again.
     pub is_final: bool,
@@ -139,7 +105,7 @@ pub struct Update {
     pub revision: u32,
     pub end_frame: u64,
     pub end_ns: i64,
-    pub text: Text,
+    pub text: UserText,
     pub language: Option<Language>,
     /// Closes the segment. Without words it then disappears.
     pub is_final: bool,
@@ -203,7 +169,7 @@ impl Transcript {
             end_frame: start_frame,
             start_ns,
             end_ns: start_ns,
-            text: Text::default(),
+            text: UserText::default(),
             language: None,
             is_final: false,
         });
@@ -232,7 +198,7 @@ impl Transcript {
         if update.is_final {
             let mut segment = self.open.remove(index);
             segment.is_final = true;
-            if !segment.text.is_blank() {
+            if has_words(&segment) {
                 let at = self
                     .finals
                     .partition_point(|other| order(other) < order(&segment));
@@ -325,7 +291,7 @@ impl Transcript {
 
     /// Finals and partials with words, and every gap.
     pub fn view(&self) -> TranscriptView {
-        let spoken = self.open.iter().filter(|segment| !segment.text.is_blank());
+        let spoken = self.open.iter().filter(|segment| has_words(segment));
         let mut segments: Vec<_> = self.finals.iter().chain(spoken).cloned().collect();
         segments.sort_by_key(order);
         TranscriptView {
@@ -339,6 +305,10 @@ impl Transcript {
     pub fn faults(&self) -> u32 {
         self.faults
     }
+}
+
+fn has_words(segment: &Segment) -> bool {
+    !segment.text.as_str().trim().is_empty()
 }
 
 /// Meeting time first. The rest only keeps equal times in a stable order.
