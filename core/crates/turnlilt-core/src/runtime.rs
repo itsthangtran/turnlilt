@@ -76,8 +76,9 @@ pub struct State {
     pub panel: PanelState,
     /// Meetings that an earlier run left unfinished and this launch repaired.
     pub recovered: Vec<Recovered>,
-    /// Audio that an older, new or restored store does not know. It stays until the user decides.
-    /// Oldest first.
+    /// Audio on the disk that no meeting shows: the store does not know it, saved nothing of its
+    /// recording or knows far less than the file holds. Oldest first. What the store does not know
+    /// stays until the user decides. The rest expires like other kept audio.
     pub kept_audio: Vec<KeptAudio>,
     /// Kept audio that is past its time and could not be deleted yet. Tried again every hour.
     pub undeleted_audio: usize,
@@ -103,7 +104,7 @@ pub struct KeptAudio {
 }
 
 /// One entry per recording, whose files share the part of their name before the source.
-fn kept_audio(files: Vec<AudioFile>) -> Vec<KeptAudio> {
+fn kept_audio(files: &[AudioFile]) -> Vec<KeptAudio> {
     let mut recordings = BTreeMap::<String, KeptAudio>::new();
     for file in files {
         let session = file.name.split('-').next().unwrap_or_default();
@@ -294,7 +295,7 @@ impl Runtime {
             meeting: coordinator.state().clone(),
             panel: panel.visibility.state(),
             recovered: recovered.collect(),
-            kept_audio: kept_audio(recovery.unlisted),
+            kept_audio: kept_audio(&recovery.unlisted),
             undeleted_audio: 0,
             may_exit: false,
         };
@@ -322,7 +323,7 @@ impl Runtime {
             let (shared, store) = (Arc::clone(&shared), Arc::clone(store));
             move || {
                 let _running = running;
-                saver::run(&shared, &store, &queue);
+                saver::run(&shared, &store, &queue, recovery.unlisted);
             }
         })?;
         let recorder = spawn("turnlilt-session", {

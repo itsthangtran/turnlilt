@@ -904,6 +904,30 @@ fn audio_that_the_store_does_not_know_is_kept_and_shown_once_per_recording() {
 }
 
 #[test]
+fn audio_that_expires_while_the_app_runs_is_no_longer_shown() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    rig.play(&[Source::Microphone], SECOND);
+    rig.stop();
+    drop(rig);
+    let mut files = fs::read_dir(profile.path().join(MEDIA_DIR)).unwrap();
+    let file = files.next().unwrap().unwrap().path();
+    // Far more than its row says, as after an older store came back.
+    let mut audio = fs::read(&file).unwrap();
+    audio.resize(audio.len() + 20 * 2 * RATE as usize, 7);
+    fs::write(&file, audio).unwrap();
+
+    let rig = Rig::open(&profile);
+    assert_eq!(rig.core.state().kept_audio.len(), 1);
+    // The clock of a new rig begins again, a little before the end of the recording.
+    rig.advance(7 * 24 * HOUR + HOUR);
+    rig.until("no longer shown", |s| s.kept_audio.is_empty());
+    assert!(!file.exists());
+}
+
+#[test]
 fn a_client_may_call_the_core_while_it_wakes_and_hears_nothing_after_it_left() {
     let profile = TempDir::new().unwrap();
     let rig = Arc::new(Rig::open(&profile));

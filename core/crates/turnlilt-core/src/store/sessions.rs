@@ -256,6 +256,11 @@ impl Store {
         std::mem::take(&mut self.recovery)
     }
 
+    /// Whether a file that [`Recovery::unlisted`] named is still there, or may be.
+    pub(crate) fn has_audio(&self, name: &str) -> bool {
+        !matches!(self.media.describe(name), Ok(None))
+    }
+
     /// Stores the setup of a session before any input opens. A system source has no device ID.
     pub(crate) fn create_attempt(
         &mut self,
