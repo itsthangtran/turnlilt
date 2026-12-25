@@ -5,6 +5,7 @@
 
 mod error;
 mod placement;
+pub mod session;
 mod shortcut;
 mod store;
 mod visibility;
