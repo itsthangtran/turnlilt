@@ -198,6 +198,18 @@ impl Registration {
     }
 }
 
+/// Runs `work` as if a callback with this client data had not returned yet.
+#[cfg(test)]
+pub(crate) fn during_callback(client: usize, work: impl FnOnce()) {
+    enter(client as u64, |_| work());
+}
+
+/// Whether both numbers name the same slot.
+#[cfg(test)]
+pub(crate) fn share_a_slot(client: usize, other: usize) -> bool {
+    client % SLOTS == other % SLOTS
+}
+
 impl Drop for Registration {
     /// If a callback is inside, the next registration frees the producer.
     fn drop(&mut self) {

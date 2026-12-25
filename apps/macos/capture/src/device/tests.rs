@@ -533,3 +533,25 @@ fn the_gate_is_closed_before_the_end_is_reported() {
     input.open();
     assert_eq!(received.recv_timeout(WAIT), Ok(Some(0)));
 }
+
+#[test]
+fn a_close_that_has_to_wait_keeps_the_count_of_overloads() {
+    let mac = Fake::new();
+    let mut microphone = device(&mac, Kind::Microphone);
+    assert_eq!(microphone.check(), Ok(()));
+    let _opened = microphone.open().unwrap();
+    mac.notify(objc2_core_audio::kAudioDeviceProcessorOverload);
+    let client = mac.0.lock().unwrap().client;
+    crate::callback::during_callback(client, || assert_eq!(microphone.close(), None));
+
+    // Other inputs open until one has the slot.
+    let mut others = Vec::new();
+    while !others
+        .iter()
+        .any(|other: &Registration| crate::callback::share_a_slot(other.client() as usize, client))
+    {
+        let (producer, _consumer, _gate) = audio_port(48_000).unwrap();
+        others.push(Registration::new(producer).expect("a free slot"));
+    }
+    assert_eq!(close(&mut microphone), Some(1));
+}
