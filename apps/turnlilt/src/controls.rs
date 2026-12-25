@@ -118,7 +118,8 @@ pub const SPEAKER: TextStyle = style(12.0, 16.0, 600.0);
 pub const SPEECH: TextStyle = style(14.0, 21.0, 400.0);
 
 /// Puts the keyboard on the first control when the window opens, as AppKit does while Keyboard
-/// navigation is on. It only takes the focus and presses nothing.
+/// navigation is on. It must not be a control that stops, deletes, hides or shares something,
+/// because Space would then press it before the user has read the window.
 pub fn focus_first(page: El, key: &'static str) -> El {
     page.on_mount(move |ui: &mut Ui, tx: &mut Tx| {
         if (ui.keyboard_navigation)() {

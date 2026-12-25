@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use rune::Runtime;
+use rune::{Key, KeyEvent, Runtime};
 use turnlilt_core::notes::{NoteSummary, SessionState, SessionSummary};
 use turnlilt_core::session::{
     Generation, InputState, InputStatus, Meeting, MeetingState, NoteId, Outcome, OutcomeKind,
@@ -13,7 +13,7 @@ use turnlilt_core::{Core, KeptAudio};
 use super::*;
 use crate::note_samples::{MIC, OTHERS, START, gap, said, saying, talk, view as transcript};
 use crate::testing::{
-    LIGHT, LOOKS, Look, assert_nothing_is_cut, element, picture, settle, ui, window, words,
+    LIGHT, LOOKS, Look, assert_nothing_is_cut, element, focused, picture, settle, ui, window, words,
 };
 
 const LONG: &str =
@@ -77,7 +77,7 @@ fn newest(ui: &mut Ui) -> &mut State {
 fn live(phase: Phase, problem: Option<Problem>, words: Vec<Segment>) -> Ui {
     let mut ui = during(phase, problem);
     let view = transcript(1, words, Vec::new());
-    ui.note.hear(Generation(1), START, &view);
+    ui.note.hear(Generation(1), &view);
     ui
 }
 
@@ -158,8 +158,7 @@ const STATES: [Case; 17] = [
                 }),
             );
             let gaps = vec![gap(MIC, 40, None, GapReason::InputLost)];
-            ui.note
-                .hear(Generation(1), START, &transcript(1, talk(), gaps));
+            ui.note.hear(Generation(1), &transcript(1, talk(), gaps));
             ui
         },
         &[
@@ -330,10 +329,16 @@ fn the_minutes_go_on_without_an_event() {
 
 #[test]
 fn old_views_and_earlier_meetings_change_nothing() {
-    let mut pane = NotePane::default();
+    let mut pane = during(Phase::Recording, None).note;
     let mut hear = |generation, revision, words| {
         let view = transcript(revision, vec![said(1, MIC, 1, words)], Vec::new());
-        pane.hear(Generation(generation), START, &view);
+        if generation > pane.meeting().unwrap().generation.0 {
+            let mut next = State::clone(pane.state.as_ref().unwrap());
+            next.meeting.generation = Generation(generation);
+            next.meeting.revision += 1;
+            pane.follow(&Arc::new(next));
+        }
+        pane.hear(Generation(generation), &view);
         match &pane.rows().last().unwrap().content {
             Content::Speech { text, .. } => text.as_str().to_owned(),
             other => panic!("{other:?}"),
@@ -379,7 +384,7 @@ fn the_window_follows_a_meeting_and_reads_its_note_once_it_ended() {
         pane.rows().is_empty(),
         "a late answer does not cover a meeting"
     );
-    pane.hear(Generation(1), START, &transcript(1, talk(), Vec::new()));
+    pane.hear(Generation(1), &transcript(1, talk(), Vec::new()));
     let heard = pane.rows().len();
 
     let mut ended = state.clone();
@@ -401,6 +406,13 @@ fn the_window_follows_a_meeting_and_reads_its_note_once_it_ended() {
         "an older state changes nothing"
     );
     assert!(!pane.records());
+    let late = transcript(9, vec![said(1, MIC, 1, "late")], Vec::new());
+    pane.hear(Generation(1), &late);
+    assert_eq!(
+        pane.rows().len(),
+        heard,
+        "words after the end change nothing"
+    );
     let clock = Clock {
         offset: Some(0),
         twelve_hours: false,
@@ -485,7 +497,7 @@ fn the_text_that_is_read_never_moves() {
         let mut words = long_talk();
         change(&mut words, start, long);
         let view = transcript(revision, words, gaps);
-        move |ui: &mut Ui| ui.note.hear(Generation(1), START, &view)
+        move |ui: &mut Ui| ui.note.hear(Generation(1), &view)
     };
     type Step = (&'static str, fn(&mut Vec<Segment>, i64, &str));
     let steps: [Step; 7] = [
@@ -547,7 +559,7 @@ fn a_partial_at_the_top_edge_does_not_hold_the_position() {
         .into();
     let view = transcript(2, words, Vec::new());
     stays(&mut window, row, "a partial at the edge", |ui| {
-        ui.note.hear(Generation(1), START, &view);
+        ui.note.hear(Generation(1), &view);
     });
 }
 
@@ -576,24 +588,29 @@ fn at_the_end_the_newest_words_stay_in_view() {
     let mut words = long_talk();
     words.push(said(90, MIC, 700, "The newest sentence."));
     let view = transcript(2, words, Vec::new());
-    window.update(|ui, _| ui.note.hear(Generation(1), START, &view));
+    window.update(|ui, _| ui.note.hear(Generation(1), &view));
     settle(&mut window);
     let [_, y, _, height] = element(&window, "speech-0-90").unwrap().rect;
     assert!(y > 0.0 && y + height <= SIZE.1 + 0.6);
 }
 
 #[test]
-fn stop_has_the_keyboard_only_with_keyboard_navigation() {
-    let cases = [
-        (true, live(Phase::Recording, None, talk()), Some("stop")),
-        (false, live(Phase::Recording, None, talk()), None),
-        (true, stored(SessionState::Saved, talk(), None), None),
-    ];
-    for (on, mut ui, expected) in cases {
-        ui.keyboard_navigation = if on { || true } else { || false };
-        let window = shown(ui, LIGHT);
-        let elements = window.elements();
-        let focused = elements.iter().find(|it| it.focused);
-        assert_eq!(focused.and_then(|it| it.key.as_deref()), expected);
+fn reading_has_the_first_focus_in_every_state_and_stop_comes_after_it() {
+    for (name, make, _) in STATES {
+        assert_eq!(focused(&shown(make(), LIGHT)), None, "{name}");
+        let mut ui = make();
+        ui.keyboard_navigation = || true;
+        let mut window = shown(ui, LIGHT);
+        assert_eq!(focused(&window).as_deref(), Some("transcript"), "{name}");
+        if window.find_by_role("button", "Stop Meeting").is_ok() {
+            window.key(KeyEvent::from(Key::Tab));
+            window.frame(0.0);
+            assert_eq!(focused(&window).as_deref(), Some("stop"), "{name}");
+        }
     }
+    picture("note-focused", view, SIZE, || {
+        let mut ui = live(Phase::Recording, None, talk());
+        ui.keyboard_navigation = || true;
+        ui
+    });
 }
