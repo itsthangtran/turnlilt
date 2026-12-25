@@ -544,14 +544,6 @@ fn a_close_that_has_to_wait_keeps_the_count_of_overloads() {
     let client = mac.0.lock().unwrap().client;
     crate::callback::during_callback(client, || assert_eq!(microphone.close(), None));
 
-    // Other inputs open until one has the slot.
-    let mut others = Vec::new();
-    while !others
-        .iter()
-        .any(|other: &Registration| crate::callback::share_a_slot(other.client() as usize, client))
-    {
-        let (producer, _consumer, _gate) = audio_port(48_000).unwrap();
-        others.push(Registration::new(producer).expect("a free slot"));
-    }
+    crate::callback::reuse_slot(client);
     assert_eq!(close(&mut microphone), Some(1));
 }
