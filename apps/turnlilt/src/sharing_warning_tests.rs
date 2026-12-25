@@ -2,6 +2,7 @@ use rune::{App, AppSpec, Env, Key, KeyEvent, Runtime};
 use turnlilt_core::{Core, Presentation};
 
 use super::*;
+use crate::question::SIZE;
 use crate::testing::{LOOKS, assert_nothing_is_cut, element, picture, saved_ui, words};
 
 fn started(share: &str) -> PanelEvent {
@@ -94,7 +95,7 @@ fn show_can_be_chosen_with_the_keyboard() {
     app.with_window(&warning, |window| {
         window.key(KeyEvent::from(Key::Tab));
         window.frame(0.0);
-        assert!(element(window, "show").unwrap().focused);
+        assert!(element(window, "confirm").unwrap().focused);
         window.key(KeyEvent::from(Key::Text(" ".into())));
         window.frame(0.0);
     });
@@ -134,7 +135,10 @@ fn an_answer_to_an_old_question_does_nothing() {
 fn it_says_who_may_see_them_and_for_how_long() {
     for look in LOOKS {
         let window = crate::testing::window(saved_ui(), view, SIZE, look);
-        assert_eq!(words(&window), [QUESTION, DETAIL, "Show", "Cancel"]);
+        assert_eq!(
+            words(&window),
+            [WORDS.question, WORDS.detail, "Show", "Cancel"]
+        );
         assert_nothing_is_cut(&window, SIZE.0);
         let default = element(&window, "cancel").unwrap();
         assert_eq!(default.role, "button");

@@ -244,9 +244,9 @@ fn the_controls_wait_for_the_profile() {
 
 /// Every state in which Settings can be, by name.
 /// A name and the state.
-type State = (&'static str, fn() -> Ui);
+type Case = (&'static str, fn() -> Ui);
 
-const STATES: [State; 6] = [
+const STATES: [Case; 6] = [
     ("saved", saved_ui),
     ("saving", || {
         let mut ui = saved_ui();

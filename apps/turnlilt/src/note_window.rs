@@ -212,6 +212,8 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
                 stick_bottom: pane.stored.is_none(),
             })
             .scroll_anchor()
+            // An animation above the reader would move the text.
+            .instant_changes()
             .child(
                 col()
                     .key("rows")

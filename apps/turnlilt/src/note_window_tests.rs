@@ -12,7 +12,9 @@ use turnlilt_core::{Core, KeptAudio};
 
 use super::*;
 use crate::note_samples::{MIC, OTHERS, START, gap, said, saying, talk, view as transcript};
-use crate::testing::{LIGHT, LOOKS, Look, assert_nothing_is_cut, element, picture, settle, ui, window, words};
+use crate::testing::{
+    LIGHT, LOOKS, Look, assert_nothing_is_cut, element, picture, settle, ui, window, words,
+};
 
 const LONG: &str =
     "Họp lập kế hoạch quý với toàn bộ nhóm sản phẩm và Nguyễn Thị Phương Thảo, Trần Đặng Ngọc Ẩn";
@@ -105,9 +107,9 @@ fn talking() -> Vec<Segment> {
 /// Every state of the window by name, and the sentences that must be on it.
 #[rustfmt::skip]
 /// A name, the state and the words it shows.
-type State = (&'static str, fn() -> Ui, &'static [&'static str]);
+type Case = (&'static str, fn() -> Ui, &'static [&'static str]);
 
-const STATES: [State; 17] = [
+const STATES: [Case; 17] = [
     (
         "none",
         || ui(Path::new("none")),
