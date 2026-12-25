@@ -680,7 +680,12 @@ fn outcome_matches_store(c: &Change) -> bool {
         started || c.after.state.phase == Phase::Recording,
         shown.is_none(),
     );
-    matches && appears && replaced
+    // It goes only when the user has seen it, starts another meeting or records the next one.
+    let acknowledged = matches!(c.event, Event::Acknowledge { revision }
+        if c.before.outcome_since <= *revision);
+    let goes = started || c.after.state.phase == Phase::Recording || acknowledged;
+    let stays = implies(c.before.state.outcome.is_some(), shown.is_none() == goes);
+    matches && appears && replaced && stays
 }
 
 fn finished_session_is_final(c: &Change) -> bool {

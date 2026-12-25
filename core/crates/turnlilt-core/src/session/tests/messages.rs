@@ -8,10 +8,10 @@ use crate::session::*;
 pub fn after(before: &History, after: &History, event: &Event) -> Vec<Problem> {
     let new_session = after.sessions.len() > before.sessions.len();
     let requested = before.state.switch.is_none() && after.state.switch.is_some();
-    let acknowledged = *event
-        == Event::Acknowledge {
-            generation: before.state.generation,
-        };
+    // Only what the user saw. An input that may be open hides every message.
+    let acknowledged = matches!(event, Event::Acknowledge { revision }
+        if before.problem_since <= *revision)
+        && !before.input_in_doubt();
     if new_session || requested || acknowledged {
         return Vec::new();
     }
@@ -68,7 +68,17 @@ pub fn after(before: &History, after: &History, event: &Event) -> Vec<Problem> {
             _ => vec![not_started(Blocker::PreviousNotSaved)],
         };
     }
-    before.messages.clone()
+    // The meeting that a refused switch said still records ended without the user.
+    let ended = (before.state.phase, after.state.phase) == (Phase::Recording, Phase::Stopping)
+        && !matches!(event, Event::Stop | Event::Quit);
+    let still_true = |message: &Problem| match message {
+        Problem::SwitchBlocked { title, blocker } if ended => Problem::NextNotStarted {
+            title: title.clone(),
+            blocker: *blocker,
+        },
+        message => message.clone(),
+    };
+    before.messages.iter().map(still_true).collect()
 }
 
 /// Why this attempt ended without recording.

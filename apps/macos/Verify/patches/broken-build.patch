@@ -1,0 +1,6 @@
+diff --git a/apps/macos/Sources/Turnlilt/Planted.swift b/apps/macos/Sources/Turnlilt/Planted.swift
+new file mode 100644
+--- /dev/null
++++ b/apps/macos/Sources/Turnlilt/Planted.swift
+@@ -0,0 +1,1 @@
++let planted: Int = "not a number"

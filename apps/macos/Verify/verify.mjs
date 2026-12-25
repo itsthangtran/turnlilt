@@ -7,6 +7,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+import { ciChange, hiddenChange, macCommands } from './checkout.mjs';
 import { FAULTS, GROUPS, JOURNEYS } from './journeys.mjs';
 import {
   EnvironmentProblem, Interrupted, LOCK, SESSION, appsInside, capture, handleSignals, must, processes, removeDir,
@@ -15,12 +16,17 @@ import {
 import { firstLineContrast, hasContent, isDark } from './screenshot.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { selfTest } from './self-test.mjs';
+import { CI_ENV, SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
+
+const { TURNLILT_SIGN_IDENTITY, TURNLILT_VERIFY_APP, TURNLILT_VERIFY_TMP } = process.env;
+// Before anything starts, so that Git, the compilers, the tests and the apps all get this one.
+process.env = cleanEnv(process.env);
 
 const VERIFY = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE = path.dirname(VERIFY);
 const ROOT = path.resolve(PACKAGE, '../..');
 // TURNLILT_VERIFY_APP=rust judges the Rust app instead of the Swift one, with the same journeys.
-const RUST = process.env.TURNLILT_VERIFY_APP === 'rust';
+const RUST = TURNLILT_VERIFY_APP === 'rust';
 const APP = RUST ? 'apps/turnlilt' : 'apps/macos';
 const TURNLILT = path.join(ROOT, APP, '.build/Turnlilt.app');
 const DRIVER = path.join(PACKAGE, '.build/Turnlilt Verify.app');
@@ -28,6 +34,8 @@ const STAMP = path.join(PACKAGE, RUST ? '.build/verify-build-rust.json' : '.buil
 const DRIVER_SOURCES = ['TurnliltApp.swift', 'TurnliltVerify.swift', 'TypingDesk.swift'].map((file) => path.join(VERIFY, file));
 // Everything that decides what the two apps do.
 const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
+
+const ALL_FAULTS = { ...SUITE_FAULTS, ...FAULTS };
 
 const STORE = 'turnlilt.sqlite3';
 
@@ -72,9 +80,8 @@ function sourceState() {
 function signingIdentity() {
   const found = must('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'])
     .split('\n').filter((line) => line.includes('"Apple Development:')).map((line) => /[0-9A-F]{40}/.exec(line)[0]);
-  const chosen = process.env.TURNLILT_SIGN_IDENTITY;
-  if (chosen) {
-    if (found.includes(chosen.toUpperCase())) return chosen;
+  if (TURNLILT_SIGN_IDENTITY) {
+    if (found.includes(TURNLILT_SIGN_IDENTITY.toUpperCase())) return TURNLILT_SIGN_IDENTITY;
     throw new EnvironmentProblem('TURNLILT_SIGN_IDENTITY is not the SHA-1 of an available Apple Development identity');
   }
   if (found.length === 1) return found[0];
@@ -83,23 +90,78 @@ function signingIdentity() {
     : 'no Apple Development signing identity found');
 }
 
-async function build(label, command, args, log, env) {
+/** Runs a command with its output added to `log`, and returns its exit code. */
+async function logged(command, args, log, extraEnv, cwd = ROOT) {
   const output = fs.openSync(log, 'a');
-  const { code } = await start(command, args, { stdio: ['ignore', output, output], env: { ...process.env, ...env } })
+  const { code } = await start(command, args, { cwd, stdio: ['ignore', output, output], env: { ...process.env, ...extraEnv } })
     .done.finally(() => fs.closeSync(output));
   throwIfInterrupted();
-  if (code !== 0) {
-    console.error(fs.readFileSync(log, 'utf8').split('\n').slice(-30).join('\n'));
+  return code;
+}
+
+const showEnd = (log) => console.error(fs.readFileSync(log, 'utf8').split('\n').slice(-30).join('\n'));
+
+async function build(label, command, args, log, extraEnv) {
+  if (await logged(command, args, log, extraEnv) !== 0) {
+    showEnd(log);
     throw new EnvironmentProblem(`${label} did not build`);
   }
 }
 
+/**
+ * Removes what earlier builds of our own code left. Cargo compares file times, so a restored file with
+ * an old time would pass with the products of another source. Third-party crates stay.
+ */
+async function removeProducts(root, extraEnv) {
+  // Without `--release`, Cargo cleans the debug products only.
+  for (const profile of [[], ['--release']]) {
+    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-bindings', 'turnlilt-capture-macos', 'turnlilt-app'].flatMap((name) => ['-p', name])],
+      { cwd: root, env: { ...process.env, ...extraEnv } }).done;
+    throwIfInterrupted();
+    if (code !== 0) throw new EnvironmentProblem('cargo clean failed; check Cargo.toml and Cargo.lock');
+  }
+}
+
+/** Runs one suite in `root` and returns its entry for `results`. */
+async function runSuite(id, root, evidence, extraEnv) {
+  const { command, log } = SUITES[id];
+  const [name, ...args] = id === 'build' ? [`${APP}/scripts/build.sh`] : command;
+  const file = path.join(evidence, log);
+  const startedAt = Date.now();
+  // The Swift tests use the core that the build before them has just made.
+  if (id !== 'swift') await removeProducts(root, extraEnv);
+  if (id === 'build') fs.rmSync(path.join(root, APP, '.build'), { recursive: true, force: true });
+  const code = await logged(name.includes('/') ? path.join(root, name) : name, args, file, { ...CI_ENV, ...extraEnv }, root);
+  const result = judge(id, code, fs.readFileSync(file, 'utf8'));
+  const counts = result.passed === undefined ? ''
+    : ` (${result.passed} passed, ${result.failed} failed, ${result.skipped} skipped)`;
+  if (!passes(result)) showEnd(file);
+  console.log(`${passes(result) ? 'ok  ' : 'FAIL'} ${id} ${seconds(Date.now() - startedAt)}${counts}${passes(result) ? '' : ` at ${result.failedCheck}`}`);
+  return result;
+}
+
+const passes = ({ outcome }) => outcome === 'pass';
+
+/** Runs suites in order up to the first that fails, and returns their results by ID. */
+async function runSuites(ids, root, evidence, extraEnv) {
+  fs.mkdirSync(evidence, { recursive: true });
+  const results = {};
+  for (const id of ids) {
+    results[id] = await runSuite(id, root, evidence, extraEnv);
+    if (!passes(results[id])) break;
+  }
+  return results;
+}
+
 const binaryHashes = () => [TURNLILT, DRIVER].map((app) => sha256(fs.readFileSync(executable(app)))).join();
 
-async function buildApps(identity, log) {
+/** Builds both apps. Returns the result for Turnlilt, and stops there if that failed. */
+async function buildApps(identity, evidence) {
   fs.rmSync(STAMP, { force: true });
   const source = sourceHash();
-  await build('Turnlilt', path.join(ROOT, APP, 'scripts/build.sh'), [], log, { TURNLILT_SIGN_IDENTITY: identity });
+  const result = await runSuite('build', ROOT, evidence, { TURNLILT_SIGN_IDENTITY: identity });
+  if (!passes(result)) return result;
+  const log = path.join(evidence, result.log);
   fs.rmSync(DRIVER, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(executable(DRIVER)), { recursive: true });
   fs.copyFileSync(path.join(VERIFY, 'Info.plist'), path.join(DRIVER, 'Contents/Info.plist'));
@@ -109,6 +171,7 @@ async function buildApps(identity, log) {
   await build('The Turnlilt Verify signature', '/usr/bin/codesign',
     ['--force', '--options', 'runtime', '--timestamp=none', '--sign', identity, DRIVER], log);
   fs.writeFileSync(STAMP, JSON.stringify({ source, binaries: binaryHashes() }));
+  return result;
 }
 
 /** The fault for the app under test. The two apps share the faults of the core. */
@@ -121,8 +184,8 @@ function patchFile(name) {
   return file;
 }
 
-/** Builds a disposable copy of the source with patches applied, and returns its app. */
-async function buildPatched(name, patches, identity, log) {
+/** Makes a disposable copy of the source with patches applied. Returns it and the environment to build it in. */
+function copySource(patches, identity) {
   const copy = path.join(SESSION, 'source');
   fs.rmSync(copy, { recursive: true, force: true });
   for (const file of sourceFiles()) {
@@ -141,8 +204,17 @@ async function buildPatched(name, patches, identity, log) {
   // SwiftPM leaves lock files in the temporary directory, so that goes with the session too.
   const tmp = path.join(SESSION, 'tmp');
   fs.mkdirSync(tmp, { recursive: true });
-  await build(name, path.join(copy, APP, 'scripts/build.sh'), [], log,
-    { TURNLILT_SIGN_IDENTITY: identity, CARGO_TARGET_DIR: path.join(ROOT, 'target/verify'), TMPDIR: `${tmp}/` });
+  return {
+    copy,
+    buildEnv: { TURNLILT_SIGN_IDENTITY: identity, CARGO_TARGET_DIR: path.join(ROOT, 'target/verify'), TMPDIR: `${tmp}/` },
+  };
+}
+
+/** Builds a patched copy of the source and returns its app. */
+async function buildPatched(name, patches, identity, log) {
+  const { copy, buildEnv } = copySource(patches, identity);
+  await removeProducts(copy, buildEnv);
+  await build(name, path.join(copy, APP, 'scripts/build.sh'), [], log, buildEnv);
   const app = path.join(SESSION, 'apps', name, 'Turnlilt.app');
   fs.mkdirSync(path.dirname(app), { recursive: true });
   fs.renameSync(path.join(copy, APP, '.build/Turnlilt.app'), app);
@@ -392,11 +464,19 @@ async function runJourney(id, app, evidence) {
 
 function toolVersions() {
   const first = (pattern, output) => pattern.exec(output)?.[1] ?? 'unknown';
+  const rust = first(/^rustc (\S+)/, must('rustc', ['-V'], { cwd: ROOT }));
+  const pinned = first(/^channel = "(.+)"$/m, fs.readFileSync(path.join(ROOT, 'rust-toolchain.toml'), 'utf8'));
+  if (rust !== pinned || first(/^cargo (\S+)/, must('cargo', ['-V'], { cwd: ROOT })) !== pinned) {
+    throw new EnvironmentProblem(`rustc and cargo must be ${pinned}, as rust-toolchain.toml says; look for a rustup override or another Rust in PATH`);
+  }
+  // The repository pins no Xcode, so its version is recorded. PATH must not lead to another Swift.
+  const swift = must('/usr/bin/xcrun', ['swift', '--version']);
+  if (must('swift', ['--version']) !== swift) throw new EnvironmentProblem('the swift in PATH is not the one of the selected Xcode');
   return {
     macos: `${must('/usr/bin/sw_vers', ['-productVersion']).trim()} (${must('/usr/bin/sw_vers', ['-buildVersion']).trim()})`,
     xcode: must('/usr/bin/xcodebuild', ['-version']).trim().replace(/^Xcode (\S+)\nBuild version (\S+)$/, '$1 ($2)'),
-    swift: first(/Swift version (\S+)/, must('/usr/bin/xcrun', ['swift', '--version'])),
-    rust: first(/^rustc (\S+)/, must('rustc', ['-V'], { cwd: ROOT })),
+    swift: first(/Swift version (\S+)/, swift),
+    rust,
     architecture: process.arch,
   };
 }
@@ -476,7 +556,7 @@ async function recorded(kind, work) {
   const runId = `${startedAt.toISOString().replace(/[-:]|\.\d+/g, '')}-${randomBytes(3).toString('hex')}`;
   const evidence = path.join(ROOT, '.evidence', before.commit, runId);
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     kind,
     runId,
     app: RUST ? 'rust' : 'swift',
@@ -533,14 +613,18 @@ function checkScreen(ids) {
   }
 }
 
-/** Builds the apps, runs `ids` against them and records each result in the manifest. */
-async function runJourneys(ids, manifest, evidence, identity) {
-  const log = path.join(evidence, 'build.log');
-  await buildApps(identity, log);
+/** Stops before minutes of work when the journeys cannot run. */
+async function checkReady(ids) {
   checkBuild();
   checkOtherCopies();
   await checkPermission();
   checkScreen(ids);
+}
+
+/** Runs `ids` against the built apps and records each result in the manifest. */
+async function runJourneys(ids, manifest, evidence, identity) {
+  await checkReady(ids);
+  const log = path.join(evidence, SUITES.build.log);
   const mismatched = ids.some((id) => JOURNEYS[id].mismatched)
     && await buildPatched('mismatched-core', ['mismatched-core'], identity, log);
   manifest.journeys = [];
@@ -554,32 +638,92 @@ async function runJourneys(ids, manifest, evidence, identity) {
   return manifest.journeys.every((result) => result.outcome === 'pass');
 }
 
-const run = (ids) => recorded('run', (manifest, evidence) => {
+const workflow = () => fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+
+const run = (ids) => recorded('run', async (manifest, evidence) => {
   // The merge gate reads this for the app that is on main, which is the Swift one.
   manifest.fullSet = !RUST && ids.length === Object.keys(JOURNEYS).length;
-  checkOtherCopies();
-  return runJourneys(ids, manifest, evidence, signingIdentity());
-});
-
-const faults = (ids) => recorded('faults', async (manifest, evidence) => {
-  // Never `fullSet`: this kind does not run every journey on the real app.
-  manifest.allFaults = !RUST && ids.length === Object.keys(FAULTS).length;
+  if (manifest.fullSet) {
+    const problem = hiddenChange(ROOT, INPUTS) ?? ciChange(workflow(), fs.readFileSync(path.join(VERIFY, 'ci-commands.txt'), 'utf8'));
+    if (problem) throw new EnvironmentProblem(problem);
+  }
   checkOtherCopies();
   const identity = signingIdentity();
-  // A journey that fails without a fault proves nothing, so the unpatched source goes first.
-  const control = Object.keys(JOURNEYS).filter((id) => ids.some((fault) => FAULTS[fault].journey === id));
-  if (!await runJourneys(control, manifest, evidence, identity)) return false;
+  const results = { build: await buildApps(identity, evidence) };
+  // Only a complete run may stand in for the hosted jobs, so no other manifest has `results`.
+  if (manifest.fullSet) manifest.results = results;
+  if (manifest.fullSet && passes(results.build)) {
+    await checkReady(ids);
+    Object.assign(results, await runSuites(['core', 'capture', 'swift'], ROOT, evidence));
+  }
+  const failed = Object.keys(results).find((id) => !passes(results[id]));
+  if (failed) {
+    manifest.failedAt = `${failed}: ${results[failed].failedCheck}`;
+    return false;
+  }
+  return runJourneys(ids, manifest, evidence, identity);
+});
+
+/** Runs the fault's journey against an app with the fault. Returns the check that failed, or null. */
+async function failJourney(id, identity, evidence) {
+  const { journey } = FAULTS[id];
+  const patches = JOURNEYS[journey].mismatched ? ['mismatched-core', id] : [id];
+  const app = await buildPatched(id, patches, identity, path.join(evidence, SUITES.build.log));
+  return (await runJourney(journey, app, path.join(evidence, id))).failedCheck ?? null;
+}
+
+/** Runs `suite` on the unpatched files, then puts the patched ones back with their old times. */
+async function buildUnpatched(suite, copy, evidence, buildEnv) {
+  const patched = sourceFiles().flatMap((file) => {
+    const [original, target] = [path.join(ROOT, file), path.join(copy, file)];
+    const [good, bad] = [fs.readFileSync(original), fs.readFileSync(target)];
+    return good.equals(bad) ? [] : [{ target, good, bad, times: fs.statSync(target) }];
+  });
+  for (const { target, good } of patched) fs.writeFileSync(target, good);
+  if (!Object.values(await runSuites([suite], copy, evidence, buildEnv)).every(passes)) {
+    throw new EnvironmentProblem(`the unpatched ${suite} failed`);
+  }
+  for (const { target, bad, times } of patched) {
+    fs.writeFileSync(target, bad);
+    fs.utimesSync(target, times.atime, times.mtime);
+  }
+}
+
+/** Runs the fault's suite in a copy with the fault. What the suite needs must still pass. */
+async function failSuite(id, identity, evidence) {
+  const { suite, patch = id, stale } = SUITE_FAULTS[id];
+  const { needs } = SUITES[suite];
+  const { copy, buildEnv } = copySource([patch], identity);
+  if (stale) await buildUnpatched(suite, copy, path.join(evidence, id, 'unpatched'), buildEnv);
+  const results = await runSuites(needs ? [needs, suite] : [suite], copy, path.join(evidence, id), buildEnv);
+  if (!results[suite]) throw new EnvironmentProblem(`${id}.patch also breaks the ${needs}`);
+  return results[suite].failedCheck ?? null;
+}
+
+const faults = (ids) => recorded('faults', async (manifest, evidence) => {
+  // Never `fullSet` or `results`: this kind does not prove the real app.
+  manifest.allFaults = !RUST && ids.length === Object.keys(ALL_FAULTS).length;
+  checkOtherCopies();
+  const identity = signingIdentity();
+  // What fails without a fault proves nothing, so the unpatched source goes first.
+  const targets = (kind, all) => Object.keys(all).filter((id) => ids.some((fault) => ALL_FAULTS[fault][kind] === id));
+  const suites = targets('suite', SUITES).filter((id) => id !== 'build');
+  const journeys = targets('journey', JOURNEYS);
+  if (!passes(await buildApps(identity, evidence))) return false;
+  if (!Object.values(await runSuites(suites, ROOT, evidence)).every(passes)) return false;
+  if (journeys.length && !await runJourneys(journeys, manifest, evidence, identity)) return false;
   manifest.faults = [];
   for (const id of ids) {
-    const { journey, check } = FAULTS[id];
-    const patches = JOURNEYS[journey].mismatched ? ['mismatched-core', id] : [id];
-    const app = await buildPatched(id, patches, identity, path.join(evidence, 'build.log'));
-    const { failedCheck = null, durationMs } = await runJourney(journey, app, path.join(evidence, id));
+    const { journey, suite, check } = ALL_FAULTS[id];
+    const target = suite ?? journey;
+    const startedAt = Date.now();
+    const failedCheck = await (suite ? failSuite : failJourney)(id, identity, evidence);
     const caught = failedCheck === check;
-    manifest.faults.push({ id, outcome: caught ? 'caught' : 'missed', journey, expectedCheck: check, failedCheck, durationMs });
+    manifest.faults.push({ id, outcome: caught ? 'caught' : 'missed', ...(suite ? { suite } : { journey }),
+      expectedCheck: check, failedCheck, durationMs: Date.now() - startedAt });
     console.log(caught
-      ? `ok   ${id} caught: ${journey} failed at ${check}`
-      : `FAIL ${id} missed: ${journey} ${failedCheck ? `failed at ${failedCheck}` : 'passed'}, expected a failure at ${check}`);
+      ? `ok   ${id} caught: ${target} failed at ${check}`
+      : `FAIL ${id} missed: ${target} ${failedCheck ? `failed at ${failedCheck}` : 'passed'}, expected a failure at ${check}`);
   }
   return manifest.faults.every((fault) => fault.outcome === 'caught');
 });
@@ -588,7 +732,7 @@ const faults = (ids) => recorded('faults', async (manifest, evidence) => {
 
 /** Runs `body` with an empty session directory. verify.sh already holds the lock. */
 async function session(command, body) {
-  if (!process.env.TURNLILT_VERIFY_TMP || fs.statSync(LOCK, { throwIfNoEntry: false })?.ino !== fs.fstatSync(9).ino) {
+  if (!TURNLILT_VERIFY_TMP || fs.statSync(LOCK, { throwIfNoEntry: false })?.ino !== fs.fstatSync(9).ino) {
     throw new EnvironmentProblem('the session lock changed while starting; run the command again');
   }
   try {
@@ -611,7 +755,7 @@ async function session(command, body) {
 }
 
 async function buildOnly() {
-  await buildApps(signingIdentity(), path.join(SESSION, 'build.log'));
+  if (!passes(await buildApps(signingIdentity(), SESSION))) return FAIL;
   console.log(`ok   build: ${checkBuild()}`);
   return PASS;
 }
@@ -619,7 +763,12 @@ async function buildOnly() {
 async function testHarness() {
   checkBuild();
   checkOtherCopies();
-  return await selfTest(executable(TURNLILT)) ? PASS : FAIL;
+  return await selfTest(executable(TURNLILT), ROOT) ? PASS : FAIL;
+}
+
+function ciCommands() {
+  process.stdout.write(macCommands(workflow()));
+  return PASS;
 }
 
 function list() {
@@ -630,31 +779,34 @@ function list() {
   console.log('Groups:');
   for (const [name, ids] of Object.entries(GROUPS)) console.log(`  ${name.padEnd(24)} ${ids.join(', ')}`);
   console.log('Faults:');
-  for (const [id, { journey, check }] of Object.entries(FAULTS)) console.log(`  ${id.padEnd(24)} ${journey} must fail at ${check}`);
+  for (const [id, { journey, suite, check }] of Object.entries(ALL_FAULTS)) {
+    console.log(`  ${id.padEnd(24)} ${suite ?? journey} must fail at ${check}`);
+  }
   return PASS;
 }
 
 function main([command, ...names]) {
-  const known = { run: JOURNEYS, faults: FAULTS }[command];
+  const known = { run: JOURNEYS, faults: ALL_FAULTS }[command];
   if (known) {
-    const unknown = names.filter((name) => ![known, JOURNEYS, GROUPS].some((names) => Object.hasOwn(names, name)));
+    const unknown = names.filter((name) => ![known, JOURNEYS, GROUPS, command === 'faults' ? SUITES : {}].some((names) => Object.hasOwn(names, name)));
     if (unknown.length) {
       console.error(`unknown name: ${unknown.join(', ')}; see: verify.sh list`);
       return USAGE;
     }
     const wanted = names.flatMap((name) => GROUPS[name] ?? [name]);
-    // For `faults`, a journey or group stands for the faults of those journeys.
-    // The Rust app has no separate component that could fail to match.
-    const fits = (id) => !RUST || !JOURNEYS[known[id].journey ?? id].mismatched;
-    const ids = Object.keys(known).filter((id) => fits(id) && (!names.length || names.includes(id) || wanted.includes(known[id].journey ?? id)));
+    // For `faults`, a suite, journey or group stands for its faults.
+    // The Rust app has no separate component that could fail to match, and Cargo runs its own tests.
+    const fits = (id) => !RUST || (!known[id].suite && !JOURNEYS[known[id].journey ?? id].mismatched);
+    const ids = Object.keys(known).filter((id) => fits(id) && (!names.length || names.includes(id)
+      || wanted.includes(known[id].suite ?? known[id].journey ?? id)));
     return session(command, () => (command === 'run' ? run(ids) : faults(ids)));
   }
-  const body = { doctor, build: buildOnly, 'self-test': testHarness, list }[command];
+  const body = { doctor, build: buildOnly, 'self-test': testHarness, list, 'ci-commands': ciCommands }[command];
   if (!body || names.length) {
-    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, journey or group...] | self-test | list');
+    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, suite, journey or group...] | self-test | list | ci-commands');
     return USAGE;
   }
-  return command === 'list' ? list() : session(command, body);
+  return [list, ciCommands].includes(body) ? body() : session(command, body);
 }
 
 handleSignals();

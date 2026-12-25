@@ -163,6 +163,9 @@ pub struct History {
     pub now: SystemTime,
     /// What the user must be told, whichever fits. See `messages.rs`.
     pub messages: Vec<Problem>,
+    /// The revisions that first showed the current outcome and problem.
+    pub outcome_since: u64,
+    pub problem_since: u64,
 }
 
 impl History {
@@ -178,6 +181,8 @@ impl History {
             panel: None,
             now: SystemTime::UNIX_EPOCH,
             messages: Vec::new(),
+            outcome_since: 0,
+            problem_since: 0,
         }
     }
 
@@ -399,6 +404,12 @@ impl History {
                 finalized: None,
                 ended: false,
             });
+        }
+        if state.outcome != self.state.outcome {
+            self.outcome_since = state.revision;
+        }
+        if state.problem != self.state.problem {
+            self.problem_since = state.revision;
         }
         self.state = state.clone();
     }

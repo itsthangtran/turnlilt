@@ -1,0 +1,14 @@
+Property: ProblemIsExplained
+A panel that closes by itself removes a message that it never showed.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -580,7 +580,7 @@
+             self.outcome = None;
+         }
+         // A message that waits behind an open input has not been seen.
+-        if self.problem_since <= revision && self.problem == self.state.problem {
++        if self.problem == self.state.problem {
+             self.problem = None;
+         }
+     }
