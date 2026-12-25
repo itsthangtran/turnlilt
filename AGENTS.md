@@ -16,11 +16,11 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | Rule | Enforced by |
 | --- | --- |
 | No `unsafe` in any `turnlilt-core` target | `unsafe_code = "forbid"` in its manifest, kept there by `scripts/check-repository-rules.mjs`: `core-forbids-unsafe` |
-| The core depends only on reviewed crates: no bindings, GUI or network. No network crate in `turnlilt-bindings`. | `scripts/check-core-dependencies.mjs` |
+| The core depends only on reviewed crates: no bindings, GUI or network. No network crate in `turnlilt-bindings` or `turnlilt-capture-macos`. | `scripts/check-core-dependencies.mjs` |
 | No network API or `http(s)` or `ws(s)` address in `apps/macos/Sources`. M1 sends nothing. | Same script: `no-network-api` |
 | No remote package in `apps/macos/Package.swift` | Same script: `no-remote-package` |
 | No `SFSpeech*` recognition in `apps/macos/Sources`. Apple may process that audio on a server. | Same script: `no-server-speech` |
-| No `std::net` or `tokio::net` in `core/` Rust files, including build scripts | Same script: `no-core-network` |
+| No `std::net` or `tokio::net` in Rust files of `core/` and `apps/`, including build scripts | Same script: `no-core-network` |
 | No database or preference store in `apps/macos/Sources`. Rust owns durable state. | Same script: `no-second-store` |
 | No tracked evidence, recording, database, screenshot or log | Same script: `no-tracked-artifact` |
 | No home path, private email address or signing identity in a tracked file or its name | Same script: `no-home-path`, `no-private-email`, `no-signing-identity` |

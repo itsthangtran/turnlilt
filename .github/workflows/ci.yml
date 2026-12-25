@@ -121,6 +121,11 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY" ci-logs/core-summary.md
           [ "$outcome" = pass ]
 
+      # Separate from the suite above, which must run every case.
+      - name: Test the audio ring under loom
+        if: runner.os == 'Linux'
+        run: RUSTFLAGS="--cfg loom" cargo test --locked --release -p turnlilt-core --lib audio:: 2>&1 | tee ci-logs/loom.txt
+
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -158,6 +163,10 @@ jobs:
           rustup toolchain install
           mkdir -p ci-logs
           { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
+
+      # Uses a made-up device. No test opens a real one.
+      - name: Test capture
+        run: cargo test --locked -p turnlilt-capture-macos 2>&1 | tee ci-logs/capture-test.txt
 
       - name: Build and sign app
         run: apps/macos/scripts/build.sh 2>&1 | tee ci-logs/macos-build.txt
