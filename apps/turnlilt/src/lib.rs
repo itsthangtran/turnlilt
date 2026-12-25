@@ -11,6 +11,7 @@ pub mod note;
 mod note_samples;
 pub mod note_window;
 pub mod platform;
+pub mod question;
 pub mod reply;
 pub mod sample;
 pub mod saver;

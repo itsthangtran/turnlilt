@@ -1,8 +1,10 @@
 //! The controls and colors that the ordinary windows share. The values come from
 //! docs/design/design-system/tokens.json.
 
+use std::sync::Once;
+
 use rune::tok::{Family, TextStyle};
-use rune::{Color, Cx, El, HasPopup, LineCap, Shape, col, el, row, text};
+use rune::{Color, Cx, El, HasPopup, LineCap, Shape, Tx, col, el, row, text};
 
 use crate::theme::{self, Palette};
 
@@ -113,8 +115,20 @@ pub const TIME: TextStyle = TextStyle {
 };
 pub const SPEAKER: TextStyle = style(12.0, 16.0, 600.0);
 pub const SPEECH: TextStyle = style(14.0, 21.0, 400.0);
+
+/// Adds macOS's serif font, New York. Rune does not find it, because macOS hides it from the list
+/// of fonts. Without it the title is in Georgia.
+pub fn load_serif(tx: &mut Tx) {
+    static LOADED: Once = Once::new();
+    LOADED.call_once(|| {
+        if let Ok(font) = std::fs::read("/System/Library/Fonts/NewYork.ttf") {
+            tx.add_font(font);
+        }
+    });
+}
+
 pub const NOTE_TITLE: TextStyle = TextStyle {
-    family: Family::Named("'.New York', 'Iowan Old Style', Georgia"),
+    family: Family::Named("'.New York', Georgia"),
     ..style(26.0, 32.0, 600.0)
 };
 
@@ -337,10 +351,10 @@ mod tests {
     #[test]
     fn colors_reach_the_screen_as_the_tokens_say() {
         let light = Colors::current(false, false);
-        assert_eq!(light.window.hex(), "#fcfbf9");
-        assert_eq!(light.base.text_primary.hex(), "#1c1b19");
+        assert_eq!(light.window.hex(), "#fcfbf9ff");
+        assert_eq!(light.base.text_primary.hex(), "#1c1b19ff");
         let dark = Colors::current(true, false);
-        assert_eq!(dark.window.hex(), "#1c1c1b");
-        assert_eq!(dark.base.accent.hex(), "#79c1a6");
+        assert_eq!(dark.window.hex(), "#1c1c1bff");
+        assert_eq!(dark.base.accent.hex(), "#79c1a6ff");
     }
 }

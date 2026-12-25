@@ -12,7 +12,9 @@ use turnlilt_core::{Core, KeptAudio};
 
 use super::*;
 use crate::note_samples::{MIC, OTHERS, START, gap, said, saying, talk, view as transcript};
-use crate::testing::{LIGHT, LOOKS, Look, assert_nothing_is_cut, element, picture, settle, ui, window, words};
+use crate::testing::{
+    LIGHT, LOOKS, Look, assert_nothing_is_cut, element, picture, settle, ui, window, words,
+};
 
 const LONG: &str =
     "Họp lập kế hoạch quý với toàn bộ nhóm sản phẩm và Nguyễn Thị Phương Thảo, Trần Đặng Ngọc Ẩn";
@@ -105,9 +107,9 @@ fn talking() -> Vec<Segment> {
 /// Every state of the window by name, and the sentences that must be on it.
 #[rustfmt::skip]
 /// A name, the state and the words it shows.
-type State = (&'static str, fn() -> Ui, &'static [&'static str]);
+type Case = (&'static str, fn() -> Ui, &'static [&'static str]);
 
-const STATES: [State; 17] = [
+const STATES: [Case; 17] = [
     (
         "none",
         || ui(Path::new("none")),
@@ -547,6 +549,17 @@ fn a_partial_at_the_top_edge_does_not_hold_the_position() {
     stays(&mut window, row, "a partial at the edge", |ui| {
         ui.note.hear(Generation(1), START, &view);
     });
+}
+
+#[test]
+fn increase_contrast_makes_the_times_darker() {
+    let [plain, strong] = [LOOKS[0], LOOKS[2]].map(|look| {
+        let window = shown(stored(SessionState::Saved, talk(), None), look);
+        let mut elements = window.elements().into_iter();
+        let time = elements.find(|it| it.text.as_deref() == Some("0:04"));
+        time.unwrap().text_color.unwrap()
+    });
+    assert!(strong.r < plain.r, "{strong:?} after {plain:?}");
 }
 
 #[test]
