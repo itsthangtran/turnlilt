@@ -20,7 +20,7 @@ end, or what lets a session start, save or switch. Changes to wording, layout, i
 ## Run it
 
 Needs Node 22 and Java 17 or later. The first run downloads `tla2tools.jar` from the TLA+ release v1.7.4 into `.tools/` and
-checks its SHA-256. The whole check takes about two minutes.
+checks its SHA-256. The whole check takes about four minutes.
 
 ```sh
 ak host gate -- node scripts/check-formal.mjs
@@ -103,7 +103,7 @@ draws. The message that an input may still be open is not modeled.
   The last four properties in the table above say that something eventually happens. They are slow to check, so the larger
   bounds check them without frames. The normal check also does not notice a fault that breaks one of them without being
   listed for it. After you change an action, a deadline, a fault or one of these properties, check both with frames. This
-  is slow and not part of CI:
+  takes about 20 minutes and is not part of CI:
 
   ```sh
   ak host gate -- node scripts/check-formal.mjs --deep          # or one part: pair, chain or faults
@@ -203,8 +203,8 @@ node scripts/check-formal.mjs --mutate "Stop:"
 ```
 
 This deletes or inverts each condition and effect in the actions, and removes each member of their state sets, one at a time.
-It prints the edits that no check notices. The full run takes about half an hour and is not part of CI. The second command
-limits it to one action. `INVALID` means that the edit did not parse and proves nothing: fix the script.
+It prints the edits that no check notices. The full run takes hours and is not part of CI. The second command
+limits it to one action, which takes a few minutes. `INVALID` means that the edit did not parse and proves nothing: fix the script.
 
 The run only deletes, inverts or narrows lines that exist. It cannot find a wrong effect that someone adds, such as an action
 that also marks the meeting incomplete. For each variable that a new or changed action sets, ask which property limits that

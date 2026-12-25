@@ -406,8 +406,8 @@ function mutants() {
         add(i, i + 1, [line.slice(0, set.index) + rest + line.slice(set.index + set[0].length)], `${set[0]} -> without ${member}`);
       }
     }
-    // IF conditions, unless only a fault makes them true.
-    const branch = /\bIF (?!Fault =|\/\\)(.+?)(?= THEN |$)/.exec(line);
+    // IF conditions, unless only a fault makes them true. A condition that is a list is edited item by item below.
+    const branch = /\bIF (?!Fault =|\/\\|\\\/)(.+?)(?= THEN |$)/.exec(line);
     if (branch) {
       for (const value of ['TRUE', 'FALSE']) {
         const at = branch.index + 3;
@@ -415,7 +415,7 @@ function mutants() {
       }
     }
     // List items: "/\ item" or "\/ item", with every more deeply indented line below.
-    const lead = /^(\s*(?:\w+ == |IF |THEN |ELSE )?)((?:(?:\/\\|\\\/) )+)/.exec(line);
+    const lead = /^(\s*(?:\w+ == |(?:ELSE )?IF |THEN |ELSE )?)((?:(?:\/\\|\\\/) )+)/.exec(line);
     for (let at = lead?.[1].length ?? 0; lead && at < lead[0].length; at += 3) {
       let to = i + 1;
       while (to < end && lines[to].trim() && lines[to].search(/\S/) > at) to += 1;
