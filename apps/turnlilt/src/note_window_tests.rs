@@ -1,14 +1,14 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::stand_in::KeptAudio;
-use crate::stand_in::notes::{NoteSummary, SessionState, SessionSummary};
-use crate::stand_in::transcript::{GapReason, Segment};
 use rune::Runtime;
+use turnlilt_core::KeptAudio;
+use turnlilt_core::notes::{NoteSummary, SessionState, SessionSummary};
 use turnlilt_core::session::{
     Generation, InputState, InputStatus, Meeting, MeetingState, NoteId, Outcome, OutcomeKind,
     Phase, Problem, SavedSetup, SessionId, Source as Input,
 };
+use turnlilt_core::transcript::{GapReason, Segment};
 
 use super::*;
 use crate::note_samples::{MIC, OTHERS, START, gap, said, saying, talk, view as transcript};
@@ -99,9 +99,14 @@ fn talking() -> Vec<Segment> {
 
 /// Every state of the window by name, and the sentences that must be on it.
 #[rustfmt::skip]
-const STATES: [(&str, fn() -> Ui, &[&str]); 16] = [
+const STATES: [(&str, fn() -> Ui, &[&str]); 17] = [
     ("none", || ui(Path::new("none")), &["Your meeting notes appear here."]),
     ("starting", || during(Phase::Preparing, None), &["Weekly Sync", "Starting…", "Stop Meeting"]),
+    ("unreadable", || {
+        let mut ui = ui(Path::new("none"));
+        ui.note.unreadable = true;
+        ui
+    }, &["The newest note couldn’t be opened."]),
     ("live-empty", || during(Phase::Recording, None),
         &["Recording · 12 min", "The transcript appears here as people speak.", "Stop Meeting"]),
     ("live", || live(Phase::Recording, None, talking()),
@@ -131,7 +136,7 @@ const STATES: [(&str, fn() -> Ui, &[&str]); 16] = [
     ("no-speech", || stored(SessionState::Saved, Vec::new(), None), &["No speech was recognized in this meeting."]),
     ("long-title", || {
         let mut ui = stored(SessionState::Recoverable, talk(), None);
-        ui.note.stored.as_mut().unwrap().summary.title = LONG.into();
+        ui.note.stored.as_mut().unwrap().title = LONG.into();
         ui
     }, &[LONG]),
     ("kept-audio", || {
@@ -172,10 +177,10 @@ fn every_state_says_what_is_true_and_cuts_nothing() {
         }
         picture(&format!("note-{name}"), view, SIZE, make);
     }
-    let mut narrow = window(STATES[14].1(), view, MIN_SIZE, false);
+    let mut narrow = window(STATES[15].1(), view, MIN_SIZE, false);
     settle(&mut narrow);
     assert_nothing_is_cut(&narrow, MIN_SIZE.0);
-    picture("note-narrow", view, MIN_SIZE, STATES[14].1);
+    picture("note-narrow", view, MIN_SIZE, STATES[15].1);
 }
 
 #[test]
@@ -212,6 +217,73 @@ fn old_views_and_earlier_meetings_change_nothing() {
     assert_eq!(hear(1, 5, "again"), "five");
     assert_eq!(hear(2, 1, "next meeting"), "next meeting");
     assert_eq!(hear(1, 9, "late"), "next meeting");
+}
+
+fn core_state() -> State {
+    let profile = tempfile::tempdir().unwrap();
+    State::clone(&Core::open(profile.path()).unwrap().state())
+}
+
+fn saved_note() -> Note {
+    Note {
+        summary: summary(SessionState::Saved),
+        transcripts: vec![transcript(u64::MAX, talk(), Vec::new())],
+    }
+}
+
+#[test]
+fn the_window_follows_a_meeting_and_reads_its_note_once_it_ended() {
+    let mut pane = NotePane::default();
+    let mut state = core_state();
+    assert_eq!(pane.follow(&state), None);
+    pane.opened(Ok(Some(saved_note())));
+    assert!(!pane.rows().is_empty(), "the newest note is reopened");
+
+    state.meeting = during(Phase::Recording, None).note.meeting.unwrap();
+    state.meeting.revision = 2;
+    assert_eq!(pane.follow(&state), None);
+    assert!(pane.rows().is_empty(), "the old words are gone");
+    pane.opened(Ok(Some(saved_note())));
+    assert!(
+        pane.rows().is_empty(),
+        "a late answer does not cover a meeting"
+    );
+    pane.hear(Generation(1), START, &transcript(1, talk(), Vec::new()));
+    let heard = pane.rows().len();
+
+    let mut ended = state.clone();
+    ended.meeting.revision = 4;
+    ended.meeting.phase = Phase::Idle;
+    ended.meeting.meeting = None;
+    let note = NoteId([1; 16]);
+    ended.meeting.outcome = Some(outcome(note));
+    assert_eq!(pane.follow(&ended), Some(note));
+    assert_eq!(pane.follow(&ended), None, "it is read once");
+    assert_eq!(pane.rows().len(), heard, "the words stay until it is read");
+    assert_eq!(pane.follow(&state), None, "an older state changes nothing");
+    assert!(!pane.records());
+    let clock = Clock {
+        offset: Some(0),
+        twelve_hours: false,
+    };
+    let header = pane.header(&clock, at(42)).unwrap();
+    assert_eq!(
+        (header.title.as_str(), header.line.as_str()),
+        ("Weekly Sync", "Saved · 42 min")
+    );
+    pane.opened(Ok(Some(saved_note())));
+    let header = pane.header(&clock, at(42)).unwrap();
+    assert_eq!(header.line, "Saved · 42 min");
+}
+
+#[test]
+fn a_meeting_that_was_not_saved_has_no_note_to_read() {
+    let mut pane = NotePane::default();
+    let mut state = core_state();
+    let mut lost = outcome(NoteId([1; 16]));
+    lost.kind = OutcomeKind::NotSaved;
+    state.meeting.outcome = Some(lost);
+    assert_eq!(pane.follow(&state), None);
 }
 
 // Reading position

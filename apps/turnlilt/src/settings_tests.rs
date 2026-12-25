@@ -6,10 +6,9 @@ use rune::Runtime;
 use turnlilt_core::Core;
 
 use super::*;
-use crate::saves::Saves;
+use crate::disk::{Answer, Disk};
 use crate::testing::{assert_nothing_is_cut, picture, saved_ui, settle, ui, window, words};
 
-type Answer = (Change, Result<Preferences, CoreError>);
 const TALL: (f32, f32) = (SIZE.0, 320.0);
 
 /// Settings on a real core. Answers wait in the channel, so a test sees the time in between.
@@ -27,8 +26,8 @@ impl Live {
         let (tell, answers) = channel();
         let mut ui = ui(profile.path());
         ui.preferences = Some(core.preferences().unwrap());
-        let done = move |change, result| tell.send((change, result)).unwrap();
-        ui.saves = Some(Saves::start(Arc::clone(&core), done).unwrap());
+        let done = move |answer| tell.send(answer).unwrap();
+        ui.disk = Some(Disk::start(Arc::clone(&core), done).unwrap());
         Self {
             window: window(ui, view, TALL, false),
             answers,
@@ -43,8 +42,15 @@ impl Live {
         settle(&mut self.window);
     }
 
+    fn answered(&self) -> (Change, Result<Preferences, CoreError>) {
+        match self.answers.recv_timeout(Duration::from_secs(10)).unwrap() {
+            Answer::Saved(change, result) => (change, result),
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn answer(&mut self) {
-        let (change, result) = self.answers.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (change, result) = self.answered();
         self.reply(change, result);
     }
 
@@ -54,7 +60,7 @@ impl Live {
     }
 
     fn fail(&mut self) {
-        let (change, _) = self.answers.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (change, _) = self.answered();
         let error = self.core.set_hide_shortcut("", None).unwrap_err();
         self.reply(change, Err(error));
     }
@@ -196,7 +202,7 @@ fn keep_audio_saves_every_value_and_says_what_it_means_for_playback() {
 fn changes_accepted_before_quit_are_saved() {
     let mut live = Live::open();
     live.pick("Shortcut key", Some("J"));
-    live.window.update(|ui, _| ui.saves = None);
+    live.window.update(|ui, _| ui.disk = None);
     assert_eq!(live.shortcut().unwrap().key, 'J');
 }
 

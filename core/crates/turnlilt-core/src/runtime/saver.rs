@@ -161,7 +161,7 @@ pub(super) fn run(shared: &Arc<Shared>, store: &Mutex<Store>, jobs: &Receiver<Jo
                     .into_iter()
                     .map(|(source, rate)| (source.into(), rate))
                     .collect();
-                let begun = lock(store).begin_recording(&session.into(), &opened, millis(at));
+                let begun = lock(store).begin_recording(&session.into(), &opened, false, millis(at));
                 failure(generation, begun)
             }
             Job::Commit {

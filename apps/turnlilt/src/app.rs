@@ -6,11 +6,11 @@ use std::thread;
 use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, el};
 use turnlilt_core::{Core, CoreError, Preferences, PreferencesObserver, Subscription};
 
+use crate::disk::{Answer, Disk, Job};
 use crate::launch::LaunchOptions;
 use crate::messages;
 use crate::note_window::NotePane;
 use crate::platform::StatusItem;
-use crate::saves::Saves;
 use crate::settings::Settings;
 use crate::sharing_warning;
 use crate::windows::{self, WindowId};
@@ -26,7 +26,7 @@ pub struct Ui {
     pub settings: Settings,
     pub note: NotePane,
     /// Present while the core is.
-    pub saves: Option<Saves>,
+    pub disk: Option<Disk>,
     /// Another app or macOS itself uses the saved shortcut.
     pub shortcut_taken: bool,
     /// The question about sharing that is on the screen.
@@ -34,6 +34,8 @@ pub struct Ui {
     /// Set once Quit was chosen. Nothing new is accepted from then on.
     quitting: bool,
     subscription: Option<Subscription>,
+    /// Wakes the app for every new state of the core.
+    states: Option<Subscription>,
     /// Absent in tests, which have no menu bar.
     status: Option<StatusItem>,
 }
@@ -92,11 +94,12 @@ impl Ui {
             problem: None,
             settings: Settings::default(),
             note: NotePane::default(),
-            saves: None,
+            disk: None,
             shortcut_taken: false,
             warning: None,
             quitting: false,
             subscription: None,
+            states: None,
             status: None,
         }
     }
@@ -106,6 +109,7 @@ impl Ui {
             return;
         }
         let answers = app.clone();
+        let states = app.clone();
         let read = core.and_then(|core| {
             // Subscribed first, so that no change is missed. An older state never replaces a newer one.
             let subscription = core.subscribe(Arc::new(Observer(app)));
@@ -115,15 +119,18 @@ impl Ui {
         match read {
             Ok((core, subscription, preferences)) => {
                 let core = Arc::new(core);
-                let saves = Saves::start(Arc::clone(&core), move |change, result| {
-                    answers.update(move |ui, _| ui.saved(change, result));
+                let disk = Disk::start(Arc::clone(&core), move |answer| {
+                    answers.update(move |ui, _| ui.answered(answer));
                 });
-                let Ok(saves) = saves else {
+                let Ok(disk) = disk else {
                     return self.fail(messages::REQUEST_FAILED);
                 };
-                self.core = Some(core);
-                self.saves = Some(saves);
+                disk.submit(Job::OpenNewest);
+                self.states = Some(core.on_change(move || states.update(|ui, _| ui.refresh())));
+                self.disk = Some(disk);
                 self.subscription = Some(subscription);
+                self.core = Some(core);
+                self.refresh();
                 self.changed(preferences);
                 if let Some(status) = &self.status {
                     status.set_usable(true);
@@ -137,6 +144,22 @@ impl Ui {
         self.problem = Some(problem);
         if let Some(status) = &self.status {
             status.set_problem(Some(problem));
+        }
+    }
+
+    fn answered(&mut self, answer: Answer) {
+        match answer {
+            Answer::Saved(change, result) => self.saved(change, result),
+            Answer::Opened(note) => self.note.opened(note),
+        }
+    }
+
+    /// Takes the newest state from the core.
+    fn refresh(&mut self) {
+        let Some(core) = &self.core else { return };
+        let wanted = self.note.follow(&core.state());
+        if let (Some(note), Some(disk)) = (wanted, &self.disk) {
+            disk.submit(Job::Open(note));
         }
     }
 
@@ -159,7 +182,8 @@ impl Ui {
     /// Releases the profile before the process ends.
     fn quit(&mut self) -> QuitResponse {
         self.quitting = true;
-        self.saves = None; // first, because it still saves what was accepted
+        self.states = None;
+        self.disk = None; // first, because it still saves what was accepted
         self.subscription = None;
         self.core = None;
         QuitResponse::Quit

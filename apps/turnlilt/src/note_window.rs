@@ -5,10 +5,10 @@
 
 use std::time::SystemTime;
 
-use crate::stand_in::notes::Note;
-use crate::stand_in::transcript::TranscriptView;
 use rune::{Cx, El, GrowthSpec, HourCycle, ScrollSpec, Tx, col, el, row, text};
-use turnlilt_core::session::{Generation, MeetingState};
+use turnlilt_core::notes::{Note, NoteSummary};
+use turnlilt_core::session::{Generation, MeetingState, NoteId, OutcomeKind, Phase};
+use turnlilt_core::transcript::TranscriptView;
 
 use crate::app::Ui;
 use crate::controls::{
@@ -18,7 +18,7 @@ use crate::meeting_text;
 use crate::note::{
     self, Clock, Content, Header, Missing, Part, Row, SpeechState, epoch_ms, gap_text, speaker,
 };
-use crate::stand_in::KeptAudio;
+use turnlilt_core::{CoreError, KeptAudio, State};
 
 pub const SIZE: (f32, f32) = (760.0, 640.0);
 pub const MIN_SIZE: (f32, f32) = (480.0, 400.0);
@@ -34,7 +34,9 @@ pub struct NotePane {
     pub meeting: Option<MeetingState>,
     /// Recordings that no note knows about.
     pub kept_audio: Vec<KeptAudio>,
-    pub stored: Option<Note>,
+    stored: Option<NoteSummary>,
+    /// The newest note is there but cannot be read.
+    unreadable: bool,
     live: Option<Live>,
     rows: Vec<Row>,
     /// Seconds east of UTC, for tests. `None` follows macOS.
@@ -47,8 +49,51 @@ struct Live {
 }
 
 impl NotePane {
+    /// Takes a state of the core. Returns the note to read once a meeting has ended.
+    pub fn follow(&mut self, state: &State) -> Option<NoteId> {
+        let new = &state.meeting;
+        let old = self.meeting.as_ref();
+        if old.is_some_and(|old| old.revision > new.revision) {
+            return None;
+        }
+        let ended = |state: &MeetingState| state.outcome.as_ref().map(|it| it.generation);
+        let has_ended = ended(new).is_some() && old.and_then(ended) != ended(new);
+        let shown = self.live.as_ref().map(|live| live.generation);
+        if new.phase != Phase::Idle && shown != Some(new.generation) {
+            self.clear();
+        }
+        self.meeting = Some(new.clone());
+        self.kept_audio.clone_from(&state.kept_audio);
+        let outcome = new.outcome.as_ref().filter(|_| has_ended)?;
+        (outcome.kind != OutcomeKind::NotSaved).then_some(outcome.saved.note)
+    }
+
+    fn clear(&mut self) {
+        self.stored = None;
+        self.unreadable = false;
+        self.live = None;
+        self.rows.clear();
+    }
+
+    fn records(&self) -> bool {
+        let phase = self.meeting.as_ref().map(|it| it.phase);
+        phase.is_some_and(|phase| phase != Phase::Idle)
+    }
+
+    /// The answer to a request for a note. A meeting that started in between keeps the window.
+    pub fn opened(&mut self, note: Result<Option<Note>, CoreError>) {
+        if self.records() {
+            return;
+        }
+        match note {
+            Ok(Some(note)) => self.open(note),
+            Ok(None) => {}
+            Err(_) => self.unreadable = true,
+        }
+    }
+
     /// Shows a saved note, also right after its meeting ended.
-    pub fn open(&mut self, stored: Note) {
+    fn open(&mut self, stored: Note) {
         let parts: Vec<_> = stored
             .summary
             .sessions
@@ -62,7 +107,8 @@ impl NotePane {
             .collect();
         self.rows = note::rows(&parts);
         self.live = None;
-        self.stored = Some(stored);
+        self.unreadable = false;
+        self.stored = Some(stored.summary);
     }
 
     /// Shows the newest words of the running meeting. A view that is older than the one shown, or
@@ -95,8 +141,10 @@ impl NotePane {
         if let Some(live) = meeting.and_then(|state| note::live_header(state, now)) {
             return Some(live);
         }
-        let stored = &self.stored.as_ref()?.summary;
         let outcome = meeting.and_then(|state| state.outcome.as_ref());
+        let Some(stored) = &self.stored else {
+            return outcome.map(note::ended_header);
+        };
         let outcome = outcome.filter(|it| it.saved.note == stored.id);
         Some(note::stored_header(stored, outcome, clock, now))
     }
@@ -122,9 +170,11 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     }
     let kept = note::kept_audio(&pane.kept_audio, &clock, now);
     let header = pane.header(&clock, now);
-    let empty = header
-        .as_ref()
-        .map_or("Your meeting notes appear here.", |it| it.empty);
+    let empty = match &header {
+        Some(header) => header.empty,
+        None if pane.unreadable => "The newest note couldn’t be opened.",
+        None => "Your meeting notes appear here.",
+    };
     let has_rows = header.is_some() && !pane.rows.is_empty();
     let page = col()
         .key("note")

@@ -3,11 +3,11 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::stand_in::notes::{NoteSummary, SessionState};
-use crate::stand_in::transcript::{Gap, GapReason, Segment, Source, TranscriptView};
-use crate::stand_in::{KeptAudio, UserText};
 use rune::LocalTime;
+use turnlilt_core::notes::{NoteSummary, SessionState};
 use turnlilt_core::session::{MeetingState, Outcome, Phase, Problem};
+use turnlilt_core::transcript::{Gap, GapReason, Segment, Source, TranscriptView};
+use turnlilt_core::{KeptAudio, UserText};
 
 use crate::controls::Icon;
 use crate::meeting_text::{clock, ending, length, may_be_open, missing, outcome_icon, recording};
@@ -302,6 +302,16 @@ pub fn live_header(state: &MeetingState, now: SystemTime) -> Option<Header> {
         stops: matches!(state.phase, Phase::Preparing | Phase::Recording),
         empty,
     })
+}
+
+/// A meeting that just ended, until its saved note is read.
+pub fn ended_header(outcome: &Outcome) -> Header {
+    Header {
+        title: outcome.title.as_str().to_owned(),
+        sign: Some(outcome_icon(outcome.kind)),
+        line: ending(outcome),
+        ..Header::default()
+    }
 }
 
 /// A saved note. `outcome` is present only right after its meeting ended.

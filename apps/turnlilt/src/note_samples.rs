@@ -1,6 +1,6 @@
 //! Transcripts for the tests of the note window. Invented words only.
 
-use crate::stand_in::transcript::{Gap, GapReason, Segment, SegmentId, Source, TranscriptView};
+use turnlilt_core::transcript::{Gap, GapReason, Segment, SegmentId, Source, TranscriptView};
 
 pub const MIC: Source = Source::Microphone;
 pub const OTHERS: Source = Source::SystemAudio;

@@ -8,7 +8,7 @@ use turnlilt_core::{CoreError, KeepAudio, Preferences, Shortcut};
 
 use crate::app::Ui;
 use crate::controls::{Colors, HELP, LABEL, field_problem, pop_up_button};
-use crate::saves::Change;
+use crate::disk::{Change, Job};
 
 pub const SIZE: (f32, f32) = (560.0, 200.0);
 const LABELS: f32 = 176.0;
@@ -126,7 +126,7 @@ const fn audio_help(keep_audio: KeepAudio) -> &'static str {
 impl Ui {
     /// Asks the core to save a setting. Ignored while the last choice for it is being saved.
     pub fn choose(&mut self, change: Change) {
-        let (Some(saves), Some(preferences)) = (&self.saves, &self.preferences) else {
+        let (Some(disk), Some(preferences)) = (&self.disk, &self.preferences) else {
             return;
         };
         let save = match change {
@@ -140,7 +140,7 @@ impl Ui {
         if let Some(shortcut) = preferences.hide_shortcut {
             self.settings.key = Some(shortcut.key);
         }
-        saves.submit(change);
+        disk.submit(Job::Save(change));
     }
 
     /// The core answered a [`Self::choose`].
