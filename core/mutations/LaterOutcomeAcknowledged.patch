@@ -1,0 +1,14 @@
+Property: OutcomeMatchesStore
+An old acknowledgement removes a newer outcome.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -576,7 +576,7 @@
+     }
+ 
+     fn acknowledge(&mut self, revision: u64) {
+-        if self.outcome_since <= revision {
++        if self.outcome_since <= revision || self.outcome.is_some() {
+             self.outcome = None;
+         }
+         // A message that waits behind an open input has not been seen.

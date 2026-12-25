@@ -1,0 +1,16 @@
+Property: CutoffIsFrozen
+A switch leaves the gates open.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -296,7 +296,9 @@
+     ) {
+         self.stage = Stage::Stopping;
+         for input in &mut self.inputs {
+-            input.cut_off(gates);
++            if reason != EndReason::Switched {
++                input.cut_off(gates);
++            }
+         }
+         self.close_open_inputs(out);
+         let cutoffs = self.cutoffs();

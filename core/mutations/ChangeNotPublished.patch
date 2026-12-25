@@ -1,0 +1,16 @@
+Property: EveryChangeIsPublished
+Clients are not told that only the indicator changed.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -1062,7 +1062,9 @@
+             if state.problem != self.state.problem {
+                 self.problem_since = state.revision;
+             }
+-            self.out.push(Effect::Publish(Box::new(state.clone())));
++            if state.indicator == self.state.indicator {
++                self.out.push(Effect::Publish(Box::new(state.clone())));
++            }
+             self.state = state;
+         }
+     }

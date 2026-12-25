@@ -1,0 +1,21 @@
+Property: SwitchEnds
+A switch hangs when an earlier input may be open at its check.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -780,10 +780,11 @@
+         let Some(mut switch) = self.switch.take_if(asked) else {
+             return;
+         };
+-        let result = result.and_then(|()| match self.possibly_open() {
+-            Some(source) => Err(Blocker::InputMayBeOpen { source }),
+-            None => Ok(()),
+-        });
++        if result.is_ok() && self.possibly_open().is_some() {
++            switch.step = SwitchStep::Finishing;
++            self.switch = Some(switch);
++            return;
++        }
+         let rechecked = matches!(switch.step, SwitchStep::Rechecking(_));
+         match result {
+             Ok(()) if rechecked => {

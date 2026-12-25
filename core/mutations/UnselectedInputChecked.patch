@@ -1,0 +1,14 @@
+Property: ConfirmedSetupIsUsed
+Start asks for permission for both inputs although one was selected.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -519,7 +519,7 @@
+         self.out.push(Effect::CheckInputs {
+             operation: check,
+             generation,
+-            inputs: details.inputs,
++            inputs: Inputs::Both,
+         });
+         self.out.deadline(check, SETUP_DEADLINE);
+         let input = |source| Input {

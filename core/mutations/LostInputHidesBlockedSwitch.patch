@@ -1,0 +1,25 @@
+Property: ProblemIsExplained
+A refused switch is not mentioned while an input is missing.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -1079,13 +1079,12 @@
+         let over = |problem: &&Problem| {
+             matches!(problem, Problem::SwitchBlocked { .. }) && recording.is_none()
+         };
+-        if let Some(problem) = self.problem.as_ref().filter(|p| !over(p)) {
+-            return Some(problem.clone());
+-        }
+         let mut inputs = recording.iter().flat_map(|session| &session.inputs);
+-        let missing = inputs.find(|input| input.gap.is_some())?;
+-        Some(Problem::InputMissing {
+-            source: missing.source,
+-        })
++        if let Some(missing) = inputs.find(|input| input.gap.is_some()) {
++            return Some(Problem::InputMissing {
++                source: missing.source,
++            });
++        }
++        self.problem.as_ref().filter(|p| !over(p)).cloned()
+     }
+ }

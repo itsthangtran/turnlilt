@@ -1,0 +1,14 @@
+Property: DestinationWaitsForSave
+The next meeting starts before the current one is saved.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -794,7 +794,7 @@
+                 self.begin(note, switch.destination.setup, true);
+             }
+             Ok(()) => {
+-                switch.step = SwitchStep::Finishing;
++                switch.step = SwitchStep::Rechecking(self.check_destination(&switch.destination));
+                 self.switch = Some(switch);
+                 if let Some(session) = &mut self.session {
+                     session.end_capture(EndReason::Switched, now, gates, &mut self.out);

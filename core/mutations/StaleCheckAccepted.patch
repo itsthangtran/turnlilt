@@ -1,0 +1,15 @@
+Property: BlockedSwitchKeepsRecording
+A check reply from a cancelled switch answers the new one.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -774,7 +774,8 @@
+         gates: &mut dyn Gates,
+     ) {
+         let asked = |switch: &mut Switch| match switch.step {
+-            SwitchStep::Checking(check) | SwitchStep::Rechecking(check) => check == operation,
++            SwitchStep::Checking(_) => true,
++            SwitchStep::Rechecking(check) => check == operation,
+             SwitchStep::Finishing => false,
+         };
+         let Some(mut switch) = self.switch.take_if(asked) else {

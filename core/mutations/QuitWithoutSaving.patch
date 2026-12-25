@@ -1,0 +1,19 @@
+Property: QuitWaitsForSave
+The app quits while the meeting is still being saved.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -937,12 +937,7 @@
+ 
+     /// The close and drain limits are met or have passed.
+     fn may_exit(&self) -> bool {
+-        let Some(session) = &self.session else {
+-            return true;
+-        };
+-        let end = session.capture.as_ref().and_then(|c| c.end.as_ref());
+-        let saved = session.stage == Stage::Ended || end.is_some_and(|e| e.drain_deadline_passed);
+-        saved && !self.inputs().any(|input| input.handle.in_use())
++        !self.inputs().any(|input| input.handle.in_use())
+     }
+ 
+     // Lookups

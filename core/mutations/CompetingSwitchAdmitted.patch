@@ -1,0 +1,14 @@
+Property: SwitchKeepsItsOrder
+A second switch replaces the pending one.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -555,7 +555,7 @@
+         let recording = self
+             .current(from)
+             .is_some_and(|session| session.stage == Stage::Recording);
+-        if !recording || self.switch.is_some() {
++        if !recording {
+             return;
+         }
+         self.problem = None;

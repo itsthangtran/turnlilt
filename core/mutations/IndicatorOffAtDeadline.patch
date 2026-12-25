@@ -1,0 +1,16 @@
+Property: IndicatorIsHonest
+The indicator goes out when a close is not confirmed in time.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -1004,9 +1004,7 @@
+             phase: Phase::Idle,
+             meeting: None,
+             inputs: Vec::new(),
+-            indicator: self
+-                .inputs()
+-                .any(|input| input.handle.in_use() || input.handle.may_be_open()),
++            indicator: self.inputs().any(|input| input.handle.in_use()),
+             can_start: self.can_start(),
+             problem: self.visible_problem(),
+             outcome: self.outcome.clone(),

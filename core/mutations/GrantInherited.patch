@@ -1,0 +1,19 @@
+Property: NoInheritedGrant
+A Folder switch starts with the setup of the meeting before. No grant exists yet, so the setup stands in for it.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -791,7 +791,12 @@
+                     SwitchKind::Meeting => NoteChoice::New,
+                     SwitchKind::Folder => self.current_note(),
+                 };
+-                self.begin(note, switch.destination.setup, true);
++                let before = self.session.as_ref().map(|s| s.details.clone());
++                let setup = match switch.destination.kind {
++                    SwitchKind::Folder => before.unwrap_or(switch.destination.setup),
++                    SwitchKind::Meeting => switch.destination.setup,
++                };
++                self.begin(note, setup, true);
+             }
+             Ok(()) => {
+                 switch.step = SwitchStep::Finishing;
