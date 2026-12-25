@@ -109,7 +109,7 @@ fn talking() -> Vec<Segment> {
 /// A name, the state and the words it shows.
 type Case = (&'static str, fn() -> Ui, &'static [&'static str]);
 
-const STATES: [Case; 17] = [
+const STATES: [Case; 18] = [
     (
         "none",
         || ui(Path::new("none")),
@@ -237,6 +237,16 @@ const STATES: [Case; 17] = [
         ],
     ),
     (
+        "unfinished",
+        unfinished,
+        &[
+            "Stopped at 31:02. Everything before that is saved.",
+            "The end of this meeting may not be saved.",
+            "Turnlilt checks this note the next time it opens.",
+            "Not confirmed",
+        ],
+    ),
+    (
         "failed",
         || stored(SessionState::Failed, Vec::new(), None),
         &["This meeting couldn’t be saved."],
@@ -303,10 +313,10 @@ fn every_state_says_what_is_true_and_cuts_nothing() {
         }
         picture(&format!("note-{name}"), view, SIZE, make);
     }
-    let mut narrow = window(STATES[15].1(), view, MIN_SIZE, LIGHT);
+    let mut narrow = window(STATES[16].1(), view, MIN_SIZE, LIGHT);
     settle(&mut narrow);
     assert_nothing_is_cut(&narrow, MIN_SIZE.0);
-    picture("note-narrow", view, MIN_SIZE, STATES[15].1);
+    picture("note-narrow", view, MIN_SIZE, STATES[16].1);
 }
 
 #[test]
@@ -360,6 +370,68 @@ fn saved_note() -> Note {
     Note {
         summary: summary(SessionState::Saved),
         transcripts: vec![transcript(u64::MAX, talk(), Vec::new())],
+    }
+}
+
+/// A meeting that stopped after 31 minutes while someone was speaking.
+fn stopped(kind: OutcomeKind) -> Ui {
+    let mut ui = live(Phase::Recording, None, talking());
+    let mut state = State::clone(ui.note.state.as_ref().unwrap());
+    state.meeting.revision += 1;
+    state.meeting.phase = Phase::Idle;
+    state.meeting.meeting = None;
+    state.meeting.outcome = Some(Outcome {
+        kind,
+        length: Duration::from_secs(1862),
+        ..outcome(NoteId([1; 16]))
+    });
+    ui.note.follow(&Arc::new(state));
+    ui
+}
+
+/// The note as the store has it when it could not finish the session.
+fn unfinished_note() -> Note {
+    Note {
+        summary: summary(SessionState::Stopping),
+        transcripts: vec![transcript(u64::MAX, talk()[..1].to_vec(), Vec::new())],
+    }
+}
+
+fn unfinished() -> Ui {
+    let mut ui = stopped(OutcomeKind::Incomplete);
+    ui.note.opened(Ok(Some(unfinished_note())));
+    ui
+}
+
+#[test]
+fn the_live_words_stay_when_the_note_is_unfinished_or_cannot_be_read() {
+    let profile = tempfile::tempdir().unwrap();
+    let core = Core::open(profile.path()).unwrap();
+    let unreadable = || core.note(&NoteId([9; 16])).map(Some);
+    type Answer = Result<Option<Note>, CoreError>;
+    let cases: [(OutcomeKind, Answer, bool); 3] = [
+        (OutcomeKind::Incomplete, Ok(Some(unfinished_note())), true),
+        (OutcomeKind::Incomplete, unreadable(), true),
+        // It is saved, only not readable now.
+        (OutcomeKind::Saved, unreadable(), false),
+    ];
+    let clock = Clock {
+        offset: Some(0),
+        twelve_hours: false,
+    };
+    for (kind, answer, warns) in cases {
+        let mut pane = stopped(kind).note;
+        let heard = pane.rows().to_vec();
+        pane.opened(answer);
+        assert_eq!(pane.rows(), heard);
+        // The user dismisses the outcome in the panel.
+        let mut state = State::clone(pane.state.as_ref().unwrap());
+        state.meeting.revision += 1;
+        state.meeting.outcome = None;
+        pane.follow(&Arc::new(state));
+        let header = pane.header(&clock, at(42)).unwrap();
+        assert_eq!(header.message.is_some(), warns);
+        assert_eq!(header.title, "Weekly Sync");
     }
 }
 
