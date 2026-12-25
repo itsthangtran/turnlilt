@@ -8,8 +8,9 @@ description: Check the TLA+ design model of the Turnlilt session coordinator (St
 `formal/SessionLifecycle.tla` describes the session coordinator as the documents define it. TLC, the TLA+ checker, tries
 every order of events within small bounds.
 
-**The coordinator does not exist in Rust yet.** A pass means that the documented rules agree with each other within the
-bounds. It is not evidence that any code works. Never cite it as such.
+**The model is not the Rust code.** The coordinator is in `core/crates/turnlilt-core/src/session/`. Its own tests check
+the same rules, and `core/mutations/README.md` maps them to this model. A pass here means that the documented rules agree
+with each other within the bounds. It is not evidence that any code works. Never cite it as such.
 
 ## Does your change touch it?
 

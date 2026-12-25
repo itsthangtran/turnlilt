@@ -1,9 +1,10 @@
 -------------------------- MODULE SessionLifecycle --------------------------
 (***************************************************************************)
 (* Design model of the session coordinator described in                    *)
-(* docs/architecture/session-lifecycle.md. The coordinator does not exist  *)
-(* in Rust yet. A pass says that the documented rules agree with each      *)
-(* other within the bounds below. It says nothing about code.              *)
+(* docs/architecture/session-lifecycle.md. The Rust coordinator has its    *)
+(* own tests, see core/mutations/README.md. A pass says that the           *)
+(* documented rules agree with each other within the bounds below. It says *)
+(* nothing about code.                                                     *)
 (*                                                                         *)
 (* Run it with `node scripts/check-formal.mjs`. Action by action sources,  *)
 (* bounds and assumptions are in                                           *)

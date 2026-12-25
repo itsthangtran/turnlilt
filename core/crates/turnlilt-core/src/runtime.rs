@@ -21,7 +21,8 @@ use crate::audio::{CaptureInput, Gate, InputEvent, InputProblem, Report};
 use crate::media::AudioFile;
 use crate::placement::Placement;
 use crate::session::{
-    Coordinator, Effect, Event, Gates, Generation, MeetingState, OutcomeKind, Phase, Source,
+    Coordinator, DRAIN_DEADLINE, Effect, Event, Gates, Generation, MeetingState, OutcomeKind,
+    Phase, Source,
 };
 use crate::store::Store;
 use crate::visibility::Visibility;
@@ -344,15 +345,20 @@ impl Runtime {
 }
 
 impl Drop for Runtime {
-    /// Closes every input, performs the queued store work and ends the threads. After Quit it does
-    /// not wait for a disk that hangs, because the process ends and the next launch recovers.
+    /// Closes every input, performs the queued store work and ends the threads. It does not wait
+    /// long for a disk that hangs, also without a Quit before. The store thread then keeps the store
+    /// until its call returns or the process ends, and the next launch recovers.
     fn drop(&mut self) {
         let _ = self.shared.work.send(Work::End);
         if let Some(recorder) = self.recorder.take() {
             let _ = recorder.join();
         }
-        let hangs = self.shared.state().may_exit
-            && lock(&self.saver_ends).recv_timeout(LAST_WAIT) == Err(RecvTimeoutError::Timeout);
+        let wait = if self.shared.state().may_exit {
+            LAST_WAIT
+        } else {
+            DRAIN_DEADLINE
+        };
+        let hangs = lock(&self.saver_ends).recv_timeout(wait) == Err(RecvTimeoutError::Timeout);
         if let Some(saver) = self.saver.take()
             && !hangs
         {
