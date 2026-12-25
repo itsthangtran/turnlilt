@@ -82,7 +82,7 @@ The reasons are that agents can build and check the interface headlessly, that t
 
 The panel may move to Rune once the journeys that drive the app from outside show both behaviors.
 
-**Menu.** At the pinned commit, Rune's tray cannot show a line that is readable and not an action. It dims a disabled line to a contrast of about 2:1, which is computed and not measured. The line that explains a problem needs 7:1. The menu may move to Rune once its tray can show such a line.
+**Menu.** At the pinned commit, Rune's tray cannot show a line that is readable and not an action. macOS dims a disabled line to a contrast of about 1.8:1 in Light and 2.2:1 in Dark, computed from the system colors and not measured. The line that explains a problem needs 7:1. An enabled line is readable, but Rune always gives it an action, so it closes the menu on a click and VoiceOver offers it as a choice. Placing our own view inside Rune's menu was rejected, because Rune may replace the item while the menu is open. The menu may move to Rune once its tray can show such a line.
 
 **Open.** Focus of controls in an ordinary Rune window is not measured yet. If VoiceOver cannot learn it there, reconsider this decision for Rune. Nothing beside a fullscreen call is proven yet either.
 
