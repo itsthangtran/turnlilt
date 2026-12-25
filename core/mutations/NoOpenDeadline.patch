@@ -1,0 +1,13 @@
+Property: PreparingEnds
+The open deadline does nothing.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -834,7 +834,6 @@
+     fn deadline(&mut self, operation: OperationId, now: SystemTime, gates: &mut dyn Gates) {
+         if let Some(input) = self.input([Handle::Opening(operation), Handle::Closing(operation)]) {
+             if input.handle == Handle::Opening(operation) {
+-                input.handle = Handle::Unanswered(operation);
+                 input.gap = Some(InputState::Missing);
+             } else {
+                 input.handle = Handle::Unconfirmed(operation);

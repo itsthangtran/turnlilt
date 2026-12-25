@@ -1,0 +1,16 @@
+Property: FreshIdentity
+Resume continues under the number of the last session.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -485,7 +485,9 @@
+     }
+ 
+     fn begin(&mut self, note: NoteChoice, details: MeetingSetup, switched: bool) {
+-        self.last_generation.0 += 1;
++        if switched || note == NoteChoice::New {
++            self.last_generation.0 += 1;
++        }
+         let generation = self.last_generation;
+         self.problem = None;
+         if let Some(ended) = self.session.take() {

@@ -1,16 +1,25 @@
+mod ids;
+mod sessions;
+
 use std::fs::{self, OpenOptions};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 
+use crate::media::{Media, sync_dir};
 use crate::{CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut};
+pub use sessions::KeepAudio;
+use sessions::Recovery;
+pub(crate) use sessions::{
+    CaptureEnd, EndReason, Origin, Outcome, Overflow, Progress, Source, UnixMillis,
+};
 
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// The store as it was before the version 2 migration. Kept for recovery, never read by the app.
 /// When the name is taken by something else, a number follows it: `.v1-backup-2`.
+/// The backup of a version 2 store ends in `.v2-backup`.
 pub const V1_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup";
-const PARTIAL_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup.partial";
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const CREATE_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -27,6 +36,76 @@ const CREATE_V2: &str = "
         revision INTEGER NOT NULL
     );";
 
+/// Runs on a version 2 store, new or migrated, so that both end up with the same tables.
+/// Times are milliseconds since 1970, or nanoseconds since the start of the recording (`_ns`).
+/// Frames are offsets within one source. A gap without an end lasts until the session ends.
+const UPGRADE_TO_V3: &str = "
+    ALTER TABLE preferences ADD COLUMN keep_audio TEXT NOT NULL DEFAULT 'off';
+    CREATE TABLE spaces (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL
+    );
+    INSERT INTO spaces VALUES (lower(hex(randomblob(16))), 'Personal');
+    CREATE TABLE notes (
+        id TEXT PRIMARY KEY NOT NULL,
+        space_id TEXT NOT NULL REFERENCES spaces (id),
+        title TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE sessions (
+        id TEXT PRIMARY KEY NOT NULL,
+        note_id TEXT NOT NULL REFERENCES notes (id),
+        ordinal INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        state TEXT NOT NULL,
+        keep_audio TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        end_reason TEXT,
+        UNIQUE (note_id, ordinal)
+    );
+    CREATE TABLE session_inputs (
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        source TEXT NOT NULL,
+        device_uid TEXT,
+        rate INTEGER CHECK (rate > 0),
+        cutoff INTEGER,
+        committed INTEGER NOT NULL DEFAULT 0 CHECK (committed >= 0),
+        end_reason TEXT,
+        PRIMARY KEY (session_id, source),
+        CHECK (committed <= cutoff)
+    );
+    CREATE TABLE gaps (
+        session_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        start_frame INTEGER NOT NULL,
+        end_frame INTEGER CHECK (end_frame >= start_frame),
+        start_ns INTEGER NOT NULL,
+        end_ns INTEGER CHECK (end_ns >= start_ns),
+        reason TEXT NOT NULL,
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs ON DELETE CASCADE
+    );
+    CREATE INDEX gaps_by_input ON gaps (session_id, source, start_frame);
+    CREATE TABLE clock_marks (
+        session_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        frame INTEGER NOT NULL,
+        session_ns INTEGER NOT NULL,
+        PRIMARY KEY (session_id, source, frame, session_ns),
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs ON DELETE CASCADE
+    ) WITHOUT ROWID;
+    -- The file holds the first `frames` accepted frames. Gaps are left out, not filled.
+    CREATE TABLE media (
+        session_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        file TEXT NOT NULL UNIQUE,
+        state TEXT NOT NULL DEFAULT 'retained',
+        frames INTEGER NOT NULL DEFAULT 0 CHECK (frames >= 0),
+        expires_at INTEGER,
+        PRIMARY KEY (session_id, source),
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs
+    );";
+
 /// Points where the tests interrupt a migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -40,6 +119,8 @@ type Reached<'a> = &'a dyn Fn(Stage, &Connection);
 
 pub(crate) struct Store {
     conn: Connection,
+    media: Media,
+    recovery: Recovery,
 }
 
 impl Store {
@@ -58,13 +139,21 @@ impl Store {
         // A held profile is reported at once rather than after rusqlite's 5 s busy wait.
         conn.busy_timeout(std::time::Duration::ZERO)
             .map_err(open_error)?;
-        let mut store = Self { conn };
+        let mut store = Self {
+            conn,
+            media: Media::new(profile_dir),
+            recovery: Recovery::default(),
+        };
         match store.version()? {
             0 => store.create()?,
             1 => store.migrate_v1(profile_dir, reached)?,
+            2 => store.migrate_v2(profile_dir, reached)?,
             SCHEMA_VERSION => {}
             _ => return Err(CoreError::new(ErrorCode::StoreIncompatible)),
         }
+        store
+            .recover()
+            .map_err(|_| CoreError::new(ErrorCode::StoreUnavailable))?;
         Ok(store)
     }
 
@@ -90,13 +179,14 @@ impl Store {
                 "INSERT INTO preferences VALUES (1, NULL, ?1, 0)",
                 [Shortcut::DEFAULT.to_string()],
             )?;
+            tx.execute_batch(UPGRADE_TO_V3)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()
         };
         self.exclusive().and_then(create).map_err(open_error)
     }
 
-    /// Any failure leaves the version 1 store as it was.
+    /// Any failure leaves the version 1 store as it was, or a whole version 2 store.
     fn migrate_v1(&mut self, dir: &Path, reached: Reached) -> Result<(), CoreError> {
         let failed = || CoreError::new(ErrorCode::StoreMigrationFailed);
         reached(Stage::Start, &self.conn);
@@ -114,16 +204,38 @@ impl Store {
                 return Err(rusqlite::Error::StatementChangedRows(copied));
             }
             tx.execute_batch("DROP TABLE preferences_v1;")?;
-            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tx.pragma_update(None, "user_version", 2)?;
+            reached(Stage::BeforeCommit, &tx);
+            tx.commit()
+        };
+        self.exclusive().and_then(migrate).map_err(|_| failed())?;
+        self.migrate_v2(dir, reached)
+    }
+
+    /// Any failure leaves the version 2 store as it was.
+    fn migrate_v2(&mut self, dir: &Path, reached: Reached) -> Result<(), CoreError> {
+        let failed = || CoreError::new(ErrorCode::StoreMigrationFailed);
+        reached(Stage::Start, &self.conn);
+        self.back_up(dir, reached).ok_or_else(failed)?;
+        reached(Stage::BackupReady, &self.conn);
+        let migrate = |tx: Transaction<'_>| {
+            tx.execute_batch(UPGRADE_TO_V3)?;
+            tx.pragma_update(None, "user_version", 3)?;
             reached(Stage::BeforeCommit, &tx);
             tx.commit()
         };
         self.exclusive().and_then(migrate).map_err(|_| failed())
     }
 
-    /// Writes and checks a copy, and only then gives it its final name. Never replaces a file.
+    /// Writes and checks a copy, and only then gives it its final name, which contains the
+    /// version. Never replaces a file.
     fn back_up(&self, dir: &Path, reached: Reached) -> Option<()> {
-        let partial = dir.join(PARTIAL_BACKUP_FILE);
+        let version: i64 = self
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .ok()?;
+        let backup = format!("{DATABASE_FILE}.v{version}-backup");
+        let partial = dir.join(format!("{backup}.partial"));
         match fs::remove_file(&partial) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return None,
             _ => {}
@@ -133,14 +245,14 @@ impl Store {
             .ok()?;
         reached(Stage::BackupWritten, &self.conn);
         let copy = Connection::open_with_flags(&partial, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-        let version: i64 = copy
+        let copied: i64 = copy
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .ok()?;
         let check: String = copy
             .pragma_query_value(None, "integrity_check", |row| row.get(0))
             .ok()?;
         copy.close().ok()?;
-        if version != 1 || check != "ok" {
+        if copied != version || check != "ok" {
             return None;
         }
         OpenOptions::new()
@@ -151,8 +263,8 @@ impl Store {
         let content = fs::read(&partial).ok()?;
         for number in 1.. {
             let name = match number {
-                1 => dir.join(V1_BACKUP_FILE),
-                n => dir.join(format!("{V1_BACKUP_FILE}-{n}")),
+                1 => dir.join(&backup),
+                n => dir.join(format!("{backup}-{n}")),
             };
             // The profile lock keeps other copies of the app from taking the name meanwhile.
             match fs::symlink_metadata(&name) {
@@ -169,10 +281,7 @@ impl Store {
                 Ok(_) => {}
             }
         }
-        // Makes the new name durable. Windows cannot open a directory as a file.
-        #[cfg(unix)]
-        fs::File::open(dir).and_then(|dir| dir.sync_all()).ok()?;
-        Some(())
+        sync_dir(dir).ok()
     }
 
     pub(crate) fn preferences(&self) -> Result<Preferences, CoreError> {
@@ -248,11 +357,13 @@ impl Store {
 }
 
 fn read_preferences(conn: &Connection) -> rusqlite::Result<Preferences> {
-    let (preferred_display, shortcut, revision): (_, Option<String>, i64) = conn.query_row(
-        "SELECT preferred_display, hide_shortcut, revision FROM preferences WHERE id = 1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+    let (preferred_display, shortcut, keep_audio, revision): (_, Option<String>, _, i64) = conn
+        .query_row(
+            "SELECT preferred_display, hide_shortcut, keep_audio, revision
+             FROM preferences WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
     let displays = conn
         .prepare_cached("SELECT display, left, top, width, height FROM panel_bounds")?
         .query_map([], |row| {
@@ -274,8 +385,9 @@ fn read_preferences(conn: &Connection) -> rusqlite::Result<Preferences> {
             .map(|text| text.parse())
             .transpose()
             .map_err(|()| rusqlite::Error::InvalidQuery)?,
+        keep_audio,
         revision: u64::try_from(revision)
-            .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(2, revision))?,
+            .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(3, revision))?,
     })
 }
 
@@ -289,5 +401,15 @@ fn open_error(error: rusqlite::Error) -> CoreError {
     CoreError::new(code)
 }
 
+/// A place where the tests end the process or let the work fail. Nothing happens in the app.
+#[cfg(not(test))]
+fn step(_: &Connection) -> std::io::Result<()> {
+    Ok(())
+}
+#[cfg(test)]
+use sessions_tests::step;
+
+#[cfg(test)]
+mod sessions_tests;
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,13 @@
+Property: CheckOnlyWhileRecording
+A capture fault does not cancel the check of a switch.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -714,7 +714,6 @@
+         session.end_commits(&mut self.out);
+         if session.stage == Stage::Recording {
+             session.end_capture(EndReason::WriteFailed, now, gates, &mut self.out);
+-            self.drop_unready_switch();
+         }
+     }
+ 

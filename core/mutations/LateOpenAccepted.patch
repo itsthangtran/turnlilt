@@ -1,0 +1,26 @@
+Property: LateOpenNeverRecords
+An input that opens after Stop is kept open.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -624,11 +624,6 @@
+     }
+ 
+     fn open_answered(&mut self, operation: OperationId, opened: bool) {
+-        let preparing = self
+-            .session
+-            .as_ref()
+-            .filter(|session| session.stage == Stage::Preparing)
+-            .map(|session| session.generation);
+         let waiting = [Handle::Opening(operation), Handle::Unanswered(operation)];
+         let inputs = self.session.iter_mut().flat_map(|s| &mut s.inputs);
+         let mut inputs = inputs.chain(&mut self.earlier);
+@@ -638,7 +633,7 @@
+         if !opened {
+             input.handle = Handle::Failed;
+             input.gap = Some(InputState::Missing);
+-        } else if input.handle == waiting[0] && preparing == Some(input.generation) {
++        } else if input.handle == waiting[0] {
+             input.handle = Handle::Open;
+         } else {
+             // Late or unwanted. It is only ever closed.

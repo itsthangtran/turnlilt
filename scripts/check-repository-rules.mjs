@@ -26,7 +26,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const DESIGN_COPY = /^docs\/design\/(?:canvas|design-system)\//;
 
 const inMacApp = (file) => file.startsWith('apps/macos/Sources/');
-const inCoreRust = (file) => file.startsWith('core/') && file.endsWith('.rs');
+const inOurRust = (file) => /^(?:core|apps)\//.test(file) && file.endsWith('.rs');
 const inAnyFile = () => true;
 const lineAt = (text, index) => text.slice(0, index).split('\n').length;
 
@@ -149,8 +149,8 @@ const RULES = [
   patternRule({
     name: 'no-core-network',
     instead: 'M1 sends nothing. Keep the work in process and exchange data with the native app through turnlilt-bindings.',
-    applies: inCoreRust,
-    plantPath: (id) => `core/crates/plant-${id}/build.rs`,
+    applies: inOurRust,
+    plantPath: (id) => `${id.endsWith('-1') ? 'apps/macos' : 'core/crates'}/plant-${id}/build.rs`,
     patterns: [
       [/\b(?:std|tokio)::net\b/g, 'use std::net::TcpStream;', 'let s = ::std::net::UdpSocket::bind(a);', 'use tokio::net::TcpListener;'],
       // Grouped imports, which may span lines.

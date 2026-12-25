@@ -1,0 +1,18 @@
+Property: GapIsNotIncomplete
+An input that opens late makes the meeting incomplete.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -643,6 +643,12 @@
+         } else {
+             // Late or unwanted. It is only ever closed.
+             input.close(&mut self.out);
++            if let Some(session) = &mut self.session
++                && session.stage == Stage::Recording
++                && let Some(capture) = &mut session.capture
++            {
++                capture.complete = false;
++            }
+         }
+     }
+ 
