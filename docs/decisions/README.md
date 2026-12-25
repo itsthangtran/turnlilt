@@ -72,3 +72,9 @@ The reasons are that agents can build and check the interface headlessly, that t
 - The Swift app stays until the Rune app passes every S01 journey. Then remove it together with `turnlilt-bindings`.
 - Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
 - M1 has no Windows or Linux app.
+
+Three findings at the pinned commit are accepted:
+
+- **Network framework.** Rune always links a monitor that reads whether a network exists, and has no feature to leave it out. The monitor opens no connection and starts only if the app asks for that status, which Turnlilt never does. The check that arrives with the app allows only the 12 functions of this monitor and fails on any other network function, or if the app asks for the status.
+- **macOS 14.** The minimum stays 14.0 on static evidence only: the program declares 14.0 and links nothing newer. GitHub no longer hosts macOS 14, so no run proves it. The oldest hosted run is macOS 15. Report macOS 14 as unverified until a run exists.
+- **Size.** The program is about 42 MB, against 2.7 MB for the Swift one.
