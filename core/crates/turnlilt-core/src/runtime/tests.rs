@@ -1,0 +1,959 @@
+//! Whole meetings with the real threads, ring and store, and with inputs that the test plays.
+//!
+//! Every frame carries its own number, so the kept files show which frames were accepted. The clock
+//! of the core moves only when a test moves it.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use rusqlite::Connection;
+use tempfile::TempDir;
+
+use super::{KeptAudio, Platform, Recovered, State};
+use crate::audio::{
+    CaptureInput, EndCause, InputEvent, InputProblem, Producer, Push, Report, audio_port,
+};
+use crate::media::MEDIA_DIR;
+use crate::session::{
+    Blocker, CLOSE_DEADLINE, DRAIN_DEADLINE, Destination, Generation, InputState, Inputs,
+    MeetingSetup, OPEN_DEADLINE, OutcomeKind, Phase, Problem, Source, SwitchKind,
+};
+use crate::{Core, DATABASE_FILE, KeepAudio, PanelEvent, Presentation, lock};
+
+const RATE: u64 = 48_000;
+const BATCH: u64 = 512;
+const HEADER: usize = 68;
+const MS: Duration = Duration::from_millis(1);
+const SECOND: Duration = Duration::from_secs(1);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+/// How long a test waits for another thread before it fails.
+const PATIENCE: Duration = Duration::from_secs(30);
+const PROFILE: &str = "TURNLILT_TEST_PROFILE";
+const BOTH: [Source; 2] = Source::ALL;
+const NAMES: [&str; 2] = ["mic", "system"];
+
+/// How the inputs of one source answer. `None` means never.
+#[derive(Clone, Copy)]
+struct Script {
+    check: Option<Result<(), InputProblem>>,
+    opens: Option<bool>,
+    closes: bool,
+}
+
+const WORKS: Script = Script {
+    check: Some(Ok(())),
+    opens: Some(true),
+    closes: true,
+};
+
+/// The callback of an input that the core opened.
+struct Device {
+    report: Report,
+    producer: Producer,
+    /// The next frame of the source.
+    next: u64,
+    accepted: Vec<u64>,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Room {
+    scripts: BTreeMap<Source, Script>,
+    /// Every opened device, in order.
+    devices: BTreeMap<Source, Vec<Arc<Mutex<Device>>>>,
+}
+
+struct Sim {
+    now: AtomicU64,
+    room: Mutex<Room>,
+    /// Inputs that the core holds.
+    inputs: AtomicUsize,
+    checks: AtomicUsize,
+}
+
+struct SimPlatform(Arc<Sim>);
+
+struct SimInput {
+    sim: Arc<Sim>,
+    source: Source,
+    report: Option<Report>,
+    device: Option<Arc<Mutex<Device>>>,
+}
+
+impl Platform for SimPlatform {
+    fn input(&self, source: Source, report: Report) -> Box<dyn CaptureInput> {
+        self.0.inputs.fetch_add(1, Ordering::SeqCst);
+        Box::new(SimInput {
+            sim: Arc::clone(&self.0),
+            source,
+            report: Some(report),
+            device: None,
+        })
+    }
+
+    fn now(&self) -> u64 {
+        self.0.now()
+    }
+
+    fn wall(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(1_700_000_000) + Duration::from_nanos(self.now())
+    }
+}
+
+impl Sim {
+    fn now(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+
+    fn script(&self, source: Source) -> Script {
+        let room = lock(&self.room);
+        room.scripts.get(&source).copied().unwrap_or(WORKS)
+    }
+}
+
+impl CaptureInput for SimInput {
+    fn check(&mut self) {
+        self.sim.checks.fetch_add(1, Ordering::SeqCst);
+        if let (Some(result), Some(report)) = (self.sim.script(self.source).check, &mut self.report)
+        {
+            report(InputEvent::Checked(result));
+        }
+    }
+
+    fn open(&mut self) {
+        let mut report = self.report.take().expect("opened once");
+        match self.sim.script(self.source).opens {
+            Some(true) => {
+                let (producer, consumer, gate) = audio_port(48_000).unwrap();
+                let device = Arc::new(Mutex::new(Device {
+                    report: Box::new(|_| {}),
+                    producer,
+                    next: 0,
+                    accepted: Vec::new(),
+                    closed: false,
+                }));
+                self.device = Some(Arc::clone(&device));
+                let mut room = lock(&self.sim.room);
+                let devices = room.devices.entry(self.source).or_default();
+                devices.push(Arc::clone(&device));
+                report(InputEvent::Opened {
+                    rate: 48_000,
+                    consumer,
+                    gate,
+                });
+                lock(&device).report = report;
+            }
+            Some(false) => report(InputEvent::NotOpened(InputProblem::Failed)),
+            None => {}
+        }
+    }
+
+    fn close(&mut self) {
+        if self.sim.script(self.source).closes
+            && let Some(device) = &self.device
+        {
+            let mut device = lock(device);
+            device.closed = true;
+            (device.report)(InputEvent::Closed { overloads: 0 });
+        }
+    }
+}
+
+impl Drop for SimInput {
+    fn drop(&mut self) {
+        self.sim.inputs.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Device {
+    /// Plays `frames` that end at `now`.
+    fn play(&mut self, now: u64, frames: u64) {
+        let mut left = frames;
+        while left > 0 {
+            self.batch(left.min(BATCH), now - left * 1_000_000_000 / RATE);
+            left -= left.min(BATCH);
+        }
+    }
+
+    fn batch(&mut self, frames: u64, host_time: u64) -> Push {
+        let first = self.next;
+        self.next += frames;
+        let samples: Vec<_> = (first..self.next).map(sample).collect();
+        let push = self.producer.push(samples, first, host_time);
+        if push == Push::Accepted {
+            self.accepted.extend(first..self.next);
+        }
+        push
+    }
+}
+
+fn value(frame: u64) -> i16 {
+    i16::try_from(frame % 30_000).unwrap() + 1
+}
+
+fn sample(frame: u64) -> f32 {
+    f32::from(value(frame)) / f32::from(i16::MAX)
+}
+
+/// A core and the room that it records.
+struct Rig {
+    core: Core,
+    sim: Arc<Sim>,
+}
+
+impl Rig {
+    fn open(profile: &TempDir) -> Self {
+        Self::open_at(profile.path())
+    }
+
+    fn open_at(profile: &Path) -> Self {
+        let sim = Arc::new(Sim {
+            now: AtomicU64::new(1_000_000_000),
+            room: Mutex::default(),
+            inputs: AtomicUsize::new(0),
+            checks: AtomicUsize::new(0),
+        });
+        let platform = Arc::new(SimPlatform(Arc::clone(&sim)));
+        let core = Core::open_with(profile, platform).unwrap();
+        Self { core, sim }
+    }
+
+    fn keep_audio(&self) {
+        let kept = KeepAudio::Days7;
+        self.core.set_keep_audio("keep", kept).unwrap();
+    }
+
+    fn script(&self, source: Source, script: Script) {
+        lock(&self.sim.room).scripts.insert(source, script);
+    }
+
+    #[track_caller]
+    fn until(&self, what: &str, reached: impl Fn(&State) -> bool) -> Arc<State> {
+        let limit = Instant::now() + PATIENCE;
+        loop {
+            let state = self.core.state();
+            if reached(&state) {
+                return state;
+            }
+            assert!(Instant::now() < limit, "never {what}: {state:?}");
+            thread::sleep(MS);
+        }
+    }
+
+    #[track_caller]
+    fn wait(&self, what: &str, reached: impl Fn() -> bool) {
+        self.until(what, |_| reached());
+    }
+
+    /// Lets time pass again and again, because a deadline starts on another thread.
+    #[track_caller]
+    fn after(&self, time: Duration, what: &str, reached: impl Fn(&State) -> bool) -> Arc<State> {
+        self.until(what, |_| {
+            self.advance(time);
+            reached(&self.core.state())
+        })
+    }
+
+    #[track_caller]
+    fn record(&self, inputs: Inputs) -> Arc<State> {
+        self.core.start_meeting(setup("Weekly Sync", inputs));
+        self.until("recording", |s| s.meeting.phase == Phase::Recording)
+    }
+
+    fn advance(&self, time: Duration) {
+        let ns = u64::try_from(time.as_nanos()).unwrap();
+        self.sim.now.fetch_add(ns, Ordering::SeqCst);
+        self.core.woke();
+    }
+
+    fn device(&self, source: Source) -> Arc<Mutex<Device>> {
+        let room = lock(&self.sim.room);
+        Arc::clone(room.devices[&source].last().unwrap())
+    }
+
+    fn opened(&self) -> usize {
+        lock(&self.sim.room).devices.values().map(Vec::len).sum()
+    }
+
+    #[track_caller]
+    fn released(&self) {
+        self.wait("released", || self.sim.inputs.load(Ordering::SeqCst) == 0);
+    }
+
+    /// Lets this much time pass while the sources play.
+    fn play(&self, sources: &[Source], time: Duration) {
+        for _ in 0..time.as_millis() / 100 {
+            self.advance(100 * MS);
+            for source in sources {
+                lock(&self.device(*source)).play(self.sim.now(), RATE / 10);
+            }
+        }
+    }
+
+    /// Lets a silent second pass and waits until every accepted frame is committed.
+    #[track_caller]
+    fn commit(&self, sources: &[Source]) {
+        for source in sources {
+            let accepted = lock(&self.device(*source)).accepted.len() as u64;
+            self.after(SECOND, "committed", |_| {
+                lock(&self.core.store).committed((*source).into()) == accepted
+            });
+        }
+    }
+
+    #[track_caller]
+    fn finished(&self) -> (OutcomeKind, Duration) {
+        let state = self.until("finished", |s| {
+            s.meeting.phase == Phase::Idle && s.meeting.outcome.is_some()
+        });
+        let outcome = state.meeting.outcome.as_ref().unwrap();
+        (outcome.kind, outcome.length)
+    }
+
+    #[track_caller]
+    fn stop(&self) -> (OutcomeKind, Duration) {
+        self.core.stop_meeting();
+        self.finished()
+    }
+}
+
+fn setup(title: &str, inputs: Inputs) -> MeetingSetup {
+    MeetingSetup {
+        title: title.into(),
+        inputs,
+    }
+}
+
+/// Reads a closed profile.
+fn stored<T: rusqlite::types::FromSql>(profile: &TempDir, query: &str) -> Vec<T> {
+    let conn = Connection::open(profile.path().join(DATABASE_FILE)).unwrap();
+    let mut statement = conn.prepare(query).unwrap();
+    let rows = statement.query_map([], |row| row.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+/// The kept audio of the only session.
+fn kept(profile: &TempDir, source: &str) -> Vec<i16> {
+    let query = format!("SELECT file FROM media WHERE source = '{source}'");
+    let file: String = stored(profile, &query).pop().unwrap();
+    let bytes = fs::read(profile.path().join(MEDIA_DIR).join(file)).unwrap();
+    let frames = bytes[HEADER..].as_chunks::<2>().0;
+    frames.iter().map(|b| i16::from_le_bytes(*b)).collect()
+}
+
+fn values(frames: &[u64]) -> Vec<i16> {
+    frames.iter().map(|frame| value(*frame)).collect()
+}
+
+#[track_caller]
+fn assert_close(time: Duration, expected: Duration) {
+    assert!(time.abs_diff(expected) < MS, "{time:?}, not {expected:?}");
+}
+
+#[test]
+fn two_sources_record_stop_and_save_every_accepted_frame() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    let state = rig.record(Inputs::Both);
+    assert!(state.meeting.indicator);
+    assert!(!format!("{state:?}").contains("Weekly Sync"));
+    assert_eq!(state.panel.presentation, Presentation::Visible);
+
+    rig.play(&BOTH, 3 * SECOND);
+    rig.wait("a level", || {
+        rig.core.microphone_level().is_some_and(|l| l > 0.5)
+    });
+    // Changing the setting now is about the next recording.
+    rig.core.set_keep_audio("later", KeepAudio::Off).unwrap();
+    let (kind, length) = rig.stop();
+    assert_eq!(kind, OutcomeKind::Saved);
+    assert_close(length, 3 * SECOND);
+    let state = rig.core.state();
+    assert!(!state.meeting.indicator && state.meeting.can_start);
+    assert_eq!(rig.core.microphone_level(), None);
+    rig.released();
+
+    let devices = BOTH.map(|source| rig.device(source));
+    for device in &devices {
+        let mut device = lock(device);
+        assert!(device.closed);
+        assert_eq!(device.batch(BATCH, rig.sim.now()), Push::Refused);
+    }
+    drop(rig);
+    for (device, source) in devices.iter().zip(NAMES) {
+        let accepted = &lock(device).accepted;
+        assert_eq!(accepted.len() as u64, 3 * RATE);
+        assert_eq!(kept(&profile, source), values(accepted));
+    }
+    let sessions: Vec<String> = stored(&profile, "SELECT state || end_reason FROM sessions");
+    assert_eq!(sessions, ["savedstopped"]);
+    assert_eq!(stored::<i64>(&profile, "SELECT count(*) FROM gaps"), [0]);
+}
+
+#[test]
+fn nothing_is_kept_unless_the_user_asked_before_the_start() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Both);
+    rig.keep_audio();
+    rig.play(&BOTH, 2 * SECOND);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    drop(rig);
+    assert!(!profile.path().join(MEDIA_DIR).exists());
+    let committed: Vec<i64> = stored(&profile, "SELECT committed FROM session_inputs");
+    assert_eq!(committed, [96_000; 2]);
+}
+
+#[test]
+fn a_slow_disk_leaves_one_timed_gap_and_no_other_loss() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    let stuck = lock(&rig.core.store);
+    rig.play(&BOTH, 20 * SECOND);
+    drop(stuck);
+    let devices = BOTH.map(|source| rig.device(source));
+    for (device, source) in devices.iter().zip(BOTH) {
+        // The ring has room again once most of it is saved.
+        let accepted = lock(device).accepted.len() as u64;
+        rig.wait("saved", || {
+            lock(&rig.core.store).committed(source.into()) + RATE > accepted
+        });
+    }
+    rig.play(&BOTH, SECOND);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved, "all accepted frames are");
+    drop(rig);
+    for (device, source) in devices.iter().zip(NAMES) {
+        let device = lock(device);
+        let lost = device.next - device.accepted.len() as u64;
+        assert!(lost > 5 * RATE, "{lost}");
+        assert_eq!(kept(&profile, source), values(&device.accepted));
+        let gaps: Vec<i64> = stored(
+            &profile,
+            &format!(
+                "SELECT end_ns - start_ns FROM gaps
+                 WHERE source = '{source}' AND reason = 'overflow'"
+            ),
+        );
+        let [gap] = gaps[..] else { panic!("{gaps:?}") };
+        let missing = Duration::from_nanos(lost * 1_000_000_000 / RATE);
+        assert_close(Duration::from_nanos(gap.cast_unsigned()), missing);
+        // Every commit lies where it was heard: frames and gaps before it add up to its time.
+        let off: Vec<i64> = stored(
+            &profile,
+            &format!(
+                "SELECT max(abs(session_ns - frame * 1000000000 / {RATE} - (
+                     SELECT coalesce(sum(end_ns - start_ns), 0) FROM gaps
+                     WHERE gaps.source = mark.source AND end_ns <= mark.session_ns)))
+                 FROM clock_marks AS mark
+                 WHERE source = '{source}' AND session_ns NOT IN (SELECT start_ns FROM gaps)"
+            ),
+        );
+        assert!(off[0] < 1_000_000, "{off:?}");
+    }
+}
+
+#[test]
+fn stop_at_any_moment_saves_exactly_what_was_accepted() {
+    for round in 0..40_u64 {
+        let profile = TempDir::new().unwrap();
+        let rig = Rig::open(&profile);
+        rig.keep_audio();
+        rig.record(Inputs::Both);
+        let devices = BOTH.map(|source| rig.device(source));
+        let ended = AtomicBool::new(false);
+        let (began, playing) = mpsc::channel();
+        thread::scope(|scope| {
+            for device in &devices {
+                let (sim, ended, began) = (&rig.sim, &ended, began.clone());
+                scope.spawn(move || {
+                    began.send(()).unwrap();
+                    let limit = Instant::now() + 2 * PATIENCE;
+                    while !ended.load(Ordering::SeqCst) && Instant::now() < limit {
+                        lock(device).batch(BATCH, sim.now());
+                        thread::sleep(Duration::from_micros(200));
+                    }
+                });
+            }
+            for _ in &devices {
+                playing.recv().unwrap();
+            }
+            for _ in 0..round % 5 {
+                rig.advance(SECOND);
+                thread::sleep(Duration::from_micros(round * 173 % 3_000));
+            }
+            thread::sleep(Duration::from_micros(round * 311 % 5_000));
+            rig.core.stop_meeting();
+            // From here on nothing may be accepted, although both inputs still play.
+            let accepted = || devices.each_ref().map(|d| lock(d).accepted.len());
+            let at_stop = accepted();
+            let (kind, _) = rig.finished();
+            assert_eq!(kind, OutcomeKind::Saved, "round {round}");
+            assert_eq!(accepted(), at_stop, "round {round}");
+            ended.store(true, Ordering::SeqCst);
+        });
+        drop(rig);
+        for (device, source) in devices.iter().zip(NAMES) {
+            let accepted = values(&lock(device).accepted);
+            let query = format!("SELECT cutoff FROM session_inputs WHERE source = '{source}'");
+            let cutoff: Vec<i64> = stored(&profile, &query);
+            assert_eq!(cutoff[0].cast_unsigned(), accepted.len() as u64);
+            if !accepted.is_empty() {
+                assert_eq!(kept(&profile, source), accepted, "round {round}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stuck_disk_cannot_hold_the_inputs_or_claim_a_complete_save() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    rig.commit(&BOTH);
+    let stuck = lock(&rig.core.store);
+    rig.play(&BOTH, 2 * SECOND);
+    rig.core.stop_meeting();
+    let state = rig.until("closed", |s| !s.meeting.indicator);
+    assert_eq!(state.meeting.phase, Phase::Stopping);
+    assert_eq!(state.meeting.outcome, None);
+    rig.after(DRAIN_DEADLINE, "given up", |_| {
+        rig.core.shared().commits_ended.load(Ordering::SeqCst) == 1
+    });
+    drop(stuck);
+    let (kind, length) = rig.finished();
+    assert_eq!(kind, OutcomeKind::Incomplete);
+    assert_close(length, SECOND);
+    drop(rig);
+    let sessions: Vec<String> = stored(&profile, "SELECT state FROM sessions");
+    assert_eq!(sessions, ["recoverable"]);
+    assert_eq!(kept(&profile, "mic").len() as u64, RATE);
+}
+
+#[test]
+fn quit_with_a_stuck_disk_lets_the_app_exit_and_the_next_launch_recovers() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    rig.commit(&BOTH);
+    let store = Arc::clone(&rig.core.store);
+    let stuck = lock(&store);
+    rig.play(&BOTH, SECOND);
+    rig.core.quit();
+    let state = rig.until("closed", |s| !s.meeting.indicator);
+    assert!(!state.may_exit, "the drain has its time");
+    rig.after(DRAIN_DEADLINE, "may exit", |s| s.may_exit);
+    drop(rig); // would never return if it waited for the disk
+
+    // Stands for the end of the process: what waited for the disk never happens.
+    stuck.fail_writes(true);
+    drop(stuck);
+    let limit = Instant::now() + PATIENCE;
+    while Arc::strong_count(&store) > 1 {
+        assert!(Instant::now() < limit, "the store thread never ended");
+        thread::sleep(MS);
+    }
+    drop(store);
+
+    let state = Rig::open(&profile).core.state();
+    let [Recovered { kind, length }] = state.recovered[..] else {
+        panic!("{state:?}");
+    };
+    assert_eq!(kind, OutcomeKind::Incomplete);
+    assert_close(length, SECOND);
+    assert_eq!(state.meeting.phase, Phase::Idle);
+}
+
+#[test]
+fn quit_while_recording_saves_first() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, 2 * SECOND);
+    rig.core.quit();
+    let state = rig.until("may exit", |s| s.may_exit);
+    assert!(!state.meeting.indicator);
+    let kind = state.meeting.outcome.as_ref().unwrap().kind;
+    assert_eq!(kind, OutcomeKind::Saved);
+    rig.core.start_meeting(setup("Late", Inputs::Both));
+    assert_eq!(rig.core.state().meeting.phase, Phase::Idle);
+    drop(rig);
+    let sessions: Vec<String> = stored(&profile, "SELECT state || end_reason FROM sessions");
+    assert_eq!(sessions, ["savedquit"]);
+    assert!(Rig::open(&profile).core.state().recovered.is_empty());
+}
+
+#[test]
+fn a_failed_write_ends_the_recording_at_the_last_saved_moment() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    rig.commit(&BOTH);
+    lock(&rig.core.store).fail_writes(true);
+    rig.play(&BOTH, 2 * SECOND);
+    let (kind, length) = rig.finished();
+    assert_eq!(kind, OutcomeKind::Incomplete);
+    assert_close(length, SECOND);
+    assert!(!rig.core.state().meeting.indicator);
+    drop(rig);
+    let recovered = &Rig::open(&profile).core.state().recovered;
+    assert_eq!(recovered.len(), 1);
+    assert_close(recovered[0].length, SECOND);
+}
+
+#[test]
+fn a_setup_that_cannot_be_saved_opens_no_input() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    lock(&rig.core.store).fail_writes(true);
+    rig.core.start_meeting(setup("Weekly Sync", Inputs::Both));
+    let state = rig.until("blocked", |s| s.meeting.problem.is_some());
+    let blocker = Blocker::SetupNotSaved;
+    assert_eq!(state.meeting.problem, Some(Problem::NotStarted { blocker }));
+    assert_eq!(rig.opened(), 0);
+    rig.released();
+}
+
+#[test]
+fn a_blocked_input_is_named_and_nothing_opens_or_stays() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let source = Source::SystemAudio;
+    for (problem, blocker) in [
+        (InputProblem::Denied, Blocker::PermissionDenied { source }),
+        (InputProblem::NotConnected, Blocker::NotConnected { source }),
+        (InputProblem::Unsupported, Blocker::Unsupported { source }),
+        (InputProblem::Failed, Blocker::DidNotOpen { source }),
+    ] {
+        let check = Some(Err(problem));
+        rig.script(source, Script { check, ..WORKS });
+        rig.core.start_meeting(setup("Weekly Sync", Inputs::Both));
+        let state = rig.until("blocked", |s| s.meeting.phase == Phase::Idle);
+        assert_eq!(state.meeting.problem, Some(Problem::NotStarted { blocker }));
+        assert_eq!(rig.opened(), 0);
+        rig.released();
+        rig.core.acknowledge(state.meeting.revision - 1);
+        assert!(rig.core.state().meeting.problem.is_some());
+        rig.core.acknowledge(state.meeting.revision);
+        assert_eq!(rig.core.state().meeting.problem, None);
+    }
+    drop(rig);
+    assert_eq!(stored::<i64>(&profile, "SELECT count(*) FROM notes"), [0]);
+}
+
+#[test]
+fn stop_during_a_permission_prompt_releases_the_input() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let check = None;
+    rig.script(Source::Microphone, Script { check, ..WORKS });
+    rig.core.start_meeting(setup("Weekly Sync", Inputs::Both));
+    rig.wait("asked", || rig.sim.checks.load(Ordering::SeqCst) == 1);
+    rig.core.stop_meeting();
+    assert_eq!(rig.core.state().meeting.phase, Phase::Idle);
+    rig.released();
+    assert_eq!(rig.sim.checks.load(Ordering::SeqCst), 1);
+
+    rig.script(Source::Microphone, WORKS);
+    rig.record(Inputs::Both);
+    assert_eq!(rig.opened(), 2);
+}
+
+#[test]
+fn an_input_that_ends_leaves_a_gap_and_the_other_one_records() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    (lock(&rig.device(Source::Microphone)).report)(InputEvent::Ended(EndCause::DeviceGone));
+    rig.until("lost", |s| {
+        let mut inputs = s.meeting.inputs.iter();
+        inputs.any(|input| input.state == InputState::Lost)
+    });
+    rig.play(&[Source::SystemAudio], SECOND);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    drop(rig);
+    let gaps = "SELECT source || reason || start_frame || '/' || (start_ns / 1000000) FROM gaps";
+    assert_eq!(stored::<String>(&profile, gaps), ["micdevice48000/1000"]);
+    assert_eq!(kept(&profile, "mic").len() as u64, RATE);
+    assert_eq!(kept(&profile, "system").len() as u64, 2 * RATE);
+}
+
+#[test]
+fn an_input_that_never_answers_may_be_open_and_never_records() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let (source, opens) = (Source::Microphone, None);
+    rig.script(source, Script { opens, ..WORKS });
+    rig.core.start_meeting(setup("Weekly Sync", Inputs::Both));
+    rig.wait("opening", || rig.opened() == 1);
+    rig.after(OPEN_DEADLINE, "recording", |s| {
+        s.meeting.phase == Phase::Recording
+    });
+    rig.play(&[Source::SystemAudio], SECOND);
+    rig.stop();
+    let state = rig.core.state();
+    assert!(state.meeting.indicator && !state.meeting.can_start);
+    let problem = Problem::InputMayBeOpen { source };
+    assert_eq!(state.meeting.problem, Some(problem));
+}
+
+#[test]
+fn an_input_that_does_not_close_is_not_called_off() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let (source, closes) = (Source::Microphone, false);
+    rig.script(source, Script { closes, ..WORKS });
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    rig.core.stop_meeting();
+    // The end is stored before the save, so a crash while the input closes keeps it.
+    let end = Some("stopping stopped 1000".to_owned());
+    rig.wait("stored end", || lock(&rig.core.store).stored_end() == end);
+    let state = rig.after(CLOSE_DEADLINE, "idle", |s| s.meeting.phase == Phase::Idle);
+    assert!(state.meeting.indicator);
+    let problem = Problem::InputMayBeOpen { source };
+    assert_eq!(state.meeting.problem, Some(problem));
+    (lock(&rig.device(source)).report)(InputEvent::Closed { overloads: 0 });
+    rig.until("off", |s| !s.meeting.indicator && s.meeting.can_start);
+    rig.released();
+}
+
+#[test]
+fn a_switch_checks_first_then_saves_one_and_records_the_other() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Microphone);
+    let destination = Destination {
+        kind: SwitchKind::Meeting,
+        setup: setup("Design Review", Inputs::Both),
+    };
+    let check = Some(Err(InputProblem::Denied));
+    rig.script(Source::SystemAudio, Script { check, ..WORKS });
+    rig.core.switch_meeting(Generation(1), destination.clone());
+    let state = rig.until("refused", |s| s.meeting.problem.is_some());
+    let blocked = matches!(state.meeting.problem, Some(Problem::SwitchBlocked { .. }));
+    assert!(blocked && state.meeting.phase == Phase::Recording);
+    rig.play(&[Source::Microphone], SECOND);
+
+    rig.script(Source::SystemAudio, WORKS);
+    rig.core.switch_meeting(Generation(1), destination);
+    let state = rig.until("switched", |s| {
+        s.meeting.generation == Generation(2) && s.meeting.phase == Phase::Recording
+    });
+    let title = &state.meeting.meeting.as_ref().unwrap().title;
+    assert_eq!(title.as_str(), "Design Review");
+    rig.play(&BOTH, SECOND);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    rig.released();
+    drop(rig);
+    let sessions = "SELECT kind || state || end_reason FROM sessions ORDER BY rowid";
+    let expected = ["startsavedswitched", "meetingsavedstopped"];
+    assert_eq!(stored::<String>(&profile, sessions), expected);
+    let committed = "SELECT sum(committed) FROM session_inputs GROUP BY session_id";
+    let mut committed: Vec<i64> = stored(&profile, committed);
+    committed.sort_unstable();
+    assert_eq!(committed, [48_000, 96_000]);
+}
+
+#[test]
+fn a_finished_note_records_again() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    rig.stop();
+    let state = rig.core.state();
+    let note = state.meeting.outcome.as_ref().unwrap().saved.note;
+    let again = setup("Weekly Sync", Inputs::Both);
+    rig.core.resume_meeting(note, again);
+    rig.until("recording", |s| s.meeting.phase == Phase::Recording);
+    rig.play(&BOTH, SECOND);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    drop(rig);
+    let sessions = "SELECT ordinal || kind || state FROM sessions ORDER BY rowid";
+    let expected = ["1startsaved", "2resumesaved"];
+    assert_eq!(stored::<String>(&profile, sessions), expected);
+    assert_eq!(stored::<i64>(&profile, "SELECT count(*) FROM notes"), [1]);
+}
+
+#[test]
+fn due_audio_is_deleted_every_hour_and_a_failure_is_shown() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    rig.play(&[Source::Microphone], SECOND);
+    rig.stop();
+    // A folder has the name now, so the file cannot be deleted.
+    let mut files = fs::read_dir(profile.path().join(MEDIA_DIR)).unwrap();
+    let file = files.next().unwrap().unwrap().path();
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    rig.advance(7 * 24 * HOUR);
+    rig.until("reported", |s| s.undeleted_audio == 1);
+    fs::remove_dir(&file).unwrap();
+    fs::write(&file, "audio").unwrap();
+    // An hour later any work of the session thread finds that the time has come.
+    let hour = u64::try_from(HOUR.as_nanos()).unwrap();
+    rig.sim.now.fetch_add(hour, Ordering::SeqCst);
+    rig.record(Inputs::Microphone);
+    rig.until("deleted", |s| s.undeleted_audio == 0);
+    assert!(!file.exists());
+}
+
+#[test]
+fn audio_that_the_store_does_not_know_is_kept_and_shown_once_per_recording() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    rig.stop();
+    assert_eq!(rig.core.state().kept_audio, []);
+    drop(rig);
+    // As after an empty store took the place of the old one.
+    fs::remove_file(profile.path().join(DATABASE_FILE)).unwrap();
+    let rig = Rig::open(&profile);
+    let state = rig.core.state();
+    let [
+        KeptAudio {
+            last_written: Some(_),
+            bytes,
+        },
+    ] = state.kept_audio[..]
+    else {
+        panic!("{state:?}");
+    };
+    assert_eq!(bytes, 2 * (HEADER as u64 + 2 * RATE));
+    rig.advance(365 * 24 * HOUR);
+    rig.record(Inputs::Both);
+    rig.stop();
+    drop(rig);
+    let files = fs::read_dir(profile.path().join(MEDIA_DIR)).unwrap();
+    assert_eq!(files.count(), 2);
+}
+
+#[test]
+fn a_client_may_call_the_core_while_it_wakes_and_hears_nothing_after_it_left() {
+    let profile = TempDir::new().unwrap();
+    let rig = Arc::new(Rig::open(&profile));
+    let (seen, states) = mpsc::channel();
+    let subscription = rig.core.on_change({
+        let rig = Arc::downgrade(&rig);
+        move || {
+            if let Some(rig) = rig.upgrade() {
+                let _ = rig.core.panel_event(PanelEvent::Hide);
+                let _ = rig.core.set_hide_shortcut("none", None);
+                let _ = seen.send(rig.core.state());
+            }
+        }
+    });
+    rig.record(Inputs::Both);
+    let mut last = 0;
+    loop {
+        let state = states.recv_timeout(PATIENCE).expect("no wake");
+        assert!(state.revision >= last);
+        last = state.revision;
+        if state.meeting.phase == Phase::Recording {
+            break;
+        }
+    }
+    subscription.cancel();
+    while states.try_recv().is_ok() {}
+    rig.stop();
+    assert!(states.try_recv().is_err());
+}
+
+#[test]
+fn an_app_without_capture_is_told_so() {
+    let profile = TempDir::new().unwrap();
+    let core = Core::open(profile.path()).unwrap();
+    core.start_meeting(setup("Weekly Sync", Inputs::Microphone));
+    let limit = Instant::now() + PATIENCE;
+    while core.state().meeting.phase != Phase::Idle {
+        assert!(Instant::now() < limit);
+        thread::sleep(MS);
+    }
+    let source = Source::Microphone;
+    let blocker = Blocker::Unsupported { source };
+    let problem = Some(Problem::NotStarted { blocker });
+    assert_eq!(core.state().meeting.problem, problem);
+}
+
+/// Records in its own process until the parent kills it. Does nothing in a normal run.
+#[test]
+fn recording_child() {
+    let Some(profile) = std::env::var_os(PROFILE) else {
+        return;
+    };
+    let profile = Path::new(&profile);
+    let rig = Rig::open_at(profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, 2 * SECOND);
+    rig.commit(&BOTH);
+    fs::write(profile.join("committed"), "").unwrap();
+    let limit = Instant::now() + PATIENCE;
+    while Instant::now() < limit {
+        rig.play(&BOTH, SECOND);
+        thread::sleep(5 * MS);
+    }
+}
+
+#[test]
+fn a_killed_process_loses_only_what_was_not_committed() {
+    for round in 0..5 {
+        let profile = TempDir::new().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "runtime::tests::recording_child"])
+            .env(PROFILE, profile.path())
+            // Its test output would look like an unfinished run of this one.
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let limit = Instant::now() + PATIENCE;
+        while !profile.path().join("committed").exists() {
+            assert!(Instant::now() < limit, "the child never committed");
+            thread::sleep(MS);
+        }
+        thread::sleep(7 * round * MS);
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        let rig = Rig::open(&profile);
+        let state = rig.core.state();
+        let [Recovered { kind, length }] = state.recovered[..] else {
+            panic!("{state:?}");
+        };
+        assert_eq!(kind, OutcomeKind::Incomplete);
+        assert!(length + MS > 2 * SECOND, "{length:?}");
+        assert!(!state.meeting.indicator && state.meeting.phase == Phase::Idle);
+        assert_eq!(rig.sim.checks.load(Ordering::SeqCst), 0);
+        drop(rig);
+        for source in NAMES {
+            let kept = kept(&profile, source);
+            let query = format!("SELECT committed FROM session_inputs WHERE source = '{source}'");
+            let committed: Vec<i64> = stored(&profile, &query);
+            // The rest was written and not committed. It does not count.
+            assert!(kept.len() as u64 >= committed[0].cast_unsigned());
+            assert!(committed[0].cast_unsigned() >= 2 * RATE);
+            let frames: Vec<u64> = (0..2 * RATE).collect();
+            assert_eq!(kept[..frames.len()], values(&frames));
+        }
+    }
+}

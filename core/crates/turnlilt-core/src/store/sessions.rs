@@ -7,10 +7,6 @@
 //! does not know it.
 //!
 //! Frames are offsets within one source. `session_ns` counts from the start of the recording.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the session coordinator is not connected yet")
-)]
 
 use std::io;
 
@@ -97,6 +93,8 @@ stored! {
         Switched = "switched",
         InputsLost = "inputs_lost",
         SaveFailed = "save_failed",
+        Slept = "slept",
+        Quit = "quit",
         /// Turnlilt itself ended first. Only recovery stores this.
         Interrupted = "interrupted",
     }

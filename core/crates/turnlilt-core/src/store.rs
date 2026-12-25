@@ -1,3 +1,4 @@
+mod ids;
 mod sessions;
 
 use std::fs::{self, OpenOptions};
@@ -8,6 +9,9 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use crate::media::{Media, sync_dir};
 use crate::{CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut};
 pub use sessions::KeepAudio;
+pub(crate) use sessions::{
+    CaptureEnd, EndReason, Origin, Outcome, Overflow, Progress, Source, UnixMillis,
+};
 use sessions::{Fault, Recovery};
 
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
