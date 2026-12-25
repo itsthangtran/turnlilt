@@ -24,6 +24,7 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | No database or preference store in `apps/macos/Sources`. Rust owns durable state. | Same script: `no-second-store` |
 | No tracked evidence, recording, database, screenshot or log | Same script: `no-tracked-artifact` |
 | No home path, private email address or signing identity in a tracked file or its name | Same script: `no-home-path`, `no-private-email`, `no-signing-identity` |
+| No value in a workflow with a colon that YAML reads as a key. GitHub would run no job. | Same script: `workflow-scalar`. A complete `verify.sh run` also parses `ci.yml`. |
 | Relative Markdown links and anchors resolve | Same script: `markdown-link` |
 | Copied design files match the artifacts | `scripts/design-snapshot.mjs --check` |
 | Merge only with a verdict for the exact head commit, from a clean, full, passing journey run whose evidence still matches | `scripts/merge-gate.mjs merge`, which reads the `verify/mac-local` status |

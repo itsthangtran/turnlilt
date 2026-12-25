@@ -2,6 +2,7 @@
 //! callback, ring and gate as those of a real device.
 
 use std::f64::consts::TAU;
+use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -193,6 +194,11 @@ fn call_back(
 
 /// Calls the capture callback as Core Audio would, with one mono buffer.
 pub(crate) fn deliver(input: &Registration, samples: &mut [f32], offset: u64, host_time: u64) {
+    deliver_to(input.client(), samples, offset, host_time);
+}
+
+/// The same with the client data that Core Audio would have.
+pub(crate) fn deliver_to(client: *mut c_void, samples: &mut [f32], offset: u64, host_time: u64) {
     let mut list = AudioBufferList {
         mNumberBuffers: 1,
         mBuffers: [AudioBuffer {
@@ -208,7 +214,7 @@ pub(crate) fn deliver(input: &Registration, samples: &mut [f32], offset: u64, ho
     time.mFlags = AudioTimeStampFlags::SampleHostTimeValid;
     let (list, time) = (NonNull::from(&mut list), NonNull::from(&mut time));
     // SAFETY: both pointers and the samples outlive the call. Each input has one such thread.
-    unsafe { io_proc(0, time, list, time, list, time, input.client()) };
+    unsafe { io_proc(0, time, list, time, list, time, client) };
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ export const SUITES = {
   build: { log: 'build.log', command: ['apps/macos/scripts/build.sh'] },
   core: { log: 'core-tests.log', command: ['cargo', 'test', '--locked', '--no-fail-fast', '-p', 'turnlilt-core'], count: countCargo },
   capture: { log: 'capture-tests.log', command: ['cargo', 'test', '--locked', '--no-fail-fast', '-p', 'turnlilt-capture-macos'], count: countCargo },
+  'capture-lint': { log: 'capture-lint.log', command: ['cargo', 'clippy', '--locked', '-p', 'turnlilt-capture-macos', '--all-targets', '--all-features', '--', '-D', 'warnings'] },
   swift: { log: 'swift-tests.log', command: ['swift', 'test', '--package-path', 'apps/macos'], count: countSwift, needs: 'build' },
 };
 
@@ -86,6 +87,7 @@ export const SUITE_FAULTS = {
   'failing-capture-test': { suite: 'capture', check: 'none-failed' },
   'ignored-capture-test': { suite: 'capture', check: 'none-skipped' },
   'no-capture-tests': { suite: 'capture', check: 'tests-ran' },
+  'undocumented-unsafe': { suite: 'capture-lint', check: 'command-succeeded' },
   'failing-swift-test': { suite: 'swift', check: 'none-failed' },
   'skipped-swift-test': { suite: 'swift', check: 'none-skipped' },
   'no-swift-tests': { suite: 'swift', check: 'tests-ran' },

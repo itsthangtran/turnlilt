@@ -638,7 +638,7 @@ const run = (ids) => recorded('run', async (manifest, evidence) => {
   if (manifest.fullSet) manifest.results = results;
   if (manifest.fullSet && passes(results.build)) {
     await checkReady(ids);
-    Object.assign(results, await runSuites(['core', 'capture', 'swift'], ROOT, evidence));
+    Object.assign(results, await runSuites(['core', 'capture', 'capture-lint', 'swift'], ROOT, evidence));
   }
   const failed = Object.keys(results).find((id) => !passes(results[id]));
   if (failed) {

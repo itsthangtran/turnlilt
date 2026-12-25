@@ -454,3 +454,29 @@ fn the_worker_reports_a_loss_once_and_closes_late() {
     assert_eq!(next(&received), "Closed(0)");
     drop(opened);
 }
+
+#[test]
+fn no_frame_counts_after_the_end_of_an_input() {
+    let mac = Fake::new();
+    let (report, received) = events();
+    let mut input = Input::start(device(&mac, Kind::Microphone), report);
+    input.check();
+    input.open();
+    assert_eq!(next(&received), "Checked(Ok(()))");
+    let Ok(turnlilt_core::audio::InputEvent::Opened { gate, .. }) = received.recv_timeout(WAIT)
+    else {
+        panic!("not opened");
+    };
+    gate.open();
+    let client = mac.0.lock().unwrap().client as *mut std::ffi::c_void;
+    let play = |frame| {
+        crate::synthetic::deliver_to(client, &mut [0.5; 64], frame, clock::host_time());
+    };
+    play(1_000);
+    // The device counts from zero again.
+    play(0);
+    play(64);
+    assert_eq!(next(&received), "Ended(FramesRestarted)");
+    play(1_064);
+    assert_eq!(gate.close().accepted, 64);
+}

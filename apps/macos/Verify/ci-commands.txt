@@ -55,6 +55,7 @@ macos-app:
           if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/capture-test.txt; then
             echo "::error::Capture tests ran no cases"; exit 1
           fi
+        run: cargo clippy --locked -p turnlilt-capture-macos --all-targets --all-features -- -D warnings
         run: apps/macos/scripts/build.sh 2>&1 | tee ci-logs/macos-build.txt
         run: |
           set +e

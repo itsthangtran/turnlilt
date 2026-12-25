@@ -56,7 +56,7 @@ fn call(client: *mut c_void, buffers: &[Buffer], change: impl FnOnce(&mut AudioT
 fn every_shape_of_buffer_becomes_mono() {
     let (left, right) = ([1.0, 2.0, 3.0], [3.0, 6.0, 9.0]);
     let six = [1.0, 9.0, 9.0, 9.0, 9.0, 9.0, 2.0, 9.0, 9.0, 9.0, 9.0, 9.0];
-    let cases: [(&str, &[Buffer], &[f32]); 7] = [
+    let cases: [(&str, &[Buffer], &[f32]); 8] = [
         ("one channel", &[(1, &left)], &left),
         ("two channels", &[(2, &[1.0, 3.0, 2.0, 6.0])], &[2.0, 4.0]),
         ("two streams", &[(1, &left), (1, &right)], &[2.0, 4.0, 6.0]),
@@ -71,6 +71,7 @@ fn every_shape_of_buffer_becomes_mono() {
             &[(1, &left), (1, &right[..2])],
             &left,
         ),
+        ("a partial last frame of six", &[(6, &six[..8])], &[1.0]),
         ("a partial last frame", &[(2, &[1.0, 3.0, 5.0])], &[2.0]),
     ];
     for (name, buffers, expected) in cases {
@@ -228,4 +229,75 @@ fn an_input_released_during_a_callback_is_freed_later() {
         }
     });
     assert!(busy > 0, "no release ever met a callback");
+}
+
+/// A panic would unwind into Core Audio.
+#[test]
+fn a_buffer_that_is_too_short_is_refused_without_a_panic() {
+    let (input, mut consumer, gate) = input();
+    for channels in [1, 2, 6, u32::MAX] {
+        let shorter = [0.5; 5];
+        for length in 0..(channels as usize).min(6) {
+            call(
+                input.client(),
+                &[(channels, &shorter[..length.min(5)])],
+                |_| {},
+            );
+            call(
+                input.client(),
+                &[(channels, &[]), (channels, &shorter)],
+                |_| {},
+            );
+        }
+    }
+    for time in [f64::MAX, f64::INFINITY, 1.8e19] {
+        call(input.client(), &[(2, &[0.5; 8])], |stamp| {
+            stamp.mSampleTime = time;
+            stamp.mHostTime = u64::MAX;
+        });
+    }
+    input.release_fully();
+    gate.close();
+    while consumer.read(&mut Vec::new()).is_some() {}
+}
+
+#[test]
+fn a_panic_during_a_callback_still_leaves_the_slot() {
+    let (input, _consumer, _gate) = input();
+    let token = input.client() as usize as u64;
+    let result = std::panic::catch_unwind(|| enter(token, |_| panic!("planted")));
+    assert!(result.is_err());
+    input.release_fully();
+}
+
+#[test]
+fn batches_without_time_or_data_do_not_count_as_callbacks() {
+    let (input, _consumer, _gate) = input();
+    let registered = input.last_callback();
+    let buffer: &[Buffer] = &[(1, &[0.5; 8])];
+    call(input.client(), buffer, |time| {
+        time.mFlags = AudioTimeStampFlags(0)
+    });
+    call(input.client(), buffer, |time| time.mSampleTime = f64::NAN);
+    call(input.client(), &[], |_| {});
+    call(input.client(), &[(2, &[])], |_| {});
+    assert_eq!(input.last_callback(), registered);
+    call(input.client(), buffer, |_| {});
+    assert!(input.last_callback() > registered);
+}
+
+#[test]
+fn only_a_lasting_step_back_means_that_the_frames_restarted() {
+    let (input, _consumer, _gate) = input();
+    let batch = |frame: u32| {
+        call(input.client(), &[(1, &[0.5; 8])], |time| {
+            time.mSampleTime = f64::from(frame);
+        });
+        input.take_signals()
+    };
+    // One batch overlaps by a frame, and the next fits again.
+    let frames = [100, 108, 115, 123, 131];
+    assert_eq!(frames.map(batch), [0; 5]);
+    assert_eq!(batch(0), 0);
+    assert_eq!(batch(8), signal::FRAMES_RESTARTED);
 }
