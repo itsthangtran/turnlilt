@@ -4,7 +4,7 @@ use std::time::Instant;
 use turnlilt_core::audio::{CaptureInput, Consumer, Gate, InputEvent};
 
 use super::*;
-use crate::input::tests::{events, next};
+use crate::input::tests::{WAIT, events, next};
 
 /// Starts a synthetic input, passes its check and opens it.
 fn start(script: Script) -> (Box<dyn CaptureInput>, Receiver<InputEvent>) {
@@ -17,7 +17,7 @@ fn start(script: Script) -> (Box<dyn CaptureInput>, Receiver<InputEvent>) {
 }
 
 fn opened(received: &Receiver<InputEvent>) -> (Consumer, Gate) {
-    match received.recv_timeout(Duration::from_secs(5)) {
+    match received.recv_timeout(WAIT) {
         Ok(InputEvent::Opened { consumer, gate, .. }) => (consumer, gate),
         other => panic!("{other:?}"),
     }
@@ -30,13 +30,13 @@ fn a_tone_arrives_whole_and_on_time() {
     let (mut input, received) = start(script.clone());
     let (mut consumer, gate) = opened(&received);
     gate.open();
-    thread::sleep(Duration::from_millis(200));
-    input.close();
-    assert_eq!(next(&received), "Closed(0)");
-    let cutoff = gate.close();
-    assert_eq!(cutoff.tail, None);
     let (mut samples, mut frames, mut first) = (Vec::new(), 0, None);
-    while let Some(batch) = consumer.read(&mut samples) {
+    while frames < 9_728 {
+        let Some(batch) = consumer.read(&mut samples) else {
+            assert!(clock::now() - begun < WAIT.as_nanos() as u64, "{frames}");
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        };
         assert_eq!(samples.len(), 512);
         assert_eq!(batch.gap, None);
         for (sample, frame) in samples.iter().zip(batch.offset..) {
@@ -49,9 +49,15 @@ fn a_tone_arrives_whole_and_on_time() {
         assert!((begun..clock::now()).contains(&batch.host_time));
         frames += samples.len() as u64;
     }
+    input.close();
+    assert_eq!(next(&received), "Closed(0)");
+    let cutoff = gate.close();
+    assert_eq!(cutoff.tail, None);
+    while consumer.read(&mut samples).is_some() {
+        frames += samples.len() as u64;
+    }
     assert_eq!(consumer.finished(), Some(cutoff));
     assert_eq!(frames, cutoff.accepted);
-    assert!(frames >= 48_000 / 10, "{frames}");
 }
 
 #[test]
@@ -109,23 +115,23 @@ fn a_device_that_never_answers_stays_silent() {
 fn a_close_during_a_slow_open_still_closes_the_device() {
     let begun = Instant::now();
     let (mut input, received) = start(Script {
-        open_delay: Duration::from_millis(200),
+        open_delay: Duration::from_secs(1),
         ..Script::default()
     });
     input.close();
     assert!(
-        begun.elapsed() < Duration::from_millis(150),
+        begun.elapsed() < Duration::from_millis(900),
         "calls return at once"
     );
     drop(opened(&received));
-    assert!(begun.elapsed() >= Duration::from_millis(200));
+    assert!(begun.elapsed() >= Duration::from_secs(1));
     assert_eq!(next(&received), "Closed(0)");
 }
 
 #[test]
 fn an_unplugged_device_keeps_what_it_delivered() {
     let (mut input, received) = start(Script {
-        unplug_after: Some(4_096),
+        unplug_after: Some(24_064),
         ..Script::default()
     });
     let (mut consumer, gate) = opened(&received);
@@ -136,7 +142,7 @@ fn an_unplugged_device_keeps_what_it_delivered() {
     while let Some(batch) = consumer.read(&mut samples) {
         end = batch.offset + 512;
     }
-    assert_eq!(end, 4_096);
+    assert_eq!(end, 24_064);
     assert_eq!(consumer.finished(), Some(cutoff));
     input.close();
     assert_eq!(next(&received), "Closed(0)");
@@ -166,11 +172,12 @@ fn a_slow_close_keeps_capturing_but_nothing_after_the_cutoff_counts() {
 #[test]
 fn dropping_an_input_stops_its_device() {
     let (input, received) = start(Script::default());
-    let (_consumer, gate) = opened(&received);
+    let (mut consumer, gate) = opened(&received);
     gate.open();
     drop(input);
     assert_eq!(next(&received), "Closed(0)");
-    let accepted = gate.close().accepted;
+    let mut samples = Vec::new();
+    while consumer.read(&mut samples).is_some() {}
     thread::sleep(Duration::from_millis(50));
-    assert_eq!(gate.close().accepted, accepted);
+    assert_eq!(consumer.read(&mut samples), None);
 }

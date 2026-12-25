@@ -5,7 +5,7 @@ use turnlilt_core::audio::{CaptureInput, InputProblem};
 
 use super::*;
 use crate::input::Input;
-use crate::input::tests::{events, next};
+use crate::input::tests::{WAIT, events, next};
 use crate::synthetic::deliver;
 
 /// What the made-up Mac looks like, and every call that changed it.
@@ -163,6 +163,17 @@ fn device(mac: &Fake, kind: Kind) -> Device<Fake> {
 
 const MICROPHONE_CLOSE: [&str; 3] = ["stop", "destroy callback", "unlisten"];
 
+/// A late callback of another test in the same slot can delay the end, so this tries again.
+fn close(device: &mut Device<Fake>) -> Option<u32> {
+    (0..500).find_map(|_| {
+        let closed = device.close();
+        if closed.is_none() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        closed
+    })
+}
+
 #[test]
 fn a_microphone_opens_and_closes_in_order() {
     let mac = Fake::new();
@@ -174,7 +185,7 @@ fn a_microphone_opens_and_closes_in_order() {
         mac.take_calls(),
         ["find", "listen", "create callback", "start"]
     );
-    assert_eq!(microphone.close(), Some(0));
+    assert_eq!(close(&mut microphone), Some(0));
     assert_eq!(mac.take_calls(), MICROPHONE_CLOSE);
 }
 
@@ -192,7 +203,7 @@ fn system_audio_opens_a_tap_and_removes_it_last() {
         "start",
     ];
     assert_eq!(mac.take_calls(), opened);
-    assert_eq!(system.close(), Some(0));
+    assert_eq!(close(&mut system), Some(0));
     let closed = [
         "stop",
         "destroy callback",
@@ -222,7 +233,7 @@ fn system_audio_needs_macos_14_2() {
             expected.is_err(),
             "{version:?}"
         );
-        assert_eq!(system.close(), Some(0));
+        assert_eq!(close(&mut system), Some(0));
     }
 }
 
@@ -351,7 +362,7 @@ fn a_close_that_fails_is_not_reported_and_is_tried_again() {
     drop(opened);
     mac.set(|mac| mac.fails.clear());
     mac.take_calls();
-    assert_eq!(microphone.close(), Some(0));
+    assert_eq!(close(&mut microphone), Some(0));
     assert_eq!(mac.take_calls(), MICROPHONE_CLOSE);
 }
 
@@ -362,7 +373,7 @@ fn a_device_that_is_gone_counts_as_closed() {
     assert_eq!(microphone.check(), Ok(()));
     let _opened = microphone.open().unwrap();
     mac.set(|mac| mac.fails = vec![("destroy callback", Refusal::Gone)]);
-    assert_eq!(microphone.close(), Some(0));
+    assert_eq!(close(&mut microphone), Some(0));
 }
 
 #[test]
@@ -394,7 +405,7 @@ fn loss_signals_end_an_input_once_they_are_confirmed() {
     mac.notify(kAudioDeviceProcessorOverload);
     mac.notify(kAudioDeviceProcessorOverload);
     assert_eq!(system.ended(), None, "an overload is only counted");
-    assert_eq!(system.close(), Some(2));
+    assert_eq!(close(&mut system), Some(2));
 }
 
 #[test]
@@ -406,15 +417,20 @@ fn only_a_microphone_is_lost_after_two_seconds_without_a_callback() {
     );
     assert_eq!((microphone.check(), system.check()), (Ok(()), Ok(())));
     let _opened = (microphone.open().unwrap(), system.open().unwrap());
-    thread::sleep(Duration::from_millis(1_500));
+    let limit = CALLBACK_LIMIT.as_nanos() as u64;
+    let last = |input: &Device<Fake>| input.parts.registration.as_ref().unwrap().last_callback();
+    let opened = last(&microphone);
+    assert_eq!(microphone.ended_at(opened + limit), None);
+    let lost = Some(EndCause::NoCallbacks);
+    assert_eq!(microphone.ended_at(opened + limit + 1), lost);
+    assert_eq!(system.ended_at(opened + 10 * limit), None);
+
     // Zeros are silence, not a loss.
+    let before = clock::now();
     let input = microphone.parts.registration.as_ref().unwrap();
     deliver(input, &mut [0.0; 64], 0, clock::host_time());
-    thread::sleep(Duration::from_millis(1_000));
-    assert_eq!(microphone.ended(), None);
-    thread::sleep(Duration::from_millis(1_100));
-    assert_eq!(microphone.ended(), Some(EndCause::NoCallbacks));
-    assert_eq!(system.ended(), None);
+    assert!(last(&microphone) >= before);
+    assert_eq!(microphone.ended_at(before + limit), None);
 }
 
 #[test]
@@ -426,7 +442,7 @@ fn the_worker_reports_a_loss_once_and_closes_late() {
     input.open();
     assert_eq!(next(&received), "Checked(Ok(()))");
     // Holds the ring, like the runtime.
-    let opened = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    let opened = received.recv_timeout(WAIT).unwrap();
     mac.set(|mac| mac.alive = false);
     mac.notify(objc2_core_audio::kAudioDevicePropertyDeviceIsAlive);
     assert_eq!(next(&received), "Ended(DeviceGone)");
