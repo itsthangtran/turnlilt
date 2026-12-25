@@ -168,6 +168,7 @@ impl<H: Hal> Device<H> {
         let callback = self.hal.create_callback(device, input).map_err(failed)?;
         self.parts.callback = Some(callback);
         self.hal.start(device, callback).map_err(failed)?;
+        input.started();
         Ok(Opened {
             rate,
             consumer,

@@ -152,7 +152,15 @@ impl Registration {
         self.token as usize as *mut c_void
     }
 
-    /// When the last usable batch came, or when the input was registered.
+    /// Starts to wait for callbacks, once the device has started. That alone can take seconds.
+    pub(crate) fn started(&self) {
+        // A batch may have come already.
+        slot(self.token)
+            .last_callback
+            .fetch_max(clock::now(), Ordering::Relaxed);
+    }
+
+    /// When the last usable batch came, or when the device started.
     pub(crate) fn last_callback(&self) -> u64 {
         slot(self.token).last_callback.load(Ordering::Relaxed)
     }
