@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rune::tooling::HeadlessStepperConfig;
 use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
@@ -9,8 +10,36 @@ use turnlilt_core::{Core, State};
 
 use crate::app::Ui;
 use crate::launch::LaunchOptions;
+use crate::note_samples::START;
 
 pub type View = fn(&Ui, &mut Cx<Ui>) -> El;
+
+/// How macOS looks: Light or Dark, with or without Increase Contrast.
+#[derive(Debug, Clone, Copy)]
+pub struct Look {
+    pub dark: bool,
+    pub contrast: bool,
+}
+
+pub const LIGHT: Look = Look {
+    dark: false,
+    contrast: false,
+};
+pub const LOOKS: [Look; 4] = [
+    LIGHT,
+    Look {
+        dark: true,
+        contrast: false,
+    },
+    Look {
+        dark: false,
+        contrast: true,
+    },
+    Look {
+        dark: true,
+        contrast: true,
+    },
+];
 
 pub fn ui(profile: &Path) -> Ui {
     Ui::new(LaunchOptions {
@@ -42,8 +71,9 @@ pub fn settle(window: &mut Runtime<Ui>) {
     window.frame(0.0);
 }
 
-pub fn window(ui: Ui, view: View, size: (f32, f32), dark: bool) -> Runtime<Ui> {
-    let mut window = Runtime::new(ui, view, size, Env::new(dark, 2.0));
+pub fn window(ui: Ui, view: View, size: (f32, f32), look: Look) -> Runtime<Ui> {
+    let mut window = Runtime::new(ui, view, size, Env::new(look.dark, 2.0));
+    window.set_system_increased_contrast(look.contrast);
     settle(&mut window);
     window
 }
@@ -78,21 +108,28 @@ pub fn picture(name: &str, view: View, size: (f32, f32), make: fn() -> Ui) {
     let Some(folder) = std::env::var_os("TURNLILT_PICTURES") else {
         return;
     };
-    for dark in [false, true] {
+    for look in LOOKS {
         let app = App::new(AppSpec::new(name.to_owned(), size, make, view));
         let mut stepper = app
             .headless_stepper(HeadlessStepperConfig {
                 size: Some(size),
                 scale: 2.0,
-                dark,
+                dark: look.dark,
                 ..HeadlessStepperConfig::default()
             })
             .unwrap();
+        let wall = Duration::from_millis(START.unsigned_abs() + 12 * 60_000);
+        stepper.runtime_mut().set_wall_time(UNIX_EPOCH + wall);
         let mut frame = stepper.step_and_read_rgba().unwrap();
         for _ in 0..40 {
             frame = stepper.step_and_read_rgba().unwrap();
         }
-        let theme = if dark { "dark" } else { "light" };
+        let theme = match (look.dark, look.contrast) {
+            (false, false) => "light",
+            (true, false) => "dark",
+            (false, true) => "light_contrast",
+            (true, true) => "dark_contrast",
+        };
         let file = format!("{name}-{theme}-{}x{}.rgba", frame.0.width, frame.0.height);
         std::fs::write(Path::new(&folder).join(file), &frame.0.bytes).unwrap();
     }

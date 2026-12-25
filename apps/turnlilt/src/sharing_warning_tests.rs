@@ -2,7 +2,7 @@ use rune::{App, AppSpec, Env, Key, KeyEvent, Runtime};
 use turnlilt_core::{Core, Presentation};
 
 use super::*;
-use crate::testing::{assert_nothing_is_cut, element, picture, saved_ui, words};
+use crate::testing::{LOOKS, assert_nothing_is_cut, element, picture, saved_ui, words};
 
 fn started(share: &str) -> PanelEvent {
     PanelEvent::SharingStarted {
@@ -132,8 +132,8 @@ fn an_answer_to_an_old_question_does_nothing() {
 
 #[test]
 fn it_says_who_may_see_them_and_for_how_long() {
-    for dark in [false, true] {
-        let window = crate::testing::window(saved_ui(), view, SIZE, dark);
+    for look in LOOKS {
+        let window = crate::testing::window(saved_ui(), view, SIZE, look);
         assert_eq!(words(&window), [QUESTION, DETAIL, "Show", "Cancel"]);
         assert_nothing_is_cut(&window, SIZE.0);
         let default = element(&window, "cancel").unwrap();

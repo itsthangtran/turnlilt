@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -254,7 +254,7 @@
+@@ -278,7 +278,7 @@
              presentation: self.panel.presentation,
              shortcut: native.shortcut.shortcut.filter(|_| active),
              problem: self.problem().as_deref(),

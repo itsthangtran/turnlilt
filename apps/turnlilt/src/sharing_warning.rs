@@ -4,6 +4,9 @@
 //! The core gives each question an ID and forgets it when the shares or the meeting change. Every
 //! question has a window of its own, so no answer can reach a newer question.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use rune::{
     Align, Cx, El, MacWindowOptions, SharedWindowSpec, Tx, WindowHandle, WindowOptions, col, text,
 };
@@ -17,6 +20,7 @@ use crate::theme::RADIUS;
 pub type Open = (u64, WindowHandle);
 
 pub const QUESTION: &str = "Show suggestions while you share your screen?";
+const CANCEL: &str = "Cancel";
 const DETAIL: &str = "People watching your screen may see them. This lasts until you stop sharing.";
 pub const SIZE: (f32, f32) = (260.0, 176.0);
 
@@ -41,6 +45,9 @@ pub fn show_warning(ui: &mut Ui, warning: Option<u64>, tx: &mut Tx) {
 }
 
 fn spec(warning: u64) -> SharedWindowSpec<Ui> {
+    let window = Arc::new(AtomicU32::new(0));
+    let created = Arc::clone(&window);
+    let mut named = false;
     SharedWindowSpec::new(key(warning), QUESTION, SIZE, view)
         .options(
             WindowOptions::default()
@@ -59,10 +66,15 @@ fn spec(warning: u64) -> SharedWindowSpec<Ui> {
         .min_size((SIZE.0, 0.0))
         .fit_content_height()
         .centered()
-        .on_created(|window| {
+        .on_created(move |window| {
             if let Some(number) = window.window_number() {
                 platform::keep_when_hidden(number);
+                created.store(number, Ordering::Relaxed);
             }
+        })
+        .on_frame_presented(move |_| {
+            // The button is there only once something has asked for the accessibility tree.
+            named = named || platform::set_default_button(window.load(Ordering::Relaxed), CANCEL);
         })
         .on_close(|ui, tx| {
             if let Some(warning) = asked(tx.window_key()) {
@@ -124,7 +136,7 @@ pub fn view(_: &Ui, cx: &mut Cx<Ui>) -> El {
                 .wrap(),
         )
         .child(press(button("show", "Show", &colors), true).mt(6.0))
-        .child(press(default_button("cancel", "Cancel", &colors), false).autofocus())
+        .child(press(default_button("cancel", CANCEL, &colors), false).autofocus())
 }
 
 #[cfg(test)]

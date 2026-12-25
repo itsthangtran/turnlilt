@@ -1,0 +1,14 @@
+--- a/apps/turnlilt/src/settings.rs
++++ b/apps/turnlilt/src/settings.rs
+@@ -116,6 +116,11 @@
+             self.settings.key = Some(saved.key);
+         }
+         self.set_hide_shortcut(shortcut);
++        if let Some(state) = &self.state {
++            let mut state = turnlilt_core::State::clone(state);
++            state.preferences.hide_shortcut = shortcut;
++            self.state = Some(std::sync::Arc::new(state));
++        }
+     }
+ 
+     fn saved_shortcut(&self) -> Option<Shortcut> {

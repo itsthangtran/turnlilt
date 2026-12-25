@@ -66,7 +66,7 @@ impl Palette {
     }
 }
 
-pub const fn rgb(value: u32) -> Color {
+const fn rgb(value: u32) -> Color {
     Color {
         r: (value >> 16 & 255) as f32 / 255.0,
         g: (value >> 8 & 255) as f32 / 255.0,

@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/windows.rs
++++ b/apps/turnlilt/src/windows.rs
+@@ -60,7 +60,7 @@
+             .macos_window(
+                 MacWindowOptions::default().collection_behavior(platform::MOVE_TO_ACTIVE_SPACE),
+             )
+-            .on_close(|_, _| platform::give_keyboard_back())
++            .on_close(|_, _| ())
+     }
+ }
+ 

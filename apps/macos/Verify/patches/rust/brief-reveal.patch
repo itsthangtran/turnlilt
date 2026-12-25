@@ -1,0 +1,25 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -320,9 +320,22 @@
+ 
+     /// Reports an event and shows what the core allows.
+     pub fn panel_event(&mut self, event: PanelEvent, tx: &mut Tx) {
++        let ended = matches!(event, PanelEvent::SharingEnded { .. });
+         if let Some(core) = &self.core {
+             core.panel_event(event);
+         }
++        if let (true, Some(app)) = (ended, self.app.clone()) {
++            thread::spawn(move || {
++                thread::sleep(std::time::Duration::from_millis(100));
++                app.update(|ui, _| {
++                    if let Some(panel) = ui.native.as_ref().and_then(|native| native.panel.as_ref()) {
++                        panel.window().orderFrontRegardless();
++                    }
++                });
++                thread::sleep(std::time::Duration::from_millis(300));
++                app.update(Self::refresh);
++            });
++        }
+         self.refresh(tx);
+     }
+ 

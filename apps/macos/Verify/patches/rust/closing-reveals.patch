@@ -1,0 +1,14 @@
+--- a/apps/turnlilt/src/platform.rs
++++ b/apps/turnlilt/src/platform.rs
+@@ -42,6 +42,11 @@
+     if app.isActive() {
+         app.hide(None);
+     }
++    for window in app.windows() {
++        if window.title().to_string() == "Suggestions" {
++            window.orderFrontRegardless();
++        }
++    }
+ }
+ 
+ /// Keeps a window on the screen when the app hides, and out of what macOS restores at launch.
