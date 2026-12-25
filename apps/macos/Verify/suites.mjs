@@ -6,6 +6,7 @@
 export const SUITES = {
   build: { log: 'build.log', command: ['apps/macos/scripts/build.sh'] },
   core: { log: 'core-tests.log', command: ['cargo', 'test', '--locked', '--no-fail-fast', '-p', 'turnlilt-core'], count: countCargo },
+  capture: { log: 'capture-tests.log', command: ['cargo', 'test', '--locked', '--no-fail-fast', '-p', 'turnlilt-capture-macos'], count: countCargo },
   swift: { log: 'swift-tests.log', command: ['swift', 'test', '--package-path', 'apps/macos'], count: countSwift, needs: 'build' },
 };
 
@@ -82,6 +83,9 @@ export const SUITE_FAULTS = {
   'failing-core-test': { suite: 'core', check: 'none-failed' },
   'ignored-core-test': { suite: 'core', check: 'none-skipped' },
   'no-core-tests': { suite: 'core', check: 'tests-ran' },
+  'failing-capture-test': { suite: 'capture', check: 'none-failed' },
+  'ignored-capture-test': { suite: 'capture', check: 'none-skipped' },
+  'no-capture-tests': { suite: 'capture', check: 'tests-ran' },
   'failing-swift-test': { suite: 'swift', check: 'none-failed' },
   'skipped-swift-test': { suite: 'swift', check: 'none-skipped' },
   'no-swift-tests': { suite: 'swift', check: 'tests-ran' },
