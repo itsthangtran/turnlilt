@@ -5,6 +5,7 @@ use super::types::*;
 use crate::PanelEvent;
 
 /// The one state machine that admits capture. See the [module](super) for how to drive it.
+#[cfg_attr(test, derive(Clone))]
 pub struct Coordinator {
     out: Outbox,
     /// The newest session, also after it ended.
@@ -25,6 +26,7 @@ pub struct Coordinator {
 
 /// Effects in the order they must be performed.
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
 struct Outbox {
     effects: Vec<Effect>,
     last_operation: u64,
@@ -37,6 +39,7 @@ enum Quit {
     Reported,
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct Switch {
     id: OperationId,
     destination: Destination,
@@ -50,6 +53,7 @@ enum SwitchStep {
     Rechecking(OperationId),
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct Session {
     generation: Generation,
     /// Set for the destination of a switch.
@@ -88,6 +92,7 @@ enum Setup {
     Dropped,
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct Capture {
     saved: SavedSetup,
     started_at: SystemTime,
@@ -98,6 +103,7 @@ struct Capture {
     end: Option<CaptureEnd>,
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct CaptureEnd {
     at: SystemTime,
     reason: EndReason,
@@ -106,6 +112,7 @@ struct CaptureEnd {
     finalize: Option<OperationId>,
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct Input {
     generation: Generation,
     source: Source,
@@ -566,10 +573,6 @@ impl Coordinator {
         }
         self.outcome = None;
         self.problem = None;
-        if !self.active() && self.switch.is_none() {
-            let shown = self.panel.take();
-            self.end_panel(shown);
-        }
     }
 
     // Preparing
@@ -658,7 +661,6 @@ impl Coordinator {
         } else {
             Problem::NotStarted { blocker }
         });
-        self.leave_panel();
     }
 
     // Recording and saving
@@ -875,11 +877,14 @@ impl Coordinator {
                         session.finalize_when_ready(&mut self.out);
                     } else if session.settled() {
                         session.stage = Stage::Ended;
-                        self.leave_panel();
                     }
                 }
             }
             Some(Stage::Recording | Stage::Ended) | None => {}
+        }
+        if !self.panel_is_needed() {
+            let shown = self.panel.take();
+            self.end_panel(shown);
         }
         if self.quit == Quit::Asked && self.may_exit() {
             self.quit = Quit::Reported;
@@ -975,13 +980,13 @@ impl Coordinator {
 
     // What clients see
 
-    /// Closes the panel of an attempt that never recorded, unless it shows how the meeting before
-    /// a switch ended.
-    fn leave_panel(&mut self) {
-        if self.outcome.is_none() {
-            let shown = self.panel.take();
-            self.end_panel(shown);
-        }
+    /// The panel stays with its meeting until the outcome is acknowledged. A Start that never
+    /// recorded leaves it at once. A switch leaves it to say that the next meeting did not start.
+    fn panel_is_needed(&self) -> bool {
+        self.active()
+            || self.switch.is_some()
+            || self.outcome.is_some()
+            || matches!(self.problem, Some(Problem::NextNotStarted { .. }))
     }
 
     fn end_panel(&mut self, shown: Option<Generation>) {
