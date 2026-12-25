@@ -179,8 +179,9 @@ pub(crate) struct Recovery {
     /// Names in the media folder, or the folder itself, that could not be read or deleted or are
     /// not regular files. The next open tries again.
     pub(crate) media_problems: Vec<String>,
-    /// Recordings without a row, or with far more audio than their row says. They never expire by
-    /// themselves, so show them to the user. Reported at every open.
+    /// Recordings to show to the user, reported at every open: without a row, with nothing
+    /// committed, or with far more audio than their row says. One without a row never expires.
+    /// Any other expires as a whole with its row, after the time chosen for its session.
     pub(crate) unlisted: Vec<AudioFile>,
 }
 
@@ -742,7 +743,7 @@ struct Settled {
     files: Vec<String>,
     /// Files without audio, which no longer have a row.
     empty: Vec<String>,
-    /// Files with far more audio than their row says.
+    /// Files with audio although nothing is committed, or with far more than their row says.
     longer: Vec<AudioFile>,
     problems: Vec<String>,
 }
@@ -790,7 +791,12 @@ fn settle_media(
                 params![file, now],
             )?;
         }
-        if found.is_some_and(|found| found > kept + UNCOMMITTED_SECONDS * u64::from(rate)) {
+        // Nothing else would tell the user about audio of a session without any committed audio.
+        let expected = match kept {
+            0 => 0,
+            _ => kept + UNCOMMITTED_SECONDS * u64::from(rate),
+        };
+        if found.is_some_and(|found| found > expected) {
             match media.describe(&file) {
                 Ok(audio) => settled.longer.extend(audio),
                 Err(_) => settled.problems.push(file),
