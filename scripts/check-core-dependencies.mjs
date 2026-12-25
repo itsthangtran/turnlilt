@@ -3,13 +3,14 @@
 // transitive normal and build edges plus the core's own dev edges, for the host and each
 // supported target under every feature set. Fails closed: any package outside the reviewed
 // list, any forbidden package and any output it cannot parse fails, reporting the path.
-// The bindings graph is linked into the app, so network crates are rejected there too.
+// The bindings and capture graphs are linked into the app, so network crates are rejected there too.
 //
 //   node scripts/check-core-dependencies.mjs
 import { execFileSync } from 'node:child_process';
 
 const CORE = 'turnlilt-core';
 const BINDINGS = 'turnlilt-bindings';
+const CAPTURE = 'turnlilt-capture-macos';
 // The three CI runner targets. `null` is the host default, i.e. no --target.
 const TARGETS = [null, 'aarch64-apple-darwin', 'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'];
 const FEATURE_SETS = { default: [], 'no-default-features': ['--no-default-features'], 'all-features': ['--all-features'] };
@@ -56,7 +57,7 @@ const INSTEAD = {
   'unreviewed-crate': 'Use the standard library or a reviewed crate, or add the name to REVIEWED in scripts/check-core-dependencies.mjs for review.',
   'unresolved-graph': 'Make cargo tree --locked succeed for this package, and commit Cargo.lock.',
 };
-const manifestOf = (pkg) => `core/crates/${pkg}/Cargo.toml`;
+const manifestOf = (pkg) => (pkg === CAPTURE ? 'apps/macos/capture/Cargo.toml' : `core/crates/${pkg}/Cargo.toml`);
 const describe = (v) => `${v.manifest}: ${v.rule}: ${v.path}. Instead: ${INSTEAD[v.rule]}`;
 
 const LINE = /^(\d+)(\S+) v\S+(?: \(.*\))?$/;
@@ -102,7 +103,7 @@ function inspect(pkg, out) {
 }
 
 let failed = false;
-for (const pkg of [CORE, BINDINGS]) {
+for (const pkg of [CORE, BINDINGS, CAPTURE]) {
   for (const target of TARGETS) {
     for (const [features, featureArgs] of Object.entries(FEATURE_SETS)) {
       const label = `${pkg} target=${target ?? 'host'} features=${features}`;
@@ -138,9 +139,9 @@ try {
   console.log(`FAIL negative control: ${err.message}`);
 }
 
-// Negative control: a network crate below a reviewed one must be rejected in both graphs, with
+// Negative control: a network crate below a reviewed one must be rejected in every graph, with
 // the manifest, the rule and its path.
-const missed = NETWORK_SAMPLES.filter((name) => [CORE, BINDINGS].some((pkg) => {
+const missed = NETWORK_SAMPLES.filter((name) => [CORE, BINDINGS, CAPTURE].some((pkg) => {
   const { violations } = inspect(pkg, `0${pkg} v0.1.0\n1rusqlite v0.1.0\n2${name} v0.1.0\n`);
   return violations.length !== 1
     || !describe(violations[0]).startsWith(`${manifestOf(pkg)}: network-crate: ${pkg} -> rusqlite -> ${name}. Instead: M1`);
