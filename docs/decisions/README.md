@@ -73,6 +73,8 @@ The reasons are that agents can build and check the interface headlessly, that t
 - Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
 - M1 has no Windows or Linux app.
 
+**Open: the panel.** One more hosted probe decides whether the panel is a Rune window. It is written with AppKit from Rust if a button is missing from the accessibility tree, if a press does not reach its action, or if Hide, Show or Stop blocks the main thread for more than 100 ms.
+
 Known limits at the pinned commit:
 
 - **Network framework.** Rune always links a monitor that reads whether a network exists, and has no feature to leave it out. The monitor opens no connection and starts only if the app asks for that status, which Turnlilt never does. The check that arrives with the app allows only the 12 functions of this monitor and fails on any other network function, or if the app asks for the status.
