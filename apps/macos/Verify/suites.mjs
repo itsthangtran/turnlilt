@@ -1,15 +1,14 @@
 // The build and tests that the two hosted macOS jobs run. A complete `verify.sh run` repeats them, so
 // that its manifest can stand in for a job that got no runner (scripts/merge-gate.mjs). Nothing here
 // starts a process. verify.mjs does, and passes the output to these functions.
+import fs from 'node:fs';
+import path from 'node:path';
 
-/** What a suite's log is called, the exact command from ci.yml, and how to count its tests. */
-export const SUITES = {
-  build: { log: 'build.log', command: ['apps/macos/scripts/build.sh'] },
-  core: { log: 'core-tests.log', command: ['cargo', 'test', '--locked', '--no-fail-fast', '-p', 'turnlilt-core'], count: countCargo },
-  capture: { log: 'capture-tests.log', command: ['cargo', 'test', '--locked', '--no-fail-fast', '-p', 'turnlilt-capture-macos'], count: countCargo },
-  'capture-lint': { log: 'capture-lint.log', command: ['cargo', 'clippy', '--locked', '-p', 'turnlilt-capture-macos', '--all-targets', '--all-features', '--', '-D', 'warnings'] },
-  swift: { log: 'swift-tests.log', command: ['swift', 'test', '--package-path', 'apps/macos'], count: countSwift, needs: 'build' },
-};
+/**
+ * Each suite's log, the exact command from ci.yml, and its kind. A `test` suite must report how many
+ * tests ran. A `command` only passes or fails. The merge gate reads the same file.
+ */
+export const SUITES = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'suites.json'), 'utf8'));
 
 /** The variables a run keeps from its caller. Any other could change a compiler, a flag or a test. */
 const KEPT = ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG'];
@@ -57,10 +56,12 @@ function countSwift(output) {
 
 /** The entry for `results` in the manifest. A failed one names the check, as a journey does. */
 export function judge(id, code, output) {
-  const { log, count } = SUITES[id];
-  const counts = count ? count(output) : {};
+  const { kind, log, command } = SUITES[id];
+  const runsTests = kind !== 'command';
+  const count = command[0] === 'swift' ? countSwift : countCargo;
+  const counts = runsTests ? count(output) : {};
   const checks = [
-    ...(count ? [
+    ...(runsTests ? [
       ['summary-readable', counts !== null],
       ['none-failed', counts?.failed === 0],
       ['none-skipped', counts?.skipped === 0],

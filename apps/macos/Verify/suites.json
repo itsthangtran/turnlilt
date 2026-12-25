@@ -1,0 +1,28 @@
+{
+  "build": {
+    "kind": "command",
+    "log": "build.log",
+    "command": ["apps/macos/scripts/build.sh"]
+  },
+  "core": {
+    "kind": "test",
+    "log": "core-tests.log",
+    "command": ["cargo", "test", "--locked", "--no-fail-fast", "-p", "turnlilt-core"]
+  },
+  "capture": {
+    "kind": "test",
+    "log": "capture-tests.log",
+    "command": ["cargo", "test", "--locked", "--no-fail-fast", "-p", "turnlilt-capture-macos"]
+  },
+  "capture-lint": {
+    "kind": "command",
+    "log": "capture-lint.log",
+    "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-capture-macos", "--all-targets", "--all-features", "--", "-D", "warnings"]
+  },
+  "swift": {
+    "kind": "test",
+    "log": "swift-tests.log",
+    "command": ["swift", "test", "--package-path", "apps/macos"],
+    "needs": "build"
+  }
+}
