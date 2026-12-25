@@ -65,18 +65,18 @@ The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers de
 
 ## S01 review
 
-**2026-12-25: author's record, not accepted.** The screen was locked, so no run below shows that the panel leaves the keyboard to a call. S01 stays open until the unlocked journeys and the device checks pass and an independent verifier confirms the commit. All replies, meetings and sharing signals were made up. Nothing was recorded or sent.
+**2026-12-25: author's record, not accepted.** The unlocked journeys now pass, and a fullscreen test call kept the keyboard throughout. The letters in it were synthetic. S01 stays open until the device checks pass and an independent verifier confirms the commit. All replies, meetings and sharing signals were made up. Nothing was recorded or sent.
 
 An independent review of `71d1632` failed the locked scope on two points: a display change after Quit had begun could bring the panel back, and `shortcut-change` would have failed on a correct app. Both are fixed, and so are its smaller findings, listed below. A second review, of `606c113`, found that closing Settings could bring the wrong app in front of the call when the user had switched apps meanwhile. That is fixed too.
 
-Runs at `727999a`, and at `57273c8` after the second review, on macOS 27.3 (26C62), Xcode 27.3 (27C47), Swift 6.4.4, Rust 1.100.1, arm64, one external 1920 × 1080 display:
+Runs at the named commits, on macOS 27.3 (26C62), Xcode 27.3 (27C47), Swift 6.4.4, Rust 1.100.1, arm64, one external 1920 × 1080 display:
 
 | Check | Outcome | Manifest SHA-256 (first 16) |
 | --- | --- | --- |
 | `verify.sh run @any-screen` at `57273c8` | Pass, 16 journeys with 175 checks | `e93e13fc509597f3` |
 | `verify.sh faults @any-screen` at `727999a` | 30 of 30 planted faults caught, each at its named check | `04356b571a3cd10c` |
-| `verify.sh run @unlocked` | **Not run:** 10 journeys, `focus` and `focus-returns` among them | |
-| `verify.sh faults @unlocked` | **Not run:** 17 planted faults. They apply and compile. | |
+| `verify.sh run @unlocked` at `a92fac7` | Pass, 10 journeys with 143 checks | `165fbf7f6b3a259d` |
+| `verify.sh faults @unlocked` at `a92fac7` | 18 of 18 planted faults caught, each at its named check | `0d760f62f00a5eac` |
 | Core and Swift tests | 55 and 26 passed | |
 
 | Finding | Change | Fails without it |
@@ -88,15 +88,18 @@ Runs at `727999a`, and at `57273c8` after the second review, on macOS 27.3 (26C6
 | Problems in the menu were hard to read | Drawn as ordinary text with the warning icon. Contrast went from 2.7 to 12 in the picture of the menu. | Fault `dim-problem` |
 | Cancel as the default was not checked | Escape did not cancel in the new test, and now does | `testReturnAndEscapeCancelTheWarning`, fault `show-is-default` |
 | Drag, shortcut, Quit and close were not checked | Tests only | Four Swift tests, each seen to fail on a planted change |
-| No fault for the waiting state on retry | Restored | Fault `retry-looks-idle`, not run |
+| No fault for the waiting state on retry | Restored | Fault `retry-looks-idle` |
+| Settings showed a new shortcut for a moment before it was saved, found by the first unlocked run | The controls show, and tell VoiceOver, only the saved value | `testSettingsShowOnlyTheCommittedShortcut`, fault `early-shortcut` |
+| Settings pulled the user out of a fullscreen call when it was open in another Space, and closing it left the keyboard there | It comes to the Space the user is in | Fault `settings-stay-behind` |
 
-Settings hides the app when it closes, so macOS gives the keyboard to the app that the user was in last. The panel and the sharing warning cannot be hidden this way, which `testClosingSettingsHidesTheAppButNeverThePanel` checks. `focus-returns` opens Settings from one app, moves to the call, returns and closes. It is not run, so which app gets the keyboard is unproven.
+Settings hides the app when it closes, so macOS gives the keyboard to the app that the user was in last. The panel and the sharing warning cannot be hidden this way, which `testClosingSettingsHidesTheAppButNeverThePanel` checks. `focus-returns` opens Settings from one app, moves to the call, returns and closes, and the call gets the keyboard. The journey activates Turnlilt itself, because macOS does not bring Settings to the front for an accessibility press. That a real click does so is a device check.
 
 Behind the lock macOS shows the verification app the menu and the size of each window, but not what is in a window. That is why buttons in the panel, reading by VoiceOver, moves, answers to the warning and changes in Settings are in the unlocked group. The Swift tests cover the same code inside the app's process, which is weaker evidence.
 
 **Device checks, not run:**
 
 - Real typing in a fullscreen call while the panel changes, with real clicks and a mouse drag. The `focus` journey uses synthetic letters and accessibility actions.
+- Choosing Settings… with a real click during a fullscreen call: the window comes to the front in the same Space.
 - Pressing the Hide shortcut in another app, and Return and Escape in the warning.
 - Unplugging and reconnecting a second display while the panel is visible and hidden, and a Mac with a camera display. Display choice is tested with made-up display lists only.
 - VoiceOver and Full Keyboard Access, and Increase Contrast, Reduce Motion and Reduce Transparency switched on in the system.
