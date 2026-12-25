@@ -66,7 +66,11 @@ fn spec(warning: u64) -> SharedWindowSpec<Ui> {
 }
 
 fn answer(ui: &mut Ui, warning: u64, show: bool, tx: &mut Tx) {
-    if ui.warning.as_ref().is_none_or(|(shown, _)| *shown != warning) {
+    if ui
+        .warning
+        .as_ref()
+        .is_none_or(|(shown, _)| *shown != warning)
+    {
         return;
     }
     let event = if show {
@@ -124,3 +128,6 @@ pub fn view(_: &Ui, cx: &mut Cx<Ui>) -> El {
         .child(press(default_button("cancel", "Cancel", &colors), false).autofocus())
 }
 
+#[cfg(test)]
+#[path = "sharing_warning_tests.rs"]
+mod tests;

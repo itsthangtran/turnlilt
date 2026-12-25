@@ -29,21 +29,28 @@ impl Colors {
     }
 
     pub const fn current(dark: bool, contrast: bool) -> Self {
-        let [window, elevated, subtle, separator, border, error, accent_fill] =
-            match (dark, contrast) {
-                (false, false) => [
-                    0xFCFBF9, 0xFFFFFF, 0xF1EFEB, 0xE2DFD9, 0x8C877F, 0xB42318, 0x2A6B57,
-                ],
-                (true, false) => [
-                    0x1C1C1B, 0x2C2C2A, 0x2F2F2C, 0x3A3936, 0x7C7871, 0xFF8A80, 0x2E7D64,
-                ],
-                (false, true) => [
-                    0xFFFFFF, 0xFFFFFF, 0xE9E6E1, 0x8F8A82, 0x4A4741, 0x8E1B12, 0x1D5141,
-                ],
-                (true, true) => [
-                    0x0F0F0E, 0x1E1E1D, 0x2A2A28, 0x7A766F, 0xB5B0A7, 0xFFB0A8, 0x246150,
-                ],
-            };
+        let [
+            window,
+            elevated,
+            subtle,
+            separator,
+            border,
+            error,
+            accent_fill,
+        ] = match (dark, contrast) {
+            (false, false) => [
+                0xFCFBF9, 0xFFFFFF, 0xF1EFEB, 0xE2DFD9, 0x8C877F, 0xB42318, 0x2A6B57,
+            ],
+            (true, false) => [
+                0x1C1C1B, 0x2C2C2A, 0x2F2F2C, 0x3A3936, 0x7C7871, 0xFF8A80, 0x2E7D64,
+            ],
+            (false, true) => [
+                0xFFFFFF, 0xFFFFFF, 0xE9E6E1, 0x8F8A82, 0x4A4741, 0x8E1B12, 0x1D5141,
+            ],
+            (true, true) => [
+                0x0F0F0E, 0x1E1E1D, 0x2A2A28, 0x7A766F, 0xB5B0A7, 0xFFB0A8, 0x246150,
+            ],
+        };
         let shade = if dark { 1.0 } else { 0.0 };
         let strength = match (dark, contrast) {
             (false, false) => 0.05,

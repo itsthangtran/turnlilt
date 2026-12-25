@@ -1,0 +1,322 @@
+use std::path::Path;
+use std::time::Duration;
+
+use rune::Runtime;
+use turnlilt_core::notes::{NoteSummary, SessionState, SessionSummary};
+use turnlilt_core::session::{
+    InputState, InputStatus, Meeting, NoteId, Outcome, OutcomeKind, Phase, Problem, SavedSetup,
+    SessionId, Source as Input,
+};
+use turnlilt_core::transcript::{GapReason, Segment};
+use turnlilt_core::{Core, KeptAudio};
+
+use super::*;
+use crate::note_samples::{MIC, OTHERS, START, gap, said, saying, talk, view as transcript};
+use crate::testing::{element, assert_nothing_is_cut, picture, ui, window, words};
+
+const LONG: &str =
+    "Họp lập kế hoạch quý với toàn bộ nhóm sản phẩm và Nguyễn Thị Phương Thảo, Trần Đặng Ngọc Ẩn";
+
+fn at(minutes: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_millis(START.unsigned_abs() + minutes * 60_000)
+}
+
+pub(crate) fn summary(state: SessionState) -> NoteSummary {
+    NoteSummary {
+        id: NoteId([1; 16]),
+        title: "Weekly Sync".into(),
+        created_at: START,
+        sessions: vec![SessionSummary {
+            id: SessionId([2; 16]),
+            state,
+            started_at: START,
+            ended_at: Some(START + 42 * 60_000),
+            saved_ns: 1862 * 1_000_000_000,
+        }],
+    }
+}
+
+/// The app with this meeting state, 12 minutes after the start.
+fn during(phase: Phase, problem: Option<Problem>) -> Ui {
+    let profile = tempfile::tempdir().unwrap();
+    let mut state = State::clone(&Core::open(profile.path()).unwrap().state());
+    let open = |source| InputStatus {
+        source,
+        state: InputState::Open,
+    };
+    state.meeting.generation = Generation(1);
+    state.meeting.phase = phase;
+    state.meeting.problem = problem;
+    state.meeting.inputs = vec![open(Input::Microphone), open(Input::SystemAudio)];
+    if phase != Phase::Idle {
+        state.meeting.meeting = Some(Meeting {
+            title: "Weekly Sync".into(),
+            saved: None,
+            started_at: Some(at(0)),
+        });
+    }
+    let mut ui = ui(Path::new("none"));
+    ui.note.offset = Some(0);
+    ui.note.state = Some(Arc::new(state));
+    ui
+}
+
+fn live(phase: Phase, problem: Option<Problem>, words: Vec<Segment>) -> Ui {
+    let mut ui = during(phase, problem);
+    let view = transcript(1, words, Vec::new());
+    ui.note.hear(Generation(1), START, &view);
+    ui
+}
+
+fn stored(state: SessionState, words: Vec<Segment>, reason: Option<GapReason>) -> Ui {
+    let mut ui = during(Phase::Idle, None);
+    let gaps = reason.map(|reason| gap(MIC, 1862, Some(2520), reason));
+    ui.note.open(Note {
+        summary: summary(state),
+        transcripts: vec![transcript(u64::MAX, words, gaps.into_iter().collect())],
+    });
+    ui
+}
+
+fn edit(ui: &mut Ui, change: impl FnOnce(&mut State)) {
+    change(Arc::make_mut(ui.note.state.as_mut().unwrap()));
+}
+
+fn shown(ui: Ui, dark: bool) -> Runtime<Ui> {
+    let mut shown = window(ui, view, SIZE, dark);
+    shown.set_wall_time(at(12));
+    shown.settle_all();
+    shown
+}
+
+fn talking() -> Vec<Segment> {
+    let mut words = talk();
+    words.push(saying(5, MIC, 52, "I can check with her this"));
+    words
+}
+
+/// Every state of the window by name, and the sentences that must be on it.
+#[rustfmt::skip]
+const STATES: [(&str, fn() -> Ui, &[&str]); 16] = [
+    ("none", || ui(Path::new("none")), &["Your meeting notes appear here."]),
+    ("starting", || during(Phase::Preparing, None), &["Weekly Sync", "Starting…", "Stop Meeting"]),
+    ("live-empty", || during(Phase::Recording, None),
+        &["Recording · 12 min", "The transcript appears here as people speak.", "Stop Meeting"]),
+    ("live", || live(Phase::Recording, None, talking()),
+        &["Recording · 12 min", "You", "Others", "I can check with her this"]),
+    ("live-microphone-lost", || {
+        let mut ui = during(Phase::Recording, Some(Problem::InputMissing { source: Input::Microphone }));
+        let gaps = vec![gap(MIC, 40, None, GapReason::InputLost)];
+        ui.note.hear(Generation(1), START, &transcript(1, talk(), gaps));
+        ui
+    }, &["Microphone disconnected.", "Others are still being recorded. Your voice isn’t.", "Microphone disconnected at 10:00"]),
+    ("live-system-audio-lost", || live(Phase::Recording, Some(Problem::InputMissing { source: Input::SystemAudio }), talk()),
+        &["System audio stopped.", "Your microphone is still being recorded. Others aren’t."]),
+    ("live-may-be-open", || live(Phase::Stopping, Some(Problem::InputMayBeOpen { source: Input::Microphone }), talk()),
+        &["The microphone may still be on. Quit Turnlilt to turn it off."]),
+    ("saving", || live(Phase::Stopping, None, talk()), &["Saving…"]),
+    ("saved", || {
+        let mut ui = stored(SessionState::Saved, talk(), None);
+        edit(&mut ui, |state| state.meeting.outcome = Some(outcome(NoteId([1; 16]))));
+        ui
+    }, &["Saved · 42 min"]),
+    ("reopened", || stored(SessionState::Saved, talk(), None), &["Mon, 14 Dec · 10:00–10:42"]),
+    ("reopened-gap", || stored(SessionState::Saved, talk(), Some(GapReason::AudioLost)),
+        &["Some of your audio was lost at 10:31 · 10 min not recorded"]),
+    ("recoverable", || stored(SessionState::Recoverable, talking(), Some(GapReason::Incomplete)),
+        &["Saved up to 31:02.", "The rest of the meeting isn’t in this note.", "Transcript incomplete from 10:31", "Not confirmed"]),
+    ("failed", || stored(SessionState::Failed, Vec::new(), None), &["This meeting couldn’t be saved."]),
+    ("no-speech", || stored(SessionState::Saved, Vec::new(), None), &["No speech was recognized in this meeting."]),
+    ("long-title", || {
+        let mut ui = stored(SessionState::Recoverable, talk(), None);
+        ui.note.stored.as_mut().unwrap().summary.title = LONG.into();
+        ui
+    }, &[LONG]),
+    ("kept-audio", || {
+        let mut ui = stored(SessionState::Saved, talk(), None);
+        edit(&mut ui, |state| state.kept_audio = vec![KeptAudio { last_written: Some(at(0)), bytes: 48_000_000 }]);
+        ui
+    }, &["Audio was kept without its note.", "Recorded until Mon, 14 Dec, 10:00 · 48 MB. It’s still on this Mac."]),
+];
+
+fn outcome(note: NoteId) -> Outcome {
+    Outcome {
+        generation: Generation(1),
+        saved: Some(SavedSetup {
+            session: SessionId([2; 16]),
+            note,
+        }),
+        title: "Weekly Sync".into(),
+        kind: OutcomeKind::Saved,
+        length: Duration::from_secs(2520),
+    }
+}
+
+#[test]
+fn every_state_says_what_is_true_and_cuts_nothing() {
+    for (name, make, sentences) in STATES {
+        for dark in [false, true] {
+            let window = shown(make(), dark);
+            let words = words(&window);
+            for sentence in sentences {
+                let found = words.iter().any(|it| it == sentence);
+                assert!(found, "{name}: no “{sentence}” in {words:?}");
+            }
+            assert_nothing_is_cut(&window, SIZE.0);
+            let stops = window.find_by_role("button", "Stop Meeting").is_ok();
+            let phase = window.state.note.state.as_ref().map(|it| it.meeting.phase);
+            let runs = matches!(phase, Some(Phase::Preparing | Phase::Recording));
+            assert_eq!(stops, runs, "{name}");
+        }
+        picture(&format!("note-{name}"), view, SIZE, make);
+    }
+    let mut narrow = window(STATES[14].1(), view, MIN_SIZE, false);
+    narrow.settle_all();
+    assert_nothing_is_cut(&narrow, MIN_SIZE.0);
+    picture("note-narrow", view, MIN_SIZE, STATES[14].1);
+}
+
+#[test]
+fn the_outcome_of_another_meeting_is_not_shown() {
+    let mut ui = stored(SessionState::Saved, talk(), None);
+    let other = outcome(NoteId([9; 16]));
+    edit(&mut ui, |state| state.meeting.outcome = Some(other));
+    let words = words(&shown(ui, false));
+    assert!(!words.iter().any(|it| it == "Saved · 42 min"));
+}
+
+#[test]
+fn the_minutes_go_on_without_an_event() {
+    let mut window = shown(during(Phase::Recording, None), false);
+    assert!(window.wake_deadline().is_some());
+    window.set_wall_time(at(13));
+    window.settle_all();
+    assert!(words(&window).iter().any(|it| it == "Recording · 13 min"));
+}
+
+#[test]
+fn old_views_and_earlier_meetings_change_nothing() {
+    let mut pane = NotePane::default();
+    let mut hear = |generation, revision, words| {
+        let view = transcript(revision, vec![said(1, MIC, 1, words)], Vec::new());
+        pane.hear(Generation(generation), START, &view);
+        match &pane.rows().last().unwrap().content {
+            Content::Speech { text, .. } => text.as_str().to_owned(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(hear(1, 5, "five"), "five");
+    assert_eq!(hear(1, 4, "four"), "five");
+    assert_eq!(hear(1, 5, "again"), "five");
+    assert_eq!(hear(2, 1, "next meeting"), "next meeting");
+    assert_eq!(hear(1, 9, "late"), "next meeting");
+}
+
+// Reading position
+
+/// Sixty finals, two seconds of silence between them.
+fn long_talk() -> Vec<Segment> {
+    (0..60)
+        .map(|id| {
+            let source = if id / 3 % 2 == 0 { MIC } else { OTHERS };
+            let words = "One more sentence about the plan. ".repeat(1 + id as usize % 4);
+            said(id + 1, source, id as i64 * 10 + 5, words.trim())
+        })
+        .collect()
+}
+
+fn speech_y(window: &Runtime<Ui>, id: u64) -> f32 {
+    let key = format!("speech-0-{id}");
+    element(window, &key).unwrap_or_else(|| panic!("{key} is gone")).rect[1]
+}
+
+/// Applies a change and checks at every frame of its animation that the row did not move.
+fn stays(window: &mut Runtime<Ui>, id: u64, what: &str, change: impl FnOnce(&mut Ui)) {
+    let before = speech_y(window, id);
+    window.update(|ui, _| change(ui));
+    for _ in 0..90 {
+        window.frame(1.0 / 60.0);
+        let moved = speech_y(window, id) - before;
+        assert!(moved.abs() < 0.6, "{what} moved the text by {moved}");
+    }
+}
+
+/// The first settled row that starts inside the transcript.
+fn reading(window: &Runtime<Ui>) -> u64 {
+    let top = element(window, "transcript").unwrap().rect[1];
+    let settled = |id: &u64| {
+        element(window, &format!("speech-0-{id}"))
+            .is_some_and(|it| it.rect[1] >= top)
+    };
+    (1..=60).find(settled).unwrap()
+}
+
+#[test]
+fn the_text_that_is_read_never_moves() {
+    let mut window = shown(live(Phase::Recording, None, long_talk()), false);
+    window.wheel(300.0, 400.0, -900.0);
+    window.settle_all();
+    let row = reading(&window);
+    assert!((5..55).contains(&row), "in the middle: {row}");
+    let long = "A late sentence that takes more than one line in the window, because someone \
+                explained every part of it at length and nobody interrupted.";
+    let start = row as i64 * 10 - 5;
+    let hear = |revision, change: fn(&mut Vec<Segment>, i64, &str), gaps| {
+        let mut words = long_talk();
+        change(&mut words, start, long);
+        let view = transcript(revision, words, gaps);
+        move |ui: &mut Ui| ui.note.hear(Generation(1), START, &view)
+    };
+    let steps: [(&str, fn(&mut Vec<Segment>, i64, &str)); 7] = [
+        ("a partial at the end", |words, _, _| words.push(saying(90, MIC, 700, "And"))),
+        ("a longer partial", |words, _, long| words.push(saying(90, MIC, 700, long))),
+        ("its final", |words, _, _| words.push(said(90, MIC, 700, "And so on."))),
+        ("a partial above", |words, start, _| words.push(saying(91, OTHERS, start - 33, "Late"))),
+        ("a longer partial above", |words, start, long| words.push(saying(91, OTHERS, start - 33, long))),
+        ("a final above", |words, start, long| words.push(said(91, OTHERS, start - 33, long))),
+        ("no words above", |_, _, _| {}),
+    ];
+    let mut revision = 1;
+    for (what, change) in steps {
+        revision += 1;
+        stays(&mut window, row, what, hear(revision, change, Vec::new()));
+    }
+    let lost = vec![gap(MIC, 20, Some(22), GapReason::QueueFull)];
+    stays(&mut window, row, "a gap above", hear(revision + 1, |_, _, _| {}, lost));
+}
+
+#[test]
+fn a_partial_at_the_top_edge_does_not_hold_the_position() {
+    let mut words = long_talk();
+    words[29].is_final = false;
+    let mut window = shown(live(Phase::Recording, None, words.clone()), false);
+    // Scrolls until the words that still change are cut by the top edge.
+    for _ in 0..400 {
+        let top = element(&window, "transcript").unwrap().rect[1];
+        let [_, y, _, height] = element(&window, "speech-0-30").map_or([0.0; 4], |it| it.rect);
+        if height > 0.0 && y < top && y + height > top {
+            break;
+        }
+        window.wheel(300.0, 400.0, -12.0);
+        window.settle_all();
+    }
+    let row = reading(&window);
+    assert_eq!(row, 31);
+    words[29].text = "A much longer result that replaces the earlier words. ".repeat(5).into();
+    let view = transcript(2, words, Vec::new());
+    stays(&mut window, row, "a partial at the edge", |ui| {
+        ui.note.hear(Generation(1), START, &view);
+    });
+}
+
+#[test]
+fn at_the_end_the_newest_words_stay_in_view() {
+    let mut window = shown(live(Phase::Recording, None, long_talk()), false);
+    let mut words = long_talk();
+    words.push(said(90, MIC, 700, "The newest sentence."));
+    let view = transcript(2, words, Vec::new());
+    window.update(|ui, _| ui.note.hear(Generation(1), START, &view));
+    window.settle_all();
+    let [_, y, _, height] = element(&window, "speech-0-90").unwrap().rect;
+    assert!(y > 0.0 && y + height <= SIZE.1 + 0.6);
+}

@@ -8,10 +8,11 @@ use turnlilt_core::{Core, CoreError, Preferences, PreferencesObserver, Subscript
 
 use crate::launch::LaunchOptions;
 use crate::messages;
+//N use crate::note_window::NotePane;
+use crate::platform::StatusItem;
 use crate::saves::Saves;
 use crate::settings::Settings;
 use crate::sharing_warning;
-use crate::platform::StatusItem;
 use crate::windows::{self, WindowId};
 
 /// What the clients show. Lives on the main thread.
@@ -23,6 +24,7 @@ pub struct Ui {
     /// Why the profile cannot be used.
     pub problem: Option<&'static str>,
     pub settings: Settings,
+    //N     pub note: NotePane,
     /// Present while the core is.
     pub saves: Option<Saves>,
     /// Another app or macOS itself uses the saved shortcut.
@@ -89,6 +91,7 @@ impl Ui {
             preferences: None,
             problem: None,
             settings: Settings::default(),
+            //N             note: NotePane::default(),
             saves: None,
             shortcut_taken: false,
             warning: None,

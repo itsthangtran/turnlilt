@@ -323,7 +323,7 @@ struct TurnliltApp {
     private func settings() throws -> Settings? {
         guard let window = try window(Self.settingsTitle) else { return nil }
         let controls = try elements(in: window, role: kAXPopUpButtonRole)
-        guard controls.count == 2 else { return nil }
+        guard controls.count >= 2 else { return nil }
         return Settings(modifiers: try text(controls[0], kAXValueAttribute), key: try text(controls[1], kAXValueAttribute),
             enabled: try enabled(controls[0]),
             texts: try elements(in: window, role: kAXStaticTextRole).map { try text($0, kAXValueAttribute) })

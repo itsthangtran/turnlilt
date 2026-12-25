@@ -241,7 +241,9 @@ fn modifiers_menu(ui: &Ui) -> PopupMenu {
     let titles = titles.map(|(index, title)| (index.to_string(), title));
     let index = saved.and_then(|saved| {
         let key = saved.key;
-        MODIFIERS.iter().position(|it| Shortcut { key, ..*it } == saved)
+        MODIFIERS
+            .iter()
+            .position(|it| Shortcut { key, ..*it } == saved)
     });
     PopupMenu::picker(
         std::iter::once((OFF.to_owned(), OFF.to_owned())).chain(titles),

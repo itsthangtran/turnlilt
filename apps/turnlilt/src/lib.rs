@@ -6,9 +6,15 @@ pub mod controls;
 pub mod launch;
 pub mod meeting_text;
 pub mod messages;
+//N pub mod note;
+//N #[cfg(test)]
+//N mod note_samples;
+//N pub mod note_window;
 pub mod platform;
 pub mod saves;
 pub mod settings;
 pub mod sharing_warning;
+#[cfg(test)]
+mod testing;
 pub mod theme;
 pub mod windows;

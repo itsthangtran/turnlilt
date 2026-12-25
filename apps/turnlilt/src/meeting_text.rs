@@ -260,9 +260,10 @@ pub fn panel(state: &MeetingState) -> Panel {
             Phase::Idle => Controls::Outcome,
         },
         microphone: plain
-            && state.inputs.iter().any(|input| {
-                input.source == Source::Microphone && input.state == InputState::Open
-            }),
+            && state
+                .inputs
+                .iter()
+                .any(|input| input.source == Source::Microphone && input.state == InputState::Open),
     }
 }
 
