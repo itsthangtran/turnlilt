@@ -12,7 +12,10 @@ use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{NSApplication, NSView};
 use objc2_foundation::{NSArray, NSString};
 use turnlilt_app::app::Command;
+use turnlilt_app::controls::Icon;
+use turnlilt_app::meeting_text::Controls;
 use turnlilt_app::platform::LivePanel;
+use turnlilt_app::reply::Content;
 use turnlilt_app::sample;
 use turnlilt_core::Core;
 
@@ -45,7 +48,7 @@ fn main() {
         let expected: Vec<String> = std::iter::once(reply.context.clone())
             .chain(spoken)
             .collect();
-        panel.show(reply);
+        panel.show(reply.into());
         heights.push(panel.height());
         let children = children(&view);
         assert_eq!(names(&children, "AXStaticText"), expected);
@@ -82,6 +85,43 @@ fn main() {
     );
     assert!(window.makeFirstResponder(None));
     assert_eq!(hide.alphaValue(), 0.0);
+
+    // How the meeting ended: a message, and Dismiss that is always there.
+    let saved = Content {
+        context: "Saved".to_owned(),
+        icon: Some(Icon::Done),
+        sentences: Vec::new(),
+        controls: Controls::Outcome,
+        microphone: false,
+    };
+    panel.show(saved);
+    let children = self::children(&view);
+    assert_eq!(names(&children, "AXStaticText"), ["Saved"]);
+    assert_eq!(names(&children, "AXButton"), ["Dismiss"]);
+    let dismiss = children
+        .iter()
+        .find(|child| text(child, "label") == "Dismiss");
+    let dismiss = Retained::clone(dismiss.unwrap())
+        .downcast::<NSView>()
+        .unwrap();
+    assert_eq!(dismiss.alphaValue(), 1.0);
+    // SAFETY: a button takes a press.
+    assert!(unsafe { msg_send![&*dismiss, accessibilityPerformPress] });
+    assert!(matches!(
+        commands.borrow().last(),
+        Some(Command::Dismiss(_))
+    ));
+    // While it saves there is nothing left to stop.
+    let saving = Content {
+        context: "Saving…".to_owned(),
+        icon: Some(Icon::Busy),
+        sentences: Vec::new(),
+        controls: Controls::Saving,
+        microphone: false,
+    };
+    panel.show(saving);
+    let children = self::children(&view);
+    assert_eq!(names(&children, "AXButton"), ["Hide Suggestions"]);
     assert!(!window.isVisible(), "a reply never reveals the panel");
     println!("the live panel: ok");
 }

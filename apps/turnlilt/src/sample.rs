@@ -1,7 +1,8 @@
-//! A made-up meeting for trying and testing the panel. It records nothing, detects nothing and
-//! runs only with `--sample-meeting` and a separate profile.
+//! Made-up replies, meetings and sharing signals for trying and testing. The meetings go through the
+//! real core with made-up sound. Runs only with `--sample-meeting` and a separate profile.
 
-use turnlilt_core::{PanelEvent, Presentation};
+use turnlilt_core::PanelEvent;
+use turnlilt_core::session::{Destination, Generation, Inputs, MeetingSetup, SwitchKind};
 
 use crate::reply::Reply;
 
@@ -11,73 +12,69 @@ pub enum SampleAction {
     NextReply,
     StartSharing,
     EndSharing,
-    SwitchMeeting,
-    StartMeeting,
+    /// For checks behind the lock screen, where nothing can answer the question.
+    SwitchWithoutAsking,
+}
+
+const TITLES: [&str; 2] = ["Weekly Sync", "Design Review"];
+
+fn meeting(title: &str) -> MeetingSetup {
+    MeetingSetup {
+        title: title.into(),
+        inputs: Inputs::Both,
+    }
+}
+
+/// The meeting that Start begins.
+pub fn setup() -> MeetingSetup {
+    meeting(TITLES[0])
+}
+
+/// The other made-up meeting, which stands in for one that the calendar would offer.
+pub fn destination(current: Option<&str>) -> Destination {
+    let other = TITLES.iter().find(|title| Some(**title) != current);
+    Destination {
+        kind: SwitchKind::Meeting,
+        setup: meeting(other.unwrap_or(&TITLES[0])),
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct SampleMeeting {
     /// The index of the next reply.
     next: usize,
-    meetings: u32,
+    meeting: Option<Generation>,
     shares: Vec<String>,
     last_share: u32,
 }
 
 impl SampleMeeting {
-    /// What a real meeting would report: a new reply, then an event.
-    pub fn act(
-        &mut self,
-        action: SampleAction,
-        presentation: Presentation,
-    ) -> (Option<Reply>, Option<PanelEvent>) {
-        let in_meeting = presentation != Presentation::NoMeeting;
-        match action {
-            SampleAction::NextReply => (Some(self.next_reply()), None),
-            SampleAction::StartMeeting if !in_meeting => {
-                self.meetings += 1;
-                self.next = 0;
-                let meeting = self.meeting();
-                (
-                    Some(self.next_reply()),
-                    Some(PanelEvent::MeetingStarted { meeting }),
-                )
-            }
-            SampleAction::SwitchMeeting if in_meeting => {
-                let from = self.meeting();
-                self.meetings += 1;
-                let to = self.meeting();
-                (None, Some(PanelEvent::MeetingSwitched { from, to }))
-            }
-            SampleAction::StartMeeting | SampleAction::SwitchMeeting => (None, None),
-            SampleAction::StartSharing => {
-                self.last_share += 1;
-                let share = format!("share-{}", self.last_share);
-                self.shares.push(share.clone());
-                (None, Some(PanelEvent::SharingStarted { share }))
-            }
-            SampleAction::EndSharing => {
-                let share = self.shares.pop();
-                (None, share.map(|share| PanelEvent::SharingEnded { share }))
-            }
+    /// Every meeting starts with the first reply. Returns it when another meeting is on.
+    pub fn follow(&mut self, meeting: Generation) -> Option<Reply> {
+        if self.meeting.replace(meeting) == Some(meeting) {
+            return None;
         }
+        self.next = 0;
+        Some(self.next_reply())
     }
 
-    pub fn stop(&self) -> PanelEvent {
-        PanelEvent::MeetingEnded {
-            meeting: self.meeting(),
-        }
-    }
-
-    fn meeting(&self) -> String {
-        format!("sample-{}", self.meetings)
-    }
-
-    fn next_reply(&mut self) -> Reply {
+    pub fn next_reply(&mut self) -> Reply {
         let mut replies = replies();
         let shown = self.next;
         self.next = (shown + 1) % replies.len();
         std::mem::take(&mut replies[shown])
+    }
+
+    pub fn start_sharing(&mut self) -> PanelEvent {
+        self.last_share += 1;
+        let share = format!("share-{}", self.last_share);
+        self.shares.push(share.clone());
+        PanelEvent::SharingStarted { share }
+    }
+
+    pub fn end_sharing(&mut self) -> Option<PanelEvent> {
+        let share = self.shares.pop()?;
+        Some(PanelEvent::SharingEnded { share })
     }
 }
 
@@ -115,33 +112,21 @@ pub fn replies() -> [Reply; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Presentation::{NoMeeting, Visible};
 
     #[test]
-    fn every_start_is_a_new_meeting_and_shows_the_first_reply() {
+    fn every_meeting_starts_with_the_first_reply() {
         let mut sample = SampleMeeting::default();
-        let started = |id: &str| Some(PanelEvent::MeetingStarted { meeting: id.into() });
-        let first = sample.act(SampleAction::StartMeeting, NoMeeting);
-        assert_eq!(first, (Some(Reply::listening()), started("sample-1")));
-        assert_eq!(
-            sample.act(SampleAction::StartMeeting, Visible),
-            (None, None)
-        );
-        sample.act(SampleAction::NextReply, Visible);
-        let stopped = PanelEvent::MeetingEnded {
-            meeting: "sample-1".into(),
-        };
-        assert_eq!(sample.stop(), stopped);
-        let second = sample.act(SampleAction::StartMeeting, NoMeeting);
-        assert_eq!(second, (Some(Reply::listening()), started("sample-2")));
+        assert_eq!(sample.follow(Generation(1)), Some(Reply::listening()));
+        assert_eq!(sample.next_reply(), replies()[1]);
+        assert_eq!(sample.follow(Generation(1)), None, "the same meeting");
+        assert_eq!(sample.next_reply(), replies()[2]);
+        assert_eq!(sample.follow(Generation(2)), Some(Reply::listening()));
     }
 
     #[test]
     fn replies_repeat_after_the_last_one() {
         let mut sample = SampleMeeting::default();
-        let seen: Vec<_> = (0..5)
-            .filter_map(|_| sample.act(SampleAction::NextReply, Visible).0)
-            .collect();
+        let seen: Vec<_> = (0..5).map(|_| sample.next_reply()).collect();
         assert_eq!(seen[..4], replies());
         assert_eq!(seen[4], seen[0]);
     }
@@ -149,13 +134,20 @@ mod tests {
     #[test]
     fn shares_overlap_and_end_one_by_one() {
         let mut sample = SampleMeeting::default();
-        let mut share = |action| sample.act(action, Visible).1;
-        let started = |id: &str| Some(PanelEvent::SharingStarted { share: id.into() });
+        let started = |id: &str| PanelEvent::SharingStarted { share: id.into() };
         let ended = |id: &str| Some(PanelEvent::SharingEnded { share: id.into() });
-        assert_eq!(share(SampleAction::StartSharing), started("share-1"));
-        assert_eq!(share(SampleAction::StartSharing), started("share-2"));
-        assert_eq!(share(SampleAction::EndSharing), ended("share-2"));
-        assert_eq!(share(SampleAction::EndSharing), ended("share-1"));
-        assert_eq!(share(SampleAction::EndSharing), None);
+        assert_eq!(sample.start_sharing(), started("share-1"));
+        assert_eq!(sample.start_sharing(), started("share-2"));
+        assert_eq!(sample.end_sharing(), ended("share-2"));
+        assert_eq!(sample.end_sharing(), ended("share-1"));
+        assert_eq!(sample.end_sharing(), None);
+    }
+
+    #[test]
+    fn a_switch_leads_to_the_other_meeting() {
+        let to = |current| destination(current).setup.title;
+        assert_eq!(to(Some("Weekly Sync")).as_str(), "Design Review");
+        assert_eq!(to(Some("Design Review")).as_str(), "Weekly Sync");
+        assert_eq!(to(None).as_str(), "Weekly Sync");
     }
 }

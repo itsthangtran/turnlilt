@@ -4,6 +4,7 @@
 #![allow(unsafe_code)] // AppKit targets, actions and views that objc2 cannot check
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
@@ -16,7 +17,7 @@ use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSSt
 use rune::Color;
 use turnlilt_core::{Presentation, Shortcut};
 
-use super::{following, symbol};
+use super::{Timer, following, symbol};
 use crate::app::Command;
 use crate::meeting_text::{Glyph, Menu};
 use crate::sample::SampleAction;
@@ -110,6 +111,8 @@ pub struct MenuState<'a> {
     pub presentation: Presentation,
     /// The active Hide shortcut.
     pub shortcut: Option<Shortcut>,
+    /// Where the user finds the setting that macOS did not open.
+    pub fix_path: Option<&'a str>,
     /// A problem of the app itself. It shows while the meeting has none.
     pub problem: Option<&'a str>,
     pub settings_enabled: bool,
@@ -237,12 +240,13 @@ impl StatusItem {
         this.render(&MenuState {
             meeting: &Menu::default(),
             revision: 0,
-            glyph: &Glyph::NONE,
+            glyph: &Glyph::default(),
             next: None,
             can_capture: false,
             has_note: false,
             presentation: Presentation::NoMeeting,
             shortcut: None,
+            fix_path: None,
             problem: None,
             settings_enabled: false,
         });
@@ -260,6 +264,18 @@ impl StatusItem {
             items.addItem(&command_item(self.main, &self.target, index));
         }
         self.sample.setSubmenu(Some(&items));
+    }
+
+    /// Opens the menu as a click does, once what runs now has returned. AppKit then runs the menu
+    /// inside the callback of the timer.
+    pub fn open_again(&self) -> Timer {
+        let button = self.item.button(self.main);
+        Timer::after(self.main, Duration::ZERO, move || {
+            if let Some(button) = &button {
+                // SAFETY: a button takes a click without a sender.
+                unsafe { button.performClick(None) };
+            }
+        })
     }
 
     pub fn menu(&self) -> &NSMenu {
@@ -327,12 +343,13 @@ impl StatusItem {
         };
         // One problem at a time, and the meeting comes first.
         let app_problem = state.problem.filter(|_| meeting.problem.is_none());
+        let notice = state.fix_path.or(app_problem);
         let lines = &self.lines;
         self.say(&lines.outcome, meeting.outcome.as_deref(), Some(ending));
         self.say(&lines.problem, meeting.problem.as_deref(), warning);
         self.say(&lines.detail, meeting.detail, None);
         self.say(&lines.lost, meeting.lost, warning);
-        self.say(&lines.notice, app_problem, warning);
+        self.say(&lines.notice, notice, warning);
 
         let sample = self.sample.hasSubmenu();
         self.sample.setHidden(!sample);
@@ -356,7 +373,9 @@ impl StatusItem {
             return;
         };
         let glyph = state.glyph;
-        let image = glyph.symbol.and_then(|name| symbol(name, NSFont::systemFontSize()));
+        let image = glyph
+            .symbol
+            .and_then(|name| symbol(name, NSFont::systemFontSize()));
         button.setImagePosition(if image.is_some() {
             NSCellImagePosition::ImageTrailing
         } else {
@@ -452,7 +471,10 @@ fn line(main: MainThreadMarker, message: &str, sign: Option<Sign>) -> Retained<N
     label.setFrameOrigin(NSPoint::new(14.0 + size.width + 4.0, 3.0));
     let first = (one_line.frame().size.height + size.height) / 2.0;
     icon.setFrameOrigin(NSPoint::new(14.0, 3.0 + text.height - first));
-    let whole = NSSize::new(14.0 + size.width + 4.0 + text.width + 12.0, text.height + 6.0);
+    let whole = NSSize::new(
+        14.0 + size.width + 4.0 + text.width + 12.0,
+        text.height + 6.0,
+    );
     let view = NSView::initWithFrame(NSView::alloc(main), NSRect::new(NSPoint::ZERO, whole));
     for part in [&**icon as &NSView, &**label as &NSView] {
         // SAFETY: plain setters. The item already has the text as its title.

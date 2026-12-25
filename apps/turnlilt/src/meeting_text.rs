@@ -19,17 +19,18 @@ pub enum Fix {
 }
 
 impl Fix {
-    pub const fn page(self) -> &'static str {
+    /// How to get there by hand, for when macOS does not open the page.
+    pub const fn path(self) -> &'static str {
         match self {
             Self::MicrophoneAccess => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+                "Couldn’t open System Settings. Go to Privacy & Security > Microphone there."
             }
             Self::SystemAudioAccess => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+                "Couldn’t open System Settings. Go to Privacy & Security > Screen & System Audio Recording there."
             }
-            Self::Sound => "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+            Self::Sound => "Couldn’t open System Settings. Go to Sound there.",
             Self::SoftwareUpdate => {
-                "x-apple.systempreferences:com.apple.Software-Update-Settings.extension"
+                "Couldn’t open System Settings. Go to General > Software Update there."
             }
         }
     }
@@ -62,11 +63,13 @@ pub struct Glyph {
     pub label: String,
 }
 
-impl Glyph {
-    pub const NONE: Self = Self {
-        symbol: None,
-        label: String::new(),
-    };
+impl Default for Glyph {
+    fn default() -> Self {
+        Self {
+            symbol: None,
+            label: "Turnlilt".to_owned(),
+        }
+    }
 }
 
 /// A circle means that an input is or may be open. Only the core's indicator decides that.
