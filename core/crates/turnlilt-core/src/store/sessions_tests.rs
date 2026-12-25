@@ -1,3 +1,5 @@
+mod transcripts;
+
 use std::cell::Cell;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -121,7 +123,7 @@ fn begin(store: &mut Store) -> SessionId {
         .create_attempt(Origin::Start { title: "Note" }, &BOTH, T0)
         .unwrap()
         .session;
-    store.begin_recording(&session, &OPENED, T0).unwrap();
+    store.begin_recording(&session, &OPENED, false, T0).unwrap();
     session
 }
 
@@ -159,7 +161,7 @@ fn operation(
     let mic = |frames| samples(Source::Mic, frames);
     let system = |frames| samples(Source::System, frames);
     match index {
-        2 => store.begin_recording(session, &OPENED, T0),
+        2 => store.begin_recording(session, &OPENED, false, T0),
         3 => store.commit_progress(
             session,
             &[
@@ -212,7 +214,7 @@ fn committed_after(done: usize) -> (u64, u64) {
     }
 }
 
-/// The exact samples that a file must hold for a committed offset.
+/// The samples that a file must begin with for a committed offset.
 fn kept(source: Source, frame: u64) -> Vec<u8> {
     (0..frame)
         .filter(|frame| source == Source::System || !(150..180).contains(frame))
@@ -220,9 +222,9 @@ fn kept(source: Source, frame: u64) -> Vec<u8> {
         .collect()
 }
 
-/// Every file that the store calls retained holds at least the committed audio. With `exact`,
-/// it holds nothing else, and no other file is left.
-fn assert_audio(profile: &Path, exact: bool) {
+/// Every file that the store calls retained holds at least the committed audio. Once `settled`,
+/// no other file is left.
+fn assert_audio(profile: &Path, settled: bool) {
     let dir = profile.join(MEDIA_DIR);
     let mut names = Vec::new();
     for (source, name) in [(Source::Mic, "mic"), (Source::System, "system")] {
@@ -233,19 +235,12 @@ fn assert_audio(profile: &Path, exact: bool) {
             continue;
         }
         let expected = kept(source, committed(profile, name));
-        if !exact && expected.is_empty() {
-            // Recovery removes a file without audio before the row.
-            continue;
-        }
         let bytes = fs::read(dir.join(&file)).unwrap();
         let audio = &bytes[HEADER..];
         assert!(audio.starts_with(&expected), "{file} lacks committed audio");
-        if exact {
-            assert_eq!(audio.len(), expected.len(), "{file} holds more");
-        }
         names.push(file);
     }
-    if exact && let Ok(files) = fs::read_dir(dir) {
+    if settled && let Ok(files) = fs::read_dir(dir) {
         let mut found: Vec<_> = files
             .map(|file| file.unwrap().file_name().into_string().unwrap())
             .collect();
@@ -459,7 +454,122 @@ fn a_full_disk_keeps_the_committed_prefix() {
     assert_eq!(recovery.sessions[0].outcome, Outcome::Recoverable);
     let file = format!("{}-mic.caf", session.0);
     let file = fs::metadata(profile.path().join(MEDIA_DIR).join(file)).unwrap();
-    assert_eq!(file.len(), HEADER as u64 + frame * 2);
+    assert!(file.len() >= HEADER as u64 + frame * 2);
+}
+
+#[test]
+fn after_a_failed_finalize_a_late_commit_and_another_finalize_work() {
+    let (profile, mut store, session) = recording(KeepAudio::Days7);
+    commit_both(&mut store, &session, 100);
+    let cutoffs = [(Source::Mic, 110), (Source::System, 100)];
+    // The last step comes right before the commit of the transaction.
+    PLAN.set(Some((3, Mode::Fail)));
+    let failed = store.finalize(&session, &end(&cutoffs), false);
+    assert_eq!(code(failed), ErrorCode::StoreWriteFailed);
+    assert_eq!(PLAN.take().map(|(left, _)| left), None);
+    let late = samples(Source::Mic, 100..110);
+    store
+        .commit_progress(&session, &[part(Source::Mic, 110, 11, &late)])
+        .unwrap();
+    let (finished, _) = store.finalize(&session, &end(&cutoffs), false).unwrap();
+    assert_eq!(finished.outcome, Outcome::Saved);
+    drop(store);
+    assert_eq!(committed(profile.path(), "mic"), 110);
+    let file = format!("{}-mic.caf", session.0);
+    let bytes = fs::read(profile.path().join(MEDIA_DIR).join(file)).unwrap();
+    let last: Vec<_> = (0..110)
+        .flat_map(|frame| value(Source::Mic, frame).to_le_bytes())
+        .collect();
+    assert_eq!(&bytes[HEADER..], last);
+}
+
+#[test]
+fn repeating_a_successful_commit_changes_nothing() {
+    let (profile, mut store, session) = recording(KeepAudio::Days7);
+    let mic = samples(Source::Mic, (0..50).chain(80..100));
+    let lost = |start_frame, end_frame| {
+        [Overflow {
+            start_frame,
+            end_frame,
+            start_ns: 5 * MS,
+            end_ns: 8 * MS,
+        }]
+    };
+    let with_gap = Progress {
+        overflows: &lost(50, 80),
+        ..part(Source::Mic, 100, 10, &mic)
+    };
+    let only_a_gap = Progress {
+        overflows: &lost(100, 120),
+        ..part(Source::Mic, 100, 10, &[])
+    };
+    for part in [with_gap, only_a_gap] {
+        for _ in 0..3 {
+            store.commit_progress(&session, &[part]).unwrap();
+        }
+    }
+    let next = samples(Source::Mic, 120..130);
+    let after = Progress {
+        overflows: &lost(100, 120),
+        ..part(Source::Mic, 130, 13, &next)
+    };
+    for _ in 0..2 {
+        store.commit_progress(&session, &[after]).unwrap();
+    }
+    drop(store);
+    let gaps = "SELECT group_concat(start_frame || '-' || end_frame) FROM gaps";
+    assert_eq!(text(profile.path(), gaps), "50-80,100-120");
+    assert_eq!(committed(profile.path(), "mic"), 130);
+    let file = format!("{}-mic.caf", session.0);
+    let bytes = fs::read(profile.path().join(MEDIA_DIR).join(file)).unwrap();
+    assert_eq!(bytes.len(), HEADER + 80 * 2);
+}
+
+#[test]
+fn a_crashed_session_ends_at_its_last_commit_and_a_lost_device_leaves_a_gap() {
+    let (profile, mut store, session) = recording(KeepAudio::Days7);
+    let mic = samples(Source::Mic, 0..100);
+    let hour = 3_600_000;
+    store
+        .commit_progress(&session, &[part(Source::Mic, 100, hour, &mic)])
+        .unwrap();
+    store
+        .end_input(&session, Source::System, 0, 5 * MS)
+        .unwrap();
+    drop(store);
+    drop(Store::open(profile.path()).unwrap());
+    let ended = "SELECT CAST(ended_at AS TEXT) FROM sessions";
+    assert_eq!(text(profile.path(), ended), (T0 + hour).to_string());
+    let expires = "SELECT CAST(max(expires_at) AS TEXT) FROM media";
+    let due = T0 + hour + 7 * DAY;
+    assert_eq!(text(profile.path(), expires), due.to_string());
+    let gap = "SELECT concat_ws(' ', source, start_frame, end_frame, start_ns, end_ns)
+               FROM gaps WHERE reason = 'device'";
+    assert_eq!(text(profile.path(), gap), "system 0 5000000");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_crashed_session_in_a_store_that_cannot_be_written_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let (profile, mut store, session) = recording(KeepAudio::Off);
+    commit_both(&mut store, &session, 10);
+    drop(store);
+    let file = profile.path().join(DATABASE_FILE);
+    for (path, locked, open) in [
+        (profile.path(), 0o555, 0o755),
+        (file.as_path(), 0o444, 0o644),
+    ] {
+        let set = |mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        set(locked);
+        let result = Store::open(profile.path());
+        set(open);
+        assert_eq!(code(result), ErrorCode::StoreNotWritable);
+        let state = "SELECT state FROM sessions";
+        assert_eq!(text(profile.path(), state), "recording", "unchanged");
+    }
+    let recovery = Store::open(profile.path()).unwrap().take_recovery();
+    assert_eq!(recovery.sessions[0].outcome, Outcome::Recoverable);
 }
 
 #[test]
@@ -526,7 +636,9 @@ fn the_setting_is_pinned_at_start_and_never_changes_earlier_sessions() {
         assert_eq!(attempt.keep_audio, setting);
         store.set_keep_audio(KeepAudio::Off).unwrap();
         let session = attempt.session;
-        store.begin_recording(&session, &OPENED[..1], T0).unwrap();
+        store
+            .begin_recording(&session, &OPENED[..1], false, T0)
+            .unwrap();
         let mic = samples(Source::Mic, 0..10);
         store
             .commit_progress(&session, &[part(Source::Mic, 10, 1, &mic)])
@@ -583,7 +695,7 @@ fn a_failed_deletion_is_reported_and_tried_again() {
 }
 
 #[test]
-fn opening_makes_files_and_rows_agree() {
+fn opening_makes_rows_agree_with_files() {
     let (profile, mut store, session) = recording(KeepAudio::UntilDeleted);
     commit_both(&mut store, &session, 10);
     let cutoffs = [(Source::Mic, 10), (Source::System, 10)];
@@ -592,41 +704,225 @@ fn opening_makes_files_and_rows_agree() {
     let dir = profile.path().join(MEDIA_DIR);
     let mic = dir.join(format!("{}-mic.caf", session.0));
     let system = dir.join(format!("{}-system.caf", session.0));
-    let stray = dir.join(format!("{}-mic.caf", "0".repeat(32)));
+    let header_only = dir.join(format!("{}-mic.caf", "0".repeat(32)));
     let other = dir.join("holiday.caf");
-    for path in [&stray, &other] {
-        fs::write(path, b"x").unwrap();
-    }
-    // Longer than committed and not writable for now.
-    fs::OpenOptions::new()
-        .append(true)
-        .open(&mic)
-        .unwrap()
-        .write_all(&[1; 5])
-        .unwrap();
-    let writable = fs::metadata(&mic).unwrap().permissions();
-    let mut locked = writable.clone();
-    locked.set_readonly(true);
-    fs::set_permissions(&mic, locked).unwrap();
-    // Shorter than committed.
-    let file = fs::OpenOptions::new().write(true).open(&system).unwrap();
-    file.set_len(HEADER as u64 + 19).unwrap();
-    drop(file);
+    fs::write(&header_only, [0; HEADER]).unwrap();
+    fs::write(&other, b"").unwrap();
+    // One file is shorter than committed and one is elsewhere for now.
+    let whole = fs::read(&system).unwrap();
+    fs::write(&system, &whole[..HEADER + 19]).unwrap();
+    let elsewhere = profile.path().join("elsewhere");
+    fs::rename(&mic, &elsewhere).unwrap();
 
-    let recovery = Store::open(profile.path()).unwrap().take_recovery();
-    assert_eq!(recovery.sessions, []);
-    assert_eq!(recovery.media_problems, [format!("{}-mic.caf", session.0)]);
-    assert!(!stray.exists(), "only Turnlilt gives out such names");
-    assert!(other.exists(), "not a name that Turnlilt gives out");
-    assert_eq!(media_states(profile.path()), "retained,unavailable");
-
-    fs::set_permissions(&mic, writable).unwrap();
     let recovery = Store::open(profile.path()).unwrap().take_recovery();
     assert_eq!(recovery, Recovery::default());
-    assert_eq!(fs::metadata(&mic).unwrap().len(), HEADER as u64 + 20);
-    fs::remove_file(&mic).unwrap();
-    drop(Store::open(profile.path()).unwrap());
+    assert!(!header_only.exists(), "it holds no audio");
+    assert!(other.exists(), "not a name that Turnlilt gives out");
     assert_eq!(media_states(profile.path()), "unavailable,unavailable");
+    assert_eq!(fs::read(&system).unwrap(), &whole[..HEADER + 19]);
+
+    fs::rename(&elsewhere, &mic).unwrap();
+    drop(Store::open(profile.path()).unwrap());
+    assert_eq!(media_states(profile.path()), "retained,unavailable");
+}
+
+// ---- Audio that the store does not know ----
+
+/// Every file in the media folder with its content, by name.
+fn media_files(profile: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<_> = fs::read_dir(profile.join(MEDIA_DIR))
+        .unwrap()
+        .map(|file| {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            (name, fs::read(file.path()).unwrap())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Opens twice, expires everything, and checks that the audio is untouched and reported.
+fn assert_kept_and_reported(profile: &Path, audio: &[(String, Vec<u8>)], what: &str) {
+    for _ in 0..2 {
+        let mut store = Store::open(profile).unwrap();
+        let mut recovery = store.take_recovery();
+        recovery.unlisted.sort_by(|a, b| a.name.cmp(&b.name));
+        let reported: Vec<_> = recovery
+            .unlisted
+            .iter()
+            .map(|file| (file.name.clone(), file.bytes))
+            .collect();
+        let expected: Vec<_> = audio
+            .iter()
+            .map(|(name, bytes)| (name.clone(), bytes.len() as u64))
+            .collect();
+        assert_eq!(reported, expected, "{what}");
+        assert!(recovery.unlisted.iter().all(|file| file.modified.is_some()));
+        assert_eq!(recovery.media_problems, Vec::<String>::new(), "{what}");
+        assert_eq!(store.expire_media(i64::MAX).unwrap(), Expiry::default());
+        assert_eq!(media_files(profile), audio, "{what}");
+    }
+}
+
+#[test]
+fn audio_survives_a_store_that_does_not_know_it() {
+    type Change = fn(&Path);
+    let cases: [(&str, Change); 4] = [
+        ("the version 2 backup", |profile| {
+            let backup = profile.join(format!("{DATABASE_FILE}.v2-backup"));
+            fs::copy(backup, profile.join(DATABASE_FILE)).unwrap();
+        }),
+        ("an older copy", |profile| {
+            fs::copy(profile.join("older"), profile.join(DATABASE_FILE)).unwrap();
+        }),
+        ("no store", |profile| {
+            fs::remove_file(profile.join(DATABASE_FILE)).unwrap();
+        }),
+        ("an empty store file", |profile| {
+            fs::write(profile.join(DATABASE_FILE), b"").unwrap();
+        }),
+    ];
+    for (what, change) in cases {
+        let profile = super::tests::old_store(2);
+        let profile = profile.path();
+        drop(Store::open(profile).unwrap());
+        fs::copy(profile.join(DATABASE_FILE), profile.join("older")).unwrap();
+        let mut store = Store::open(profile).unwrap();
+        store.set_keep_audio(KeepAudio::UntilDeleted).unwrap();
+        let session = begin(&mut store);
+        commit_both(&mut store, &session, 1);
+        let cutoffs = [(Source::Mic, 1), (Source::System, 1)];
+        store.finalize(&session, &end(&cutoffs), false).unwrap();
+        drop(store);
+        let audio = media_files(profile);
+        assert_eq!(audio.len(), 2);
+        change(profile);
+        assert_kept_and_reported(profile, &audio, what);
+    }
+}
+
+#[test]
+fn a_copy_of_the_store_from_the_middle_of_a_recording_does_not_shorten_it() {
+    for committed in [0, 10] {
+        let (profile, mut store, session) = recording(KeepAudio::UntilDeleted);
+        if committed > 0 {
+            commit_both(&mut store, &session, committed);
+        }
+        drop(store);
+        // The recording went on for eleven seconds after the copy.
+        for (name, _) in media_files(profile.path()) {
+            fs::OpenOptions::new()
+                .append(true)
+                .open(profile.path().join(MEDIA_DIR).join(name))
+                .unwrap()
+                .write_all(&vec![7; RATE as usize * 2 * 11])
+                .unwrap();
+        }
+        let audio = media_files(profile.path());
+        assert_kept_and_reported(profile.path(), &audio, "a longer recording");
+        assert_eq!(media_states(profile.path()), "retained,retained");
+    }
+}
+
+#[test]
+fn a_deleted_row_still_deletes_its_file() {
+    let (profile, mut store, session) = recording(KeepAudio::Days7);
+    commit_both(&mut store, &session, 10);
+    let cutoffs = [(Source::Mic, 10), (Source::System, 10)];
+    store.finalize(&session, &end(&cutoffs), false).unwrap();
+    let audio = media_files(profile.path());
+    store.expire_media(i64::MAX).unwrap();
+    drop(store);
+    // For example from a backup of the folder.
+    let path = profile.path().join(MEDIA_DIR).join(&audio[0].0);
+    fs::write(&path, &audio[0].1).unwrap();
+    let recovery = Store::open(profile.path()).unwrap().take_recovery();
+    assert_eq!(recovery, Recovery::default());
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn no_file_operation_follows_a_link_or_leaves_the_media_folder() {
+    use std::os::unix::fs::symlink;
+    let finished = || {
+        let (profile, mut store, session) = recording(KeepAudio::Days7);
+        commit_both(&mut store, &session, 10);
+        let cutoffs = [(Source::Mic, 10), (Source::System, 10)];
+        store.finalize(&session, &end(&cutoffs), false).unwrap();
+        (profile, store, format!("{}-mic.caf", session.0))
+    };
+    let content = vec![5; 5_000];
+
+    // A link in place of a recording, found by expiry and at open.
+    let (profile, mut store, name) = finished();
+    let outside = profile.path().join("outside");
+    fs::write(&outside, &content).unwrap();
+    let recording = profile.path().join(MEDIA_DIR).join(&name);
+    fs::remove_file(&recording).unwrap();
+    symlink(&outside, &recording).unwrap();
+    let expiry = store.expire_media(i64::MAX).unwrap();
+    assert_eq!((expiry.deleted, expiry.failed), (1, vec![name.clone()]));
+    drop(store);
+    let recovery = Store::open(profile.path()).unwrap().take_recovery();
+    assert_eq!(recovery.media_problems, [name.as_str()]);
+    assert_eq!(media_states(profile.path()), "retained,deleted");
+    assert!(recording.is_symlink() && fs::read(&outside).unwrap() == content);
+
+    // The folder becomes a link while the store is open, which only a check at each use sees.
+    let (profile, mut store, name) = finished();
+    let folder = profile.path().join(MEDIA_DIR);
+    let elsewhere = TempDir::new().unwrap();
+    let moved = elsewhere.path().join("moved");
+    fs::rename(&folder, &moved).unwrap();
+    let victim = moved.join(format!("{}-mic.caf", "0".repeat(32)));
+    fs::write(&victim, b"").unwrap();
+    symlink(&moved, &folder).unwrap();
+    let before = fs::read_dir(&moved).unwrap().count();
+    let expiry = store.expire_media(i64::MAX).unwrap();
+    assert_eq!((expiry.deleted, expiry.failed.len()), (0, 2));
+    let attempt = store
+        .create_attempt(Origin::Start { title: "" }, &BOTH, T0)
+        .unwrap();
+    let refused = store.begin_recording(&attempt.session, &OPENED, false, T0);
+    assert_eq!(code(refused), ErrorCode::StoreWriteFailed);
+    drop(store);
+    let recovery = Store::open(profile.path()).unwrap().take_recovery();
+    assert!(recovery.media_problems.contains(&MEDIA_DIR.to_owned()));
+    assert!(recovery.media_problems.contains(&name));
+    assert_eq!(fs::read_dir(&moved).unwrap().count(), before);
+    assert_eq!(media_states(profile.path()), "retained,retained");
+
+    // A row that names a file outside. No version of Turnlilt writes such a row.
+    let (profile, store, _) = finished();
+    drop(store);
+    let outside = profile.path().join("victim");
+    fs::write(&outside, &content).unwrap();
+    Connection::open(profile.path().join(DATABASE_FILE))
+        .unwrap()
+        .execute_batch("UPDATE media SET file = '../victim' WHERE source = 'mic'")
+        .unwrap();
+    let mut store = Store::open(profile.path()).unwrap();
+    assert_eq!(store.take_recovery().media_problems, ["../victim"]);
+    let expiry = store.expire_media(i64::MAX).unwrap();
+    assert_eq!(expiry.failed, ["../victim"]);
+    assert_eq!(fs::read(&outside).unwrap(), content);
+}
+
+/// A check before opening could be outrun. Opening itself must refuse what exists.
+#[test]
+fn creating_a_recording_never_opens_what_is_already_there() {
+    let profile = TempDir::new().unwrap();
+    let name = format!("{}-mic.caf", "0".repeat(32));
+    let mut media = Media::new(profile.path());
+    media.create(&name, RATE).unwrap();
+    // A file without audio is left from a failed attempt and may be replaced.
+    media.create(&name, RATE).unwrap();
+    let path = profile.path().join(MEDIA_DIR).join(&name);
+    fs::write(&path, [5; 5_000]).unwrap();
+    assert!(media.create(&name, RATE).is_err());
+    assert_eq!(fs::read(&path).unwrap(), [5; 5_000]);
 }
 
 #[test]
@@ -697,7 +993,9 @@ fn an_input_that_did_not_open_is_a_gap_and_the_meeting_is_saved() {
     store.set_keep_audio(KeepAudio::Days7).unwrap();
     let origin = Origin::SwitchMeeting { title: "Note" };
     let session = store.create_attempt(origin, &BOTH, T0).unwrap().session;
-    store.begin_recording(&session, &OPENED[1..], T0).unwrap();
+    store
+        .begin_recording(&session, &OPENED[1..], false, T0)
+        .unwrap();
     let late = [part(Source::Mic, 1, 1, &[0.0])];
     let refused = store.commit_progress(&session, &late);
     assert_eq!(code(refused), ErrorCode::RequestInvalid);
@@ -731,7 +1029,7 @@ fn an_empty_attempt_disappears_and_an_earlier_session_stays() {
 
     let kept = store.create_attempt(start, &BOTH, T0).unwrap();
     store
-        .begin_recording(&kept.session, &OPENED[..1], T0)
+        .begin_recording(&kept.session, &OPENED[..1], false, T0)
         .unwrap();
     let refused = store.delete_attempt(&kept.session);
     assert_eq!(code(refused), ErrorCode::RequestInvalid, "it recorded");
@@ -786,7 +1084,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
     let start = Origin::Start { title: "" };
     let result = store.create_attempt(start, &[], T0).map(drop);
     refused(result, "no input");
-    let result = store.begin_recording(&session, &OPENED, T0);
+    let result = store.begin_recording(&session, &OPENED, false, T0);
     refused(result, "started twice");
     refused(store.stop(&unknown, &end(&[])), "an unknown session");
     let mut commit = |frame, samples: &[f32], overflows: &[Overflow], what: &str| {
@@ -801,7 +1099,20 @@ fn requests_that_do_not_fit_the_session_are_refused() {
     commit(110, &ten, &overflow(102, 104), "more audio than frames");
     commit(110, &ten, &overflow(90, 95), "a gap in committed audio");
     commit(110, &ten, &overflow(105, 120), "a gap across the end");
-    commit(100, &ten, &[], "audio without frames");
+    let backwards = Overflow {
+        end_ns: 0,
+        ..overflow(100, 100)[0]
+    };
+    commit(110, &ten, &[backwards], "a gap whose time goes back");
+    let twice = [BOTH[0], BOTH[0]];
+    let result = store.create_attempt(start, &twice, T0).map(drop);
+    refused(result, "an input twice");
+    let attempt = store.create_attempt(start, &BOTH, T0).unwrap().session;
+    let result = store.begin_recording(&attempt, &[(Source::Mic, 0)], false, T0);
+    refused(result, "a rate of zero");
+    store.delete_attempt(&attempt).unwrap();
+    let result = store.stop(&session, &end(&[(Source::Mic, 99)]));
+    refused(result, "a cutoff before what is committed");
 
     // Frames lost after the last accepted one are known before the next one arrives.
     let lost = Progress {

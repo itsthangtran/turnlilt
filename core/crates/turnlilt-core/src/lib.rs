@@ -6,11 +6,14 @@
 pub mod audio;
 mod error;
 mod media;
+pub mod notes;
 mod placement;
 mod runtime;
 pub mod session;
 mod shortcut;
 mod store;
+mod text;
+pub mod transcript;
 mod visibility;
 
 use std::path::Path;
@@ -28,6 +31,7 @@ use session::{Destination, Event, Generation, MeetingSetup, NoteId, OperationId}
 pub use shortcut::Shortcut;
 use store::Store;
 pub use store::{DATABASE_FILE, KeepAudio, V1_BACKUP_FILE};
+pub use text::UserText;
 pub use visibility::{PanelEvent, PanelState, Presentation};
 
 const MAX_REQUEST_ID_BYTES: usize = 128;
@@ -224,6 +228,16 @@ impl Core {
             let placement = lock(&self.shared().panel).placement.saved.clone();
             store.save_placement(&placement)
         })
+    }
+
+    /// Every note, newest first. Reads the disk, so call it off the main thread.
+    pub fn notes(&self) -> Result<Vec<notes::NoteSummary>, CoreError> {
+        lock(&self.store).notes()
+    }
+
+    /// One note with the words of its sessions. Reads the disk, so call it off the main thread.
+    pub fn note(&self, id: &notes::NoteId) -> Result<notes::Note, CoreError> {
+        lock(&self.store).note(id)
     }
 
     fn write(

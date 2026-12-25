@@ -7,11 +7,116 @@ use super::*;
 
 const CHILD_PROFILE: &str = "TURNLILT_TEST_INTERRUPTED_PROFILE";
 const CHILD_STAGE: &str = "TURNLILT_TEST_INTERRUPTED_STAGE";
-const OLD: [i64; 2] = [1, 2];
+const OLD: [i64; 3] = [1, 2, 3];
+
+const V2: &str = "
+    CREATE TABLE panel_bounds (
+        display TEXT PRIMARY KEY,
+        left REAL NOT NULL,
+        top REAL NOT NULL,
+        width REAL NOT NULL,
+        height REAL NOT NULL
+    );
+    CREATE TABLE preferences (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        preferred_display TEXT REFERENCES panel_bounds (display),
+        hide_shortcut TEXT,
+        revision INTEGER NOT NULL
+    );
+    INSERT INTO panel_bounds VALUES ('left', 0.1, 0.2, 0.3, 0.4);
+    INSERT INTO panel_bounds VALUES ('right', 0.5, 0.25, 0.3, 0.4);
+    INSERT INTO preferences VALUES (1, 'right', 'control+J', 7);
+    PRAGMA user_version = 2;";
+
+/// Follows [`V2`], as in every real version 3 store.
+const V3: &str = "
+    ALTER TABLE preferences ADD COLUMN keep_audio TEXT NOT NULL DEFAULT 'off';
+    CREATE TABLE spaces (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL
+    );
+    CREATE TABLE notes (
+        id TEXT PRIMARY KEY NOT NULL,
+        space_id TEXT NOT NULL REFERENCES spaces (id),
+        title TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE sessions (
+        id TEXT PRIMARY KEY NOT NULL,
+        note_id TEXT NOT NULL REFERENCES notes (id),
+        ordinal INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        state TEXT NOT NULL,
+        keep_audio TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        end_reason TEXT,
+        UNIQUE (note_id, ordinal)
+    );
+    CREATE TABLE session_inputs (
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        source TEXT NOT NULL,
+        device_uid TEXT,
+        rate INTEGER CHECK (rate > 0),
+        cutoff INTEGER,
+        committed INTEGER NOT NULL DEFAULT 0 CHECK (committed >= 0),
+        end_reason TEXT,
+        PRIMARY KEY (session_id, source),
+        CHECK (committed <= cutoff)
+    );
+    CREATE TABLE gaps (
+        session_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        start_frame INTEGER NOT NULL,
+        end_frame INTEGER CHECK (end_frame >= start_frame),
+        start_ns INTEGER NOT NULL,
+        end_ns INTEGER CHECK (end_ns >= start_ns),
+        reason TEXT NOT NULL,
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs ON DELETE CASCADE
+    );
+    CREATE INDEX gaps_by_input ON gaps (session_id, source, start_frame);
+    CREATE TABLE clock_marks (
+        session_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        frame INTEGER NOT NULL,
+        session_ns INTEGER NOT NULL,
+        PRIMARY KEY (session_id, source, frame, session_ns),
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs ON DELETE CASCADE
+    ) WITHOUT ROWID;
+    -- The file holds the first `frames` accepted frames. Gaps are left out, not filled.
+    CREATE TABLE media (
+        session_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        file TEXT NOT NULL UNIQUE,
+        state TEXT NOT NULL DEFAULT 'retained',
+        frames INTEGER NOT NULL DEFAULT 0 CHECK (frames >= 0),
+        expires_at INTEGER,
+        PRIMARY KEY (session_id, source),
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs
+    );
+    UPDATE preferences SET keep_audio = '30_days';
+    INSERT INTO spaces VALUES ('space', 'Personal');
+    INSERT INTO notes VALUES ('note', 'space', 'Weekly', 1000);
+    INSERT INTO sessions VALUES
+        ('0123456789abcdef0123456789abcdef', 'note', 1, 'start', 'saved', 'until_deleted',
+         1000, 2000, 'stopped');
+    INSERT INTO session_inputs VALUES
+        ('0123456789abcdef0123456789abcdef', 'mic', 'built-in', 48000, 12, 12, 'stopped'),
+        ('0123456789abcdef0123456789abcdef', 'system', NULL, 44100, 0, 0, 'device');
+    INSERT INTO gaps VALUES
+        ('0123456789abcdef0123456789abcdef', 'mic', 4, 6, 40, 60, 'overflow'),
+        ('0123456789abcdef0123456789abcdef', 'system', 0, NULL, 0, NULL, 'device');
+    INSERT INTO clock_marks VALUES ('0123456789abcdef0123456789abcdef', 'mic', 12, 120);
+    INSERT INTO media VALUES
+        ('0123456789abcdef0123456789abcdef', 'mic', '0123456789abcdef0123456789abcdef-mic.caf',
+         'retained', 10, NULL);
+    PRAGMA user_version = 3;";
+/// 68 bytes of header and the ten frames of the row in [`V3`].
+const AUDIO: (&str, [u8; 88]) = ("0123456789abcdef0123456789abcdef-mic.caf", [3; 88]);
 
 /// The tables of an old version with one saved change. These texts never change again.
 /// Version 1 named its single setting differently. The migration never reads that column.
-fn old_store(version: i64) -> TempDir {
+pub(super) fn old_store(version: i64) -> TempDir {
     let profile = TempDir::new().unwrap();
     raw(&profile)
         .execute_batch(match version {
@@ -24,28 +129,16 @@ fn old_store(version: i64) -> TempDir {
                 INSERT INTO preferences VALUES (1, 1, 7);
                 PRAGMA user_version = 1;"
             }
-            2 => {
-                "CREATE TABLE panel_bounds (
-                    display TEXT PRIMARY KEY,
-                    left REAL NOT NULL,
-                    top REAL NOT NULL,
-                    width REAL NOT NULL,
-                    height REAL NOT NULL
-                );
-                CREATE TABLE preferences (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
-                    preferred_display TEXT REFERENCES panel_bounds (display),
-                    hide_shortcut TEXT,
-                    revision INTEGER NOT NULL
-                );
-                INSERT INTO panel_bounds VALUES ('left', 0.1, 0.2, 0.3, 0.4);
-                INSERT INTO panel_bounds VALUES ('right', 0.5, 0.25, 0.3, 0.4);
-                INSERT INTO preferences VALUES (1, 'right', 'control+J', 7);
-                PRAGMA user_version = 2;"
-            }
+            2 | 3 => V2,
             _ => unreachable!(),
         })
         .unwrap();
+    if version == 3 {
+        raw(&profile).execute_batch(V3).unwrap();
+        let media = profile.path().join(crate::media::MEDIA_DIR);
+        fs::create_dir(&media).unwrap();
+        fs::write(media.join(AUDIO.0), AUDIO.1).unwrap();
+    }
     profile
 }
 
@@ -65,40 +158,39 @@ fn suffixed(path: PathBuf, suffix: &str) -> PathBuf {
     path.into()
 }
 
-/// The schema version and every row of the old tables, as text.
+/// The schema version and every row of every table, as text.
 fn content(path: &Path) -> (i64, Vec<String>) {
     let conn = Connection::open(path).unwrap();
     let version = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    let query = match version {
-        1 => "SELECT id || '|' || removed_setting || '|' || revision FROM preferences",
-        _ => {
-            "SELECT concat_ws('|', id, preferred_display, hide_shortcut, revision) FROM preferences
-             UNION ALL
-             SELECT concat_ws('|', display, left, top, width, height) FROM panel_bounds"
-        }
-    };
-    let rows = conn
-        .prepare(query)
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
         .unwrap()
         .query_map([], |row| row.get(0))
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
+    let mut rows = Vec::new();
+    for table in tables {
+        let mut query = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        let columns = query.column_count();
+        let mut found = query.query([]).unwrap();
+        while let Some(row) = found.next().unwrap() {
+            let mut text = format!("{table}|");
+            for column in 0..columns {
+                text.push_str(&format!("{:?}|", row.get_ref(column).unwrap()));
+            }
+            rows.push(text);
+        }
+    }
     (version, rows)
 }
 
 fn old_content(version: i64) -> (i64, Vec<String>) {
-    let rows: &[&str] = match version {
-        1 => &["1|1|7"],
-        _ => &[
-            "1|right|control+J|7",
-            "left|0.1|0.2|0.3|0.4",
-            "right|0.5|0.25|0.3|0.4",
-        ],
-    };
-    (version, rows.iter().map(|row| (*row).to_owned()).collect())
+    let content = content(&old_store(version).path().join(DATABASE_FILE));
+    assert_eq!((content.0, content.1.is_empty()), (version, false));
+    content
 }
 
 fn assert_still_old(profile: &TempDir, version: i64) {
@@ -110,7 +202,10 @@ fn assert_still_old(profile: &TempDir, version: i64) {
 
 /// What a store from `version` holds after the migration, whatever was interrupted before.
 fn assert_migrates(profile: &TempDir, version: i64) {
-    let preferences = Store::open(profile.path()).unwrap().preferences().unwrap();
+    let mut store = Store::open(profile.path()).unwrap();
+    assert_eq!(store.take_recovery(), Recovery::default());
+    let preferences = store.preferences().unwrap();
+    drop(store);
     let bounds = |left, top| RelativeBounds {
         left,
         top,
@@ -135,16 +230,31 @@ fn assert_migrates(profile: &TempDir, version: i64) {
     let expected = Preferences {
         placement,
         hide_shortcut: shortcut,
-        keep_audio: KeepAudio::Off,
+        keep_audio: match version {
+            3 => KeepAudio::Days30,
+            _ => KeepAudio::Off,
+        },
         revision: 7,
     };
     assert_eq!(preferences, expected);
+    if version > 1 {
+        // Migrations only add columns at the end, so every old row is still there.
+        let (_, rows) = content(&profile.path().join(DATABASE_FILE));
+        for old in old_content(version).1 {
+            assert!(rows.iter().any(|row| row.starts_with(&old)), "{old}");
+        }
+    }
     assert_eq!(content(&backup(profile, version)), old_content(version));
     for passed in version..SCHEMA_VERSION {
         assert_eq!(content(&backup(profile, passed)).0, passed);
         assert!(!suffixed(backup(profile, passed), ".partial").exists());
     }
-    assert!(!profile.path().join(crate::media::MEDIA_DIR).exists());
+    let media = profile.path().join(crate::media::MEDIA_DIR);
+    if version < 3 {
+        assert!(!media.exists());
+    } else {
+        assert_eq!(fs::read(media.join(AUDIO.0)).unwrap(), AUDIO.1);
+    }
 }
 
 fn assert_migration_fails(profile: &TempDir, version: i64, reached: Reached) {
@@ -226,8 +336,9 @@ fn interrupted_child() {
 
 #[test]
 fn interrupted_migration_leaves_a_usable_old_store() {
-    // A version 1 store takes two migrations. The second one starts from a whole version 2.
-    for (version, step) in [(1, 1), (1, 2), (2, 2)] {
+    // An older store takes several migrations. Each one starts from a whole store.
+    let steps = |version| (version..SCHEMA_VERSION).map(move |step| (version, step));
+    for (version, step) in OLD.into_iter().flat_map(steps) {
         for stage in [
             Stage::Start,
             Stage::BackupWritten,
@@ -254,7 +365,7 @@ fn interrupted_migration_leaves_a_usable_old_store() {
                 assert_eq!(half_written, stage == Stage::BeforeCommit, "{stage_name}");
                 assert_still_old(&profile, version);
             } else {
-                // The first migration leaves its finished journal behind.
+                // The earlier migration leaves its finished journal behind.
                 assert!(half_written, "{stage_name}");
                 assert_eq!(content(&profile.path().join(DATABASE_FILE)).0, step);
             }
@@ -303,7 +414,7 @@ fn migration_needs_a_backup() {
 fn a_backup_with_the_wrong_version_or_content_stops_the_migration() {
     // Offsets in the SQLite file header: the last byte of the user version, and of the number of
     // unused pages, which only the integrity check reads.
-    for (version, damaged) in [(1, 63), (1, 39), (2, 63), (2, 39)] {
+    for (version, damaged) in OLD.into_iter().flat_map(|old| [(old, 63), (old, 39)]) {
         let profile = old_store(version);
         let partial = suffixed(backup(&profile, version), ".partial");
         assert_migration_fails(&profile, version, &|stage, _| {

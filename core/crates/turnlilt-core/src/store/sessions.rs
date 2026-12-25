@@ -1,6 +1,10 @@
 //! Notes, sessions and kept audio. One thread uses these operations, in the order that the
 //! coordinator decides. Each is one transaction: after an error the stored state is unchanged and
-//! the call can be repeated.
+//! the call can be repeated. That includes a commit after a finalize that failed.
+//!
+//! Turnlilt deletes audio only when the user asked for it, or when its own row says that it expired
+//! or was deleted. Audio without a row is kept and reported, because a restored or replaced store
+//! does not know it.
 //!
 //! Frames are offsets within one source. `session_ns` counts from the start of the recording.
 
@@ -10,13 +14,17 @@ use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, Value
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::{Store, step};
-use crate::media::{self, Media};
+use crate::media::{self, AudioFile, Media};
 use crate::{CoreError, ErrorCode, Preferences};
 
 /// Milliseconds since 1970. The caller owns the clock.
 pub(crate) type UnixMillis = i64;
 
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
+/// A crash leaves at most one ring of uncommitted audio in a file. More than that means that the
+/// store is older than the file.
+const UNCOMMITTED_SECONDS: u64 = 10;
 
 /// An enum that is stored as text.
 macro_rules! stored {
@@ -109,8 +117,9 @@ pub(crate) struct SessionId(pub(super) String);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NoteId(pub(super) String);
 
-/// The user action behind a session, which also decides the note that holds it.
-#[derive(Debug, Clone, Copy)]
+/// The user action behind a session, which also decides the note that holds it. Without `Debug`,
+/// because a title is private.
+#[derive(Clone, Copy)]
 pub(crate) enum Origin<'a> {
     Start { title: &'a str },
     SwitchMeeting { title: &'a str },
@@ -168,8 +177,12 @@ pub(crate) struct Finished {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Recovery {
     pub(crate) sessions: Vec<Finished>,
-    /// Files that could not be cut back or deleted. The next open tries again.
+    /// Names in the media folder, or the folder itself, that could not be read or deleted or are
+    /// not regular files. The next open tries again.
     pub(crate) media_problems: Vec<String>,
+    /// Recordings without a row, or with far more audio than their row says. They never expire by
+    /// themselves, so show them to the user. Reported at every open.
+    pub(crate) unlisted: Vec<AudioFile>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -182,14 +195,27 @@ pub(crate) struct Expiry {
 pub(super) enum Fault {
     /// The request does not fit the stored state.
     Refused,
+    /// The disk is full, read-only or failing.
     Write,
+    /// The store does not have the expected tables or values.
+    Damaged,
 }
 
 impl From<rusqlite::Error> for Fault {
     fn from(error: rusqlite::Error) -> Self {
-        match error {
-            rusqlite::Error::QueryReturnedNoRows => Self::Refused,
-            _ => Self::Write,
+        use rusqlite::ErrorCode as Sqlite;
+        match error.sqlite_error_code() {
+            // The rules of the tables catch wrong values.
+            Some(Sqlite::ConstraintViolation) => Self::Refused,
+            Some(
+                Sqlite::ReadOnly
+                | Sqlite::DiskFull
+                | Sqlite::CannotOpen
+                | Sqlite::SystemIoFailure
+                | Sqlite::PermissionDenied,
+            ) => Self::Write,
+            None if matches!(error, rusqlite::Error::QueryReturnedNoRows) => Self::Refused,
+            _ => Self::Damaged,
         }
     }
 }
@@ -204,7 +230,7 @@ impl From<Fault> for CoreError {
     fn from(fault: Fault) -> Self {
         Self::new(match fault {
             Fault::Refused => ErrorCode::RequestInvalid,
-            Fault::Write => ErrorCode::StoreWriteFailed,
+            Fault::Write | Fault::Damaged => ErrorCode::StoreWriteFailed,
         })
     }
 }
@@ -278,11 +304,13 @@ impl Store {
     }
 
     /// `opened` lists each open input with its sample rate. The others get a gap for the whole
-    /// session. `now` is the time at which the session clock is zero.
+    /// session. `now` is the time at which the session clock is zero. With `transcript`, the
+    /// session is complete only once every accepted frame is transcribed or in a stated gap.
     pub(crate) fn begin_recording(
         &mut self,
         session: &SessionId,
         opened: &[(Source, u32)],
+        transcript: bool,
         now: UnixMillis,
     ) -> Result<(), CoreError> {
         let mut created = Vec::new();
@@ -324,19 +352,26 @@ impl Store {
                  WHERE session_id = ?1 AND rate IS NULL",
                 [&session.0],
             )?;
+            if transcript {
+                tx.execute(
+                    "UPDATE session_inputs SET transcribed = 0 WHERE session_id = ?1",
+                    [&session.0],
+                )?;
+            }
             Ok(())
         });
         if result.is_err() {
             // They hold no audio. What cannot be removed now goes at the next open.
             for file in &created {
-                let _ = self.media.delete(file);
+                let _ = self.media.delete_empty(file);
             }
         }
         result
     }
 
     /// Makes audio durable first and then its offsets, for all given sources together. Accepts
-    /// frames up to the cutoff, also after Stop.
+    /// frames up to the cutoff, also after Stop. Repeating the last successful commit changes
+    /// nothing.
     pub(crate) fn commit_progress(
         &mut self,
         session: &SessionId,
@@ -382,19 +417,28 @@ impl Store {
 
     /// Ends a session for good. The stored offsets decide what is saved, so a commit that landed
     /// late still counts. `incomplete` says that the capture or a write failed, or that the drain
-    /// took too long. Also stores `end`, in case [`Store::stop`] could not.
+    /// took too long. Also stores `end`, in case [`Store::stop`] could not. Returns names of audio
+    /// files that could not be read. After an error the session goes on: a late commit still
+    /// works, and so does another finalize.
     pub(crate) fn finalize(
         &mut self,
         session: &SessionId,
         end: &CaptureEnd,
         incomplete: bool,
     ) -> Result<(Finished, Vec<String>), CoreError> {
-        self.change(|tx, media| {
+        let (finished, settled) = self.change(|tx, media| {
             stop(tx, session, end)?;
             let finished = finish(tx, session, incomplete)?;
-            let problems = settle_media(tx, media, Some(session))?;
-            Ok((finished, problems))
-        })
+            Ok((finished, settle_media(tx, media, Some(session))?))
+        })?;
+        for file in &settled.files {
+            self.media.close(file);
+        }
+        for file in &settled.empty {
+            // Without audio. The next open removes what is left.
+            let _ = self.media.delete_empty(file);
+        }
+        Ok((finished, settled.problems))
     }
 
     /// Deletes the audio that is due. Call it at launch, hourly and before any use of audio.
@@ -418,10 +462,10 @@ impl Store {
         })
     }
 
-    /// Ends what an earlier run left open, and makes files and rows agree. Writes nothing when
+    /// Ends what an earlier run left open, and makes rows agree with files. Writes nothing when
     /// there is nothing to repair.
-    pub(super) fn recover(&mut self) -> Result<(), CoreError> {
-        let mut recovery = self.change(|tx, media| {
+    pub(super) fn recover(&mut self) -> Result<(), Fault> {
+        let mut recovery = self.attempt(|tx, media| {
             for session in in_state(tx, "SELECT id FROM sessions WHERE state = 'preparing'")? {
                 delete_attempt(tx, &session)?;
             }
@@ -444,49 +488,66 @@ impl Store {
                 )?;
                 recovery.sessions.push(finish(tx, &session, true)?);
             }
-            recovery.media_problems = settle_media(tx, media, None)?;
+            let settled = settle_media(tx, media, None)?;
+            recovery.media_problems = settled.problems;
+            recovery.unlisted = settled.longer;
             Ok(recovery)
         })?;
-        self.delete_strays(&mut recovery.media_problems)?;
+        self.check_strays(&mut recovery)?;
         self.recovery = recovery;
         Ok(())
     }
 
-    /// Files that no row accounts for, for example from a crash before the first commit.
-    fn delete_strays(&mut self, problems: &mut Vec<String>) -> Result<(), CoreError> {
+    /// Files that no row accounts for. A crash before the first commit leaves one without audio,
+    /// and that one goes. Any other belongs to a store that this one does not know.
+    fn check_strays(&mut self, recovery: &mut Recovery) -> Result<(), Fault> {
         let Ok(names) = self.media.names() else {
-            problems.push(media::MEDIA_DIR.to_owned());
+            recovery.media_problems.push(media::MEDIA_DIR.to_owned());
             return Ok(());
         };
         for name in names {
-            let known = self
+            let query = "SELECT state = 'deleted' FROM media WHERE file = ?1";
+            let deleted: Option<bool> = self
                 .conn
-                .query_row(
-                    "SELECT 1 FROM media WHERE file = ?1 AND state <> 'deleted'",
-                    [&name],
-                    |_| Ok(()),
-                )
-                .optional()
-                .map_err(Fault::from)?;
-            if known.is_none() && self.media.delete(&name).is_err() {
-                problems.push(name);
+                .query_row(query, [&name], |row| row.get(0))
+                .optional()?;
+            let gone = match deleted {
+                Some(false) => continue,
+                Some(true) => self.media.delete(&name).map(|()| true),
+                None => self.media.delete_empty(&name),
+            };
+            match gone.and_then(|gone| {
+                if gone {
+                    Ok(None)
+                } else {
+                    self.media.describe(&name)
+                }
+            }) {
+                Ok(audio) => recovery.unlisted.extend(audio),
+                Err(_) => recovery.media_problems.push(name),
             }
         }
         Ok(())
     }
 
-    fn change<T>(
+    pub(super) fn change<T>(
         &mut self,
         work: impl FnOnce(&Transaction<'_>, &mut Media) -> Result<T, Fault>,
     ) -> Result<T, CoreError> {
+        Ok(self.attempt(work)?)
+    }
+
+    fn attempt<T>(
+        &mut self,
+        work: impl FnOnce(&Transaction<'_>, &mut Media) -> Result<T, Fault>,
+    ) -> Result<T, Fault> {
         let tx = self
             .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(Fault::from)?;
-        step(&tx).map_err(Fault::from)?;
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        step(&tx)?;
         let value = work(&tx, &mut self.media)?;
-        step(&tx).map_err(Fault::from)?;
-        tx.commit().map_err(Fault::from)?;
+        step(&tx)?;
+        tx.commit()?;
         Ok(value)
     }
 }
@@ -541,6 +602,22 @@ fn commit_part(
     )?;
     for lost in part.overflows {
         let (start, end) = (frames(lost.start_frame)?, frames(lost.end_frame)?);
+        let known = tx
+            .prepare_cached(
+                "SELECT 1 FROM gaps WHERE session_id = ?1 AND source = ?2 AND start_frame = ?3
+                     AND end_frame = ?4 AND start_ns = ?5 AND end_ns = ?6 AND reason = 'overflow'",
+            )?
+            .exists(params![
+                session.0,
+                part.source,
+                start,
+                end,
+                lost.start_ns,
+                lost.end_ns
+            ])?;
+        if known {
+            continue;
+        }
         if start < committed || end < start || (start < frame && end > frame) {
             return Err(Fault::Refused);
         }
@@ -560,12 +637,8 @@ fn commit_part(
         mark.execute(params![session.0, part.source, end, lost.end_ns])?;
     }
     if frame == committed {
-        // Nothing new was accepted, so there is no audio to place either.
-        return if part.samples.is_empty() {
-            Ok(())
-        } else {
-            Err(Fault::Refused)
-        };
+        // Nothing new, or the last commit again.
+        return Ok(());
     }
     mark.execute(params![session.0, part.source, frame, part.session_ns])?;
     if let Some((file, kept)) = file {
@@ -609,7 +682,7 @@ fn stop(tx: &Transaction<'_>, session: &SessionId, end: &CaptureEnd) -> Result<(
         )?);
     }
     for (source, cutoff) in end.cutoffs {
-        // A cutoff before the committed offset breaks a table rule and fails the whole call.
+        // A cutoff before the committed offset breaks a table rule, which refuses the whole call.
         tx.execute(
             "UPDATE session_inputs SET cutoff = ?3, end_reason = 'stopped'
              WHERE session_id = ?1 AND source = ?2 AND cutoff IS NULL",
@@ -619,36 +692,74 @@ fn stop(tx: &Transaction<'_>, session: &SessionId, end: &CaptureEnd) -> Result<(
     Ok(())
 }
 
+/// Everything in the row of `sessions` before this time is saved: up to the first missing end, or
+/// all that is committed.
+pub(super) const SAVED_NS: &str = "coalesce(
+    (SELECT min(start_ns) FROM (
+        SELECT session_id, start_ns, reason FROM gaps
+        UNION ALL SELECT session_id, start_ns, reason FROM transcript_gaps)
+     WHERE session_id = sessions.id AND reason = 'interrupted'),
+    (SELECT max((
+        SELECT session_ns FROM clock_marks AS mark
+        WHERE mark.session_id = input.session_id AND mark.source = input.source
+            AND mark.frame <= input.committed
+        ORDER BY frame DESC, session_ns DESC LIMIT 1))
+     FROM session_inputs AS input WHERE input.session_id = sessions.id),
+    0)";
+
 /// Decides the outcome from the stored offsets alone, marks missing tails and starts the expiry.
 fn finish(tx: &Transaction<'_>, session: &SessionId, incomplete: bool) -> Result<Finished, Fault> {
+    type Input = (Source, i64, Option<i64>, Option<i64>);
     let inputs = tx
         .prepare(
-            "SELECT source, committed, cutoff, coalesce((
-                 SELECT max(session_ns) FROM clock_marks AS mark
-                 WHERE mark.session_id = input.session_id AND mark.source = input.source
-                     AND mark.frame <= input.committed), 0)
-             FROM session_inputs AS input WHERE session_id = ?1",
+            "SELECT source, committed, cutoff, transcribed
+             FROM session_inputs WHERE session_id = ?1",
         )?
         .query_map([&session.0], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
-        .collect::<rusqlite::Result<Vec<(Source, i64, Option<i64>, i64)>>>()?;
-    let mut last_ns = 0;
-    let mut first_missing_ns = None;
-    let mut any = false;
-    for (source, committed, cutoff, ns) in inputs {
-        any |= committed > 0;
-        last_ns = last_ns.max(ns);
-        if cutoff != Some(committed) {
-            first_missing_ns = Some(first_missing_ns.map_or(ns, |first: i64| first.min(ns)));
+        .collect::<rusqlite::Result<Vec<Input>>>()?;
+    let mut missing = false;
+    for (source, committed, cutoff, transcribed) in &inputs {
+        if *cutoff != Some(*committed) {
+            missing = true;
             tx.execute(
                 "INSERT INTO gaps (session_id, source, start_frame, end_frame, start_ns, reason)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'interrupted')",
-                params![session.0, source, committed, cutoff, ns],
+                 VALUES (?1, ?2, ?3, ?4, coalesce((
+                     SELECT max(session_ns) FROM clock_marks
+                     WHERE session_id = ?1 AND source = ?2 AND frame <= ?3), 0), 'interrupted')",
+                params![session.0, source, committed, cutoff],
+            )?;
+        }
+        if transcribed.is_some() && transcribed != cutoff {
+            missing = true;
+            // The last mark can lie before the last words, which are there.
+            tx.execute(
+                "INSERT INTO transcript_gaps
+                     (session_id, source, start_frame, end_frame, start_ns, reason)
+                 SELECT ?1, ?2, ?3, ?4, coalesce(max(ns), 0), 'interrupted' FROM (
+                     SELECT session_ns AS ns FROM clock_marks
+                     WHERE session_id = ?1 AND source = ?2 AND frame <= ?3
+                     UNION ALL
+                     SELECT end_ns FROM segments WHERE session_id = ?1 AND source = ?2
+                     UNION ALL
+                     SELECT end_ns FROM transcript_gaps WHERE session_id = ?1 AND source = ?2)",
+                params![session.0, source, transcribed, cutoff],
             )?;
         }
     }
-    let outcome = match (incomplete || first_missing_ns.is_some(), any) {
+    let any = tx.query_row(
+        // Without audio, the words are all there is to recover.
+        "SELECT CASE WHEN keep_audio = 'off'
+                 AND EXISTS (SELECT 1 FROM session_inputs
+                             WHERE session_id = ?1 AND transcribed IS NOT NULL)
+             THEN EXISTS (SELECT 1 FROM segments WHERE session_id = ?1)
+             ELSE EXISTS (SELECT 1 FROM session_inputs WHERE session_id = ?1 AND committed > 0)
+         END FROM sessions WHERE id = ?1",
+        [&session.0],
+        |row| row.get(0),
+    )?;
+    let outcome = match (incomplete || missing, any) {
         (false, _) => Outcome::Saved,
         (true, true) => Outcome::Recoverable,
         (true, false) => Outcome::Failed,
@@ -668,51 +779,76 @@ fn finish(tx: &Transaction<'_>, session: &SessionId, incomplete: bool) -> Result
     Ok(Finished {
         session: session.clone(),
         outcome,
-        saved_ns: first_missing_ns.unwrap_or(last_ns),
+        saved_ns: tx.query_row(
+            &format!("SELECT {SAVED_NS} FROM sessions WHERE id = ?1"),
+            [&session.0],
+            |row| row.get(0),
+        )?,
     })
 }
 
-/// Cuts files back to what is committed and marks the ones that are gone. A file that cannot be
-/// changed does not stop the save. It is returned, and the next open tries again.
+#[derive(Default)]
+struct Settled {
+    /// Every file of the session.
+    files: Vec<String>,
+    /// Files without audio, which no longer have a row.
+    empty: Vec<String>,
+    /// Files with far more audio than their row says.
+    longer: Vec<AudioFile>,
+    problems: Vec<String>,
+}
+
+/// Compares files with their rows and changes only rows. A file that cannot be read does not stop
+/// the save, and its row stays as it is.
 fn settle_media(
     tx: &Transaction<'_>,
-    media: &mut Media,
+    media: &Media,
     session: Option<&SessionId>,
-) -> Result<Vec<String>, Fault> {
-    let files = tx
+) -> Result<Settled, Fault> {
+    let rows = tx
         .prepare(
-            "SELECT file, frames FROM media
-             WHERE state = 'retained' AND (?1 IS NULL OR session_id = ?1)",
+            "SELECT file, frames, rate, state FROM media
+             JOIN session_inputs USING (session_id, source)
+             WHERE media.state <> 'deleted' AND (?1 IS NULL OR session_id = ?1)",
         )?
         .query_map([session.map(|session| &session.0)], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
-        .collect::<rusqlite::Result<Vec<(String, i64)>>>()?;
-    let mut problems = Vec::new();
-    for (file, kept) in files {
+        .collect::<rusqlite::Result<Vec<(String, i64, u32, String)>>>()?;
+    let mut settled = Settled::default();
+    for (file, kept, rate, state) in rows {
         step(tx)?;
-        media.close(&file);
-        if kept == 0 {
-            match media.delete(&file) {
-                Ok(()) => {
-                    tx.execute("DELETE FROM media WHERE file = ?1", [file])?;
-                }
-                Err(_) => problems.push(file),
-            }
+        let kept = u64::try_from(kept).map_err(|_| Fault::Damaged)?;
+        settled.files.push(file.clone());
+        let Ok(found) = media.frames(&file) else {
+            settled.problems.push(file);
+            continue;
+        };
+        if kept == 0 && found.unwrap_or(0) == 0 {
+            tx.execute("DELETE FROM media WHERE file = ?1", [&file])?;
+            settled.empty.push(file);
             continue;
         }
-        match media.trim(&file, u64::try_from(kept).map_err(|_| Fault::Write)?) {
-            Ok(true) => {}
-            Ok(false) => {
-                tx.execute(
-                    "UPDATE media SET state = 'unavailable' WHERE file = ?1",
-                    [file],
-                )?;
+        // A file that comes back is available again.
+        let now = if found.is_some_and(|found| found >= kept) {
+            "retained"
+        } else {
+            "unavailable"
+        };
+        if now != state {
+            tx.execute(
+                "UPDATE media SET state = ?2 WHERE file = ?1",
+                params![file, now],
+            )?;
+        }
+        if found.is_some_and(|found| found > kept + UNCOMMITTED_SECONDS * u64::from(rate)) {
+            match media.describe(&file) {
+                Ok(audio) => settled.longer.extend(audio),
+                Err(_) => settled.problems.push(file),
             }
-            Err(_) => problems.push(file),
         }
     }
-    Ok(problems)
+    Ok(settled)
 }
 
 fn in_state(tx: &Transaction<'_>, query: &str) -> Result<Vec<SessionId>, Fault> {
@@ -722,11 +858,11 @@ fn in_state(tx: &Transaction<'_>, query: &str) -> Result<Vec<SessionId>, Fault> 
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn frames(count: u64) -> Result<i64, Fault> {
+pub(super) fn frames(count: u64) -> Result<i64, Fault> {
     i64::try_from(count).map_err(|_| Fault::Refused)
 }
 
-fn one(changed: usize) -> Result<(), Fault> {
+pub(super) fn one(changed: usize) -> Result<(), Fault> {
     if changed == 1 {
         Ok(())
     } else {

@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use super::history::{History, InputSeen, SessionSeen};
 use super::host::{self, Device, Host, RowState, Timer};
+use super::messages;
 use super::properties::{Change, SAFETY, Violation, may_accept};
 use crate::session::*;
 
@@ -65,6 +66,22 @@ pub enum Devices {
     Silent,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Store {
+    Works,
+    /// Like a disk that hangs: it finishes nothing and answers nothing.
+    Stuck,
+}
+
+/// How a run ends. The last thing is always Quit.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Ending {
+    pub devices: Devices,
+    pub store: Store,
+    /// Whether everything ends and is stopped before Quit.
+    pub stops_first: bool,
+}
+
 #[derive(Clone)]
 pub struct World {
     coordinator: Coordinator,
@@ -76,11 +93,16 @@ pub struct World {
     /// Checks only this property. The mutation script uses it.
     only: Option<&'static str>,
     pub violation: Option<Violation>,
+    /// The `Debug` text of every event, its effects and the state after it, if wanted.
+    pub log: Option<String>,
 }
+
+/// Every title begins with this word.
+pub const PRIVATE: &str = "Private";
 
 fn setup(title: &str, inputs: Inputs) -> MeetingSetup {
     MeetingSetup {
-        title: title.into(),
+        title: format!("{PRIVATE} {title}").into(),
         inputs,
     }
 }
@@ -97,6 +119,7 @@ impl World {
             reached: BTreeMap::new(),
             only,
             violation: None,
+            log: None,
         }
     }
 
@@ -138,11 +161,16 @@ impl World {
         let before = self.history.clone();
         let timers = &self.host.timers;
         self.history
-            .record(&event, &effects, &self.host.gates.calls, |operation| {
+            .record(&event, now, &effects, &self.host.gates.calls, |operation| {
                 let mut timers = timers.iter();
                 let timer = timers.find(|(id, _)| *id == operation);
                 timer.map_or(Timer::Drain, |(_, timer)| *timer)
             });
+        self.history.messages = messages::after(&before, &self.history, &event);
+        if let Some(log) = &mut self.log {
+            let state = self.coordinator.state();
+            log.push_str(&format!("{event:?} {effects:?} {state:?}\n"));
+        }
         let change = Change {
             before: &before,
             after: &self.history,
@@ -184,7 +212,7 @@ impl World {
         let generation = self.state().generation;
         match step {
             Step::Start(inputs) => self.user(Event::Start {
-                setup: setup("Started", inputs),
+                setup: setup("start", inputs),
             }),
             Step::Resume(inputs) => {
                 let recorded = |row: &&host::Row| matches!(row.state, RowState::Finished(_));
@@ -194,18 +222,18 @@ impl World {
                 let note = row.saved.note;
                 self.user(Event::Resume {
                     note,
-                    setup: setup("Resumed", inputs),
+                    setup: setup("resumed", inputs),
                 })
             }
             Step::ResumeMissingNote => self.user(Event::Resume {
                 note: NoteId([255; 16]),
-                setup: setup("Missing", Inputs::Both),
+                setup: setup("missing", Inputs::Both),
             }),
             Step::Switch(kind, inputs) => self.user(Event::Switch {
                 from: generation,
                 destination: Destination {
                     kind,
-                    setup: setup(&format!("Switched {}", self.replies.len()), inputs),
+                    setup: setup(&format!("switch {}", self.replies.len()), inputs),
                 },
             }),
             Step::SwitchFromOlder => {
@@ -216,7 +244,7 @@ impl World {
                     from: Generation(older),
                     destination: Destination {
                         kind: SwitchKind::Meeting,
-                        setup: setup("Older", Inputs::Both),
+                        setup: setup("older", Inputs::Both),
                     },
                 })
             }
@@ -357,19 +385,31 @@ impl World {
     }
 
     /// Lets everything that is under way answer or time out, then checks that nothing hangs.
-    pub fn settle(&mut self, devices: Devices) {
-        self.finish(devices);
-        self.check_ended(devices, Phase::Recording);
-        self.step(Step::Stop);
-        self.finish(devices);
-        self.check_ended(devices, Phase::Idle);
+    pub fn settle(&mut self, ending: Ending) {
+        let Ending {
+            devices,
+            store,
+            stops_first,
+        } = ending;
+        if stops_first {
+            self.finish(devices, store);
+            self.check_ended(devices, Phase::Recording);
+            self.step(Step::Stop);
+            self.finish(devices, store);
+            self.check_ended(devices, Phase::Idle);
+        }
         self.step(Step::Quit);
-        self.finish(devices);
+        self.finish(devices, store);
+        if store == Store::Works {
+            self.check_ended(devices, Phase::Idle);
+        }
         let quits = self.history.ready_to_quit == 1;
-        self.require("QuitEnds", quits, || "the app never quits".into());
+        self.require("QuitEnds", quits, || {
+            format!("{ending:?}: the app never quits")
+        });
     }
 
-    fn finish(&mut self, devices: Devices) {
+    fn finish(&mut self, devices: Devices, store: Store) {
         for _ in 0..100 {
             if self.violation.is_some() {
                 return;
@@ -391,10 +431,16 @@ impl World {
                 }
                 moved |= self.step(Step::CommitBegins(Inputs::Both));
             }
-            moved |= self.step(Step::CommitEnds(true));
-            moved |= self.step(Step::StoreRuns(true));
-            moved |= self.step(Step::StoreReplies);
+            if store == Store::Works {
+                moved |= self.step(Step::CommitEnds(true));
+                moved |= self.step(Step::StoreRuns(true));
+                moved |= self.step(Step::StoreReplies);
+            }
             moved |= self.step(Step::DestinationChecked(true));
+            if !moved && store == Store::Stuck {
+                // Everything else has answered, so only time still passes.
+                moved = self.step(Step::OldestDeadline);
+            }
             if !moved {
                 return;
             }

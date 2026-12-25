@@ -64,6 +64,8 @@ pub struct Row {
     pub generation: Generation,
     pub saved: SavedSetup,
     pub state: RowState,
+    /// What the store answered to the final save.
+    pub length: Duration,
     pub committed: BTreeMap<Source, u64>,
     pub write_failed: bool,
     commits_ended: bool,
@@ -336,6 +338,7 @@ impl Host {
                 row.state = RowState::Finished(result);
                 let length =
                     Duration::from_secs(row.committed.values().copied().max().unwrap_or(0));
+                row.length = length;
                 self.store_replies.push_back(Event::Finalized {
                     operation,
                     result,
@@ -374,6 +377,7 @@ impl Host {
             generation,
             saved,
             state: RowState::Preparing,
+            length: Duration::ZERO,
             committed: BTreeMap::new(),
             write_failed: false,
             commits_ended: false,
