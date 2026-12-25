@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -278,7 +278,7 @@
+                 self.save(Request::Placement, |core, id| core.save_panel_placement(id))
+             }
+             Command::MenuOpens => {
+-                if self.shortcut_taken {
++                if false {
+                     self.register_shortcut();
+                     self.render();
+                 }

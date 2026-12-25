@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -238,7 +238,7 @@
+             .preferences()
+             .and_then(|preferences| preferences.hide_shortcut);
+         if let Some(native) = &mut self.native {
+-            native.shortcut.register(saved);
++            native.shortcut.register(Some(Shortcut::DEFAULT));
+             self.shortcut_taken = native.shortcut.status == ShortcutStatus::Unavailable;
+         }
+         self.problems.shortcut_taken = saved.filter(|_| self.shortcut_taken);

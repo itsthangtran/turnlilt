@@ -19,12 +19,15 @@ import { selfTest } from './self-test.mjs';
 const VERIFY = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE = path.dirname(VERIFY);
 const ROOT = path.resolve(PACKAGE, '../..');
-const TURNLILT = path.join(PACKAGE, '.build/Turnlilt.app');
+// TURNLILT_VERIFY_APP=rust judges the Rust app instead of the Swift one, with the same journeys.
+const RUST = process.env.TURNLILT_VERIFY_APP === 'rust';
+const APP = RUST ? 'apps/turnlilt' : 'apps/macos';
+const TURNLILT = path.join(ROOT, APP, '.build/Turnlilt.app');
 const DRIVER = path.join(PACKAGE, '.build/Turnlilt Verify.app');
-const STAMP = path.join(PACKAGE, '.build/verify-build.json');
+const STAMP = path.join(PACKAGE, RUST ? '.build/verify-build-rust.json' : '.build/verify-build.json');
 const DRIVER_SOURCES = ['TurnliltApp.swift', 'TurnliltVerify.swift', 'TypingDesk.swift'].map((file) => path.join(VERIFY, file));
 // Everything that decides what the two apps do.
-const INPUTS = ['apps/macos', 'core', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
+const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
 
 const STORE = 'turnlilt.sqlite3';
 
@@ -96,7 +99,7 @@ const binaryHashes = () => [TURNLILT, DRIVER].map((app) => sha256(fs.readFileSyn
 async function buildApps(identity, log) {
   fs.rmSync(STAMP, { force: true });
   const source = sourceHash();
-  await build('Turnlilt', path.join(PACKAGE, 'scripts/build.sh'), [], log, { TURNLILT_SIGN_IDENTITY: identity });
+  await build('Turnlilt', path.join(ROOT, APP, 'scripts/build.sh'), [], log, { TURNLILT_SIGN_IDENTITY: identity });
   fs.rmSync(DRIVER, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(executable(DRIVER)), { recursive: true });
   fs.copyFileSync(path.join(VERIFY, 'Info.plist'), path.join(DRIVER, 'Contents/Info.plist'));
@@ -106,6 +109,16 @@ async function buildApps(identity, log) {
   await build('The Turnlilt Verify signature', '/usr/bin/codesign',
     ['--force', '--options', 'runtime', '--timestamp=none', '--sign', identity, DRIVER], log);
   fs.writeFileSync(STAMP, JSON.stringify({ source, binaries: binaryHashes() }));
+}
+
+/** The fault for the app under test. The two apps share the faults of the core. */
+function patchFile(name) {
+  const rust = path.join(VERIFY, 'patches/rust', `${name}.patch`);
+  const file = RUST && fs.existsSync(rust) ? rust : path.join(VERIFY, 'patches', `${name}.patch`);
+  if (RUST && file !== rust && /^\+\+\+ b\/(?!core\/)/m.test(fs.readFileSync(file, 'utf8'))) {
+    throw new EnvironmentProblem(`${name}.patch changes the Swift app; add patches/rust/${name}.patch`);
+  }
+  return file;
 }
 
 /** Builds a disposable copy of the source with patches applied, and returns its app. */
@@ -120,7 +133,7 @@ async function buildPatched(name, patches, identity, log) {
     fs.writeFileSync(to, fs.readFileSync(from), { mode: fs.statSync(from).mode });
   }
   for (const patch of patches) {
-    if (capture('/usr/bin/git', ['apply', path.join(VERIFY, 'patches', `${patch}.patch`)], { cwd: copy }) === null) {
+    if (capture('/usr/bin/git', ['apply', patchFile(patch)], { cwd: copy }) === null) {
       throw new EnvironmentProblem(`${patch}.patch no longer applies; update it to match the source`);
     }
   }
@@ -128,11 +141,11 @@ async function buildPatched(name, patches, identity, log) {
   // SwiftPM leaves lock files in the temporary directory, so that goes with the session too.
   const tmp = path.join(SESSION, 'tmp');
   fs.mkdirSync(tmp, { recursive: true });
-  await build(name, path.join(copy, 'apps/macos/scripts/build.sh'), [], log,
+  await build(name, path.join(copy, APP, 'scripts/build.sh'), [], log,
     { TURNLILT_SIGN_IDENTITY: identity, CARGO_TARGET_DIR: path.join(ROOT, 'target/verify'), TMPDIR: `${tmp}/` });
   const app = path.join(SESSION, 'apps', name, 'Turnlilt.app');
   fs.mkdirSync(path.dirname(app), { recursive: true });
-  fs.renameSync(path.join(copy, 'apps/macos/.build/Turnlilt.app'), app);
+  fs.renameSync(path.join(copy, APP, '.build/Turnlilt.app'), app);
   return app;
 }
 
@@ -466,6 +479,7 @@ async function recorded(kind, work) {
     schemaVersion: 2,
     kind,
     runId,
+    app: RUST ? 'rust' : 'swift',
     commit: before.commit,
     cleanTree: before.cleanTree,
     startedAt: startedAt.toISOString(),
@@ -541,14 +555,15 @@ async function runJourneys(ids, manifest, evidence, identity) {
 }
 
 const run = (ids) => recorded('run', (manifest, evidence) => {
-  manifest.fullSet = ids.length === Object.keys(JOURNEYS).length;
+  // The merge gate reads this for the app that is on main, which is the Swift one.
+  manifest.fullSet = !RUST && ids.length === Object.keys(JOURNEYS).length;
   checkOtherCopies();
   return runJourneys(ids, manifest, evidence, signingIdentity());
 });
 
 const faults = (ids) => recorded('faults', async (manifest, evidence) => {
   // Never `fullSet`: this kind does not run every journey on the real app.
-  manifest.allFaults = ids.length === Object.keys(FAULTS).length;
+  manifest.allFaults = !RUST && ids.length === Object.keys(FAULTS).length;
   checkOtherCopies();
   const identity = signingIdentity();
   // A journey that fails without a fault proves nothing, so the unpatched source goes first.
@@ -629,7 +644,9 @@ function main([command, ...names]) {
     }
     const wanted = names.flatMap((name) => GROUPS[name] ?? [name]);
     // For `faults`, a journey or group stands for the faults of those journeys.
-    const ids = Object.keys(known).filter((id) => !names.length || names.includes(id) || wanted.includes(known[id].journey ?? id));
+    // The Rust app has no separate component that could fail to match.
+    const fits = (id) => !RUST || !JOURNEYS[known[id].journey ?? id].mismatched;
+    const ids = Object.keys(known).filter((id) => fits(id) && (!names.length || names.includes(id) || wanted.includes(known[id].journey ?? id)));
     return session(command, () => (command === 'run' ? run(ids) : faults(ids)));
   }
   const body = { doctor, build: buildOnly, 'self-test': testHarness, list }[command];

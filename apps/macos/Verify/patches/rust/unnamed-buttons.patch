@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/platform/panel/content.rs
++++ b/apps/turnlilt/src/platform/panel/content.rs
+@@ -117,7 +117,7 @@
+         unsafe {
+             let () = msg_send![&*this, setAccessibilityElement: true];
+             let () = msg_send![&*this, setAccessibilityRole: NSAccessibilityButtonRole];
+-            let () = msg_send![&*this, setAccessibilityLabel: &*NSString::from_str(label)];
++            let () = msg_send![&*this, setAccessibilityLabel: &*NSString::from_str(if label.is_empty() { label } else { title })];
+             this.setTarget(Some(&this));
+             this.setAction(Some(sel!(press:)));
+         }

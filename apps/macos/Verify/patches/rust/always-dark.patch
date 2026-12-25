@@ -1,0 +1,14 @@
+--- a/apps/turnlilt/src/platform.rs
++++ b/apps/turnlilt/src/platform.rs
+@@ -78,7 +78,10 @@
+         unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
+     let best = appearance.bestMatchFromAppearancesWithNames(&NSArray::from_slice(&[light, dark]));
+     let contrast = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast();
+-    Palette::current(best.is_some_and(|best| *best == *dark), contrast)
++    {
++        let _ = best;
++        Palette::current(true, contrast)
++    }
+ }
+ 
+ /// Follows the appearance of the view that uses it.

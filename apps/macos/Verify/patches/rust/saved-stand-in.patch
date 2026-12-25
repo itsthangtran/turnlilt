@@ -1,0 +1,10 @@
+--- a/apps/turnlilt/src/platform/panel.rs
++++ b/apps/turnlilt/src/platform/panel.rs
+@@ -228,6 +228,7 @@
+         });
+         if !window.isVisible() {
+             window.orderFrontRegardless();
++            (self.run)(Command::PanelMoved);
+         }
+     }
+ 

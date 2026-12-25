@@ -1,0 +1,10 @@
+--- a/apps/turnlilt/src/platform/panel.rs
++++ b/apps/turnlilt/src/platform/panel.rs
+@@ -302,7 +302,6 @@
+             | NSWindowCollectionBehavior::IgnoresCycle,
+     );
+     window.setHidesOnDeactivate(false);
+-    window.setCanHide(false); // closing Settings hides the app
+     // SAFETY: this app keeps the window, so closing must not release it as well.
+     unsafe { window.setReleasedWhenClosed(false) };
+     super::set_restorable(&window, false);

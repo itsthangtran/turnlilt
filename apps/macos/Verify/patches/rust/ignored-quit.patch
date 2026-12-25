@@ -1,0 +1,12 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -353,6 +353,9 @@
+ 
+     /// Takes everything off the screen, waits for what was accepted and releases the profile.
+     fn quit(&mut self) -> QuitResponse {
++        if !self.quitting {
++            return QuitResponse::Defer;
++        }
+         self.quitting = true;
+         self.native = None;
+         if let Some(opening) = self.opening.take() {

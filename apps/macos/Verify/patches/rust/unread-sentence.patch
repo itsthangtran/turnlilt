@@ -1,0 +1,13 @@
+--- a/apps/turnlilt/src/platform/panel/content.rs
++++ b/apps/turnlilt/src/platform/panel/content.rs
+@@ -411,7 +411,9 @@
+             cue.setFrameOrigin(NSPoint::new(origin.x, origin.y + y));
+             state.reply.addSubview(&cue);
+             state.reply.addSubview(&sentence);
+-            cells.push(cell(&sentence));
++            if index < 2 {
++                cells.push(cell(&sentence));
++            }
+             y += height + SENTENCE_GAP;
+         }
+         let height = (y - SENTENCE_GAP).max(0.0);

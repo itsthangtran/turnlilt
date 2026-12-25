@@ -1,0 +1,13 @@
+--- a/apps/turnlilt/src/platform/panel/content.rs
++++ b/apps/turnlilt/src/platform/panel/content.rs
+@@ -421,7 +421,9 @@
+             NSSize::new(NUMBER_MARGIN + MEASURE + 2.0, height),
+         ));
+         let below = if height > 0.0 { 8.0 + height } else { 0.0 };
+-        state.fitting_height.set(top + below + INSETS.bottom);
++        state
++            .fitting_height
++            .set((top + below + INSETS.bottom).min(215.0));
+         self.setNeedsLayout(true);
+         // VoiceOver reads the reply in this order. The controls come first, in the top line.
+         let cells: Vec<Retained<AnyObject>> = cells.into_iter().flatten().collect();

@@ -1,0 +1,12 @@
+--- a/apps/turnlilt/src/platform/panel.rs
++++ b/apps/turnlilt/src/platform/panel.rs
+@@ -183,6 +183,9 @@
+             announce(window, &reply.spoken());
+         }
+         self.inner.view.show(reply, visible);
++        if self.inner.presentation.get() != Presentation::NoMeeting {
++            window.orderFrontRegardless();
++        }
+     }
+ }
+ 

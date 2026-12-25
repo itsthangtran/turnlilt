@@ -30,10 +30,13 @@ function png(width, height, color) {
 /** A fault whose journey cannot run on this screen would otherwise go stale unnoticed. */
 function testPatches(report) {
   const patches = path.join(import.meta.dirname, 'patches');
-  const files = fs.readdirSync(patches).map((file) => path.parse(file).name);
+  const inFolder = (folder) => fs.readdirSync(path.join(patches, folder), { withFileTypes: true })
+    .filter((entry) => entry.isFile()).map((entry) => path.join(folder, path.parse(entry.name).name));
+  const [files, rust] = [inFolder(''), inFolder('rust')];
   const used = ['mismatched-core', ...Object.keys(FAULTS)];
-  report('every patch belongs to a fault', files.toSorted().join() === used.toSorted().join());
-  for (const id of files) {
+  report('every patch belongs to a fault', files.toSorted().join() === used.toSorted().join()
+    && rust.every((file) => Object.hasOwn(FAULTS, path.basename(file))));
+  for (const id of [...files, ...rust]) {
     report(`${id}.patch applies`, capture('/usr/bin/git', ['apply', '--check', path.join(patches, `${id}.patch`)],
       { cwd: path.join(import.meta.dirname, '../../..') }) !== null);
   }
