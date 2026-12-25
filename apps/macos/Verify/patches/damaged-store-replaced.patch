@@ -16,4 +16,4 @@ diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/
 +                .map_err(open_error)?,
              _ => return Err(CoreError::new(ErrorCode::StoreIncompatible)),
          }
-         store
+         store.recover().map_err(|fault| {

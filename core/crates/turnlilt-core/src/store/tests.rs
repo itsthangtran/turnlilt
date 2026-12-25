@@ -11,7 +11,7 @@ const OLD: [i64; 2] = [1, 2];
 
 /// The tables of an old version with one saved change. These texts never change again.
 /// Version 1 named its single setting differently. The migration never reads that column.
-fn old_store(version: i64) -> TempDir {
+pub(super) fn old_store(version: i64) -> TempDir {
     let profile = TempDir::new().unwrap();
     raw(&profile)
         .execute_batch(match version {
