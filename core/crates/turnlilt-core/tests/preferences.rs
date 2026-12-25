@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use turnlilt_core::{
-    Core, DATABASE_FILE, Display, ErrorCode, PanelEvent, Preferences, PreferencesObserver,
-    Presentation, Rect, Shortcut, Subscription,
+    Core, DATABASE_FILE, Display, ErrorCode, KeepAudio, PanelEvent, Preferences,
+    PreferencesObserver, Presentation, Rect, Shortcut, Subscription,
 };
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -15,11 +15,12 @@ const OTHER: Shortcut = Shortcut {
     ..Shortcut::DEFAULT
 };
 
-/// A store without a saved position.
+/// A store without a saved position, and with Keep Audio off.
 fn state(hide_shortcut: Option<Shortcut>, revision: u64) -> Preferences {
     Preferences {
         placement: Default::default(),
         hide_shortcut,
+        keep_audio: KeepAudio::Off,
         revision,
     }
 }

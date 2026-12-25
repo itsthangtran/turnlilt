@@ -1,13 +1,19 @@
 diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/src/store.rs
 --- a/core/crates/turnlilt-core/src/store.rs
 +++ b/core/crates/turnlilt-core/src/store.rs
-@@ -61,7 +61,8 @@ impl Store {
-         match store.version()? {
+@@ -144,7 +144,14 @@ impl Store {
              0 => store.create()?,
              1 => store.migrate_v1(profile_dir, reached)?,
+             2 => store.migrate_v2(profile_dir, reached)?,
 -            SCHEMA_VERSION => {}
 +            SCHEMA_VERSION if store.preferences().is_ok() => {}
-+            SCHEMA_VERSION => store.create()?,
++            SCHEMA_VERSION => store
++                .conn
++                .execute_batch(&format!(
++                    "{CREATE_V2} ALTER TABLE preferences ADD COLUMN keep_audio TEXT NOT NULL DEFAULT 'off';
++                     INSERT INTO preferences VALUES (1, NULL, 'control+shift+command+H', 0, 'off');"
++                ))
++                .map_err(open_error)?,
              _ => return Err(CoreError::new(ErrorCode::StoreIncompatible)),
          }
-         Ok(store)
+         store
