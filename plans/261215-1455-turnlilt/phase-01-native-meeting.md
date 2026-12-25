@@ -79,6 +79,18 @@ Runs at the named commits, on macOS 27.3 (26C62), Xcode 27.3 (27C47), Swift 6.4.
 | `verify.sh faults @any-screen` at `4ad2d81` | 30 of 30 caught, each at its named check | `20261225T025444Z-b37ced`, `5814138d3dc5ff77` |
 | Core and Swift tests | 55 and 27 passed | |
 
+**Faults without an independent run.** The `@any-screen` run above was the author's. When PR #14 merged, 24 of its faults had not been seen caught by a separate session. On 2026-12-25 a separate session caught 5 of them at `17be7a1`, each in its own run:
+
+| Fault | Failed check | Run and manifest SHA-256 (first 16) |
+| --- | --- | --- |
+| `left-out-of-shares` | `no-false-promise` | `20261225T081717Z-e638a6`, `cb1208494be2b81c` |
+| `cut-off-reply` | `light-heights` | `20261225T082204Z-5e860b`, `e06eb66166bec0e6` |
+| `grows-upward` | `light-corner-stays` | `20261225T085247Z-bceea7`, `6d7989a42ba10d0b` |
+| `always-dark` | `light-background` | `20261225T085414Z-fdb526`, `3d712cd5a2f56dfe` |
+| `ignored-hide` | `hidden` | `20261225T085623Z-cc0e14`, `637e62315e74393b` |
+
+These 19 are open and block the M1 exit: `reply-reveals`, `brief-reveal`, `unprotected-share`, `show-without-asking`, `stale-warning`, `one-share-ends-all`, `faded-share`, `saved-stand-in`, `ignored-saved-shortcut`, `silent-conflict`, `conflict-never-retried`, `no-backup`, `revision-starts-over`, `ignored-backup-failure`, `usable-after-failed-open`, `dim-problem`, `damaged-store-replaced`, `shared-profile`, `ignored-quit`.
+
 | Finding | Change | Fails without it |
 | --- | --- | --- |
 | Panel can return after Quit begins | The closed panel ignores every later report | `testNothingReturnsAfterClose` |

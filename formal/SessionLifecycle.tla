@@ -413,7 +413,9 @@ BeginCommit(s, some) ==
 CommitLands(s) ==
   /\ req[s] # com[s]
   /\ com' = [com EXCEPT ![s] = req[s]]
-  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, req, save, bad, lamp, switchVars, userStop>>
+  /\ bad' = IF Fault = "LateCommitCompletesMeeting" /\ save[s] = "expired" /\ req[s] = acc[s]
+            THEN [bad EXCEPT ![s] = FALSE] ELSE bad
+  /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, req, save, lamp, switchVars, userStop>>
 
 \* The running commit fails after the drain deadline. The capture is already over.
 LateCommitFails(s) ==
@@ -452,7 +454,7 @@ Finalize(s) ==
   /\ \/ save[s] = "expired"
      \/ save[s] = "pending" /\ com[s] = acc[s]
   /\ save' = [save EXCEPT ![s] =
-       IF save[s] = "pending" /\ ~bad[s] THEN "complete"
+       IF (save[s] = "pending" \/ Fault = "LateCommitCompletesMeeting") /\ ~bad[s] THEN "complete"
        ELSE IF (\E i \in Inputs : com[s][i] > 0) \/ Fault = "RecoveryPromisedWithoutData"
             THEN "partial" ELSE "failed"]
   /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, com, req, bad, lamp, switchVars, userStop>>
@@ -735,7 +737,8 @@ IndicatorIsHonest ==
 
 \* The store reports only what it holds. One commit runs at a time and none begins after a
 \* failure or timeout. After a timeout only the commit that was already running can land, and
-\* the final save comes after it. After a failed write nothing lands.
+\* the final save comes after it. After a failed write nothing lands. A save that failed or
+\* timed out is never complete, even if a late commit saved everything.
 StoreReportsTruth ==
   [][ \A s \in Sessions :
         /\ com'[s] # com[s] => save[s] \in {"pending", "expired"} /\ com'[s] = req[s]
@@ -749,7 +752,7 @@ StoreReportsTruth ==
                 /\ req[s] = com[s]
                 /\ st[s] = "Stopping"
                 /\ NothingInUse(s)
-                /\ save'[s] = (IF ~bad[s] THEN "complete"
+                /\ save'[s] = (IF save[s] = "pending" /\ ~bad[s] THEN "complete"
                                ELSE IF \E i \in Inputs : com[s][i] > 0 THEN "partial" ELSE "failed")
                 /\ save[s] = "pending" => com[s] = acc[s] ]_vars
 

@@ -75,6 +75,7 @@ const FAULTS = {
   WriteFailureKeepsRecording: ['RecordingCanSave'],
   RecoveryPromisedWithoutData: ['StoreReportsTruth', 'OutcomeMatchesStore'],
   CommitAfterDeadline: ['StoreReportsTruth'],
+  LateCommitCompletesMeeting: ['StoreReportsTruth'],
   LateCommitIgnored: ['OutcomeMatchesStore', 'StoreReportsTruth', 'FinishedSessionIsFinal'],
   RecoverableDataHidden: ['OutcomeMatchesStore'],
   LateCloseSpoilsNote: ['FinishedSessionIsFinal', 'GapIsNotIncomplete'],

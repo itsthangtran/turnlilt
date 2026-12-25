@@ -73,16 +73,26 @@ The reasons are that agents can build and check the interface headlessly, that t
 - Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
 - M1 has no Windows or Linux app.
 
-**The live panel and the menu bar item with its menu are AppKit written in Rust.** Rune draws Settings, the sharing warning and the main window.
+**The live panel and the menu bar item with its menu are AppKit written in Rust. The global shortcut is our own Carbon code, also in Rust.** Rune draws Settings, the sharing warning and the main window.
 
-**Panel.** A Rune panel met the limits set for its probe on a hosted macOS 15.8.3 runner. Its buttons were in the accessibility tree, a press reached its action within 9 ms, and hiding, showing and stopping took at most 45 ms. The app was never active and the panel never key. Two behaviors that S01 requires still rule it out, because Rune cannot serve them in a window that is never key:
+**Panel.** The probe of a Rune panel failed in a [hosted run on macOS 15](https://github.com/itsthangtran/turnlilt/actions/runs/51756505691). It tried three variants:
 
-- It reports every element as not focused, so VoiceOver could not learn that Hide or Stop has focus. The source shows this and the probe agreed.
+| Variant | Passed | Failed |
+| --- | --- | --- |
+| Default, buttons fully transparent until hover | Window properties | Hide and Stop were missing from the accessibility tree, so no check that needs a button ran |
+| `--faint`, buttons almost transparent | Buttons in the tree, press in 5.9 ms, hide, show and stop in at most 44.8 ms, idle CPU | Focus |
+| `--faint --described`, also with a role description on every element | Buttons in the tree, press in 9.3 ms, hide, show and stop in at most 35.4 ms | Focus. Idle CPU was 1.03% while visible, against a limit of 1%. |
+
+In the two faint variants the app stayed inactive without a key window. Two behaviors that S01 requires rule Rune out, because it cannot serve them in a window that is never key:
+
+- It reports every element as not focused, so VoiceOver could not learn that Hide or Stop has focus. The source shows this, and focus failed in both variants that reached the check.
 - It does not report a move made by assistive technology, so that position would not be saved. This comes from the source and was not measured.
 
 The panel may move to Rune once the journeys that drive the app from outside show both behaviors.
 
 **Menu.** At the pinned commit, Rune's tray cannot show a line that is readable and not an action. macOS dims a disabled line to a contrast of about 1.8:1 in Light and 2.2:1 in Dark, computed from the system colors and not measured. The line that explains a problem needs 7:1. An enabled line is readable, but Rune always gives it an action, so it closes the menu on a click and VoiceOver offers it as a choice. Placing our own view inside Rune's menu was rejected, because Rune may replace the item while the menu is open. The menu may move to Rune once its tray can show such a line.
+
+**Global shortcut.** In the source of the pinned commit, Rune maps a letter to its position on a US keyboard, so on another layout the shortcut can sit on a different key than Settings shows. If macOS refuses an exclusive registration and lists the shortcut as switched off, Rune registers a shared one without telling the app, so another app can hold it too. Neither was tested in a run.
 
 **Open.** Focus of controls in an ordinary Rune window is not measured yet. If VoiceOver cannot learn it there, reconsider this decision for Rune. Nothing beside a fullscreen call is proven yet either.
 
@@ -91,4 +101,4 @@ Known limits at the pinned commit:
 - **Network framework.** Rune always links a monitor that reads whether a network exists, and has no feature to leave it out. The monitor opens no connection and starts only if the app asks for that status, which Turnlilt never does. The check that arrives with the app allows only the 12 functions of this monitor and fails on any other network function, or if the app asks for the status.
 - **macOS 14.** The minimum stays 14.0 on static evidence only: the program declares 14.0 and links nothing newer. GitHub no longer hosts macOS 14, so no run proves it. The oldest hosted run is macOS 15. Report macOS 14 as unverified until a run exists.
 - **Accessibility.** Rune removes a control with an opacity of 0.01 or less from the accessibility tree. Never hide a control that VoiceOver must reach by making it transparent.
-- **Size.** The program is about 34 MB, against 2.7 MB for the Swift one.
+- **Size.** The program is many times larger than the Swift one.
