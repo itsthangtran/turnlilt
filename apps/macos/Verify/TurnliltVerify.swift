@@ -309,6 +309,9 @@ struct Step: Sendable {
             case "closeSettings": try app.closeSettings()
             case "activate":
                 try app.activate()
+                // At the end of a change of Space macOS can pick another app. The user then clicks the window.
+                _ = try app.settle()
+                if !app.isActive { try app.activate() }
                 try settingsInFront(app, desk)
             case "switchTo": // `title` is `call` or `other`
                 guard let desk else { throw StepError.environment("only the focus step has a call") }

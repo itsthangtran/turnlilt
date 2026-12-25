@@ -562,7 +562,7 @@ export const JOURNEYS = {
     unlocked: true,
     async run(t) {
       await t.whileOtherAppRuns(async () => {
-        // macOS brings Settings to the front only for a real click, so `activate` stands in for one.
+        // macOS does not bring Settings to the front for an accessibility press, so `activate` stands in for a click.
         const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
           keyboard('here'), menu('End Sharing'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
           switchTo('other'), menu(SETTINGS), activate, switchTo('call'), activate, closeSettings, keyboard('here'));

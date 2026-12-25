@@ -59,7 +59,8 @@ Preconditions: the baseline in the [index](README.md).
   buttons, so the run exits 2 instead of starting.
 - macOS can refuse when the harness switches between its own apps or brings Settings to the front. That exits 2 and says
   nothing about Turnlilt.
-- macOS brings Settings to the front only after a real click. `focus-returns` activates Turnlilt itself, so it proves where
+- macOS does not bring Settings to the front when the menu item is pressed through the Accessibility API, which is not a
+  user's click. `focus-returns` activates Turnlilt itself, so it proves where
   the keyboard goes when Settings closes, not that a click on Settings… brings the window to the front.
 - `focus` sends letters to whichever window of the call has the keyboard. They are not real key presses, which need a
   permission that Turnlilt Verify does not have.
