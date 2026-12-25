@@ -283,6 +283,8 @@ pub enum Effect {
         operation: OperationId,
         generation: Generation,
         note: NoteChoice,
+        /// The user switched here from another meeting or Folder.
+        switched: bool,
         setup: MeetingSetup,
     },
     /// Store: remove a session that never recorded, and its note if it has no other session.
@@ -306,6 +308,8 @@ pub enum Effect {
         generation: Generation,
         session: SessionId,
         cutoffs: Vec<Cutoff>,
+        ended_at: SystemTime,
+        reason: EndReason,
     },
     /// Pump and store: begin no further commit for this session, after a failed write or the drain
     /// deadline. One that is already running may still land.

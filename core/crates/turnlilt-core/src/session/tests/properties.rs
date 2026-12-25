@@ -248,6 +248,7 @@ fn no_inherited_grant(c: &Change) -> bool {
             operation: _,
             generation,
             note: _,
+            switched,
             setup,
         } = effect
         else {
@@ -258,7 +259,8 @@ fn no_inherited_grant(c: &Change) -> bool {
             inputs: _,
         } = setup;
         // The setup is the one that the user confirmed for this session.
-        c.after_of(*generation).is_some_and(|s| s.setup == *setup)
+        c.after_of(*generation)
+            .is_some_and(|s| s.setup == *setup && s.switched() == *switched)
     })
 }
 
@@ -894,7 +896,13 @@ fn problem_is_explained(c: &Change) -> bool {
 fn recorded_end_is_true(c: &Change) -> bool {
     let reported = c.effects.iter().all(|effect| match effect {
         Effect::RecordingStarted { at, .. } => *at == c.after.now,
-        Effect::Finalize {
+        Effect::Drain {
+            generation,
+            ended_at,
+            reason,
+            ..
+        }
+        | Effect::Finalize {
             generation,
             ended_at,
             reason,
