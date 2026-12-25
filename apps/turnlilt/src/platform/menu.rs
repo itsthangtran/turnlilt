@@ -84,7 +84,6 @@ const COMMANDS: [(Command, &str); SAMPLE + 4] = [
     (Command::KeepRecording, "Keep Recording"),
     (Command::Hide, "Hide Suggestions"),
     (Command::Show, "Show Suggestions"),
-    (Command::OpenNote, "Open Note"),
     (Command::Settings, "Settings…"),
     (Command::Sample(SampleAction::NextReply), "Next Reply"),
     (Command::Sample(SampleAction::StartSharing), "Start Sharing"),
@@ -95,7 +94,7 @@ const COMMANDS: [(Command, &str); SAMPLE + 4] = [
     ),
 ];
 /// The first command of the menu that stands in for a call.
-const SAMPLE: usize = 10;
+const SAMPLE: usize = 9;
 
 /// What the menu shows.
 pub struct MenuState<'a> {
@@ -107,7 +106,8 @@ pub struct MenuState<'a> {
     pub next: Option<&'a str>,
     /// Whether anything could record.
     pub can_capture: bool,
-    pub has_note: bool,
+    /// What an earlier launch left behind.
+    pub earlier: &'a [Option<String>; 3],
     pub presentation: Presentation,
     /// The active Hide shortcut.
     pub shortcut: Option<Shortcut>,
@@ -125,6 +125,7 @@ struct Lines {
     detail: Retained<NSMenuItem>,
     lost: Retained<NSMenuItem>,
     notice: Retained<NSMenuItem>,
+    earlier: [Retained<NSMenuItem>; 3],
 }
 
 pub struct StatusItem {
@@ -171,6 +172,7 @@ impl StatusItem {
                 detail: words(""),
                 lost: words(""),
                 notice: words(""),
+                earlier: std::array::from_fn(|_| words("")),
             },
             folder: words("No Folder"),
             commands: std::array::from_fn(|index| command_item(main, &target, index)),
@@ -187,6 +189,9 @@ impl StatusItem {
             &lines.detail,
             &lines.lost,
             &lines.notice,
+            &lines.earlier[0],
+            &lines.earlier[1],
+            &lines.earlier[2],
         ] {
             // SAFETY: a plain setter. The view of a line would make VoiceOver announce an action.
             unsafe {
@@ -204,7 +209,6 @@ impl StatusItem {
             keep,
             hide,
             show,
-            note,
             settings,
         ] = &this.commands;
         for item in [
@@ -215,6 +219,9 @@ impl StatusItem {
             &lines.detail,
             &lines.lost,
             &lines.notice,
+            &lines.earlier[0],
+            &lines.earlier[1],
+            &lines.earlier[2],
             fix,
             dismiss,
             start,
@@ -224,7 +231,6 @@ impl StatusItem {
             keep,
             hide,
             show,
-            note,
             &this.separators[0],
             &this.sample,
             &this.separators[1],
@@ -243,7 +249,7 @@ impl StatusItem {
             glyph: &Glyph::default(),
             next: None,
             can_capture: false,
-            has_note: false,
+            earlier: &[None, None, None],
             presentation: Presentation::NoMeeting,
             shortcut: None,
             fix_path: None,
@@ -300,7 +306,6 @@ impl StatusItem {
             keep,
             hide,
             show,
-            note,
             settings,
         ] = &self.commands;
         let offers_start = meeting.offers_start && state.can_capture;
@@ -314,7 +319,6 @@ impl StatusItem {
             (keep, meeting.offers_keep_recording),
             (hide, in_meeting && visible),
             (show, in_meeting && !visible),
-            (note, state.has_note),
         ] {
             item.setHidden(!shown);
         }
@@ -350,6 +354,9 @@ impl StatusItem {
         self.say(&lines.detail, meeting.detail, None);
         self.say(&lines.lost, meeting.lost, warning);
         self.say(&lines.notice, notice, warning);
+        for (line, words) in lines.earlier.iter().zip(state.earlier) {
+            self.say(line, words.as_deref(), warning);
+        }
 
         let sample = self.sample.hasSubmenu();
         self.sample.setHidden(!sample);
@@ -365,7 +372,7 @@ impl StatusItem {
             offers_start,
             meeting.offers_stop,
             in_meeting,
-            state.has_note,
+            state.earlier.iter().any(Option::is_some),
         ];
         self.separators[0].setHidden(!of_meeting.contains(&true));
 

@@ -46,9 +46,8 @@ fn recording(profile: &Path) -> Runtime<Ui> {
 fn space_and_return_in_a_new_window_change_nothing() {
     type Open = fn(&mut Ui, &mut Tx);
     // What opens the window, and what then has the keyboard.
-    let windows: [(Open, &str); 4] = [
+    let windows: [(Open, &str); 3] = [
         (|_, tx| open(tx, WindowId::Settings), "modifiers"),
-        (|_, tx| open(tx, WindowId::Note), "transcript"),
         (|ui, tx| ui.panel_event(PanelEvent::Show, tx), "cancel"),
         (
             |ui, tx| switch_question::ask(ui, sample::destination(None), tx),

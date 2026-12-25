@@ -9,7 +9,6 @@ const SHOW = 'Show Suggestions';
 const SAMPLE_HEADER = 'Sample Data, Not Recording';
 const SAMPLE = 'Sample Data';
 const START = 'Start Meeting';
-const NOTE = 'Open Note';
 const DISMISS = 'Dismiss';
 const SWITCH_NOW = 'Switch Without Asking';
 const switchItem = (title) => `Switch to ${title}…`;
@@ -76,7 +75,7 @@ function checkProblem(t, id, seen, message) {
 const recordingMenu = (items, toggle, next = 'Design Review') => {
   const [header, recording, ...rest] = titles(items);
   return header === SAMPLE_HEADER && RECORDING.test(recording)
-    && same(rest, [STOP, switchItem(next), toggle, NOTE, SAMPLE, SETTINGS, QUIT]);
+    && same(rest, [STOP, switchItem(next), toggle, SAMPLE, SETTINGS, QUIT]);
 };
 /** Nothing records, and a meeting can start. */
 const canStart = (items) => titles(items).includes(START) && !titles(items).some((title) => title === STOP || RECORDING.test(title));

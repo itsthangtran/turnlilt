@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use turnlilt_core::session::{
     Blocker, InputState, MeetingState, Outcome, OutcomeKind, Phase, Problem, Source,
 };
+use turnlilt_core::{KeptAudio, Recovered, State};
 
 use crate::controls::Icon;
 
@@ -388,6 +389,62 @@ pub fn ending(outcome: &Outcome) -> String {
             format!("Stopped at {at}. Everything before that is saved.")
         }
         OutcomeKind::NotSaved => "This meeting couldn’t be saved.".to_owned(),
+    }
+}
+
+/// What an earlier launch left behind: a meeting that was cut off, audio that no meeting shows, and
+/// audio that is past its time. Only tells, and waits until no meeting runs.
+pub fn earlier(state: &State) -> [Option<String>; 3] {
+    if state.meeting.phase != Phase::Idle {
+        return [None, None, None];
+    }
+    let undeleted = "Audio past its time couldn’t be deleted yet. Turnlilt tries again every hour.";
+    [
+        cut_off(&state.recovered),
+        kept_audio(&state.kept_audio),
+        (state.undeleted_audio > 0).then(|| undeleted.to_owned()),
+    ]
+}
+
+fn cut_off(meetings: &[Recovered]) -> Option<String> {
+    let lost = meetings
+        .iter()
+        .filter(|it| it.kind == OutcomeKind::NotSaved);
+    let (count, lost) = (meetings.len(), lost.count());
+    Some(match (meetings, lost) {
+        ([], _) => return None,
+        ([meeting], 0) => {
+            let at = clock(meeting.length);
+            format!("An earlier meeting stopped at {at}. Everything before that is saved.")
+        }
+        ([_], _) => "An earlier meeting couldn’t be saved.".to_owned(),
+        (_, 0) => {
+            format!("{count} earlier meetings stopped early. Everything before that is saved.")
+        }
+        (_, lost) if lost == count => format!("{count} earlier meetings couldn’t be saved."),
+        (_, lost) => format!("{count} earlier meetings stopped early. {lost} couldn’t be saved."),
+    })
+}
+
+fn kept_audio(recordings: &[KeptAudio]) -> Option<String> {
+    let size = size(recordings.iter().map(|it| it.bytes).sum());
+    match recordings.len() {
+        0 => None,
+        1 => Some(format!(
+            "Audio of an earlier recording is still on this Mac without its meeting · {size}."
+        )),
+        count => Some(format!(
+            "Audio of {count} earlier recordings is still on this Mac without their meetings · {size}."
+        )),
+    }
+}
+
+/// As Finder counts: 1 MB is a million bytes.
+fn size(bytes: u64) -> String {
+    match bytes / 1_000_000 {
+        0 => "under 1 MB".to_owned(),
+        megabytes @ 1..1000 => format!("{megabytes} MB"),
+        megabytes => format!("{}.{} GB", megabytes / 1000, megabytes % 1000 / 100),
     }
 }
 

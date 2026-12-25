@@ -6,8 +6,7 @@
 use rune::{Chrome, MacWindowOptions, SharedWindowSpec, Tx, WindowOptions};
 
 use crate::app::Ui;
-use crate::controls::load_serif;
-use crate::{note_window, platform, settings};
+use crate::{platform, settings};
 
 /// The ordinary title bar of macOS, above the content.
 const TITLED: Chrome = Chrome {
@@ -18,8 +17,6 @@ const TITLED: Chrome = Chrome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowId {
     Settings,
-    /// One meeting with its transcript.
-    Note,
 }
 
 impl WindowId {
@@ -27,14 +24,12 @@ impl WindowId {
     pub const fn title(self) -> &'static str {
         match self {
             Self::Settings => "Turnlilt Settings",
-            Self::Note => "Meeting Note",
         }
     }
 
     const fn key(self) -> &'static str {
         match self {
             Self::Settings => "settings",
-            Self::Note => "note",
         }
     }
 
@@ -46,13 +41,6 @@ impl WindowId {
                     .min_size((settings::SIZE.0, 0.0))
                     .fit_content_height()
             }
-            Self::Note => SharedWindowSpec::new(
-                self.key(),
-                self.title(),
-                note_window::SIZE,
-                note_window::view,
-            )
-            .min_size(note_window::MIN_SIZE),
         };
         // Comes to the Space the user is in. Otherwise it would pull the user out of a fullscreen
         // call, and closing it would leave the keyboard in another Space.
@@ -67,9 +55,6 @@ impl WindowId {
 
 /// Opens the window, or brings the open one to the front.
 pub fn open(tx: &mut Tx, id: WindowId) {
-    if id == WindowId::Note {
-        load_serif(tx);
-    }
     tx.open_shared_window(id.spec());
 }
 

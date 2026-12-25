@@ -559,3 +559,66 @@ fn a_lost_input_shows_beside_every_other_message() {
     let itself = with_lost(during(Problem::InputMissing { source: MIC }));
     assert_eq!(menu(&itself, true, now()).lost, None, "said only once");
 }
+
+#[test]
+fn what_an_earlier_launch_left_is_told_until_a_meeting_runs() {
+    use OutcomeKind::{Incomplete, NotSaved};
+    let cut = |kind, seconds| Recovered {
+        kind,
+        length: Duration::from_secs(seconds),
+    };
+    let kept = |bytes| KeptAudio {
+        last_written: None,
+        bytes,
+    };
+    let (one, two) = (cut(Incomplete, 1862), cut(NotSaved, 0));
+    for (meetings, words) in [
+        (vec![], None),
+        (
+            vec![one],
+            Some("An earlier meeting stopped at 31:02. Everything before that is saved."),
+        ),
+        (vec![two], Some("An earlier meeting couldn’t be saved.")),
+        (
+            vec![one, one],
+            Some("2 earlier meetings stopped early. Everything before that is saved."),
+        ),
+        (
+            vec![two, two],
+            Some("2 earlier meetings couldn’t be saved."),
+        ),
+        (
+            vec![one, two, one],
+            Some("3 earlier meetings stopped early. 1 couldn’t be saved."),
+        ),
+    ] {
+        assert_eq!(cut_off(&meetings).as_deref(), words);
+    }
+    for (recordings, words) in [
+        (vec![], None),
+        (
+            vec![kept(999_999)],
+            Some(
+                "Audio of an earlier recording is still on this Mac without its meeting · under 1 MB.",
+            ),
+        ),
+        (
+            vec![kept(690_000_000), kept(600_000_000)],
+            Some(
+                "Audio of 2 earlier recordings is still on this Mac without their meetings · 1.2 GB.",
+            ),
+        ),
+    ] {
+        assert_eq!(kept_audio(&recordings).as_deref(), words);
+    }
+
+    let mut ui = crate::testing::saved_ui();
+    let state = crate::testing::state(&mut ui);
+    assert_eq!(earlier(state), [None, None, None]);
+    state.recovered = vec![one];
+    state.kept_audio = vec![kept(1)];
+    state.undeleted_audio = 1;
+    assert!(earlier(state).iter().all(Option::is_some));
+    state.meeting = recording_for(60);
+    assert_eq!(earlier(state), [None, None, None]);
+}

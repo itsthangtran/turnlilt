@@ -7,7 +7,7 @@ use std::time::{Instant, SystemTime};
 
 use objc2::MainThreadMarker;
 use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, el};
-use turnlilt_core::session::{Destination, Generation, NoteId, OutcomeKind, Phase};
+use turnlilt_core::session::{Destination, Generation, OutcomeKind, Phase};
 use turnlilt_core::{
     Core, CoreError, KeepAudio, PanelEvent, PanelState, Preferences, Presentation, Shortcut, State,
     Subscription, UserText,
@@ -18,7 +18,6 @@ use crate::countdown::Countdown;
 use crate::launch::LaunchOptions;
 use crate::meeting_text::{self, Fix, Glyph, Menu};
 use crate::messages;
-use crate::note_window::NotePane;
 use crate::platform::{
     self, HideShortcut, LivePanel, MenuState, Observation, ShortcutStatus, StatusItem, Timer,
 };
@@ -42,7 +41,6 @@ pub struct Ui {
     /// A shortcut change waits for the core.
     pub saving_shortcut: bool,
     pub settings: Settings,
-    pub note: NotePane,
     /// The question about sharing that is on the screen.
     pub warning: Option<sharing_warning::Open>,
     pub(crate) problems: Problems,
@@ -121,7 +119,6 @@ pub enum Command {
     Dismiss(u64),
     AskToSwitch,
     KeepRecording,
-    OpenNote,
     /// The user came to the panel or left it.
     Attention,
     /// The saved meeting showed for long enough.
@@ -204,7 +201,6 @@ impl Ui {
             shortcut_taken: false,
             saving_shortcut: false,
             settings: Settings::default(),
-            note: NotePane::default(),
             warning: None,
             problems: Problems::default(),
             quitting: false,
@@ -278,7 +274,6 @@ impl Ui {
         }
         self.core = Some(core);
         self.refresh(tx);
-        self.read_note(None);
         if self.options.sample_meeting {
             self.run(Command::Start, tx);
         }
@@ -294,7 +289,6 @@ impl Ui {
         let Some(core) = &self.core else { return };
         let state = core.state();
         self.panel = state.panel;
-        let ended = self.note.follow(&state);
         if self.options.sample_meeting
             && let Some(first) = self.sample.follow(state.meeting.generation)
         {
@@ -302,9 +296,6 @@ impl Ui {
         }
         self.state = Some(state);
         switch_question::follow(self);
-        if ended.is_some() {
-            self.read_note(ended);
-        }
         show_warning(self, self.panel.warning, tx);
         self.register_shortcut();
         self.render();
@@ -330,20 +321,16 @@ impl Ui {
         let meeting = self.state.as_ref().map(|state| &state.meeting);
         let mut menu = Menu::default();
         let mut glyph = Glyph::default();
-        let mut has_note = false;
         if let Some(meeting) = meeting {
             let visible = presentation == Presentation::Visible;
             menu = meeting_text::menu(meeting, visible, SystemTime::now());
             glyph = meeting_text::glyph(meeting);
-            has_note = match &meeting.outcome {
-                Some(outcome) => outcome.kind != OutcomeKind::NotSaved,
-                None => matches!(meeting.phase, Phase::Recording | Phase::Stopping),
-            };
             if let Some(panel) = &native.panel {
                 let content = Content::new(&self.reply, meeting_text::panel(meeting));
                 panel.render(presentation, content, meeting.revision);
             }
         }
+        let earlier = self.state.as_deref().map(meeting_text::earlier);
         let refused = self.refused.filter(|page| menu.fix == Some(*page));
         let active = native.shortcut.status == ShortcutStatus::Active;
         native.status.render(&MenuState {
@@ -352,7 +339,7 @@ impl Ui {
             glyph: &glyph,
             next: next.as_ref().map(UserText::as_str),
             can_capture: can_capture(&self.options),
-            has_note,
+            earlier: &earlier.unwrap_or_default(),
             presentation,
             shortcut: native.shortcut.shortcut.filter(|_| active),
             fix_path: refused.map(Fix::path),
@@ -473,7 +460,6 @@ impl Ui {
                     self.meeting(tx, |core| core.keep_recording(switch));
                 }
             }
-            Command::OpenNote => windows::open(tx, WindowId::Note),
             Command::Attention => self.count_down(),
             Command::CountdownOver => match self.countdown.ended(Instant::now()) {
                 Some(revision) => self.meeting(tx, |core| core.acknowledge(revision)),
@@ -533,23 +519,6 @@ impl Ui {
                 core.set_keep_audio(id, keep_audio)
             });
         }
-    }
-
-    /// Reads this note for the note window, or the newest one.
-    fn read_note(&self, note: Option<NoteId>) {
-        let (Some(saver), Some(app)) = (&self.saver, self.app.clone()) else {
-            return;
-        };
-        let read = move |core: &Core, _: &str| match note {
-            Some(note) => core.note(&note).map(Some),
-            None => core.notes().and_then(|notes| {
-                let newest = notes.first();
-                newest.map(|note| core.note(&note.id)).transpose()
-            }),
-        };
-        saver.save(read, move |note| {
-            app.update(move |ui, _| ui.note.opened(note));
-        });
     }
 
     fn save(

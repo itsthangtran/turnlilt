@@ -1,10 +1,8 @@
 //! The controls and colors that the ordinary windows share. The values come from
 //! docs/design/design-system/tokens.json.
 
-use std::sync::Once;
-
-use rune::tok::{Family, TextStyle};
-use rune::{Color, Cx, El, HasPopup, LineCap, Shape, Tx, col, el, row, text};
+use rune::tok::TextStyle;
+use rune::{Color, Cx, El, HasPopup, LineCap, Shape, Tx, el, row, text};
 
 use crate::app::Ui;
 use crate::theme::{self, Palette};
@@ -110,12 +108,6 @@ const fn style(size: f32, line_height: f32, weight: f32) -> TextStyle {
 pub const LABEL: TextStyle = style(13.0, 18.0, 400.0);
 pub const STRONG: TextStyle = style(13.0, 18.0, 600.0);
 pub const HELP: TextStyle = style(11.0, 15.0, 400.0);
-pub const TIME: TextStyle = TextStyle {
-    features: "'tnum' 1",
-    ..HELP
-};
-pub const SPEAKER: TextStyle = style(12.0, 16.0, 600.0);
-pub const SPEECH: TextStyle = style(14.0, 21.0, 400.0);
 
 /// Puts the keyboard on the first control when the window opens, as AppKit does while Keyboard
 /// navigation is on. It must not be a control that stops, deletes, hides or shares something,
@@ -127,22 +119,6 @@ pub fn focus_first(page: El, key: &'static str) -> El {
         }
     })
 }
-
-/// Adds macOS's serif font, New York. Rune does not find it, because macOS hides it from the list
-/// of fonts. Without it the title is in Georgia.
-pub fn load_serif(tx: &mut Tx) {
-    static LOADED: Once = Once::new();
-    LOADED.call_once(|| {
-        if let Ok(font) = std::fs::read("/System/Library/Fonts/NewYork.ttf") {
-            tx.add_font(font);
-        }
-    });
-}
-
-pub const NOTE_TITLE: TextStyle = TextStyle {
-    family: Family::Named("'.New York', Georgia"),
-    ..style(26.0, 32.0, 600.0)
-};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -289,36 +265,6 @@ pub fn field_problem(problem: &str, colors: &Colors) -> El {
                 .color(colors.base.text_primary)
                 .wrap()
                 .grow(1.0),
-        )
-}
-
-/// Says in a window what happened, and what still works.
-pub fn message(sign: Icon, title: &str, detail: Option<&str>, colors: &Colors) -> El {
-    row()
-        .key("message")
-        .role("status")
-        .w_full()
-        .gap(10.0)
-        .px(14.0)
-        .py(12.0)
-        .radius(6.0)
-        .fill(colors.subtle)
-        .child(icon(sign, colors).mt(2.0))
-        .child(
-            col()
-                .grow(1.0)
-                .child(
-                    text(title)
-                        .font(STRONG)
-                        .color(colors.base.text_primary)
-                        .wrap(),
-                )
-                .children(detail.map(|detail| {
-                    text(detail)
-                        .font(LABEL)
-                        .color(colors.base.text_secondary)
-                        .wrap()
-                })),
         )
 }
 

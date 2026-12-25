@@ -9,9 +9,7 @@ use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
 use turnlilt_core::{Core, State};
 
 use crate::app::Ui;
-use crate::controls::load_serif;
 use crate::launch::LaunchOptions;
-use crate::note_samples::START;
 
 pub type View = fn(&Ui, &mut Cx<Ui>) -> El;
 
@@ -75,7 +73,6 @@ pub fn settle(window: &mut Runtime<Ui>) {
 pub fn window(ui: Ui, view: View, size: (f32, f32), look: Look) -> Runtime<Ui> {
     let mut window = Runtime::new(ui, view, size, Env::new(look.dark, 2.0));
     window.set_system_increased_contrast(look.contrast);
-    window.update(|_, tx| load_serif(tx));
     settle(&mut window);
     window
 }
@@ -126,11 +123,10 @@ pub fn picture(name: &str, view: View, size: (f32, f32), make: fn() -> Ui) {
                 ..HeadlessStepperConfig::default()
             })
             .unwrap();
-        let wall = Duration::from_millis(START.unsigned_abs() + 12 * 60_000);
+        let wall = Duration::from_millis(1_797_243_120_000);
         let runtime = stepper.runtime_mut();
         runtime.set_wall_time(UNIX_EPOCH + wall);
         runtime.set_system_increased_contrast(look.contrast);
-        runtime.update(|_, tx| load_serif(tx));
         let mut frame = stepper.step_and_read_rgba().unwrap();
         for _ in 0..40 {
             frame = stepper.step_and_read_rgba().unwrap();
