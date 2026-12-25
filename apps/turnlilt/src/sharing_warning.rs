@@ -48,11 +48,8 @@ pub fn show_warning(ui: &mut Ui, warning: Option<u64>, tx: &mut Tx) {
     });
 }
 
+/// The core ignores an answer to an earlier question.
 fn answer(ui: &mut Ui, warning: u64, show: bool, tx: &mut Tx) {
-    let shown = ui.warning.as_ref().map(|(shown, _)| *shown);
-    if shown != Some(warning) {
-        return;
-    }
     let event = if show {
         PanelEvent::ConfirmShow { warning }
     } else {
