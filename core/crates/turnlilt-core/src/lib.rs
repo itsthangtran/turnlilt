@@ -3,6 +3,7 @@
 //! A native host opens one [`Core`] per profile and keeps it for the life of the process.
 //! Native clients reach it through `turnlilt-bindings`; this crate never depends on them.
 
+pub mod audio;
 mod error;
 mod placement;
 mod shortcut;
