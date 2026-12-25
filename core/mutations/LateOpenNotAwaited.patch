@@ -1,0 +1,16 @@
+Property: OneCapture
+A new session opens its inputs before the system answers an earlier open.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -901,9 +901,7 @@
+         if !requested {
+             if let Some(source) = possibly_open {
+                 self.not_started(Blocker::InputMayBeOpen { source });
+-            } else if matches!(session.setup, Setup::Saved(_))
+-                && self.earlier.iter().all(|input| input.handle.resolved())
+-            {
++            } else if matches!(session.setup, Setup::Saved(_)) {
+                 for input in &mut session.inputs {
+                     input.open(&mut self.out);
+                 }

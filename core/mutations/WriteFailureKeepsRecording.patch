@@ -1,0 +1,14 @@
+Property: RecordingCanSave
+A failed write does not stop the recording.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -712,7 +712,7 @@
+             return;
+         }
+         session.end_commits(&mut self.out);
+-        if session.stage == Stage::Recording {
++        if session.stage == Stage::Preparing {
+             session.end_capture(EndReason::WriteFailed, now, gates, &mut self.out);
+             self.drop_unready_switch();
+         }

@@ -1,0 +1,18 @@
+Property: GapIsNotIncomplete
+An unconfirmed close of a lost input makes the meeting incomplete.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -838,6 +838,12 @@
+                 input.gap = Some(InputState::Missing);
+             } else {
+                 input.handle = Handle::Unconfirmed(operation);
++                if let Some(session) = &mut self.session
++                    && session.stage == Stage::Recording
++                    && let Some(capture) = &mut session.capture
++                {
++                    capture.complete = false;
++                }
+             }
+             return;
+         }

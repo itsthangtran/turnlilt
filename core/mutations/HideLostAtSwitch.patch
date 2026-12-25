@@ -1,0 +1,16 @@
+Property: PanelFollowsMeeting
+A switch opens a new panel, which forgets a manual Hide.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -495,10 +495,6 @@
+ 
+         let meeting = generation.to_string();
+         let panel = match self.panel.take() {
+-            Some(from) if switched => PanelEvent::MeetingSwitched {
+-                from: from.to_string(),
+-                to: meeting,
+-            },
+             before => {
+                 self.end_panel(before);
+                 PanelEvent::MeetingStarted { meeting }
