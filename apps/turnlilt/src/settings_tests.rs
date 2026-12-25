@@ -7,7 +7,7 @@ use turnlilt_core::Core;
 
 use super::*;
 use crate::app::Request;
-use crate::testing::{assert_nothing_is_cut, picture, saved_ui, state, ui, window, words};
+use crate::testing::{LIGHT, LOOKS, assert_nothing_is_cut, picture, saved_ui, state, ui, window, words};
 
 const TALL: (f32, f32) = (SIZE.0, 320.0);
 
@@ -233,7 +233,7 @@ fn changes_accepted_before_quit_are_saved() {
 #[test]
 fn the_controls_wait_for_the_profile() {
     let profile = tempfile::tempdir().unwrap();
-    let window = window(ui(profile.path()), view, TALL, false);
+    let window = window(ui(profile.path()), view, TALL, LIGHT);
     let controls = window.elements().into_iter();
     let controls: Vec<_> = controls.filter(|it| it.role == "combobox").collect();
     assert_eq!(controls.len(), 3);
@@ -288,8 +288,8 @@ fn every_state_has_its_own_sentence_and_nothing_is_cut() {
     ];
     for ((name, make), sentence) in STATES.into_iter().zip(sentences) {
         assert_eq!(make().problem().as_deref(), sentence, "{name}");
-        for dark in [false, true] {
-            let window = window(make(), view, TALL, dark);
+        for look in LOOKS {
+            let window = window(make(), view, TALL, look);
             assert_nothing_is_cut(&window, TALL.0);
             let shown = words(&window);
             assert!(sentence.is_none_or(|it| shown.iter().any(|word| word == it)));
