@@ -363,6 +363,7 @@ fn two_sources_record_stop_and_save_every_accepted_frame() {
     rig.keep_audio();
     let state = rig.record(Inputs::Both);
     assert!(state.meeting.indicator);
+    assert!(!format!("{state:?}").contains("Weekly Sync"));
     assert_eq!(state.panel.presentation, Presentation::Visible);
 
     rig.play(&BOTH, 3 * SECOND);
@@ -749,7 +750,7 @@ fn a_switch_checks_first_then_saves_one_and_records_the_other() {
         s.meeting.generation == Generation(2) && s.meeting.phase == Phase::Recording
     });
     let title = &state.meeting.meeting.as_ref().unwrap().title;
-    assert_eq!(title, "Design Review");
+    assert_eq!(title.as_str(), "Design Review");
     rig.play(&BOTH, SECOND);
     assert_eq!(rig.stop().0, OutcomeKind::Saved);
     rig.released();

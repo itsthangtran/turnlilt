@@ -11,6 +11,7 @@ mod runtime;
 pub mod session;
 mod shortcut;
 mod store;
+mod text;
 mod visibility;
 
 use std::path::Path;
@@ -28,6 +29,7 @@ use session::{Destination, Event, Generation, MeetingSetup, NoteId, OperationId}
 pub use shortcut::Shortcut;
 use store::Store;
 pub use store::{DATABASE_FILE, KeepAudio, V1_BACKUP_FILE};
+pub use text::UserText;
 pub use visibility::{PanelEvent, PanelState, Presentation};
 
 const MAX_REQUEST_ID_BYTES: usize = 128;
