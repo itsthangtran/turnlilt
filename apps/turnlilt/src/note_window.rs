@@ -16,21 +16,24 @@
 //!   final, every open segment that has words, and every gap, also one that is still open.
 //! - **Revision:** grows with every change within one generation. A view that is not newer is
 //!   dropped. A new generation may begin again.
-//! - **Time:** `start_ns` counts from `Meeting::started_at`, which is also what the store saves as
-//!   the start of the session. Without `started_at` the words are dropped.
-//! - **Segment IDs:** stay the same from the first partial to the stored transcript. Rows are found
-//!   by them, so the text that is read stays in place when the meeting ends.
+//! - **Time:** `start_ns` counts from `Meeting::started_at`. The store saves the same moment, in
+//!   whole milliseconds, as the start of the session. Without `started_at` the words are dropped.
+//! - **Segment IDs:** stay the same from the first partial to the stored transcript, and are unique
+//!   within one session. Rows are found by the number of the session in the note and this ID, so the
+//!   text that is read stays in place when the meeting ends.
 //! - **Wake:** `Core::on_change` when words changed, a few times a second at most. Every call builds
 //!   the rows of the whole meeting again. Only the newest view counts, so any may be left out.
 //! - **End:** the last words come while the phase is still `Stopping`. Nothing is taken after `Idle`.
-//!   The app then reads `Core::note(outcome.saved.note)` once, which must already have every final.
+//!   The app then reads `Core::note(outcome.saved.note)` once, so the last words have to be stored
+//!   before the session is finished, and the outcome published after that. When finishing or
+//!   reading fails, the live words stay on the screen, and a message says that the end may be lost.
 
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use rune::{Cx, El, GrowthSpec, HourCycle, ScrollSpec, Tx, col, row, text};
 use turnlilt_core::notes::{Note, NoteSummary};
-use turnlilt_core::session::{Generation, MeetingState, NoteId, OutcomeKind, Phase};
+use turnlilt_core::session::{Generation, MeetingState, NoteId, Outcome, OutcomeKind, Phase};
 use turnlilt_core::transcript::TranscriptView;
 
 use crate::app::Ui;
@@ -60,6 +63,10 @@ pub struct NotePane {
     /// The newest note is there but cannot be read.
     unreadable: bool,
     live: Option<Live>,
+    /// How the meeting ended whose live words are shown. Dismissing the outcome keeps them.
+    ended: Option<Outcome>,
+    /// The store has not finished the note of that meeting.
+    unfinished: bool,
     rows: Vec<Row>,
     /// Seconds east of UTC, for tests. `None` follows macOS.
     offset: Option<i32>,
@@ -86,6 +93,8 @@ impl NotePane {
         }
         self.state = Some(Arc::clone(state));
         let outcome = new.outcome.as_ref().filter(|_| has_ended)?;
+        self.ended = Some(outcome.clone());
+        note::settle(&mut self.rows);
         (outcome.kind != OutcomeKind::NotSaved).then_some(outcome.saved.note)
     }
 
@@ -93,6 +102,8 @@ impl NotePane {
         self.stored = None;
         self.unreadable = false;
         self.live = None;
+        self.ended = None;
+        self.unfinished = false;
         self.rows.clear();
     }
 
@@ -107,6 +118,13 @@ impl NotePane {
     /// The answer to a request for a note. A meeting that started in between keeps the window.
     pub fn opened(&mut self, note: Result<Option<Note>, CoreError>) {
         if self.records() {
+            return;
+        }
+        let finished = matches!(&note, Ok(Some(note)) if note::is_finished(&note.summary));
+        if let Some(outcome) = self.ended.as_ref().filter(|_| !finished)
+            && self.live.is_some()
+        {
+            self.unfinished = outcome.kind != OutcomeKind::Saved;
             return;
         }
         match note {
@@ -129,9 +147,8 @@ impl NotePane {
                 transcript,
             })
             .collect();
+        self.clear();
         self.rows = note::rows(&parts);
-        self.live = None;
-        self.unreadable = false;
         self.stored = Some(stored.summary);
     }
 
@@ -170,7 +187,11 @@ impl NotePane {
         }
         let outcome = meeting.and_then(|state| state.outcome.as_ref());
         let Some(stored) = &self.stored else {
-            return outcome.map(note::ended_header);
+            let ended = self.ended.as_ref()?;
+            return Some(Header {
+                message: self.unfinished.then(note::unfinished),
+                ..note::ended_header(ended)
+            });
         };
         let outcome = outcome.filter(|it| it.saved.note == stored.id);
         Some(note::stored_header(stored, outcome, clock, now))

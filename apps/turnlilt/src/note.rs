@@ -110,6 +110,17 @@ pub enum SpeechState {
     Unconfirmed,
 }
 
+/// The meeting has ended, so no open words change any more.
+pub fn settle(rows: &mut [Row]) {
+    for row in rows {
+        if let Content::Speech { state, .. } = &mut row.content
+            && *state == SpeechState::Open
+        {
+            *state = SpeechState::Unconfirmed;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Missing {
     pub source: Source,
@@ -314,6 +325,22 @@ pub fn ended_header(outcome: &Outcome) -> Header {
     }
 }
 
+/// Whether the store is done with every session of the note. The next launch finishes the others.
+pub fn is_finished(note: &NoteSummary) -> bool {
+    note.sessions.iter().all(|session| match session.state {
+        SessionState::Saved | SessionState::Recoverable | SessionState::Failed => true,
+        SessionState::Preparing | SessionState::Recording | SessionState::Stopping => false,
+    })
+}
+
+pub fn unfinished() -> Message {
+    Message {
+        sign: Icon::Warning,
+        title: "The end of this meeting may not be saved.".to_owned(),
+        detail: Some("Turnlilt checks this note the next time it opens.".to_owned()),
+    }
+}
+
 /// A saved note. `outcome` is present only right after its meeting ended.
 pub fn stored_header(
     note: &NoteSummary,
@@ -345,10 +372,10 @@ pub fn stored_header(
             title: "This meeting couldn’t be saved.".to_owned(),
             detail: None,
         }),
-        SessionState::Preparing
-        | SessionState::Recording
-        | SessionState::Stopping
-        | SessionState::Saved => None,
+        SessionState::Preparing | SessionState::Recording | SessionState::Stopping => {
+            Some(unfinished())
+        }
+        SessionState::Saved => None,
     });
     let saved = outcome.filter(|_| message.is_none());
     let failed = last.is_some_and(|it| it.state == SessionState::Failed);

@@ -268,4 +268,11 @@ fn an_outcome_names_the_state_only_when_nothing_is_missing() {
         "This meeting couldn’t be saved."
     );
     assert_eq!(failed.empty, "", "nothing says that nobody spoke");
+    for state in [
+        SessionState::Preparing,
+        SessionState::Recording,
+        SessionState::Stopping,
+    ] {
+        assert_eq!(header(state, Some(&outcome)).message, Some(unfinished()));
+    }
 }
