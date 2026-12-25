@@ -93,6 +93,7 @@ export function ciChange(workflow, pinned) {
   const expected = [
     `cmd=(${SUITES.core.command.join(' ')})`,
     `run: ${SUITES.build.command.join(' ')} 2>&1 | tee ci-logs/macos-build.txt`,
+    `${SUITES.capture.command.join(' ')} 2>&1 | tee ci-logs/capture-test.txt`,
     `${SUITES.swift.command.join(' ')} 2>&1 | tee ci-logs/swift-test.txt`,
   ];
   const trimmed = before.map((line) => line.trim().replace(/^- /, ''));
