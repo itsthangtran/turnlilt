@@ -10,6 +10,8 @@
 //! `core/mutations/README.md` maps each action and property of `formal/SessionLifecycle.tla` to
 //! the code here and to its test.
 
+mod coordinator;
 mod types;
 
+pub use coordinator::Coordinator;
 pub use types::*;
