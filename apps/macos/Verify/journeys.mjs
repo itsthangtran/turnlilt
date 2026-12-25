@@ -14,6 +14,7 @@ const SWITCH_NOW = 'Switch Without Asking';
 const switchItem = (title) => `Switch to ${title}…`;
 const RECORDING = /^Recording · (?:under 1|\d+) min$/;
 const SAVED = /^Saved · (?:under 1|\d+) min$/;
+const KEPT_AUDIO = 'Audio of an earlier recording is still on this Mac without its meeting · under 1 MB.';
 const IDLE_MENU = [SETTINGS, QUIT];
 const DEFAULT_MODIFIERS = '⌃⇧⌘  Control-Shift-Command';
 const conflict = (letter) => `⌃⇧⌘${letter} is used by macOS or another app. Choose another shortcut in Settings.`;
@@ -377,6 +378,32 @@ export const JOURNEYS = {
     },
   },
 
+  'cut-off-meeting': {
+    summary: 'After a crash while recording, the menu says once how much was saved, and names audio that no meeting shows.',
+    async run(t) {
+      const profile = t.profile('profile');
+      const crashed = t.launch(profile, { sample: true });
+      const seen = await t.act(crashed, menu('Next Reply'));
+      t.check('records', recordingMenu(seen.now.menu, HIDE), 'the meeting records');
+      await t.wait(4); // The core saves every second.
+      await t.kill(crashed);
+      const audio = `${profile}/media/${'0'.repeat(32)}-mic.caf`;
+      t.makeDir(`${profile}/media`);
+      t.writeFile(audio, 'audio');
+      const again = t.launch(profile);
+      const { menu: items } = await t.step(again, 'inspect');
+      const told = notices(items);
+      t.check('cut-off-told', /^An earlier meeting stopped at \d:\d\d\. Everything before that is saved\.$/.test(told[0]), 'the menu says when the meeting was cut off');
+      t.check('audio-told', same(told.slice(1), [KEPT_AUDIO]), `the menu says "${KEPT_AUDIO}"`);
+      t.check('not-actions', told.every((title) => enabled(items, title) === false) && enabled(items, SETTINGS), 'neither is offered as an action, and Settings works');
+      await t.quit(again);
+      const last = t.launch(profile);
+      t.check('told-once', same(notices((await t.step(last, 'inspect')).menu), [KEPT_AUDIO]), 'only the audio is named again');
+      await t.quit(last);
+      t.check('audio-kept', t.exists(audio), 'the audio is still there');
+    },
+  },
+
   quit: {
     summary: 'Quit in the menu ends the process and releases the profile.',
     async run(t) {
@@ -671,6 +698,7 @@ export const FAULTS = {
   'dim-problem': { journey: 'profile-unusable', check: 'error-readable' },
   'damaged-store-replaced': { journey: 'profile-unreadable', check: 'error-shown' },
   'shared-profile': { journey: 'profile-in-use', check: 'in-use-shown' },
+  'silent-cut-off': { journey: 'cut-off-meeting', check: 'cut-off-told' },
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
   'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
   'unread-sentence': { journey: 'readable-samples', check: 'light-three-complete' },

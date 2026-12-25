@@ -380,6 +380,17 @@ class Journey {
     }
   }
 
+  async wait(seconds) {
+    await sleep(seconds * 1000);
+    throwIfInterrupted();
+  }
+
+  /** Ends the process at once, as a crash does. */
+  async kill(app) {
+    app.kill('SIGKILL');
+    await app.done;
+  }
+
   /** Quits from the menu. A crash, a signal or a hang is a failure. */
   async quit(app) {
     await this.step(app, 'quit');

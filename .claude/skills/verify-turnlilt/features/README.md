@@ -34,4 +34,4 @@ Each file has a title, one paragraph on what the user sees, and four sections in
 - [Suggestions panel](panel.md) covers recording, placement, size, Hide, Show, Stop, sharing and the keyboard focus of a call.
 - [Preferences](preferences.md) covers the Hide shortcut, conflicts, failed saves and profiles from an older version.
 - [Launch and quit](launch-and-quit.md) covers the first menu, no window or Dock icon, and Quit.
-- [Profile errors](profile-errors.md) covers a profile that cannot be opened, cannot be read or is already in use.
+- [Profile errors](profile-errors.md) covers a profile that cannot be opened, cannot be read or is already in use, and recordings that a crash left behind.
