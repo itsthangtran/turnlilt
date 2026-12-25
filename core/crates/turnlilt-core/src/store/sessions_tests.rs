@@ -837,3 +837,19 @@ fn requests_that_do_not_fit_the_session_are_refused() {
         "refusals store nothing"
     );
 }
+
+/// For the tests of the runtime.
+impl Store {
+    /// The committed offset of this source in the newest session.
+    pub(crate) fn committed(&self, source: Source) -> u64 {
+        let query = "SELECT committed FROM session_inputs JOIN sessions ON id = session_id
+             WHERE source = ?1 ORDER BY sessions.rowid DESC LIMIT 1";
+        let committed = self.conn.query_row(query, [source], |row| row.get(0));
+        i64::cast_unsigned(committed.unwrap())
+    }
+
+    /// Makes every write fail, as on a full disk.
+    pub(crate) fn fail_writes(&self, fail: bool) {
+        self.conn.pragma_update(None, "query_only", fail).unwrap();
+    }
+}
