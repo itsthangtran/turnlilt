@@ -62,7 +62,7 @@ The [TablePro spike](../references.md#tablepro-shared-core-and-native-clients) m
 
 ## ADR-012: Replace the Swift interface with Rune
 
-**Accepted 2026-12-25 by the owner. Not yet true on `main`, which still ships the Swift app.** Within M1, write the Mac interface in Rust with [Rune](https://github.com/anomalyco/rune), a pre-release Rust interface framework. This supersedes the Swift and SwiftUI choice in ADR-001, the separate native interface in ADR-010, and the bindings and audio transport comparison in ADR-011.
+**Accepted by owner decision of 2026-12-25. Not yet true on `main`, which still ships the Swift app.** Within M1, write the Mac interface in Rust with [Rune](https://github.com/anomalyco/rune), a pre-release Rust interface framework. This supersedes the Swift and SwiftUI choice in ADR-001, the separate native interface in ADR-010, and the bindings and audio transport comparison in ADR-011.
 
 The reasons are that agents can build and check the interface headlessly, that the product uses one language, that a path to Windows and Linux opens later, and the look. The costs are an API that can change without notice, custom-drawn controls that must earn accessibility and native behavior, repeating S01, and a later M1.
 
@@ -73,13 +73,16 @@ The reasons are that agents can build and check the interface headlessly, that t
 - Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
 - M1 has no Windows or Linux app.
 
-**Three parts use AppKit or Carbon from Rust, not Rune.** Settings and the main window use Rune.
+**The live panel is an AppKit window written in Rust.** The menu bar item, Settings and the main window use Rune.
 
-- **The live panel.** Rune reports an element as focused only while its window is the key window, and the panel never is, so VoiceOver could not learn that Hide or Stop has focus. The source shows this and a hosted probe on macOS 15 agreed. In the source, Rune also does not report when assistive technology moves the window, so that position would not be saved. Pressing a button and speed were not the problem. Move the panel to Rune only when the journeys show both behaviors in a window that is never key.
-- **The menu bar item and its menu.** Rune's menu dims a disabled line, and the line that explains a problem needs a contrast of 7:1.
-- **The global shortcut.** It uses Carbon.
+A Rune panel met the limits set for its probe on a hosted macOS 15.8.3 runner. Its buttons were in the accessibility tree, a press reached its action within 9 ms, and hiding, showing and stopping took at most 45 ms. The app was never active and the panel never key. Two behaviors that S01 requires still rule it out, because Rune cannot serve them in a window that is never key:
 
-Not proven yet: focus in an ordinary Rune window, and anything beside a fullscreen call.
+- It reports every element as not focused, so VoiceOver could not learn that Hide or Stop has focus. The source shows this and the probe agreed.
+- It does not report a move made by assistive technology, so that position would not be saved. This comes from the source and was not measured.
+
+The panel may move to Rune once the journeys that drive the app from outside show both behaviors.
+
+Not proven yet: focus in an ordinary Rune window, anything beside a fullscreen call, and the menu's problem line. Rune's menu dims a disabled line, and that line needs a contrast of 7:1.
 
 Known limits at the pinned commit:
 
