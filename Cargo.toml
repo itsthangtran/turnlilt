@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core/crates/turnlilt-core", "core/crates/turnlilt-bindings"]
+members = ["core/crates/turnlilt-core", "core/crates/turnlilt-bindings", "apps/turnlilt"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,8 @@ publish = false
 turnlilt-core = { path = "core/crates/turnlilt-core" }
 rusqlite = { version = "0.44", features = ["bundled"] }
 uniffi = "0.33"
+# Pre-release. Update only on purpose, to another full commit of `dev`.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
 tempfile = "3.27"
 
 [profile.release]

@@ -1,0 +1,77 @@
+[package]
+name = "turnlilt-app"
+description = "The Turnlilt Mac app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "turnlilt_app"
+
+[[bin]]
+name = "Turnlilt"
+path = "src/main.rs"
+
+# Only the modules in src/platform allow it, each with a reason.
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+turnlilt-core.workspace = true
+# No default features: they bring media, web, image codecs and developer tools. Fonts come from the system.
+rune = { workspace = true, features = [
+    "aat",
+    "accessibility",
+    "desktop-shell",
+    "metal-backend",
+    "text-edit",
+    "text-full",
+    "uber-shaders",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+# Only the classes in use. All of them together would also link CloudKit.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSGraphics",
+    "NSImage",
+    "NSImageView",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSText",
+    "NSTextField",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSObject",
+    "NSOperation",
+    "NSString",
+    "block2",
+    "objc2-core-foundation",
+] }
+
+[dev-dependencies]
+rune = { workspace = true, features = ["headless"] }
+tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+block2 = "0.6.2"
+libc = "0.2"
