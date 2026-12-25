@@ -3,7 +3,7 @@ Start asks for permission for both inputs although one was selected.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -513,7 +513,7 @@
+@@ -519,7 +519,7 @@
          self.out.push(Effect::CheckInputs {
              operation: check,
              generation,
