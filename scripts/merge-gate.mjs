@@ -1387,6 +1387,8 @@ function selfTest() {
         expect(JSON.stringify(said) === JSON.stringify(output), `said: ${said.join(' ')}`);
       });
     }
+    // A pull request that breaks the list fails here, before the gate on main refuses every manifest.
+    test('suite list of this checkout', () => parseSuites(fs.readFileSync(path.join(import.meta.dirname, '..', SUITE_LIST), 'utf8')));
     test('manifest pass without a finish time after a fail', (world) => {
       delete world.manifest.finishedAt;
       saveManifest(world);

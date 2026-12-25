@@ -90,8 +90,8 @@ export function ciChange(workflow, pinned) {
   const at = now.findIndex((line, i) => line !== before[i]);
   if (at >= 0 || now.length !== before.length) {
     const line = (now[at] || before[at < 0 ? now.length : at] || 'the end').trim();
-    return `ci.yml changed what the jobs core and macos-app run, at "${line}". Check that SUITES and CI_ENV in `
-      + `apps/macos/Verify/suites.mjs still repeat it, then update ${PINNED} with: apps/macos/scripts/verify.sh ci-commands`;
+    return `ci.yml changed what the jobs core and macos-app run, at "${line}". Check that suites.json and CI_ENV in `
+      + `suites.mjs, both in apps/macos/Verify, still repeat it, then update ${PINNED} with: apps/macos/scripts/verify.sh ci-commands`;
   }
   const env = Object.entries(CI_ENV).map(([name, value]) => `  ${name}: ${/^\d+$/.test(value) ? `"${value}"` : value}\n`).join('');
   const expected = [
@@ -103,5 +103,5 @@ export function ciChange(workflow, pinned) {
   ];
   const trimmed = before.map((line) => line.trim().replace(/^- /, ''));
   return pinned.startsWith(`env:\n${env}defaults:\n`) && expected.every((line) => trimmed.includes(line)) ? null
-    : `SUITES or CI_ENV in apps/macos/Verify/suites.mjs differ from ${PINNED}; make them repeat its commands and environment`;
+    : `suites.json or CI_ENV in suites.mjs, both in apps/macos/Verify, differ from ${PINNED}; make them repeat its commands and environment`;
 }

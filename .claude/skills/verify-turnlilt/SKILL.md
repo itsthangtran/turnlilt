@@ -96,12 +96,12 @@ To cover a new behavior:
 
 `launch` requires that no window is open.
 
-The commands for the build and tests are in `apps/macos/Verify/suites.mjs`. `ci-commands.txt` next to it is the reviewed
+The commands for the build and tests are in `apps/macos/Verify/suites.json`. `ci-commands.txt` next to it is the reviewed
 copy of every command and environment in the `core` and `macos-app` jobs. A complete run exits 2 when `ci.yml` differs from
 it. Other jobs, comments and action versions do not count. After such a change:
 
-1. Decide whether a complete run must repeat the new command. If so, change `SUITES` or `CI_ENV`, and add a fault to
-   `SUITE_FAULTS` for a new suite.
+1. Decide whether a complete run must repeat the new command. If so, change `suites.json`, or `CI_ENV` in `suites.mjs`, and
+   add a fault to `SUITE_FAULTS` for a new suite. A suite that runs tests has the kind `test`, any other `command`.
 2. Update the copy: `apps/macos/scripts/verify.sh ci-commands > apps/macos/Verify/ci-commands.txt`.
 3. Run `self-test`.
 
