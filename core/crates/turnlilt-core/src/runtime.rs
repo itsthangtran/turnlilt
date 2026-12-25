@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::audio::{CaptureInput, Gate, InputEvent, InputProblem, Report};
 use crate::placement::Placement;
 use crate::session::{
-    Coordinator, Effect, Event, Gates, Generation, MeetingState, OutcomeKind, Source,
+    Coordinator, Effect, Event, Gates, Generation, MeetingState, OutcomeKind, Phase, Source,
 };
 use crate::store::Store;
 use crate::visibility::Visibility;
@@ -155,7 +155,12 @@ impl Shared {
                 Effect::Panel(event) => {
                     panel = Some(lock(&self.panel).visibility.apply(event));
                 }
-                Effect::Publish(state) => meeting = Some(state),
+                Effect::Publish(state) => {
+                    if state.phase == Phase::Idle {
+                        let _ = self.work.send(Work::Idle);
+                    }
+                    meeting = Some(state);
+                }
                 Effect::ReadyToQuit => may_exit = true,
                 Effect::EndCommits { generation } => {
                     self.commits_ended
@@ -334,3 +339,6 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<JoinHandle<
 fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
+
+#[cfg(test)]
+mod tests;

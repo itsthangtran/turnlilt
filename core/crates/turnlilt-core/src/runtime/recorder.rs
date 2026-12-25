@@ -12,8 +12,7 @@ use super::{NO_LEVEL, Shared, nanos};
 use crate::audio::{CaptureInput, Consumer, InputEvent, InputProblem};
 use crate::lock;
 use crate::session::{
-    Blocker, Cutoff, Destination, Effect, Event, Generation, Inputs, OperationId, Phase, SessionId,
-    Source,
+    Blocker, Cutoff, Destination, Effect, Event, Generation, Inputs, OperationId, SessionId, Source,
 };
 use crate::store::{KeepAudio, Overflow};
 
@@ -29,6 +28,8 @@ pub(crate) enum Work {
     Effect(Effect),
     Input(Owner, InputEvent),
     Done(Done),
+    /// Nothing prepares or records any more.
+    Idle,
     /// The Mac woke, or a clock moved.
     Woke,
     End,
@@ -123,14 +124,12 @@ impl Recorder {
                 Ok(Work::Effect(effect)) => self.perform(effect),
                 Ok(Work::Input(owner, event)) => self.input_event(owner, event),
                 Ok(Work::Done(done)) => self.done(done),
+                Ok(Work::Idle) => self.release_unopened(),
                 Ok(Work::Woke) => self.next_expiry = self.shared.platform.now(),
                 Err(RecvTimeoutError::Timeout) => {}
             }
             self.pass_time();
             self.read();
-            if self.shared.state().meeting.phase == Phase::Idle {
-                self.release_unopened();
-            }
         }
     }
 
