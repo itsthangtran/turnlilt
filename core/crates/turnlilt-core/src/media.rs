@@ -5,6 +5,10 @@
 //!
 //! Every operation works only on a regular file with a name that Turnlilt gives out, directly in
 //! the media folder. It follows no link, and it checks again each time.
+//!
+//! Known limit: another program of the same user could replace the folder or a file between that
+//! check and a deletion. Creating a file has no such moment for the file itself, only for the
+//! folder. Closing it needs file calls relative to an open folder, which std does not offer yet.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
