@@ -6,6 +6,7 @@
 mod error;
 mod media;
 mod placement;
+mod runtime;
 pub mod session;
 mod shortcut;
 mod store;
@@ -20,6 +21,8 @@ use std::thread::{self, JoinHandle, ThreadId};
 pub use error::{CoreError, ErrorCode};
 use placement::Placement;
 pub use placement::{Display, PanelPlacement, Rect, RelativeBounds};
+use runtime::Runtime;
+pub use runtime::{CaptureHost, MeetingUpdate};
 pub use shortcut::Shortcut;
 use store::Store;
 pub use store::{DATABASE_FILE, KeepAudio, V1_BACKUP_FILE};
@@ -44,12 +47,21 @@ pub trait PreferencesObserver: Send + Sync {
     fn preferences_changed(&self, preferences: Preferences);
 }
 
+/// Receives every change of the meeting in revision order on the core's event thread.
+pub trait MeetingObserver: Send + Sync {
+    fn meeting_changed(&self, update: MeetingUpdate);
+    /// The app may exit now. Follows [`session::Event::Quit`] once.
+    fn ready_to_quit(&self);
+}
+
 pub struct Core {
     store: Mutex<Store>,
     /// Separate from the store and never held during a write, so that Hide does not wait for the
     /// disk. Lock the store first when both are needed.
-    panel: Mutex<Panel>,
-    events: Option<Sender<Preferences>>,
+    panel: Arc<Mutex<Panel>>,
+    /// `None` only while the core is dropped, like `events`.
+    runtime: Option<Runtime>,
+    events: Option<Sender<Notice>>,
     delivery: Arc<Delivery>,
     event_thread: Option<JoinHandle<()>>,
 }
@@ -59,7 +71,20 @@ struct Panel {
     placement: Placement,
 }
 
-type Observers = Vec<(u64, Arc<dyn PreferencesObserver>)>;
+/// What the event thread delivers.
+enum Notice {
+    Preferences(Preferences),
+    Meeting(Box<MeetingUpdate>),
+    ReadyToQuit,
+}
+
+#[derive(Clone)]
+enum Observer {
+    Preferences(Arc<dyn PreferencesObserver>),
+    Meeting(Arc<dyn MeetingObserver>),
+}
+
+type Observers = Vec<(u64, Observer)>;
 
 #[derive(Default)]
 struct Delivery {
@@ -85,12 +110,15 @@ impl Core {
             })
             .map_err(|_| CoreError::new(ErrorCode::CoreUnavailable))?;
         let _ = delivery.thread.set(event_thread.thread().id());
+        let panel = Arc::new(Mutex::new(Panel {
+            visibility: Visibility::default(),
+            placement,
+        }));
+        let runtime = Runtime::new(Arc::clone(&panel), events.clone())?;
         Ok(Self {
             store: Mutex::new(store),
-            panel: Mutex::new(Panel {
-                visibility: Visibility::default(),
-                placement,
-            }),
+            panel,
+            runtime: Some(runtime),
             events: Some(events),
             delivery,
             event_thread: Some(event_thread),
@@ -137,7 +165,7 @@ impl Core {
             change(&mut store).map_err(|error| error.with_request(request_id))?;
         if changed && let Some(events) = &self.events {
             // Queued under the store lock so events keep commit order; delivered without it.
-            let _ = events.send(preferences.clone());
+            let _ = events.send(Notice::Preferences(preferences.clone()));
         }
         Ok(preferences)
     }
@@ -159,7 +187,35 @@ impl Core {
         lock(&self.panel).placement.moved(displays, frame)
     }
 
+    /// Connects the app to its devices. Without it a meeting cannot start. Returns false if it was
+    /// connected already.
+    pub fn attach_capture(&self, host: Arc<dyn CaptureHost>) -> bool {
+        self.runtime().attach(host)
+    }
+
+    pub fn meeting(&self) -> MeetingUpdate {
+        self.runtime().update()
+    }
+
+    /// Applies one user action, device result or observation and returns what to show now. Never
+    /// waits for the disk or a device.
+    pub fn meeting_event(&self, event: session::Event) -> MeetingUpdate {
+        self.runtime().apply(event)
+    }
+
+    fn runtime(&self) -> &Runtime {
+        self.runtime.as_ref().expect("only taken by drop")
+    }
+
     pub fn subscribe(&self, observer: Arc<dyn PreferencesObserver>) -> Subscription {
+        self.observe(Observer::Preferences(observer))
+    }
+
+    pub fn subscribe_meeting(&self, observer: Arc<dyn MeetingObserver>) -> Subscription {
+        self.observe(Observer::Meeting(observer))
+    }
+
+    fn observe(&self, observer: Observer) -> Subscription {
         let id = self.delivery.next_id.fetch_add(1, Ordering::Relaxed);
         lock(&self.delivery.observers).push((id, observer));
         Subscription {
@@ -172,6 +228,7 @@ impl Core {
 impl Drop for Core {
     /// Delivers queued events, then stops the event thread before the store closes.
     fn drop(&mut self) {
+        drop(self.runtime.take());
         drop(self.events.take());
         if let Some(event_thread) = self.event_thread.take()
             && event_thread.thread().id() != thread::current().id()
@@ -215,8 +272,8 @@ impl Drop for Subscription {
     }
 }
 
-fn deliver(delivery: &Delivery, events: Receiver<Preferences>) {
-    for preferences in events {
+fn deliver(delivery: &Delivery, events: Receiver<Notice>) {
+    for notice in events {
         let _in_flight = lock(&delivery.in_flight);
         let observers = lock(&delivery.observers).clone();
         for (id, observer) in observers {
@@ -224,7 +281,16 @@ fn deliver(delivery: &Delivery, events: Receiver<Preferences>) {
                 .iter()
                 .any(|(live, _)| *live == id);
             if subscribed {
-                observer.preferences_changed(preferences.clone());
+                match (observer, &notice) {
+                    (Observer::Preferences(observer), Notice::Preferences(preferences)) => {
+                        observer.preferences_changed(preferences.clone());
+                    }
+                    (Observer::Meeting(observer), Notice::Meeting(update)) => {
+                        observer.meeting_changed((**update).clone());
+                    }
+                    (Observer::Meeting(observer), Notice::ReadyToQuit) => observer.ready_to_quit(),
+                    _ => {}
+                }
             }
         }
     }
