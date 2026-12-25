@@ -9,24 +9,12 @@ export const SUITES = {
   swift: { log: 'swift-tests.log', command: ['swift', 'test', '--package-path', 'apps/macos'], count: countSwift, needs: 'build' },
 };
 
+/** The variables a run keeps from its caller. Any other could change a compiler, a flag or a test. */
+const KEPT = ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG'];
+export const cleanEnv = (env) => Object.fromEntries(KEPT.filter((name) => env[name] !== undefined).map((name) => [name, env[name]]));
+
 /** The environment that ci.yml sets for every job. */
 export const CI_ENV = { CARGO_TERM_COLOR: 'never', CARGO_INCREMENTAL: '0', RUST_BACKTRACE: '1' };
-
-/** The lines of ci.yml that this file repeats. */
-const CI_LINES = [
-  `run: ${SUITES.build.command.join(' ')} 2>&1 | tee ci-logs/macos-build.txt`,
-  `cmd=(${SUITES.core.command.join(' ')})`,
-  `${SUITES.swift.command.join(' ')} 2>&1 | tee ci-logs/swift-test.txt`,
-  ...Object.entries(CI_ENV).map(([name, value]) => `${name}: ${/^\d+$/.test(value) ? `"${value}"` : value}`),
-];
-const TEST_OR_BUILD = /\b(?:cargo (?:test|nextest)|swift test|xcodebuild test)\b|\/scripts\/\S+\.sh\b/g;
-
-/** Whether ci.yml still runs exactly these commands. If not, a local result proves something else. */
-export function matchesCi(workflow) {
-  const lines = workflow.split('\n').map((line) => line.trim().replace(/^- /, ''));
-  return CI_LINES.every((line) => lines.filter((other) => other === line).length === 1)
-    && lines.filter((line) => !line.startsWith('#')).join('\n').match(TEST_OR_BUILD).length === Object.keys(SUITES).length;
-}
 
 const sum = (numbers) => numbers.reduce((total, number) => total + Number(number), 0);
 
@@ -83,10 +71,14 @@ export function judge(id, code, output) {
   return { outcome: failed ? 'fail' : 'pass', ...(failed && { failedCheck: failed[0] }), ...counts, log };
 }
 
-// Each fault is patches/<name>.patch. It must make `suite` fail at exactly `check`. The tests are new
-// files, so that a change to the real ones does not break the patch.
+// Each fault is patches/<name>.patch, or `patch`. It must make `suite` fail at exactly `check`. The
+// tests are new files, so that a change to the real ones does not break the patch. With `stale`, the
+// suite first passes without the patch. The patched file then returns with its old time, as after
+// restoring a backup, so Cargo would reuse the products of the good source.
 export const SUITE_FAULTS = {
   'broken-build': { suite: 'build', check: 'command-succeeded' },
+  'stale-core-in-app': { suite: 'build', check: 'command-succeeded', patch: 'broken-core', stale: true },
+  'stale-core-in-tests': { suite: 'core', check: 'tests-ran', patch: 'broken-core', stale: true },
   'failing-core-test': { suite: 'core', check: 'none-failed' },
   'ignored-core-test': { suite: 'core', check: 'none-skipped' },
   'no-core-tests': { suite: 'core', check: 'tests-ran' },

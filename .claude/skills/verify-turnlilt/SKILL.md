@@ -28,6 +28,14 @@ commands. The merge gate can then accept a commit when GitHub had no macOS runne
 test fails the run, and so do no tests at all and a summary that cannot be read. The journeys then do not start. A run with
 names skips these tests and proves nothing about them.
 
+Every build starts without earlier products of our own code, because Cargo would accept a restored file with an old time.
+Builds and tests get only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR` and `LANG` from your shell. Rust must have the version
+in `rust-toolchain.toml`. The manifest records the Xcode version, which the repository does not pin. A complete run also
+exits 2 when Git hides a change, an ignored file is among the sources, or a Cargo configuration outside the commit applies.
+
+Local results do not cover ad hoc signing. The runner signs with the Apple Development identity and CI signs ad hoc, so a
+change that breaks only ad hoc signing shows up in the next hosted run.
+
 `run` needs no setup. It starts Turnlilt with an empty temporary profile and treats it as ready when Settings is usable or
 the menu shows a problem. The Mac must have one Apple Development
 identity; with several, set `TURNLILT_SIGN_IDENTITY` to the certificate SHA-1. Never print that value.
@@ -88,8 +96,14 @@ To cover a new behavior:
 
 `launch` requires that no window is open.
 
-The commands for the build and tests are in `apps/macos/Verify/suites.mjs`. A complete run exits 2 when `ci.yml` runs
-something else. Change both together, and add a fault to `SUITE_FAULTS` for a new suite.
+The commands for the build and tests are in `apps/macos/Verify/suites.mjs`. `ci-commands.txt` next to it is the reviewed
+copy of every command and environment in the `core` and `macos-app` jobs. A complete run exits 2 when `ci.yml` differs from
+it. Other jobs, comments and action versions do not count. After such a change:
+
+1. Decide whether a complete run must repeat the new command. If so, change `SUITES` or `CI_ENV`, and add a fault to
+   `SUITE_FAULTS` for a new suite.
+2. Update the copy: `apps/macos/scripts/verify.sh ci-commands > apps/macos/Verify/ci-commands.txt`.
+3. Run `self-test`.
 
 Never weaken a check or repeat a failed run to get a pass. Report the failure with its check name.
 

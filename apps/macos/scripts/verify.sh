@@ -9,6 +9,7 @@
 #   apps/macos/scripts/verify.sh faults [name...]    # prove that the tests and journeys catch planted faults
 #   apps/macos/scripts/verify.sh self-test           # prove that cleanup, capture and count checks work
 #   apps/macos/scripts/verify.sh list                # journey, group and fault names
+#   apps/macos/scripts/verify.sh ci-commands         # what ci.yml runs on a Mac, for ci-commands.txt
 #
 # Only a complete run records the results that can stand in for a hosted macOS job.
 #

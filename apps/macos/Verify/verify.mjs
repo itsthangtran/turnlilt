@@ -7,6 +7,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+import { ciChange, hiddenChange, macCommands } from './checkout.mjs';
 import { FAULTS, GROUPS, JOURNEYS } from './journeys.mjs';
 import {
   EnvironmentProblem, Interrupted, LOCK, SESSION, appsInside, capture, handleSignals, must, processes, removeDir,
@@ -15,7 +16,11 @@ import {
 import { firstLineContrast, hasContent, isDark } from './screenshot.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { selfTest } from './self-test.mjs';
-import { CI_ENV, SUITES, SUITE_FAULTS, judge, matchesCi } from './suites.mjs';
+import { CI_ENV, SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
+
+const { TURNLILT_SIGN_IDENTITY, TURNLILT_VERIFY_TMP } = process.env;
+// Before anything starts, so that Git, the compilers, the tests and the apps all get this one.
+process.env = cleanEnv(process.env);
 
 const VERIFY = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE = path.dirname(VERIFY);
@@ -72,9 +77,8 @@ function sourceState() {
 function signingIdentity() {
   const found = must('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'])
     .split('\n').filter((line) => line.includes('"Apple Development:')).map((line) => /[0-9A-F]{40}/.exec(line)[0]);
-  const chosen = process.env.TURNLILT_SIGN_IDENTITY;
-  if (chosen) {
-    if (found.includes(chosen.toUpperCase())) return chosen;
+  if (TURNLILT_SIGN_IDENTITY) {
+    if (found.includes(TURNLILT_SIGN_IDENTITY.toUpperCase())) return TURNLILT_SIGN_IDENTITY;
     throw new EnvironmentProblem('TURNLILT_SIGN_IDENTITY is not the SHA-1 of an available Apple Development identity');
   }
   if (found.length === 1) return found[0];
@@ -101,11 +105,28 @@ async function build(label, command, args, log, extraEnv) {
   }
 }
 
+/**
+ * Removes what earlier builds of our own code left. Cargo compares file times, so a restored file with
+ * an old time would pass with the products of another source. Third-party crates stay.
+ */
+async function removeProducts(root, extraEnv) {
+  // Without `--release`, Cargo cleans the debug products only.
+  for (const profile of [[], ['--release']]) {
+    const { code } = await start('cargo', ['clean', '--locked', ...profile, '-p', 'turnlilt-core', '-p', 'turnlilt-bindings'],
+      { cwd: root, env: { ...process.env, ...extraEnv } }).done;
+    throwIfInterrupted();
+    if (code !== 0) throw new EnvironmentProblem('cargo clean failed; check Cargo.toml and Cargo.lock');
+  }
+}
+
 /** Runs one suite in `root` and returns its entry for `results`. */
 async function runSuite(id, root, evidence, extraEnv) {
   const { command: [name, ...args], log } = SUITES[id];
   const file = path.join(evidence, log);
   const startedAt = Date.now();
+  // The Swift tests use the core that the build before them has just made.
+  if (id !== 'swift') await removeProducts(root, extraEnv);
+  if (id === 'build') fs.rmSync(path.join(root, 'apps/macos/.build'), { recursive: true, force: true });
   const code = await logged(name.includes('/') ? path.join(root, name) : name, args, file, { ...CI_ENV, ...extraEnv }, root);
   const result = judge(id, code, fs.readFileSync(file, 'utf8'));
   const counts = result.passed === undefined ? ''
@@ -178,6 +199,7 @@ function copySource(patches, identity) {
 /** Builds a patched copy of the source and returns its app. */
 async function buildPatched(name, patches, identity, log) {
   const { copy, buildEnv } = copySource(patches, identity);
+  await removeProducts(copy, buildEnv);
   await build(name, path.join(copy, 'apps/macos/scripts/build.sh'), [], log, buildEnv);
   const app = path.join(SESSION, 'apps', name, 'Turnlilt.app');
   fs.mkdirSync(path.dirname(app), { recursive: true });
@@ -428,11 +450,19 @@ async function runJourney(id, app, evidence) {
 
 function toolVersions() {
   const first = (pattern, output) => pattern.exec(output)?.[1] ?? 'unknown';
+  const rust = first(/^rustc (\S+)/, must('rustc', ['-V'], { cwd: ROOT }));
+  const pinned = first(/^channel = "(.+)"$/m, fs.readFileSync(path.join(ROOT, 'rust-toolchain.toml'), 'utf8'));
+  if (rust !== pinned || first(/^cargo (\S+)/, must('cargo', ['-V'], { cwd: ROOT })) !== pinned) {
+    throw new EnvironmentProblem(`rustc and cargo must be ${pinned}, as rust-toolchain.toml says; look for a rustup override or another Rust in PATH`);
+  }
+  // The repository pins no Xcode, so its version is recorded. PATH must not lead to another Swift.
+  const swift = must('/usr/bin/xcrun', ['swift', '--version']);
+  if (must('swift', ['--version']) !== swift) throw new EnvironmentProblem('the swift in PATH is not the one of the selected Xcode');
   return {
     macos: `${must('/usr/bin/sw_vers', ['-productVersion']).trim()} (${must('/usr/bin/sw_vers', ['-buildVersion']).trim()})`,
     xcode: must('/usr/bin/xcodebuild', ['-version']).trim().replace(/^Xcode (\S+)\nBuild version (\S+)$/, '$1 ($2)'),
-    swift: first(/Swift version (\S+)/, must('/usr/bin/xcrun', ['swift', '--version'])),
-    rust: first(/^rustc (\S+)/, must('rustc', ['-V'], { cwd: ROOT })),
+    swift: first(/Swift version (\S+)/, swift),
+    rust,
     architecture: process.arch,
   };
 }
@@ -593,13 +623,16 @@ async function runJourneys(ids, manifest, evidence, identity) {
   return manifest.journeys.every((result) => result.outcome === 'pass');
 }
 
+const workflow = () => fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+
 const run = (ids) => recorded('run', async (manifest, evidence) => {
   manifest.fullSet = ids.length === Object.keys(JOURNEYS).length;
+  if (manifest.fullSet) {
+    const problem = hiddenChange(ROOT, INPUTS) ?? ciChange(workflow(), fs.readFileSync(path.join(VERIFY, 'ci-commands.txt'), 'utf8'));
+    if (problem) throw new EnvironmentProblem(problem);
+  }
   checkOtherCopies();
   const identity = signingIdentity();
-  if (manifest.fullSet && !matchesCi(fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8'))) {
-    throw new EnvironmentProblem('ci.yml no longer runs the commands that a complete run repeats; update suites.mjs');
-  }
   const results = { build: await buildApps(identity, evidence) };
   // Only a complete run may stand in for the hosted jobs, so no other manifest has `results`.
   if (manifest.fullSet) manifest.results = results;
@@ -623,11 +656,29 @@ async function failJourney(id, identity, evidence) {
   return (await runJourney(journey, app, path.join(evidence, id))).failedCheck ?? null;
 }
 
+/** Runs `suite` on the unpatched files, then puts the patched ones back with their old times. */
+async function buildUnpatched(suite, copy, evidence, buildEnv) {
+  const patched = sourceFiles().flatMap((file) => {
+    const [original, target] = [path.join(ROOT, file), path.join(copy, file)];
+    const [good, bad] = [fs.readFileSync(original), fs.readFileSync(target)];
+    return good.equals(bad) ? [] : [{ target, good, bad, times: fs.statSync(target) }];
+  });
+  for (const { target, good } of patched) fs.writeFileSync(target, good);
+  if (!Object.values(await runSuites([suite], copy, evidence, buildEnv)).every(passes)) {
+    throw new EnvironmentProblem(`the unpatched ${suite} failed`);
+  }
+  for (const { target, bad, times } of patched) {
+    fs.writeFileSync(target, bad);
+    fs.utimesSync(target, times.atime, times.mtime);
+  }
+}
+
 /** Runs the fault's suite in a copy with the fault. What the suite needs must still pass. */
 async function failSuite(id, identity, evidence) {
-  const { suite } = SUITE_FAULTS[id];
+  const { suite, patch = id, stale } = SUITE_FAULTS[id];
   const { needs } = SUITES[suite];
-  const { copy, buildEnv } = copySource([id], identity);
+  const { copy, buildEnv } = copySource([patch], identity);
+  if (stale) await buildUnpatched(suite, copy, path.join(evidence, id, 'unpatched'), buildEnv);
   const results = await runSuites(needs ? [needs, suite] : [suite], copy, path.join(evidence, id), buildEnv);
   if (!results[suite]) throw new EnvironmentProblem(`${id}.patch also breaks the ${needs}`);
   return results[suite].failedCheck ?? null;
@@ -665,7 +716,7 @@ const faults = (ids) => recorded('faults', async (manifest, evidence) => {
 
 /** Runs `body` with an empty session directory. verify.sh already holds the lock. */
 async function session(command, body) {
-  if (!process.env.TURNLILT_VERIFY_TMP || fs.statSync(LOCK, { throwIfNoEntry: false })?.ino !== fs.fstatSync(9).ino) {
+  if (!TURNLILT_VERIFY_TMP || fs.statSync(LOCK, { throwIfNoEntry: false })?.ino !== fs.fstatSync(9).ino) {
     throw new EnvironmentProblem('the session lock changed while starting; run the command again');
   }
   try {
@@ -699,6 +750,11 @@ async function testHarness() {
   return await selfTest(executable(TURNLILT), ROOT) ? PASS : FAIL;
 }
 
+function ciCommands() {
+  process.stdout.write(macCommands(workflow()));
+  return PASS;
+}
+
 function list() {
   console.log('Journeys:');
   for (const [id, { summary, unlocked }] of Object.entries(JOURNEYS)) {
@@ -727,12 +783,12 @@ function main([command, ...names]) {
       || wanted.includes(known[id].suite ?? known[id].journey ?? id));
     return session(command, () => (command === 'run' ? run(ids) : faults(ids)));
   }
-  const body = { doctor, build: buildOnly, 'self-test': testHarness, list }[command];
+  const body = { doctor, build: buildOnly, 'self-test': testHarness, list, 'ci-commands': ciCommands }[command];
   if (!body || names.length) {
-    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, suite, journey or group...] | self-test | list');
+    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, suite, journey or group...] | self-test | list | ci-commands');
     return USAGE;
   }
-  return command === 'list' ? list() : session(command, body);
+  return [list, ciCommands].includes(body) ? body() : session(command, body);
 }
 
 handleSignals();
