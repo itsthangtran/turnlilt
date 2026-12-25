@@ -138,8 +138,9 @@ try {
   const at = process.argv.indexOf('--binary');
   const file = at > 0 ? process.argv[at + 1] : undefined;
   if (at > 0 && !file) throw new Error('--binary needs a file');
-  const sources = run('git', ['ls-files', '-co', '--exclude-standard', 'apps/turnlilt/*.rs']).split('\n').filter(Boolean)
-    .map((path) => ({ path, text: fs.readFileSync(path, 'utf8') }));
+  // Without Git, because verify.sh also runs this in a plain copy.
+  const sources = fs.readdirSync('apps/turnlilt', { recursive: true }).filter((file) => file.endsWith('.rs'))
+    .map((file) => ({ path: `apps/turnlilt/${file}`, text: fs.readFileSync(`apps/turnlilt/${file}`, 'utf8') }));
   const { count, problems } = at > 0
     ? inspectBinary({ libraries: run('otool', ['-L', file]), imports: run('nm', ['-u', file]), loads: run('otool', ['-l', file]) })
     : inspectGraph(run('cargo', ['tree', '--locked', '-p', APP, '-e', 'normal,build', '--target', 'aarch64-apple-darwin',

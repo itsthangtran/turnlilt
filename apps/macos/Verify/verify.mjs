@@ -684,6 +684,10 @@ async function failSuite(id, identity, evidence) {
   const { suite, patch = id, stale } = SUITE_FAULTS[id];
   const { copy, buildEnv } = copySource(patch, identity);
   if (stale) await buildUnpatched(suite, copy, path.join(evidence, id, 'unpatched'), buildEnv);
+  const { needs } = SUITES[suite];
+  if (needs && !passes(await runSuite(needs, copy, path.join(evidence, id), buildEnv))) {
+    throw new EnvironmentProblem(`${needs} failed with ${patch}.patch, so ${suite} has nothing to check`);
+  }
   const results = await runSuites([suite], copy, path.join(evidence, id), buildEnv);
   return results[suite].failedCheck ?? null;
 }

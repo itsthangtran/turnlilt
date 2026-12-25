@@ -100,6 +100,7 @@ export function ciChange(workflow, pinned) {
     `${SUITES.capture.command.join(' ')} 2>&1 | tee ci-logs/capture-test.txt`,
     ...['capture-lint', 'app-lint'].map((id) => `run: ${SUITES[id].command.join(' ')}`),
     `${SUITES.app.command.join(' ')} 2>&1 | tee ci-logs/app-test.txt`,
+    ...['app-gate', 'app-program'].map((id) => `run: ${SUITES[id].command.join(' ')} 2>&1 | tee ci-logs/${id}.txt`),
   ];
   const trimmed = before.map((line) => line.trim().replace(/^- /, ''));
   return pinned.startsWith(`env:\n${env}defaults:\n`) && expected.every((line) => trimmed.includes(line)) ? null

@@ -28,5 +28,16 @@
     "kind": "command",
     "log": "app-lint.log",
     "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-app", "--all-targets", "--", "-D", "warnings"]
+  },
+  "app-gate": {
+    "kind": "command",
+    "log": "app-gate.log",
+    "command": ["node", "scripts/check-app-dependencies.mjs"]
+  },
+  "app-program": {
+    "kind": "command",
+    "log": "app-program.log",
+    "command": ["node", "scripts/check-app-dependencies.mjs", "--binary", "apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt"],
+    "needs": "build"
   }
 }

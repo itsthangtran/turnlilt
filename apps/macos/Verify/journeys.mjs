@@ -389,7 +389,7 @@ export const JOURNEYS = {
       await t.kill(crashed);
       const audio = `${profile}/media/${'0'.repeat(32)}-mic.caf`;
       t.makeDir(`${profile}/media`);
-      t.writeFile(audio, 'audio');
+      t.writeFile(audio, 'audio'.repeat(100)); // More than the header of a file, or it holds no audio.
       const again = t.launch(profile);
       const { menu: items } = await t.step(again, 'inspect');
       const told = notices(items);
@@ -641,17 +641,18 @@ export const JOURNEYS = {
         // macOS does not bring Settings to the front for an accessibility press, so `activate` stands in for a click.
         const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
           keyboard('here'), menu('End Sharing'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
-          switchTo('other'), menu(SETTINGS), activate, switchTo('call'), activate, closeSettings, keyboard('here'),
+          switchTo('other'), menu(SETTINGS), activate, switchTo('call'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
           menu(HIDE), menu(SETTINGS), activate, closeSettings, keyboard('here'));
         // The first `keyboard` that is not reached is the last action.
         const reached = (index) => seen.actions[index]?.reached === true;
         t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
         t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
         t.check('back-after-settings', reached(9), 'the call has the keyboard again after Settings');
-        t.check('back-to-last-app', reached(16), 'the call gets the keyboard, not the app from which Settings was opened');
-        t.check('panel-stays', seen.after.slice(5, 17).every((state) => state.panel), 'the panel stays on the screen until Hide');
-        t.check('stays-hidden', seen.actions.slice(18).every(hiddenThroughout) && !seen.after[17].panel, 'closing Settings does not bring a hidden panel back');
-        t.check('back-while-hidden', reached(21), 'the call has the keyboard again when the panel is hidden');
+        t.check('back-to-last-app', reached(17), 'the call gets the keyboard, not the app from which Settings was opened');
+        t.check('one-settings', seen.after[15].settings !== null && seen.after[16].settings === null, 'choosing Settings again uses the window that is open');
+        t.check('panel-stays', seen.after.slice(5, 18).every((state) => state.panel), 'the panel stays on the screen until Hide');
+        t.check('stays-hidden', seen.actions.slice(19).every(hiddenThroughout) && !seen.after[18].panel, 'closing Settings does not bring a hidden panel back');
+        t.check('back-while-hidden', reached(22), 'the call has the keyboard again when the panel is hidden');
         await t.quit(seen.app);
       });
     },

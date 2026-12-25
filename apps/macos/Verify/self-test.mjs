@@ -79,6 +79,7 @@ function testCiCommands(report, root) {
     ['another argument where the core command runs', true, ['"${cmd[@]}" 2>&1', '"${cmd[@]}" --all-features 2>&1']],
     ['another capture command', true, ['-p turnlilt-capture-macos 2>&1', '-p turnlilt-capture-macos --lib 2>&1']],
     ['another app lint command', true, ['-p turnlilt-app --all-targets', '-p turnlilt-app']],
+    ['another check of the program', true, ['--binary apps/turnlilt', '--binary apps/other']],
     ['another lint command', true, ['-p turnlilt-capture-macos --all-targets', '-p turnlilt-capture-macos']],
     ['another app test command', true, ['-p turnlilt-app 2>&1 | tee ci-logs/app-test', '-p turnlilt-app --lib 2>&1 | tee ci-logs/app-test']],
     ['another build command', true, ['build.sh 2>&1', 'build.sh --release 2>&1']],

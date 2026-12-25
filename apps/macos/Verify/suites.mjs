@@ -6,7 +6,8 @@ import path from 'node:path';
 
 /**
  * Each suite's log, the exact command from ci.yml, and its kind. A `test` suite must report how many
- * tests ran. A `command` only passes or fails. The merge gate reads the same file.
+ * tests ran. A `command` only passes or fails. `needs` names the suite whose products it reads. The
+ * merge gate reads the same file.
  */
 export const SUITES = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'suites.json'), 'utf8'));
 
@@ -69,4 +70,6 @@ export const SUITE_FAULTS = {
   'ignored-app-test': { suite: 'app', check: 'none-skipped' },
   'no-app-tests': { suite: 'app', check: 'tests-ran' },
   'lint-in-app': { suite: 'app-lint', check: 'command-succeeded' },
+  'network-status-in-app': { suite: 'app-gate', check: 'command-succeeded' },
+  'network-call-in-app': { suite: 'app-program', check: 'command-succeeded' },
 };
