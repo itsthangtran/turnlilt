@@ -1,8 +1,8 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -582,6 +582,9 @@
- 
-     /// Takes everything off the screen, waits for what was accepted and releases the profile.
+@@ -557,6 +557,9 @@
+     /// Takes everything off the screen, waits for what was accepted and releases the profile. Does
+     /// nothing the second time.
      pub(crate) fn quit(&mut self) -> QuitResponse {
 +        if !self.quitting {
 +            return QuitResponse::Defer;

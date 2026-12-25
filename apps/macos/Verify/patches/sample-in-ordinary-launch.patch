@@ -1,11 +1,13 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -267,7 +267,7 @@
+@@ -268,9 +268,7 @@
          if let Some(native) = &mut self.native {
              let run = Rc::new(sender(&native.app));
-             native.panel = Some(LivePanel::new(native.main, Arc::clone(&core), run));
+             native.panel = Some(LivePanel::new(native.main, core.share(), run));
 -            if self.options.sample_meeting {
-+            if true {
-                 native.status.add_sample();
-             }
+-                native.status.add_sample();
+-            }
++            native.status.add_sample();
              // Straight to the core, because the Mac sleeps when these have returned.
+             let (sleeps, wakes) = (core.share(), core.share());
+             let observations =

@@ -22,7 +22,7 @@ fn asked_app() -> (Runtime<Ui>, String, tempfile::TempDir) {
     let profile = tempfile::tempdir().unwrap();
     let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| rune::el());
     let mut app = App::new(spec).headless_runtime((100.0, 100.0), Env::default());
-    app.state.core = Some(std::sync::Arc::new(Core::open(profile.path()).unwrap()));
+    app.state.core = Some(Core::open(profile.path()).unwrap().into());
     app.frame(0.0);
     app.update(|ui, tx| {
         let meeting = PanelEvent::MeetingStarted {

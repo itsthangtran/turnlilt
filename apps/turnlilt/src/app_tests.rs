@@ -1,4 +1,5 @@
 use std::sync::mpsc;
+use std::time::Duration;
 
 use rune::{QuitReason, Runtime};
 use turnlilt_core::Core;
@@ -19,11 +20,11 @@ fn assert_ended_well(core: Arc<Core>, profile: &std::path::Path, route: &str) {
 #[test]
 fn every_way_out_quits_the_core_first() {
     type End = fn(Runtime<Ui>) -> Option<Runtime<Ui>>;
-    let quit = |mut app: Runtime<Ui>, reason| {
+    fn quit(mut app: Runtime<Ui>, reason: QuitReason) -> Option<Runtime<Ui>> {
         assert_eq!(app.request_quit(reason), QuitResponse::Quit);
         assert!(app.state.core.is_none());
         Some(app)
-    };
+    }
     let routes: [(&str, End); 3] = [
         // The menu, Command-Q and the Dock.
         ("Quit", |app| quit(app, QuitReason::User)),
@@ -73,7 +74,18 @@ fn a_save_that_hangs_keeps_neither_the_inputs_open_nor_the_app_running() {
     saver.save(hang, |_| {});
     started.recv().unwrap();
     app.state.saver = Some(saver);
+    let (closes, closed) = mpsc::channel();
+    let (watched, asked) = (Arc::downgrade(&core), Instant::now());
+    let _subscription = core.on_change(move || {
+        let core = watched.upgrade();
+        if core.is_some_and(|core| !core.state().meeting.indicator) {
+            let _ = closes.send(asked.elapsed());
+        }
+    });
     assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
+    let closed = closed.recv().unwrap();
+    // The app waits five seconds for the save.
+    assert!(closed < Duration::from_secs(4), "{closed:?}");
     let state = core.state();
     assert!(state.may_exit && !state.meeting.indicator);
     drop(go_on);
