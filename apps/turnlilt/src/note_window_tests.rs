@@ -104,51 +104,171 @@ fn talking() -> Vec<Segment> {
 
 /// Every state of the window by name, and the sentences that must be on it.
 #[rustfmt::skip]
-const STATES: [(&str, fn() -> Ui, &[&str]); 17] = [
-    ("none", || ui(Path::new("none")), &["Your meeting notes appear here."]),
-    ("starting", || during(Phase::Preparing, None), &["Weekly Sync", "Starting…", "Stop Meeting"]),
-    ("unreadable", || {
-        let mut ui = ui(Path::new("none"));
-        ui.note.unreadable = true;
-        ui
-    }, &["The newest note couldn’t be opened."]),
-    ("live-empty", || during(Phase::Recording, None),
-        &["Recording · 12 min", "The transcript appears here as people speak.", "Stop Meeting"]),
-    ("live", || live(Phase::Recording, None, talking()),
-        &["Recording · 12 min", "You", "Others", "I can check with her this"]),
-    ("live-microphone-lost", || {
-        let mut ui = during(Phase::Recording, Some(Problem::InputMissing { source: Input::Microphone }));
-        let gaps = vec![gap(MIC, 40, None, GapReason::InputLost)];
-        ui.note.hear(Generation(1), START, &transcript(1, talk(), gaps));
-        ui
-    }, &["Microphone disconnected.", "Others are still being recorded. Your voice isn’t.", "Microphone disconnected at 10:00"]),
-    ("live-system-audio-lost", || live(Phase::Recording, Some(Problem::InputMissing { source: Input::SystemAudio }), talk()),
-        &["System audio stopped.", "Your microphone is still being recorded. Others aren’t."]),
-    ("live-may-be-open", || live(Phase::Stopping, Some(Problem::InputMayBeOpen { source: Input::Microphone }), talk()),
-        &["The microphone may still be on. Quit Turnlilt to turn it off."]),
-    ("saving", || live(Phase::Stopping, None, talk()), &["Saving…"]),
-    ("saved", || {
-        let mut ui = stored(SessionState::Saved, talk(), None);
-        newest(&mut ui).meeting.outcome = Some(outcome(NoteId([1; 16])));
-        ui
-    }, &["Saved · 42 min"]),
-    ("reopened", || stored(SessionState::Saved, talk(), None), &["Mon, 14 Dec · 10:00–10:42"]),
-    ("reopened-gap", || stored(SessionState::Saved, talk(), Some(GapReason::AudioLost)),
-        &["Some of your audio was lost at 10:31 · 10 min not recorded"]),
-    ("recoverable", || stored(SessionState::Recoverable, talking(), Some(GapReason::Incomplete)),
-        &["Saved up to 31:02.", "The rest of the meeting isn’t in this note.", "Transcript incomplete from 10:31", "Not confirmed"]),
-    ("failed", || stored(SessionState::Failed, Vec::new(), None), &["This meeting couldn’t be saved."]),
-    ("no-speech", || stored(SessionState::Saved, Vec::new(), None), &["This note has no transcript."]),
-    ("long-title", || {
-        let mut ui = stored(SessionState::Recoverable, talk(), None);
-        ui.note.stored.as_mut().unwrap().title = LONG.into();
-        ui
-    }, &[LONG]),
-    ("kept-audio", || {
-        let mut ui = stored(SessionState::Saved, talk(), None);
-        newest(&mut ui).kept_audio = vec![KeptAudio { last_written: Some(at(0)), bytes: 48_000_000 }];
-        ui
-    }, &["Audio was kept without its note.", "Recorded until Mon, 14 Dec, 10:00 · 48 MB. It’s still on this Mac."]),
+/// A name, the state and the words it shows.
+type State = (&'static str, fn() -> Ui, &'static [&'static str]);
+
+const STATES: [State; 17] = [
+    (
+        "none",
+        || ui(Path::new("none")),
+        &["Your meeting notes appear here."],
+    ),
+    (
+        "starting",
+        || during(Phase::Preparing, None),
+        &["Weekly Sync", "Starting…", "Stop Meeting"],
+    ),
+    (
+        "unreadable",
+        || {
+            let mut ui = ui(Path::new("none"));
+            ui.note.unreadable = true;
+            ui
+        },
+        &["The newest note couldn’t be opened."],
+    ),
+    (
+        "live-empty",
+        || during(Phase::Recording, None),
+        &[
+            "Recording · 12 min",
+            "The transcript appears here as people speak.",
+            "Stop Meeting",
+        ],
+    ),
+    (
+        "live",
+        || live(Phase::Recording, None, talking()),
+        &[
+            "Recording · 12 min",
+            "You",
+            "Others",
+            "I can check with her this",
+        ],
+    ),
+    (
+        "live-microphone-lost",
+        || {
+            let mut ui = during(
+                Phase::Recording,
+                Some(Problem::InputMissing {
+                    source: Input::Microphone,
+                }),
+            );
+            let gaps = vec![gap(MIC, 40, None, GapReason::InputLost)];
+            ui.note
+                .hear(Generation(1), START, &transcript(1, talk(), gaps));
+            ui
+        },
+        &[
+            "Microphone disconnected.",
+            "Others are still being recorded. Your voice isn’t.",
+            "Microphone disconnected at 10:00",
+        ],
+    ),
+    (
+        "live-system-audio-lost",
+        || {
+            live(
+                Phase::Recording,
+                Some(Problem::InputMissing {
+                    source: Input::SystemAudio,
+                }),
+                talk(),
+            )
+        },
+        &[
+            "System audio stopped.",
+            "Your microphone is still being recorded. Others aren’t.",
+        ],
+    ),
+    (
+        "live-may-be-open",
+        || {
+            live(
+                Phase::Stopping,
+                Some(Problem::InputMayBeOpen {
+                    source: Input::Microphone,
+                }),
+                talk(),
+            )
+        },
+        &["The microphone may still be on. Quit Turnlilt to turn it off."],
+    ),
+    (
+        "saving",
+        || live(Phase::Stopping, None, talk()),
+        &["Saving…"],
+    ),
+    (
+        "saved",
+        || {
+            let mut ui = stored(SessionState::Saved, talk(), None);
+            newest(&mut ui).meeting.outcome = Some(outcome(NoteId([1; 16])));
+            ui
+        },
+        &["Saved · 42 min"],
+    ),
+    (
+        "reopened",
+        || stored(SessionState::Saved, talk(), None),
+        &["Mon, 14 Dec · 10:00–10:42"],
+    ),
+    (
+        "reopened-gap",
+        || stored(SessionState::Saved, talk(), Some(GapReason::AudioLost)),
+        &["Some of your audio was lost at 10:31 · 10 min not recorded"],
+    ),
+    (
+        "recoverable",
+        || {
+            stored(
+                SessionState::Recoverable,
+                talking(),
+                Some(GapReason::Incomplete),
+            )
+        },
+        &[
+            "Saved up to 31:02.",
+            "The rest of the meeting isn’t in this note.",
+            "Transcript incomplete from 10:31",
+            "Not confirmed",
+        ],
+    ),
+    (
+        "failed",
+        || stored(SessionState::Failed, Vec::new(), None),
+        &["This meeting couldn’t be saved."],
+    ),
+    (
+        "no-speech",
+        || stored(SessionState::Saved, Vec::new(), None),
+        &["This note has no transcript."],
+    ),
+    (
+        "long-title",
+        || {
+            let mut ui = stored(SessionState::Recoverable, talk(), None);
+            ui.note.stored.as_mut().unwrap().title = LONG.into();
+            ui
+        },
+        &[LONG],
+    ),
+    (
+        "kept-audio",
+        || {
+            let mut ui = stored(SessionState::Saved, talk(), None);
+            newest(&mut ui).kept_audio = vec![KeptAudio {
+                last_written: Some(at(0)),
+                bytes: 48_000_000,
+            }];
+            ui
+        },
+        &[
+            "Audio was kept without its note.",
+            "Recorded until Mon, 14 Dec, 10:00 · 48 MB. It’s still on this Mac.",
+        ],
+    ),
 ];
 
 fn outcome(note: NoteId) -> Outcome {
@@ -365,7 +485,8 @@ fn the_text_that_is_read_never_moves() {
         let view = transcript(revision, words, gaps);
         move |ui: &mut Ui| ui.note.hear(Generation(1), START, &view)
     };
-    let steps: [(&str, fn(&mut Vec<Segment>, i64, &str)); 7] = [
+    type Step = (&'static str, fn(&mut Vec<Segment>, i64, &str));
+    let steps: [Step; 7] = [
         ("a partial at the end", |words, _, _| {
             words.push(saying(90, MIC, 700, "And"))
         }),

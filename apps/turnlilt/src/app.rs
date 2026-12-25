@@ -111,6 +111,8 @@ pub fn run(options: LaunchOptions) {
     let app = App::new(spec)
         .accessory()
         .windowless()
+        // For Command-W and the editing keys. macOS shows the menus only while a window is active.
+        .standard_menus()
         .args([]) // Rune has flags of its own. The command line is Turnlilt's.
         .on_quit_request(|ui, _| ui.quit());
     let handle = app.handle();
