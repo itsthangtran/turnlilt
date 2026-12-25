@@ -423,8 +423,12 @@ struct TurnliltApp {
         let popUp = try elements(in: window, role: kAXPopUpButtonRole)[control]
         nonisolated(unsafe) let target = popUp
         Thread.detachNewThread { _ = AXUIElementPerformAction(target, kAXPressAction as CFString) }
+        // AppKit lists the open menu under its button. Rune opens it from the window, so macOS lists it
+        // directly there. VoiceOver is told about both in the same way. Nowhere else counts.
         let item = try poll(patience) {
             try children(popUp).flatMap(children).first { try title($0) == value }
+                ?? children(window).filter { try text($0, kAXRoleAttribute) == kAXMenuRole }
+                .flatMap(children).first { try title($0) == value }
         }
         guard let item else { throw StepError.failed("Settings offers no \(value)") }
         try perform(kAXPressAction, on: item, value)
