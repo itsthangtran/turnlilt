@@ -1,0 +1,12 @@
+diff --git a/apps/macos/capture/Cargo.toml b/apps/macos/capture/Cargo.toml
+--- a/apps/macos/capture/Cargo.toml
++++ b/apps/macos/capture/Cargo.toml
+@@ -7,3 +7,8 @@
+ publish.workspace = true
++autotests = false
++
++[lib]
++test = false
++doctest = false
+ 
+ [lints.rust]

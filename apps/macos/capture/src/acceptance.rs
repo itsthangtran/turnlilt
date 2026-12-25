@@ -2,7 +2,8 @@
 //! the path that the app uses: callback, ring, reader. A measurement needs a quiet Mac, so this
 //! runs only on request, and one round prints one line:
 //!
-//!   cargo test --release -p turnlilt-capture-macos -- --ignored --nocapture acceptance
+//!   cargo test --release -p turnlilt-capture-macos --features measurement --lib -- --nocapture --exact \
+//!     acceptance::acceptance
 //!
 //! The short round and the callback tests also run under Address Sanitizer, which replaces the heap
 //! that one test counts:
@@ -12,6 +13,11 @@
 //!
 //! A round counts only if the Mac was at most 15% busy just before and just after it, and other
 //! processes used at most 15% on average during it.
+
+#![cfg_attr(
+    not(feature = "measurement"),
+    allow(dead_code, reason = "only a measurement uses all of it")
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -495,10 +501,13 @@ fn the_checks_hold_in_a_short_round() {
     assert_eq!(round.heap_calls, 0);
 }
 
+/// Behind a feature and not `#[ignore]`, because a complete check accepts no ignored test.
+#[cfg(feature = "measurement")]
 #[test]
-#[ignore = "a measurement, which needs a quiet Mac for several minutes"]
 fn acceptance() {
-    let seed = std::env::var("TURNLILT_SEED").map_or(1, |seed| seed.parse().unwrap());
+    // Another one each time. The output names it, so that a round can be repeated.
+    let seed =
+        std::env::var("TURNLILT_SEED").map_or_else(|_| clock::now(), |seed| seed.parse().unwrap());
     let (passed, counts) = round(seed, 30, 200, 1_000);
     assert!(counts, "the round does not count, because the Mac was busy");
     assert!(passed);

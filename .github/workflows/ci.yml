@@ -129,11 +129,6 @@ jobs:
         if: runner.os == 'Linux'
         run: node scripts/check-mutations.mjs 2>&1 | tee ci-logs/session-mutations.txt
 
-      # Separate from the suite above, which must run every case.
-      - name: Test the audio ring under loom
-        if: runner.os == 'Linux'
-        run: RUSTFLAGS="--cfg loom" cargo test --locked --release -p turnlilt-core --lib audio:: 2>&1 | tee ci-logs/loom.txt
-
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -156,6 +151,8 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Test the audio ring under loom
+        run: RUSTFLAGS="--cfg loom" cargo test --locked --release -p turnlilt-core --lib audio::
 
   macos-app:
     name: Mac build and Swift tests
@@ -174,7 +171,14 @@ jobs:
 
       # Uses a made-up device. No test opens a real one.
       - name: Test capture
-        run: cargo test --locked -p turnlilt-capture-macos 2>&1 | tee ci-logs/capture-test.txt
+        run: |
+          cargo test --locked --no-fail-fast -p turnlilt-capture-macos 2>&1 | tee ci-logs/capture-test.txt
+          if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/capture-test.txt; then
+            echo "::error::Capture tests reported skipped cases"; exit 1
+          fi
+          if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/capture-test.txt; then
+            echo "::error::Capture tests ran no cases"; exit 1
+          fi
 
       - name: Build and sign app
         run: apps/macos/scripts/build.sh 2>&1 | tee ci-logs/macos-build.txt

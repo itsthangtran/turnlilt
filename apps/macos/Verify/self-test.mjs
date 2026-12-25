@@ -59,6 +59,7 @@ function testCounts(report) {
     ['a core summary in another format', 'core', 'running 3 tests\ntest result: ok. all 3 passed\n', ['summary-readable']],
     ['core suites without tests', 'core', cargo('0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out', 0), ['tests-ran', 0, 0, 0]],
     ['a core command that fails after its tests', 'core', clean, ['command-succeeded', 3, 0, 0], 101],
+    ['an ignored capture test', 'capture', cargo('2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'), ['none-skipped', 2, 0, 1]],
     ['clean Swift output', 'swift', four + none, [undefined, 4, 0, 0]],
     ['both Swift test libraries', 'swift', four + testing('✔ Test run with 2 tests in 1 suite passed'), [undefined, 6, 0, 0]],
     ['a skipped XCTest', 'swift', xctest('Executed 4 tests, with 1 test skipped and 0 failures') + none, ['none-skipped', 3, 0, 1]],
@@ -87,6 +88,7 @@ function testCiCommands(report, root) {
   for (const [name, noticed, [from, to]] of [
     ['another core command', true, ['-p turnlilt-core)', '--workspace)']],
     ['another argument where the core command runs', true, ['"${cmd[@]}" 2>&1', '"${cmd[@]}" --all-features 2>&1']],
+    ['another capture command', true, ['-p turnlilt-capture-macos 2>&1', '-p turnlilt-capture-macos --lib 2>&1']],
     ['another Swift command', true, ['swift test --package-path', 'swift test --parallel --package-path']],
     ['another build command', true, ['build.sh 2>&1', 'build.sh --release 2>&1']],
     ['another value in the environment', true, ['CARGO_INCREMENTAL: "0"', 'CARGO_INCREMENTAL: "1"']],

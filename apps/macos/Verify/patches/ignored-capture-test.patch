@@ -1,0 +1,8 @@
+diff --git a/apps/macos/capture/tests/planted.rs b/apps/macos/capture/tests/planted.rs
+new file mode 100644
+--- /dev/null
++++ b/apps/macos/capture/tests/planted.rs
+@@ -0,0 +1,3 @@
++#[test]
++#[ignore = "planted"]
++fn planted_ignored() {}
