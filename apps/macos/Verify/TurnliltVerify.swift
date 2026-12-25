@@ -279,16 +279,23 @@ struct Step: Sendable {
         guard poll(reaction / 3, { holds() ? true : nil }) != nil else { throw StepError.environment(problem) }
     }
 
+    /// Whether `holds` becomes true in time and then stays true for `seconds`.
+    private func lasting(_ seconds: Double, _ holds: () -> Bool) -> Bool {
+        var since: Date?
+        return poll(reaction / 3 + seconds) {
+            guard holds() else { since = nil; return nil }
+            let start = since ?? Date()
+            since = start
+            return Date().timeIntervalSince(start) >= seconds ? true : nil
+        } ?? false
+    }
+
     /// An accessibility press is not a real click, so macOS can refuse to activate Turnlilt for it.
     private func settingsInFront(_ app: TurnliltApp, _ desk: TypingDesk?) throws {
         guard let desk else { throw StepError.environment("only the focus step has a call") }
         // It has to last, because macOS can pick another app at the end of a change of Space.
-        var since: Date?
-        try require("macOS did not let Turnlilt Settings come to the front") {
-            guard app.isActive && !onMain({ desk.hasKeyboard }) else { since = nil; return false }
-            let start = since ?? Date()
-            since = start
-            return Date().timeIntervalSince(start) > 1
+        guard lasting(1, { app.isActive && !onMain { desk.hasKeyboard } }) else {
+            throw StepError.environment("macOS did not let Turnlilt Settings come to the front")
         }
     }
 
@@ -327,7 +334,8 @@ struct Step: Sendable {
                 }
             case "keyboard": // `title` is `here` or `away`
                 guard let desk else { throw StepError.environment("only the focus step has a call") }
-                done.reached = poll(reaction / 3) { onMain { desk.hasKeyboard } == (title == "here") ? true : nil } ?? false
+                // The call has to keep it. A moment is enough to show that something else took it.
+                done.reached = lasting(title == "here" ? 2 : 0) { onMain { desk.hasKeyboard } == (title == "here") }
             case "modifiers": try app.chooseSetting(0, title)
             case "key": try app.chooseSetting(1, title)
             case "waitFor": awaited = { $0.menu.contains { $0.title == title } }

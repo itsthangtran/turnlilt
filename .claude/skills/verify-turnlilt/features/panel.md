@@ -32,7 +32,7 @@ Unlocked screen:
 - `focus` proves that a fullscreen call stays active and keeps the keyboard while Turnlilt starts and its panel changes,
   moves, hides, shows and stops.
 - `focus-returns` proves that the call gets the keyboard back when the warning or Settings closes, also when Settings was
-  opened from another app, and that the panel stays.
+  opened from another app, that the panel stays, and that a panel the user hid stays hidden when Settings closes.
 
 ## How to get to it (user POV)
 
@@ -50,7 +50,8 @@ Preconditions: the baseline in the [index](README.md).
   journeys fill the screen for a few seconds.
 - **Faults.** Run `apps/macos/scripts/verify.sh faults first-placement panel-grows hide-and-show no-surprise-reveal` and
   `apps/macos/scripts/verify.sh faults sharing-hides display-gone`. A journey name stands for all of its faults.
-- **Proof.** `panel-grows` has pictures of every reply in Light and Dark. `sharing-hides` has one of the warning.
+- **Proof.** No check reads the drawn text, so look at the pictures for cut or overlapping words. `panel-controls` has
+  Hide and Stop in Light and Dark. `panel-grows` has pictures of every reply in Light and Dark. `sharing-hides` has one of the warning.
 
 ## Gotchas
 
@@ -62,6 +63,8 @@ Preconditions: the baseline in the [index](README.md).
 - macOS does not bring Settings to the front when the menu item is pressed through the Accessibility API, which is not a
   user's click. `focus-returns` activates Turnlilt itself, so it proves where
   the keyboard goes when Settings closes, not that a click on Settings… brings the window to the front.
+- `focus` and `focus-returns` keep the menu bar visible above the fullscreen call, for the test call's process only, because
+  macOS lists no menu item while the bar is hidden. Usually it is hidden, and that case is a device check.
 - `focus` sends letters to whichever window of the call has the keyboard. They are not real key presses, which need a
   permission that Turnlilt Verify does not have.
 - Return and Escape in the warning are pressed in a Swift test only.

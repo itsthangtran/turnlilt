@@ -377,13 +377,18 @@ export const JOURNEYS = {
       const app = t.launch(t.profile('profile'), { sample: true });
       const { now: reply } = await t.act(app, menu('Next Reply'));
       t.check('controls-exposed', same(reply.panel.buttons, [HIDE, STOP]), 'the panel has Hide Suggestions and Stop Meeting');
-      const seen = await t.act(app, focusButton(HIDE), picture('controls'), button(HIDE), menu(SHOW), button(STOP));
+      const seen = await t.act(app, focusButton(HIDE), button(HIDE), menu(SHOW), button(STOP));
       t.check('focus-reveals', seen.after[0].panel.lineWidth < reply.panel.lineWidth - 60, 'the line beside the buttons makes room for them on focus');
-      t.check('hidden', !seen.after[2].panel && titles(seen.after[2].menu).includes(SHOW), 'Hide in the panel removes it');
-      t.check('same-panel-back', same(seen.after[3].panel, reply.panel), 'Show brings back the same reply in the same place');
+      t.check('hidden', !seen.after[1].panel && titles(seen.after[1].menu).includes(SHOW), 'Hide in the panel removes it');
+      t.check('same-panel-back', same(seen.after[2].panel, reply.panel), 'Show brings back the same reply in the same place');
       t.check('stopped', !seen.now.panel && same(titles(seen.now.menu), [SAMPLE, SETTINGS, QUIT]), 'Stop in the panel ends the sample meeting');
       checkInactive(t, seen);
       await t.quit(app);
+      for (const [look, args] of LOOKS) {
+        const shown = t.launch(t.profile(look), { sample: true, args });
+        await t.act(shown, menu('Next Reply'), focusButton(HIDE), picture(`${look}-controls`));
+        await t.quit(shown);
+      }
     },
   },
 
@@ -565,14 +570,17 @@ export const JOURNEYS = {
         // macOS does not bring Settings to the front for an accessibility press, so `activate` stands in for a click.
         const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
           keyboard('here'), menu('End Sharing'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
-          switchTo('other'), menu(SETTINGS), activate, switchTo('call'), activate, closeSettings, keyboard('here'));
+          switchTo('other'), menu(SETTINGS), activate, switchTo('call'), activate, closeSettings, keyboard('here'),
+          menu(HIDE), menu(SETTINGS), activate, closeSettings, keyboard('here'));
         // The first `keyboard` that is not reached is the last action.
         const reached = (index) => seen.actions[index]?.reached === true;
         t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
         t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
         t.check('back-after-settings', reached(9), 'the call has the keyboard again after Settings');
         t.check('back-to-last-app', reached(16), 'the call gets the keyboard, not the app from which Settings was opened');
-        t.check('panel-stays', seen.after.slice(5).every((state) => state.panel), 'the panel stays on the screen all the time');
+        t.check('panel-stays', seen.after.slice(5, 17).every((state) => state.panel), 'the panel stays on the screen until Hide');
+        t.check('stays-hidden', seen.actions.slice(18).every(hiddenThroughout) && !seen.after[17].panel, 'closing Settings does not bring a hidden panel back');
+        t.check('back-while-hidden', reached(21), 'the call has the keyboard again when the panel is hidden');
         await t.quit(seen.app);
       });
     },
@@ -637,4 +645,5 @@ export const FAULTS = {
   'panel-hides-with-settings': { journey: 'focus-returns', check: 'panel-stays' },
   'settings-keep-keyboard': { journey: 'focus-returns', check: 'back-after-settings' },
   'settings-stay-behind': { journey: 'focus-returns', check: 'back-to-last-app' },
+  'closing-reveals': { journey: 'focus-returns', check: 'stays-hidden' },
 };
