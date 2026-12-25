@@ -172,8 +172,10 @@ impl Core {
     }
 
     /// The user has seen the outcome and problem of the state whose `meeting` has this revision, or
-    /// a panel that showed exactly them closed by itself. Whatever appeared later stays, so pass
-    /// the revision that was on screen, not the newest one.
+    /// a panel that showed exactly them closed by itself. Pass the revision that was on screen,
+    /// not the newest one, because whatever appeared later stays. A message that waits behind
+    /// [`session::Problem::InputMayBeOpen`] stays too, and that problem goes only when the input
+    /// closes. So the panel can stay for as long as the app runs: always offer Hide.
     pub fn acknowledge(&self, meeting_revision: u64) {
         self.shared().apply(Event::Acknowledge {
             revision: meeting_revision,
@@ -254,7 +256,8 @@ impl Core {
     }
 
     /// Applies one observation or user action and returns what may be on screen. Never waits for
-    /// the disk.
+    /// the disk. [`PanelEvent::Hide`] works whenever a panel exists, whatever the meeting does or
+    /// says.
     pub fn panel_event(&self, event: PanelEvent) -> PanelState {
         self.shared().panel_event(event)
     }

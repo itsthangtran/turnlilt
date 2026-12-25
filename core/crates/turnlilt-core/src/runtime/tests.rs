@@ -771,6 +771,43 @@ fn a_switch_checks_first_then_saves_one_and_records_the_other() {
 }
 
 #[test]
+fn a_panel_that_waits_for_an_input_that_never_closes_can_be_hidden() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let (source, closes) = (Source::Microphone, false);
+    rig.script(source, Script { closes, ..WORKS });
+    rig.record(Inputs::Microphone);
+    rig.play(&[source], SECOND);
+    let destination = Destination {
+        kind: SwitchKind::Meeting,
+        setup: setup("Design Review", Inputs::Microphone),
+    };
+    rig.core.switch_meeting(Generation(1), destination);
+    rig.until("stopping", |s| s.meeting.phase == Phase::Stopping);
+    let state = rig.after(CLOSE_DEADLINE, "saved", |s| s.meeting.outcome.is_some());
+    let may_be_open = Some(Problem::InputMayBeOpen { source });
+    assert_eq!(state.meeting.problem, may_be_open);
+
+    // The panel stays for the message that waits, and only the device can let it show.
+    rig.core.acknowledge(state.meeting.revision);
+    let state = rig.core.state();
+    assert_eq!(state.meeting.outcome, None);
+    assert_eq!(state.meeting.problem, may_be_open);
+    assert_eq!(state.panel.presentation, Presentation::Visible);
+    let panel = rig.core.panel_event(PanelEvent::Hide);
+    assert_eq!(panel.presentation, Presentation::HiddenByUser);
+
+    (lock(&rig.device(source)).report)(InputEvent::Closed { overloads: 0 });
+    let state = rig.until("told", |s| {
+        matches!(s.meeting.problem, Some(Problem::NextNotStarted { .. }))
+    });
+    assert_eq!(state.panel.presentation, Presentation::HiddenByUser);
+    rig.core.acknowledge(state.meeting.revision);
+    let presentation = rig.core.state().panel.presentation;
+    assert_eq!(presentation, Presentation::NoMeeting);
+}
+
+#[test]
 fn a_finished_note_records_again() {
     let profile = TempDir::new().unwrap();
     let rig = Rig::open(&profile);
