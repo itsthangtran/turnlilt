@@ -50,6 +50,7 @@ pub const SAFETY: &[Rule] = &[
     ("GapIsNotIncomplete", gap_is_not_incomplete),
     ("IndicatorIsHonest", indicator_is_honest),
     ("StoreReportsTruth", store_reports_truth),
+    ("IncompleteStaysIncomplete", incomplete_stays_incomplete),
     ("SavedIsComplete", saved_is_complete),
     ("OutcomeMatchesStore", outcome_matches_store),
     ("FinishedSessionIsFinal", finished_session_is_final),
@@ -63,7 +64,6 @@ pub const SAFETY: &[Rule] = &[
     ("DestinationWaitsForSave", destination_waits_for_save),
     ("DestinationRechecked", destination_rechecked),
     // Rules of the code that the model leaves out.
-    ("IncompleteIsFinal", incomplete_is_final),
     ("RequestsHaveDeadlines", requests_have_deadlines),
     ("EveryChangeIsPublished", every_change_is_published),
     ("ProblemIsExplained", problem_is_explained),
@@ -690,7 +690,7 @@ fn outcome_matches_store(c: &Change) -> bool {
 }
 
 /// The last input was lost, a write failed or the drain took too long. Nothing makes up for it.
-fn incomplete_is_final(c: &Change) -> bool {
+fn incomplete_stays_incomplete(c: &Change) -> bool {
     c.each(|session| {
         let generation = session.generation;
         let told_complete = |effect: &Effect| {

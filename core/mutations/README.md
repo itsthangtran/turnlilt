@@ -77,6 +77,7 @@ One call to `apply()` can take several steps of the model, for example the last 
 | `GapIsNotIncomplete` | `lose_input()`, `end_capture()` | `GapMarksIncomplete`, `GapEndsRecording`, `GapSpoilsMeetingAtStop`, `GapSpoilsMeetingAtSwitch`, `CloseTimeoutSpoilsMeeting`, `LateAnswerSpoilsMeeting` |
 | `IndicatorIsHonest` | `publish()`, computed from the inputs each time | `IndicatorOffAtDeadline` |
 | `StoreReportsTruth` | `finalize_when_ready()`, `end_commits()`. The store tests cover the other half. | `CommitAfterDeadline`, `LateCommitCompletesMeeting`, `FinalizeBeforeDrained`, `DrainAfterFailedWrite` |
+| `IncompleteStaysIncomplete` | `finalize_when_ready()`. Only `end_commits()` and `lose_input()` set the mark, and nothing clears it. | `CommitClearsIncomplete` |
 | `SavedIsComplete` | `finalized()` | `PartialShownAsSaved` |
 | `OutcomeMatchesStore` | `finalized()` | `RecoverableDataHidden`, `RecoveryPromisedWithoutData`, `LateCommitIgnored`, `LaterOutcomeAcknowledged` |
 | `FinishedSessionIsFinal` | `finalized()`, and no event reaches an ended session | `LateCloseSpoilsNote` |
@@ -95,7 +96,6 @@ These rules have no counterpart in the model:
 
 | Property | Rule | Planted faults |
 | --- | --- | --- |
-| `IncompleteIsFinal` | A meeting that lost its last input, failed to write or took too long to drain never counts as saved, whatever is committed later. | `LaterCommitClearsMark` |
 | `RequestsHaveDeadlines` | Each check, open, close and drain sets its own fixed deadline. The test repeats the limits. | `CloseWithoutDeadline`, `CloseLimitChanged` |
 | `EveryChangeIsPublished` | Clients get each change once, with the next revision. | `ChangeNotPublished` |
 | `ProblemIsExplained` | The state shows exactly the message that fits: first an input that may be open, then a failed Start or refused switch with its reason, then a missing input. A message goes only once the user could see it. | `FailedStartUnexplained`, `LostInputHidesBlockedSwitch`, `WrongReasonShown`, `SleepLeavesMessage`, `HiddenMessageAcknowledged`, `LaterMessageAcknowledged`, `RefusalEndsWithMeeting` |
