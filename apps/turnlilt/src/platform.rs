@@ -8,13 +8,14 @@ mod panel;
 mod settings_page;
 mod shortcut;
 
-use std::ptr::NonNull;
+use std::mem;
+use std::ptr::{self, NonNull};
 use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{MainThreadMarker, msg_send, sel};
+use objc2::runtime::{AnyObject, Imp, Sel};
+use objc2::{ClassType, MainThreadMarker, ffi, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSColor, NSImage,
     NSImageSymbolConfiguration, NSModalPanelWindowLevel, NSWindow, NSWindowCollectionBehavior,
@@ -69,24 +70,57 @@ pub fn keep_when_hidden(number: u32) {
     }
 }
 
-/// Tells assistive technology which button Return presses. Rune does not. False until the window
-/// has a button with that label in its accessibility tree.
-pub fn set_default_button(number: u32, label: &str) -> bool {
+/// Tells assistive technology which button Return presses. Rune does not. The window looks for the
+/// button whenever macOS asks, because Rune makes the buttons only after the first question about
+/// them, on another thread, and says nothing when they are there.
+pub fn answer_default_button(number: u32, title: &str) {
+    type Getter = extern "C-unwind" fn(&NSWindow, Sel) -> *mut AnyObject;
     let window = MainThreadMarker::new().and_then(|main| {
         NSApplication::sharedApplication(main).windowWithWindowNumber(number as isize)
     });
-    let Some(window) = window else { return false };
-    let Some(button) = find_button(&window, &NSString::from_str(label)) else {
-        return false;
-    };
-    // SAFETY: a setter of every window, which takes an accessibility element.
+    let Some(window) = window else { return };
+    let window: &AnyObject = &window;
+    let title = NSString::from_str(title);
+    // SAFETY: the function has the signature of the getter that it overrides. Adding it again does
+    // nothing. The window keeps the title.
     unsafe {
-        let () = msg_send![&*window, setAccessibilityDefaultButton: &*button];
+        let getter = mem::transmute::<Getter, Imp>(default_button);
+        ffi::class_addMethod(
+            ptr::from_ref(window.class()).cast_mut(),
+            sel!(accessibilityDefaultButton),
+            getter,
+            c"@@:".as_ptr(),
+        );
+        ffi::objc_setAssociatedObject(
+            ptr::from_ref(window).cast_mut(),
+            (&raw const DEFAULT_BUTTON).cast(),
+            Retained::as_ptr(&title).cast_mut().cast(),
+            ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+        );
     }
-    true
 }
 
-fn find_button(parent: &AnyObject, label: &NSString) -> Option<Retained<AnyObject>> {
+/// Its address is the key of a window's title of the default button.
+static DEFAULT_BUTTON: u8 = 0;
+
+extern "C-unwind" fn default_button(window: &NSWindow, _: Sel) -> *mut AnyObject {
+    let object: &AnyObject = window;
+    // SAFETY: only `answer_default_button` uses this key, and only for a string.
+    let title = unsafe {
+        ffi::objc_getAssociatedObject(object, (&raw const DEFAULT_BUTTON).cast())
+            .cast::<NSString>()
+            .as_ref()
+    };
+    match title {
+        Some(title) => {
+            find_button(object, title).map_or(ptr::null_mut(), Retained::autorelease_ptr)
+        }
+        // SAFETY: the getter that this one overrides, for the other windows of the same class.
+        None => unsafe { msg_send![super(window, NSWindow::class()), accessibilityDefaultButton] },
+    }
+}
+
+fn find_button(parent: &AnyObject, title: &NSString) -> Option<Retained<AnyObject>> {
     let answers = |object: &AnyObject, question: Sel| -> bool {
         // SAFETY: every object answers this. AppKit's own elements do not know every question.
         unsafe { msg_send![object, respondsToSelector: question] }
@@ -98,15 +132,15 @@ fn find_button(parent: &AnyObject, label: &NSString) -> Option<Retained<AnyObjec
     let children: Option<Retained<NSArray<AnyObject>>> =
         unsafe { msg_send![parent, accessibilityChildren] };
     children?.iter().find_map(|child| {
-        if answers(&child, sel!(accessibilityLabel)) {
+        if answers(&child, sel!(accessibilityTitle)) {
             // SAFETY: the element knows the question, and answers with a string or nil.
             let name: Option<Retained<NSString>> =
-                unsafe { msg_send![&*child, accessibilityLabel] };
-            if name.is_some_and(|name| *name == *label) {
+                unsafe { msg_send![&*child, accessibilityTitle] };
+            if name.is_some_and(|name| *name == *title) {
                 return Some(child);
             }
         }
-        find_button(&child, label)
+        find_button(&child, title)
     })
 }
 

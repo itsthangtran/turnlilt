@@ -2,9 +2,6 @@
 //! user just asked for it in the menu, but it does not activate Turnlilt, so the call stays active.
 //! The safe answer is the default: Return, Escape and closing the window give it.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
-
 use rune::{Align, Cx, El, MacWindowOptions, SharedWindowSpec, Tx, WindowOptions, col, text};
 
 use crate::app::Ui;
@@ -29,9 +26,6 @@ pub fn window(
     cancel: &'static str,
     view: fn(&Ui, &mut Cx<Ui>) -> El,
 ) -> SharedWindowSpec<Ui> {
-    let window = Arc::new(AtomicU32::new(0));
-    let created = Arc::clone(&window);
-    let mut named = false;
     SharedWindowSpec::new(key, question, SIZE, view)
         .options(
             WindowOptions::default()
@@ -53,12 +47,8 @@ pub fn window(
         .on_created(move |window| {
             if let Some(number) = window.window_number() {
                 platform::keep_when_hidden(number);
-                created.store(number, Ordering::Relaxed);
+                platform::answer_default_button(number, cancel);
             }
-        })
-        .on_frame_presented(move |_| {
-            // The button is there only once something has asked for the accessibility tree.
-            named = named || platform::set_default_button(window.load(Ordering::Relaxed), cancel);
         })
 }
 

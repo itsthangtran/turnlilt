@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/platform.rs
 +++ b/apps/turnlilt/src/platform.rs
-@@ -55,6 +55,11 @@
+@@ -56,6 +56,11 @@
      if app.isActive() {
          app.hide(None);
      }
