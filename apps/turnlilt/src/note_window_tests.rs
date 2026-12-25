@@ -552,6 +552,17 @@ fn a_partial_at_the_top_edge_does_not_hold_the_position() {
 }
 
 #[test]
+fn increase_contrast_makes_the_times_darker() {
+    let [plain, strong] = [LOOKS[0], LOOKS[2]].map(|look| {
+        let window = shown(stored(SessionState::Saved, talk(), None), look);
+        let mut elements = window.elements().into_iter();
+        let time = elements.find(|it| it.text.as_deref() == Some("0:04"));
+        time.unwrap().text_color.unwrap()
+    });
+    assert!(strong.r < plain.r, "{strong:?} after {plain:?}");
+}
+
+#[test]
 fn a_reopened_note_begins_at_its_beginning() {
     let window = shown(stored(SessionState::Saved, long_talk(), None), LIGHT);
     let top = element(&window, "transcript").unwrap().rect[1];

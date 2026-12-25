@@ -6,6 +6,7 @@
 use rune::{Chrome, MacWindowOptions, SharedWindowSpec, Tx, WindowOptions};
 
 use crate::app::Ui;
+use crate::controls::load_serif;
 use crate::{note_window, platform, settings};
 
 /// The ordinary title bar of macOS, above the content.
@@ -66,5 +67,8 @@ impl WindowId {
 
 /// Opens the window, or brings the open one to the front.
 pub fn open(tx: &mut Tx, id: WindowId) {
+    if id == WindowId::Note {
+        load_serif(tx);
+    }
     tx.open_shared_window(id.spec());
 }
