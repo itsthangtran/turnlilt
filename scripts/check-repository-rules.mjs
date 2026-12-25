@@ -298,6 +298,34 @@ const RULES = [
     clean: [`Apple Development signing\ngrep "Apple Development: "\nSHA256SUMS\ncommit ${SAMPLE_SHA1.toLowerCase()}\nTeamIdentifier=not set\n`],
   }),
   {
+    name: 'workflow-scalar',
+    instead: 'Put the command below "run: |", or quote the value. GitHub runs no job of a workflow that does not parse.',
+    plants: [
+      ['        run: cargo test --lib audio::', 2], ['        run: echo "a: b" now', 2], ['      - run: echo a: b', 2], ['        name: Test: all', 2],
+      ['        run: |\n          echo "a: b"\n        shell: a: b', 4],
+    ].map(([text, line], i) => ({ path: `.github/workflows/plant-${i}.yml`, text: `steps:\n${text}\n`, line })),
+    clean: [{
+      path: '.github/workflows/clean.yml',
+      text: ['steps:', '  - name: "Test: all"', '    run: |', '      cargo test audio::', '', '      echo a: b', '    env: { A: b }', '    # run: a: b',
+        '  - run: cargo test audio::ring', '    uses: a/b@c # v1: note', ''].join('\n'),
+    }],
+    /** A plain scalar may not hold ": " or end in ":". Text checks find that, but not every YAML error. */
+    *find(file) {
+      if (!/^\.github\/workflows\/.*\.ya?ml$/.test(file.path)) return;
+      let block = null; // The indentation of a key whose block scalar goes on.
+      for (const [i, line] of file.text.split('\n').entries()) {
+        const indent = line.search(/\S/);
+        if (indent < 0 || (block !== null && indent > block)) continue;
+        block = null;
+        const entry = /^(\s*(?:- )*)[\w-]+:[ \t]+(\S.*)$/.exec(line);
+        if (!entry) continue;
+        const value = entry[2].replace(/(?:^|\s)#.*$/, '').trimEnd();
+        if (/^[|>][-+\d]*$/.test(value)) block = entry[1].length;
+        else if (!/^["'[{&*!]/.test(value) && /:(?:\s|$)/.test(value)) yield { line: i + 1, what: 'value with a colon that YAML reads as a key' };
+      }
+    },
+  },
+  {
     name: 'markdown-link',
     instead: 'Link a tracked file by its path relative to this document, and copy the #anchor GitHub gives the heading.',
     plants: [

@@ -4,7 +4,7 @@ diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/
 @@ -144,7 +144,14 @@ impl Store {
              0 => store.create()?,
              1 => store.migrate_v1(profile_dir, reached)?,
-             old @ 2..SCHEMA_VERSION => store.upgrade(old, profile_dir, reached)?,
+             2 => store.migrate_v2(profile_dir, reached)?,
 -            SCHEMA_VERSION => {}
 +            SCHEMA_VERSION if store.preferences().is_ok() => {}
 +            SCHEMA_VERSION => store

@@ -6,14 +6,12 @@
 pub mod audio;
 mod error;
 mod media;
-pub mod notes;
 mod placement;
 mod runtime;
 pub mod session;
 mod shortcut;
 mod store;
 mod text;
-pub mod transcript;
 mod visibility;
 
 use std::path::Path;
@@ -174,8 +172,10 @@ impl Core {
     }
 
     /// The user has seen the outcome and problem of the state whose `meeting` has this revision, or
-    /// a panel that showed exactly them closed by itself. Whatever appeared later stays, so pass
-    /// the revision that was on screen, not the newest one.
+    /// a panel that showed exactly them closed by itself. Pass the revision that was on screen,
+    /// not the newest one, because whatever appeared later stays. A message that waits behind
+    /// [`session::Problem::InputMayBeOpen`] stays too, and that problem goes only when the input
+    /// closes. So the panel can stay for as long as the app runs: always offer Hide.
     pub fn acknowledge(&self, meeting_revision: u64) {
         self.shared().apply(Event::Acknowledge {
             revision: meeting_revision,
@@ -234,16 +234,6 @@ impl Core {
         })
     }
 
-    /// Every note, newest first. Reads the disk, so call it off the main thread.
-    pub fn notes(&self) -> Result<Vec<notes::NoteSummary>, CoreError> {
-        lock(&self.store).notes()
-    }
-
-    /// One note with the words of its sessions. Reads the disk, so call it off the main thread.
-    pub fn note(&self, id: &notes::NoteId) -> Result<notes::Note, CoreError> {
-        lock(&self.store).note(id)
-    }
-
     fn write(
         &self,
         request_id: &str,
@@ -266,7 +256,8 @@ impl Core {
     }
 
     /// Applies one observation or user action and returns what may be on screen. Never waits for
-    /// the disk.
+    /// the disk. [`PanelEvent::Hide`] works whenever a panel exists, whatever the meeting does or
+    /// says.
     pub fn panel_event(&self, event: PanelEvent) -> PanelState {
         self.shared().panel_event(event)
     }

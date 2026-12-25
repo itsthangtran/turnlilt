@@ -11,7 +11,8 @@ use crate::callback::{Registration, signal};
 use crate::clock;
 use crate::input::{Opened, Work};
 
-/// A microphone that is silent still calls back. After this long without a callback it is lost.
+/// A microphone that is silent still calls back. After this long without a usable batch, with a time
+/// and data, it is lost.
 const CALLBACK_LIMIT: Duration = Duration::from_secs(2);
 
 /// Between attempts to release a device that did not open.
@@ -107,6 +108,8 @@ pub(crate) struct Device<H> {
     pinned: Option<Pinned>,
     parts: Parts,
     rate: f64,
+    /// The overloads of the recording, once it is closing.
+    overloads: Option<u32>,
 }
 
 enum Pinned {
@@ -127,6 +130,7 @@ impl<H: Hal> Device<H> {
             pinned: None,
             parts: Parts::default(),
             rate: 0.0,
+            overloads: None,
         }
     }
 
@@ -167,6 +171,7 @@ impl<H: Hal> Device<H> {
         let callback = self.hal.create_callback(device, input).map_err(failed)?;
         self.parts.callback = Some(callback);
         self.hal.start(device, callback).map_err(failed)?;
+        input.started();
         Ok(Opened {
             rate,
             consumer,
@@ -228,6 +233,9 @@ impl<H: Hal> Device<H> {
         {
             return Some(EndCause::RateChanged);
         }
+        if signals & signal::FRAMES_RESTARTED != 0 {
+            return Some(EndCause::FramesRestarted);
+        }
         // Whether a tap calls back while nothing plays is not known yet.
         let quiet = now.saturating_sub(input.last_callback());
         (self.kind == Kind::Microphone && u128::from(quiet) > CALLBACK_LIMIT.as_nanos())
@@ -277,12 +285,12 @@ impl<H: Hal> Work for Device<H> {
     }
 
     fn close(&mut self) -> Option<u32> {
-        let overloads = self
-            .parts
-            .registration
-            .as_ref()
-            .map(Registration::overloads);
-        self.close_parts().then(|| overloads.unwrap_or(0))
+        let input = self.parts.registration.as_ref();
+        // Only once: after a release that has to wait, another input may use the slot.
+        let overloads = *self
+            .overloads
+            .get_or_insert_with(|| input.map_or(0, Registration::overloads));
+        self.close_parts().then_some(overloads)
     }
 }
 

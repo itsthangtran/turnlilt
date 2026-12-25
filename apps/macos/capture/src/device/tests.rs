@@ -7,6 +7,7 @@ use super::*;
 use crate::input::Input;
 use crate::input::tests::{WAIT, events, next};
 use crate::synthetic::deliver;
+use turnlilt_core::audio::InputEvent;
 
 /// What the made-up Mac looks like, and every call that changed it.
 struct Mac {
@@ -17,6 +18,8 @@ struct Mac {
     connected: bool,
     alive: bool,
     format: Format,
+    /// How long a start takes.
+    start_time: Duration,
     /// The calls that fail, and how.
     fails: Vec<(&'static str, Refusal)>,
     calls: Vec<String>,
@@ -40,6 +43,7 @@ impl Fake {
                 rate: 48_000.0,
                 is_float: true,
             },
+            start_time: Duration::ZERO,
             fails: Vec::new(),
             calls: Vec::new(),
             client: 0,
@@ -147,6 +151,8 @@ impl Hal for Fake {
         self.call("create callback").map(|()| None)
     }
     fn start(&self, _: AudioObjectID, _: AudioDeviceIOProcID) -> Result<(), Refusal> {
+        let time = self.0.lock().unwrap().start_time;
+        thread::sleep(time);
         self.call("start")
     }
     fn stop(&self, _: AudioObjectID, _: AudioDeviceIOProcID) -> Result<(), Refusal> {
@@ -453,4 +459,91 @@ fn the_worker_reports_a_loss_once_and_closes_late() {
     mac.set(|mac| mac.fails.clear());
     assert_eq!(next(&received), "Closed(0)");
     drop(opened);
+}
+
+#[test]
+fn no_frame_counts_after_the_end_of_an_input() {
+    let mac = Fake::new();
+    let (report, received) = events();
+    let mut input = Input::start(device(&mac, Kind::Microphone), report);
+    input.check();
+    input.open();
+    assert_eq!(next(&received), "Checked(Ok(()))");
+    let Ok(InputEvent::Opened { gate, .. }) = received.recv_timeout(WAIT) else {
+        panic!("not opened");
+    };
+    gate.open();
+    let client = mac.0.lock().unwrap().client as *mut std::ffi::c_void;
+    let play = |frame| {
+        crate::synthetic::deliver_to(client, &mut [0.5; 64], frame, clock::host_time());
+    };
+    play(1_000);
+    // The device counts from zero again.
+    play(0);
+    play(64);
+    assert_eq!(next(&received), "Ended(FramesRestarted)");
+    play(1_064);
+    assert_eq!(gate.close().accepted, 64);
+}
+
+#[test]
+fn a_microphone_that_starts_slowly_is_not_lost() {
+    let mac = Fake::new();
+    mac.set(|mac| mac.start_time = Duration::from_millis(2_300));
+    let (report, received) = events();
+    let mut input = Input::start(device(&mac, Kind::Microphone), report);
+    input.check();
+    input.open();
+    assert_eq!(next(&received), "Checked(Ok(()))");
+    let Ok(InputEvent::Opened { gate, .. }) = received.recv_timeout(WAIT) else {
+        panic!("not opened");
+    };
+    gate.open();
+    thread::sleep(Duration::from_millis(50));
+    let client = mac.0.lock().unwrap().client as *mut std::ffi::c_void;
+    crate::synthetic::deliver_to(client, &mut [0.5; 64], 0, clock::host_time());
+    let event = received.recv_timeout(Duration::from_millis(300));
+    assert!(event.is_err(), "{event:?}");
+    assert_eq!(gate.close().accepted, 64);
+}
+
+/// Whoever hears of the end may close the gate at once, so no frame may count between the two.
+#[test]
+fn the_gate_is_closed_before_the_end_is_reported() {
+    let mac = Fake::new();
+    let (sender, received) = std::sync::mpsc::channel();
+    let fake = mac.clone();
+    let mut opened = None;
+    let report = Box::new(move |event| match event {
+        InputEvent::Opened { gate, consumer, .. } => {
+            gate.open();
+            opened = Some((gate, consumer));
+            fake.notify(objc2_core_audio::kAudioDevicePropertyIOStoppedAbnormally);
+        }
+        InputEvent::Ended(_) => {
+            let client = fake.0.lock().unwrap().client as *mut std::ffi::c_void;
+            crate::synthetic::deliver_to(client, &mut [0.5; 64], 0, clock::host_time());
+            let accepted = opened.as_ref().map(|(gate, _)| gate.close().accepted);
+            sender.send(accepted).unwrap();
+        }
+        _ => {}
+    });
+    let mut input = Input::start(device(&mac, Kind::Microphone), report);
+    input.check();
+    input.open();
+    assert_eq!(received.recv_timeout(WAIT), Ok(Some(0)));
+}
+
+#[test]
+fn a_close_that_has_to_wait_keeps_the_count_of_overloads() {
+    let mac = Fake::new();
+    let mut microphone = device(&mac, Kind::Microphone);
+    assert_eq!(microphone.check(), Ok(()));
+    let _opened = microphone.open().unwrap();
+    mac.notify(objc2_core_audio::kAudioDeviceProcessorOverload);
+    let client = mac.0.lock().unwrap().client;
+    crate::callback::during_callback(client, || assert_eq!(microphone.close(), None));
+
+    crate::callback::reuse_slot(client);
+    assert_eq!(close(&mut microphone), Some(1));
 }

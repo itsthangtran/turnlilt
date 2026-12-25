@@ -1,0 +1,13 @@
+Property: StoreReportsTruth
+A meeting counts as complete after the drain deadline if a late commit saved everything.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -331,7 +331,6 @@
+     fn end_commits(&mut self, out: &mut Outbox) {
+         if let Some(capture) = &mut self.capture {
+             capture.commits = false;
+-            capture.complete = false;
+             out.push(Effect::EndCommits {
+                 generation: self.generation,
+             });

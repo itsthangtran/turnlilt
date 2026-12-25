@@ -31,8 +31,8 @@ const INVARIANTS = ['TypeOK', 'OneCapture', 'FreshIdentity', 'NoInheritedGrant',
   'CheckOnlyWhileRecording', 'DestinationWaitsForSave'];
 const TEMPORAL = ['StartWaitsForCurrent', 'NewSessionNeedsClosedInputs', 'SetupSavedFirst', 'HandleUsedOnce',
   'RecordingStartsAnswered', 'SwitchNeedsEveryInput', 'StartUsesRemainingInput', 'LifecycleFollowsDiagram',
-  'NoFrameAfterCutoff', 'CutoffIsFrozen', 'GapIsNotIncomplete', 'StoreReportsTruth', 'FinishedSessionIsFinal',
-  'SwitchKeepsItsOrder', 'BlockedSwitchKeepsRecording', 'SwitchDroppedForAReason', 'DestinationRechecked',
+  'NoFrameAfterCutoff', 'CutoffIsFrozen', 'GapIsNotIncomplete', 'IncompleteStaysIncomplete', 'StoreReportsTruth',
+  'FinishedSessionIsFinal', 'SwitchKeepsItsOrder', 'BlockedSwitchKeepsRecording', 'SwitchDroppedForAReason', 'DestinationRechecked',
   'PreparingEnds', 'StopTerminates', 'SwitchEnds', 'InputsEventuallyClose'];
 const PROPERTIES = [...INVARIANTS, ...TEMPORAL];
 const LIVENESS = ['PreparingEnds', 'StopTerminates', 'SwitchEnds', 'InputsEventuallyClose'];
@@ -73,7 +73,11 @@ const FAULTS = {
   StopNeverCutsOff: ['CutoffIsFrozen'],
   SwitchNeverCutsOff: ['CutoffIsFrozen'],
   WriteFailureKeepsRecording: ['RecordingCanSave'],
-  RecoveryPromisedWithoutData: ['StoreReportsTruth'],
+  RecoveryPromisedWithoutData: ['StoreReportsTruth', 'OutcomeMatchesStore'],
+  CommitAfterDeadline: ['StoreReportsTruth'],
+  LateCommitCompletesMeeting: ['StoreReportsTruth', 'IncompleteStaysIncomplete'],
+  CommitClearsIncomplete: ['IncompleteStaysIncomplete'],
+  LateCommitIgnored: ['OutcomeMatchesStore', 'StoreReportsTruth', 'FinishedSessionIsFinal'],
   RecoverableDataHidden: ['OutcomeMatchesStore'],
   LateCloseSpoilsNote: ['FinishedSessionIsFinal', 'GapIsNotIncomplete'],
   CompetingSwitchAdmitted: ['SwitchKeepsItsOrder'],
@@ -255,11 +259,12 @@ function faultRun(fault, names, source) {
   return tlc({ bounds: BOUNDS[bounds], fault, ...only(names), workers: bounds === 'pairQuiet' ? 'auto' : '1', source });
 }
 
-/** Actions that a run with coverage never took. Lines read "<Action line ...>: distinct:generated". */
+/** Actions that a run with coverage never took. Lines read "<Action line ...>: distinct:generated".
+ *  A run of over a minute also prints interim reports, so only the last line of each action counts. */
 function idleActions(run) {
-  const actions = [...run.out.matchAll(/^<(\w+) line [^>]*>: \d+:(\d+)$/gm)];
-  if (actions.length === 0) throw new Error('TLC reported no action coverage');
-  return { count: actions.length - 1, idle: actions.filter((m) => m[2] === '0').map((m) => m[1]) };
+  const taken = new Map([...run.out.matchAll(/^<((\w+) line [^>]*)>: \d+:(\d+)$/gm)].map((m) => [m[1], m]));
+  if (taken.size === 0) throw new Error('TLC reported no action coverage');
+  return { count: taken.size - 1, idle: [...taken.values()].filter((m) => m[3] === '0').map((m) => m[2]) };
 }
 
 let failed = false;

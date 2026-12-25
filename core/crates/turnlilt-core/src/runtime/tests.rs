@@ -694,6 +694,24 @@ fn an_input_that_ends_leaves_a_gap_and_the_other_one_records() {
 }
 
 #[test]
+fn a_recording_that_a_fault_ended_is_incomplete_although_all_is_saved() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let source = Source::Microphone;
+    rig.record(Inputs::Microphone);
+    rig.play(&[source], SECOND);
+    (lock(&rig.device(source)).report)(InputEvent::Ended(EndCause::DeviceGone));
+    let (kind, length) = rig.finished();
+    assert_eq!(kind, OutcomeKind::Incomplete);
+    assert_close(length, SECOND);
+    drop(rig);
+    let query =
+        "SELECT state || end_reason || (SELECT committed FROM session_inputs) FROM sessions";
+    let expected = ["recoverableinputs_lost48000"];
+    assert_eq!(stored::<String>(&profile, query), expected);
+}
+
+#[test]
 fn an_input_that_never_answers_may_be_open_and_never_records() {
     let profile = TempDir::new().unwrap();
     let rig = Rig::open(&profile);
@@ -721,6 +739,9 @@ fn an_input_that_does_not_close_is_not_called_off() {
     rig.record(Inputs::Both);
     rig.play(&BOTH, SECOND);
     rig.core.stop_meeting();
+    // The end is stored before the save, so a crash while the input closes keeps it.
+    let end = Some("stopping stopped 1000".to_owned());
+    rig.wait("stored end", || lock(&rig.core.store).stored_end() == end);
     let state = rig.after(CLOSE_DEADLINE, "idle", |s| s.meeting.phase == Phase::Idle);
     assert!(state.meeting.indicator);
     let problem = Problem::InputMayBeOpen { source };
@@ -765,6 +786,43 @@ fn a_switch_checks_first_then_saves_one_and_records_the_other() {
     let mut committed: Vec<i64> = stored(&profile, committed);
     committed.sort_unstable();
     assert_eq!(committed, [48_000, 96_000]);
+}
+
+#[test]
+fn a_panel_that_waits_for_an_input_that_never_closes_can_be_hidden() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let (source, closes) = (Source::Microphone, false);
+    rig.script(source, Script { closes, ..WORKS });
+    rig.record(Inputs::Microphone);
+    rig.play(&[source], SECOND);
+    let destination = Destination {
+        kind: SwitchKind::Meeting,
+        setup: setup("Design Review", Inputs::Microphone),
+    };
+    rig.core.switch_meeting(Generation(1), destination);
+    rig.until("stopping", |s| s.meeting.phase == Phase::Stopping);
+    let state = rig.after(CLOSE_DEADLINE, "saved", |s| s.meeting.outcome.is_some());
+    let may_be_open = Some(Problem::InputMayBeOpen { source });
+    assert_eq!(state.meeting.problem, may_be_open);
+
+    // The panel stays for the message that waits, and only the device can let it show.
+    rig.core.acknowledge(state.meeting.revision);
+    let state = rig.core.state();
+    assert_eq!(state.meeting.outcome, None);
+    assert_eq!(state.meeting.problem, may_be_open);
+    assert_eq!(state.panel.presentation, Presentation::Visible);
+    let panel = rig.core.panel_event(PanelEvent::Hide);
+    assert_eq!(panel.presentation, Presentation::HiddenByUser);
+
+    (lock(&rig.device(source)).report)(InputEvent::Closed { overloads: 0 });
+    let state = rig.until("told", |s| {
+        matches!(s.meeting.problem, Some(Problem::NextNotStarted { .. }))
+    });
+    assert_eq!(state.panel.presentation, Presentation::HiddenByUser);
+    rig.core.acknowledge(state.meeting.revision);
+    let presentation = rig.core.state().panel.presentation;
+    assert_eq!(presentation, Presentation::NoMeeting);
 }
 
 #[test]
@@ -843,6 +901,30 @@ fn audio_that_the_store_does_not_know_is_kept_and_shown_once_per_recording() {
     drop(rig);
     let files = fs::read_dir(profile.path().join(MEDIA_DIR)).unwrap();
     assert_eq!(files.count(), 2);
+}
+
+#[test]
+fn audio_that_expires_while_the_app_runs_is_no_longer_shown() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    rig.play(&[Source::Microphone], SECOND);
+    rig.stop();
+    drop(rig);
+    let mut files = fs::read_dir(profile.path().join(MEDIA_DIR)).unwrap();
+    let file = files.next().unwrap().unwrap().path();
+    // Far more than its row says, as after an older store came back.
+    let mut audio = fs::read(&file).unwrap();
+    audio.resize(audio.len() + 20 * 2 * RATE as usize, 7);
+    fs::write(&file, audio).unwrap();
+
+    let rig = Rig::open(&profile);
+    assert_eq!(rig.core.state().kept_audio.len(), 1);
+    // The clock of a new rig begins again, a little before the end of the recording.
+    rig.advance(7 * 24 * HOUR + HOUR);
+    rig.until("no longer shown", |s| s.kept_audio.is_empty());
+    assert!(!file.exists());
 }
 
 #[test]

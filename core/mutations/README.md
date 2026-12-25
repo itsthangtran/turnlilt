@@ -76,7 +76,8 @@ One call to `apply()` can take several steps of the model, for example the last 
 | `RecordingCanSave` | `write_failed()` | `WriteFailureKeepsRecording` |
 | `GapIsNotIncomplete` | `lose_input()`, `end_capture()` | `GapMarksIncomplete`, `GapEndsRecording`, `GapSpoilsMeetingAtStop`, `GapSpoilsMeetingAtSwitch`, `CloseTimeoutSpoilsMeeting`, `LateAnswerSpoilsMeeting` |
 | `IndicatorIsHonest` | `publish()`, computed from the inputs each time | `IndicatorOffAtDeadline` |
-| `StoreReportsTruth` | `finalize_when_ready()`, `end_commits()`. The store tests cover the other half. | `CommitAfterDeadline`, `FinalizeBeforeDrained`, `DrainAfterFailedWrite` |
+| `StoreReportsTruth` | `finalize_when_ready()`, `end_commits()`. The store tests cover the other half. | `CommitAfterDeadline`, `LateCommitCompletesMeeting`, `FinalizeBeforeDrained`, `DrainAfterFailedWrite` |
+| `IncompleteStaysIncomplete` | `finalize_when_ready()`. Only `end_commits()` and `lose_input()` set the mark, and nothing clears it. | `CommitClearsIncomplete` |
 | `SavedIsComplete` | `finalized()` | `PartialShownAsSaved` |
 | `OutcomeMatchesStore` | `finalized()` | `RecoverableDataHidden`, `RecoveryPromisedWithoutData`, `LateCommitIgnored`, `LaterOutcomeAcknowledged` |
 | `FinishedSessionIsFinal` | `finalized()`, and no event reaches an ended session | `LateCloseSpoilsNote` |

@@ -93,6 +93,7 @@ function testCiCommands(report, root) {
     ['another core command', true, ['-p turnlilt-core)', '--workspace)']],
     ['another argument where the core command runs', true, ['"${cmd[@]}" 2>&1', '"${cmd[@]}" --all-features 2>&1']],
     ['another capture command', true, ['-p turnlilt-capture-macos 2>&1', '-p turnlilt-capture-macos --lib 2>&1']],
+    ['another lint command', true, ['-p turnlilt-capture-macos --all-targets', '-p turnlilt-capture-macos']],
     ['another Swift command', true, ['swift test --package-path', 'swift test --parallel --package-path']],
     ['another build command', true, ['build.sh 2>&1', 'build.sh --release 2>&1']],
     ['another value in the environment', true, ['CARGO_INCREMENTAL: "0"', 'CARGO_INCREMENTAL: "1"']],
@@ -118,6 +119,8 @@ function testCiCommands(report, root) {
     report(`${name} in ci.yml ${noticed ? 'stops a complete run' : 'is accepted'}`, workflow.includes(from)
       && (noticed ? /suites\.mjs.*ci-commands\.txt/.test(problem) : problem === null));
   }
+  report('a workflow that does not parse stops a complete run',
+    /not valid YAML/.test(ciChange(workflow.replace('run: cargo fmt --all --check', 'run: cargo fmt a::'), pinned)));
   const updated = pinned.replace('--no-fail-fast', '--workspace');
   report('a pinned copy that suites.mjs does not repeat stops a complete run',
     /^SUITES or CI_ENV/.test(ciChange(workflow.replace('--no-fail-fast', '--workspace'), updated)));

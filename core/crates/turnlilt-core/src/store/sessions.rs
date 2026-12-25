@@ -117,9 +117,8 @@ pub(crate) struct SessionId(pub(super) String);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NoteId(pub(super) String);
 
-/// The user action behind a session, which also decides the note that holds it. Without `Debug`,
-/// because a title is private.
-#[derive(Clone, Copy)]
+/// The user action behind a session, which also decides the note that holds it.
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum Origin<'a> {
     Start { title: &'a str },
     SwitchMeeting { title: &'a str },
@@ -180,8 +179,9 @@ pub(crate) struct Recovery {
     /// Names in the media folder, or the folder itself, that could not be read or deleted or are
     /// not regular files. The next open tries again.
     pub(crate) media_problems: Vec<String>,
-    /// Recordings without a row, or with far more audio than their row says. They never expire by
-    /// themselves, so show them to the user. Reported at every open.
+    /// Recordings to show to the user, reported at every open: without a row, with nothing
+    /// committed, or with far more audio than their row says. One without a row never expires.
+    /// Any other expires as a whole with its row, after the time chosen for its session.
     pub(crate) unlisted: Vec<AudioFile>,
 }
 
@@ -256,6 +256,11 @@ impl Store {
         std::mem::take(&mut self.recovery)
     }
 
+    /// Whether a file that [`Recovery::unlisted`] named is still there, or may be.
+    pub(crate) fn has_audio(&self, name: &str) -> bool {
+        !matches!(self.media.describe(name), Ok(None))
+    }
+
     /// Stores the setup of a session before any input opens. A system source has no device ID.
     pub(crate) fn create_attempt(
         &mut self,
@@ -304,13 +309,11 @@ impl Store {
     }
 
     /// `opened` lists each open input with its sample rate. The others get a gap for the whole
-    /// session. `now` is the time at which the session clock is zero. With `transcript`, the
-    /// session is complete only once every accepted frame is transcribed or in a stated gap.
+    /// session. `now` is the time at which the session clock is zero.
     pub(crate) fn begin_recording(
         &mut self,
         session: &SessionId,
         opened: &[(Source, u32)],
-        transcript: bool,
         now: UnixMillis,
     ) -> Result<(), CoreError> {
         let mut created = Vec::new();
@@ -352,12 +355,6 @@ impl Store {
                  WHERE session_id = ?1 AND rate IS NULL",
                 [&session.0],
             )?;
-            if transcript {
-                tx.execute(
-                    "UPDATE session_inputs SET transcribed = 0 WHERE session_id = ?1",
-                    [&session.0],
-                )?;
-            }
             Ok(())
         });
         if result.is_err() {
@@ -530,7 +527,7 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn change<T>(
+    fn change<T>(
         &mut self,
         work: impl FnOnce(&Transaction<'_>, &mut Media) -> Result<T, Fault>,
     ) -> Result<T, CoreError> {
@@ -692,74 +689,36 @@ fn stop(tx: &Transaction<'_>, session: &SessionId, end: &CaptureEnd) -> Result<(
     Ok(())
 }
 
-/// Everything in the row of `sessions` before this time is saved: up to the first missing end, or
-/// all that is committed.
-pub(super) const SAVED_NS: &str = "coalesce(
-    (SELECT min(start_ns) FROM (
-        SELECT session_id, start_ns, reason FROM gaps
-        UNION ALL SELECT session_id, start_ns, reason FROM transcript_gaps)
-     WHERE session_id = sessions.id AND reason = 'interrupted'),
-    (SELECT max((
-        SELECT session_ns FROM clock_marks AS mark
-        WHERE mark.session_id = input.session_id AND mark.source = input.source
-            AND mark.frame <= input.committed
-        ORDER BY frame DESC, session_ns DESC LIMIT 1))
-     FROM session_inputs AS input WHERE input.session_id = sessions.id),
-    0)";
-
 /// Decides the outcome from the stored offsets alone, marks missing tails and starts the expiry.
 fn finish(tx: &Transaction<'_>, session: &SessionId, incomplete: bool) -> Result<Finished, Fault> {
-    type Input = (Source, i64, Option<i64>, Option<i64>);
     let inputs = tx
         .prepare(
-            "SELECT source, committed, cutoff, transcribed
-             FROM session_inputs WHERE session_id = ?1",
+            "SELECT source, committed, cutoff, coalesce((
+                 SELECT max(session_ns) FROM clock_marks AS mark
+                 WHERE mark.session_id = input.session_id AND mark.source = input.source
+                     AND mark.frame <= input.committed), 0)
+             FROM session_inputs AS input WHERE session_id = ?1",
         )?
         .query_map([&session.0], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
-        .collect::<rusqlite::Result<Vec<Input>>>()?;
-    let mut missing = false;
-    for (source, committed, cutoff, transcribed) in &inputs {
-        if *cutoff != Some(*committed) {
-            missing = true;
+        .collect::<rusqlite::Result<Vec<(Source, i64, Option<i64>, i64)>>>()?;
+    let mut last_ns = 0;
+    let mut first_missing_ns = None;
+    let mut any = false;
+    for (source, committed, cutoff, ns) in inputs {
+        any |= committed > 0;
+        last_ns = last_ns.max(ns);
+        if cutoff != Some(committed) {
+            first_missing_ns = Some(first_missing_ns.map_or(ns, |first: i64| first.min(ns)));
             tx.execute(
                 "INSERT INTO gaps (session_id, source, start_frame, end_frame, start_ns, reason)
-                 VALUES (?1, ?2, ?3, ?4, coalesce((
-                     SELECT max(session_ns) FROM clock_marks
-                     WHERE session_id = ?1 AND source = ?2 AND frame <= ?3), 0), 'interrupted')",
-                params![session.0, source, committed, cutoff],
-            )?;
-        }
-        if transcribed.is_some() && transcribed != cutoff {
-            missing = true;
-            // The last mark can lie before the last words, which are there.
-            tx.execute(
-                "INSERT INTO transcript_gaps
-                     (session_id, source, start_frame, end_frame, start_ns, reason)
-                 SELECT ?1, ?2, ?3, ?4, coalesce(max(ns), 0), 'interrupted' FROM (
-                     SELECT session_ns AS ns FROM clock_marks
-                     WHERE session_id = ?1 AND source = ?2 AND frame <= ?3
-                     UNION ALL
-                     SELECT end_ns FROM segments WHERE session_id = ?1 AND source = ?2
-                     UNION ALL
-                     SELECT end_ns FROM transcript_gaps WHERE session_id = ?1 AND source = ?2)",
-                params![session.0, source, transcribed, cutoff],
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'interrupted')",
+                params![session.0, source, committed, cutoff, ns],
             )?;
         }
     }
-    let any = tx.query_row(
-        // Without audio, the words are all there is to recover.
-        "SELECT CASE WHEN keep_audio = 'off'
-                 AND EXISTS (SELECT 1 FROM session_inputs
-                             WHERE session_id = ?1 AND transcribed IS NOT NULL)
-             THEN EXISTS (SELECT 1 FROM segments WHERE session_id = ?1)
-             ELSE EXISTS (SELECT 1 FROM session_inputs WHERE session_id = ?1 AND committed > 0)
-         END FROM sessions WHERE id = ?1",
-        [&session.0],
-        |row| row.get(0),
-    )?;
-    let outcome = match (incomplete || missing, any) {
+    let outcome = match (incomplete || first_missing_ns.is_some(), any) {
         (false, _) => Outcome::Saved,
         (true, true) => Outcome::Recoverable,
         (true, false) => Outcome::Failed,
@@ -779,11 +738,7 @@ fn finish(tx: &Transaction<'_>, session: &SessionId, incomplete: bool) -> Result
     Ok(Finished {
         session: session.clone(),
         outcome,
-        saved_ns: tx.query_row(
-            &format!("SELECT {SAVED_NS} FROM sessions WHERE id = ?1"),
-            [&session.0],
-            |row| row.get(0),
-        )?,
+        saved_ns: first_missing_ns.unwrap_or(last_ns),
     })
 }
 
@@ -793,7 +748,7 @@ struct Settled {
     files: Vec<String>,
     /// Files without audio, which no longer have a row.
     empty: Vec<String>,
-    /// Files with far more audio than their row says.
+    /// Files with audio although nothing is committed, or with far more than their row says.
     longer: Vec<AudioFile>,
     problems: Vec<String>,
 }
@@ -841,7 +796,12 @@ fn settle_media(
                 params![file, now],
             )?;
         }
-        if found.is_some_and(|found| found > kept + UNCOMMITTED_SECONDS * u64::from(rate)) {
+        // Nothing else would tell the user about audio of a session without any committed audio.
+        let expected = match kept {
+            0 => 0,
+            _ => kept + UNCOMMITTED_SECONDS * u64::from(rate),
+        };
+        if found.is_some_and(|found| found > expected) {
             match media.describe(&file) {
                 Ok(audio) => settled.longer.extend(audio),
                 Err(_) => settled.problems.push(file),
@@ -858,11 +818,11 @@ fn in_state(tx: &Transaction<'_>, query: &str) -> Result<Vec<SessionId>, Fault> 
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub(super) fn frames(count: u64) -> Result<i64, Fault> {
+fn frames(count: u64) -> Result<i64, Fault> {
     i64::try_from(count).map_err(|_| Fault::Refused)
 }
 
-pub(super) fn one(changed: usize) -> Result<(), Fault> {
+fn one(changed: usize) -> Result<(), Fault> {
     if changed == 1 {
         Ok(())
     } else {

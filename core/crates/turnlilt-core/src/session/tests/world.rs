@@ -324,6 +324,9 @@ impl World {
                 if self.host.only_late_commit {
                     self.reached.insert("NeverOnlyLateCommitIsKept", 1);
                 }
+                if self.host.late_commit_failed {
+                    self.reached.insert("NeverLateCommitFails", 1);
+                }
                 ended
             }
             Step::StoreRuns(works) => self.host.store_runs(works),

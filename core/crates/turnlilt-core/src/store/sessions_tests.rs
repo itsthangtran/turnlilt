@@ -1,5 +1,3 @@
-mod transcripts;
-
 use std::cell::Cell;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -123,7 +121,7 @@ fn begin(store: &mut Store) -> SessionId {
         .create_attempt(Origin::Start { title: "Note" }, &BOTH, T0)
         .unwrap()
         .session;
-    store.begin_recording(&session, &OPENED, false, T0).unwrap();
+    store.begin_recording(&session, &OPENED, T0).unwrap();
     session
 }
 
@@ -161,7 +159,7 @@ fn operation(
     let mic = |frames| samples(Source::Mic, frames);
     let system = |frames| samples(Source::System, frames);
     match index {
-        2 => store.begin_recording(session, &OPENED, false, T0),
+        2 => store.begin_recording(session, &OPENED, T0),
         3 => store.commit_progress(
             session,
             &[
@@ -292,6 +290,15 @@ fn child_dies(root: &TempDir, step: u32, task: &str) -> bool {
     !output.status.success()
 }
 
+fn assert_nothing_to_repair(profile: &Path) {
+    let again = Store::open(profile).unwrap().take_recovery();
+    assert_eq!(again.sessions, [], "only once");
+    assert_eq!(again.media_problems, Vec::<String>::new());
+    // Audio of which nothing was committed is reported every time.
+    let nothing = (committed(profile, "mic"), committed(profile, "system")) == (0, 0);
+    assert!(nothing || again.unlisted.is_empty(), "{again:?}");
+}
+
 /// Opens after a crash that followed `done` operations, and checks what is left.
 fn assert_recovers(profile: &Path, done: usize) {
     // While due files are being deleted, a file may be gone before its row says so.
@@ -325,8 +332,7 @@ fn assert_recovers(profile: &Path, done: usize) {
         "SELECT (SELECT count(*) FROM sessions) || ' ' || (SELECT count(*) FROM notes)",
     );
     assert_eq!(rows, if done < 3 { "0 0" } else { "1 1" });
-    let again = Store::open(profile).unwrap().take_recovery();
-    assert_eq!(again, Recovery::default(), "only once");
+    assert_nothing_to_repair(profile);
 }
 
 #[test]
@@ -375,8 +381,7 @@ fn a_crash_at_every_step_of_recovery_loses_nothing() {
             }
             if !child_dies(&root, deaths, "open") {
                 // It recovered in full, so nothing is left to repair.
-                let again = Store::open(&profile).unwrap().take_recovery();
-                assert_eq!(again, Recovery::default());
+                assert_nothing_to_repair(&profile);
                 assert_audio(&profile, true);
                 break;
             }
@@ -636,9 +641,7 @@ fn the_setting_is_pinned_at_start_and_never_changes_earlier_sessions() {
         assert_eq!(attempt.keep_audio, setting);
         store.set_keep_audio(KeepAudio::Off).unwrap();
         let session = attempt.session;
-        store
-            .begin_recording(&session, &OPENED[..1], false, T0)
-            .unwrap();
+        store.begin_recording(&session, &OPENED[..1], T0).unwrap();
         let mic = samples(Source::Mic, 0..10);
         store
             .commit_progress(&session, &[part(Source::Mic, 10, 1, &mic)])
@@ -826,6 +829,52 @@ fn a_copy_of_the_store_from_the_middle_of_a_recording_does_not_shorten_it() {
 }
 
 #[test]
+fn a_recording_longer_than_its_row_expires_as_a_whole_with_its_row() {
+    let (profile, mut store, session) = recording(KeepAudio::Days7);
+    commit_both(&mut store, &session, 10);
+    drop(store);
+    for (name, _) in media_files(profile.path()) {
+        fs::OpenOptions::new()
+            .append(true)
+            .open(profile.path().join(MEDIA_DIR).join(name))
+            .unwrap()
+            .write_all(&vec![7; RATE as usize * 2 * 11])
+            .unwrap();
+    }
+    let audio = media_files(profile.path());
+    let mut store = Store::open(profile.path()).unwrap();
+    assert_eq!(store.take_recovery().unlisted.len(), 2);
+    let query = "SELECT max(expires_at) FROM media";
+    let due: i64 = store.conn.query_row(query, [], |row| row.get(0)).unwrap();
+    assert_eq!(store.expire_media(due - 1).unwrap(), Expiry::default());
+    assert_eq!(media_files(profile.path()), audio);
+    let expiry = store.expire_media(due).unwrap();
+    assert_eq!((expiry.deleted, expiry.failed), (2, vec![]));
+    assert_eq!(media_files(profile.path()), []);
+}
+
+#[test]
+fn audio_of_a_session_without_a_commit_is_reported() {
+    let (profile, mut store, session) = recording(KeepAudio::UntilDeleted);
+    // The audio of the microphone is written before the other part fails the whole commit.
+    let ten = samples(Source::Mic, 0..10);
+    let parts = [
+        part(Source::Mic, 10, 1, &ten),
+        part(Source::System, 5, 1, &ten),
+    ];
+    let failed = store.commit_progress(&session, &parts);
+    assert_eq!(code(failed), ErrorCode::RequestInvalid);
+    let cutoffs = [(Source::Mic, 10), (Source::System, 0)];
+    let (finished, _) = store.finalize(&session, &end(&cutoffs), true).unwrap();
+    assert_eq!(finished.outcome, Outcome::Failed);
+    drop(store);
+    let audio = media_files(profile.path());
+    let sizes: Vec<_> = audio.iter().map(|(_, bytes)| bytes.len()).collect();
+    assert_eq!(sizes, [HEADER + 20]);
+    assert_kept_and_reported(profile.path(), &audio, "a failed session");
+}
+
+#[test]
 fn a_deleted_row_still_deletes_its_file() {
     let (profile, mut store, session) = recording(KeepAudio::Days7);
     commit_both(&mut store, &session, 10);
@@ -885,7 +934,7 @@ fn no_file_operation_follows_a_link_or_leaves_the_media_folder() {
     let attempt = store
         .create_attempt(Origin::Start { title: "" }, &BOTH, T0)
         .unwrap();
-    let refused = store.begin_recording(&attempt.session, &OPENED, false, T0);
+    let refused = store.begin_recording(&attempt.session, &OPENED, T0);
     assert_eq!(code(refused), ErrorCode::StoreWriteFailed);
     drop(store);
     let recovery = Store::open(profile.path()).unwrap().take_recovery();
@@ -993,9 +1042,7 @@ fn an_input_that_did_not_open_is_a_gap_and_the_meeting_is_saved() {
     store.set_keep_audio(KeepAudio::Days7).unwrap();
     let origin = Origin::SwitchMeeting { title: "Note" };
     let session = store.create_attempt(origin, &BOTH, T0).unwrap().session;
-    store
-        .begin_recording(&session, &OPENED[1..], false, T0)
-        .unwrap();
+    store.begin_recording(&session, &OPENED[1..], T0).unwrap();
     let late = [part(Source::Mic, 1, 1, &[0.0])];
     let refused = store.commit_progress(&session, &late);
     assert_eq!(code(refused), ErrorCode::RequestInvalid);
@@ -1029,7 +1076,7 @@ fn an_empty_attempt_disappears_and_an_earlier_session_stays() {
 
     let kept = store.create_attempt(start, &BOTH, T0).unwrap();
     store
-        .begin_recording(&kept.session, &OPENED[..1], false, T0)
+        .begin_recording(&kept.session, &OPENED[..1], T0)
         .unwrap();
     let refused = store.delete_attempt(&kept.session);
     assert_eq!(code(refused), ErrorCode::RequestInvalid, "it recorded");
@@ -1084,7 +1131,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
     let start = Origin::Start { title: "" };
     let result = store.create_attempt(start, &[], T0).map(drop);
     refused(result, "no input");
-    let result = store.begin_recording(&session, &OPENED, false, T0);
+    let result = store.begin_recording(&session, &OPENED, T0);
     refused(result, "started twice");
     refused(store.stop(&unknown, &end(&[])), "an unknown session");
     let mut commit = |frame, samples: &[f32], overflows: &[Overflow], what: &str| {
@@ -1108,7 +1155,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
     let result = store.create_attempt(start, &twice, T0).map(drop);
     refused(result, "an input twice");
     let attempt = store.create_attempt(start, &BOTH, T0).unwrap().session;
-    let result = store.begin_recording(&attempt, &[(Source::Mic, 0)], false, T0);
+    let result = store.begin_recording(&attempt, &[(Source::Mic, 0)], T0);
     refused(result, "a rate of zero");
     store.delete_attempt(&attempt).unwrap();
     let result = store.stop(&session, &end(&[(Source::Mic, 99)]));
@@ -1157,6 +1204,13 @@ impl Store {
              WHERE source = ?1 ORDER BY sessions.rowid DESC LIMIT 1";
         let committed = self.conn.query_row(query, [source], |row| row.get(0));
         i64::cast_unsigned(committed.unwrap())
+    }
+
+    /// The state, reason and length in milliseconds of the newest session, once it has an end.
+    pub(crate) fn stored_end(&self) -> Option<String> {
+        let query = "SELECT state || ' ' || end_reason || ' ' || (ended_at - started_at)
+             FROM sessions ORDER BY rowid DESC LIMIT 1";
+        self.conn.query_row(query, [], |row| row.get(0)).unwrap()
     }
 
     /// Makes every write fail, as on a full disk.

@@ -5,8 +5,9 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::Shared;
 use super::recorder::Work;
+use super::{Shared, kept_audio};
+use crate::media::AudioFile;
 use crate::session::{
     self, Blocker, Cutoff, EndReason, Generation, MeetingSetup, NoteChoice, OperationId,
     SaveResult, SavedSetup, SessionId,
@@ -125,7 +126,13 @@ pub(super) enum Done {
     },
 }
 
-pub(super) fn run(shared: &Arc<Shared>, store: &Mutex<Store>, jobs: &Receiver<Job>) {
+/// `kept` are the files behind [`super::State::kept_audio`].
+pub(super) fn run(
+    shared: &Arc<Shared>,
+    store: &Mutex<Store>,
+    jobs: &Receiver<Job>,
+    mut kept: Vec<AudioFile>,
+) {
     // What the running session has saved, in case its last write fails.
     let mut saved_ns = None;
     for job in jobs {
@@ -161,8 +168,7 @@ pub(super) fn run(shared: &Arc<Shared>, store: &Mutex<Store>, jobs: &Receiver<Jo
                     .into_iter()
                     .map(|(source, rate)| (source.into(), rate))
                     .collect();
-                let begun =
-                    lock(store).begin_recording(&session.into(), &opened, false, millis(at));
+                let begun = lock(store).begin_recording(&session.into(), &opened, millis(at));
                 failure(generation, begun)
             }
             Job::Commit {
@@ -201,13 +207,20 @@ pub(super) fn run(shared: &Arc<Shared>, store: &Mutex<Store>, jobs: &Receiver<Jo
             Job::Finalize(finalize) => Some(finish(&mut lock(store), &finalize, saved_ns)),
             Job::Expire => {
                 let now = millis(shared.platform.wall());
-                let expired = lock(store).expire_media(now);
-                let failed = expired.map(|expiry| expiry.failed.len());
+                let mut store = lock(store);
                 // When even the list cannot be read, what is known stays.
-                if let Ok(failed) = failed
-                    && failed != shared.state().undeleted_audio
-                {
-                    shared.change(|state| state.undeleted_audio = failed);
+                if let Ok(expiry) = store.expire_media(now) {
+                    let shown = kept.len();
+                    if expiry.deleted > 0 {
+                        kept.retain(|file| store.has_audio(&file.name));
+                    }
+                    let failed = expiry.failed.len();
+                    if kept.len() != shown || failed != shared.state().undeleted_audio {
+                        shared.change(|state| {
+                            state.kept_audio = kept_audio(&kept);
+                            state.undeleted_audio = failed;
+                        });
+                    }
                 }
                 None
             }
