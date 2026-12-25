@@ -107,6 +107,9 @@ const SETTINGS_PAGE_MAY = [
 ];
 const SETTINGS_PAGE_SAMPLE = `${SETTINGS_PAGE_ENTRY}\n${SETTINGS_PAGE_MAY.join('\n')}\n}\n`;
 
+// The panel's test and probe call AppKit as macOS does.
+const MAY_BE_UNSAFE = /^apps\/(?:turnlilt\/(?:src\/platform(?:\.rs$|\/)|tests\/panel\.rs$|examples\/panel_probe\.rs$)|macos\/capture\/)/;
+
 const RULES = [
   patternRule({
     name: 'no-network-api',
@@ -153,6 +156,16 @@ const RULES = [
       yield { line: lineAt(file.text, name.index), what: 'the core does not forbid unsafe code in every target' };
     },
   },
+  patternRule({
+    name: 'app-unsafe-in-platform',
+    instead: 'Call AppKit from apps/turnlilt/src/platform and audio from apps/macos/capture. Give the rest of the app a safe function.',
+    applies: (file) => /^apps\/.*\.rs$/.test(file) && !MAY_BE_UNSAFE.test(file),
+    plantPath: (id) => `apps/turnlilt/src/platform-${id}.rs`,
+    patterns: [
+      [/\bunsafe(?:_code)?\b/g, 'unsafe { call() }', 'unsafe extern "C" {}', '#[unsafe(no_mangle)]', '#![allow(unsafe_code)]', '#[expect(unsafe_code, reason = "x")]'],
+    ],
+    clean: ['use crate::platform;\nplatform::take_windows_off();\n'],
+  }),
   patternRule({
     name: 'no-server-speech',
     instead: 'Apple may process this audio on a server. Use on-device SpeechAnalyzer or a local model, as chosen in S03.',
