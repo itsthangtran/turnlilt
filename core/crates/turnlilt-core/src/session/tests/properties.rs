@@ -2,8 +2,11 @@
 //! the code needs. Each compares the history before and after one event with the event, its effects
 //! and the fake host. None asks the coordinator.
 
+use std::time::Duration;
+
 use super::history::{GateSeen, History, InputSeen, Origin, SessionSeen};
 use super::host::{Device, GateCall, Host, RowState, Timer};
+use super::messages;
 use crate::PanelEvent;
 use crate::session::*;
 
@@ -64,6 +67,8 @@ pub const SAFETY: &[Rule] = &[
     ("EveryChangeIsPublished", every_change_is_published),
     ("ProblemIsExplained", problem_is_explained),
     ("PanelFollowsMeeting", panel_follows_meeting),
+    ("ConfirmedSetupIsUsed", confirmed_setup_is_used),
+    ("RecordedEndIsTrue", recorded_end_is_true),
     ("EmptyAttemptLeavesNothing", empty_attempt_leaves_nothing),
     ("QuitWaitsForSave", quit_waits_for_save),
 ];
@@ -147,15 +152,25 @@ fn one_capture(c: &Change) -> bool {
 }
 
 fn start_waits_for_current(c: &Change) -> bool {
-    c.new_session().is_none_or(|session| {
-        session.switched()
-            || (c.before.state.phase == Phase::Idle && c.before.state.switch.is_none())
-    })
+    let asked = matches!(c.event, Event::Start { .. } | Event::Resume { .. });
+    let admitted = implies(
+        asked && c.before.state.can_start,
+        c.new_session().is_some_and(|session| !session.switched()),
+    );
+    admitted
+        && c.new_session().is_none_or(|session| {
+            session.switched()
+                || (c.before.state.phase == Phase::Idle && c.before.state.switch.is_none())
+        })
 }
 
 fn new_session_needs_closed_inputs(c: &Change) -> bool {
-    implies(c.new_session().is_some(), !c.before.input_in_doubt())
-        && implies(c.after.input_in_doubt(), !c.after.state.can_start)
+    let state = &c.after.state;
+    let free = state.phase == Phase::Idle
+        && state.switch.is_none()
+        && !c.after.input_in_doubt()
+        && !c.after.quit;
+    implies(c.new_session().is_some(), !c.before.input_in_doubt()) && state.can_start == free
 }
 
 fn fresh_identity(c: &Change) -> bool {
@@ -196,7 +211,34 @@ fn fresh_identity(c: &Change) -> bool {
             .newest()
             .is_some_and(|session| session.saved() == Some(shown))
     });
-    !revived && consecutive && right_note && shown_right
+    // Every report to the store names the row of its own session.
+    let right_row = c.effects.iter().all(|effect| match effect {
+        Effect::RecordingStarted {
+            generation,
+            session,
+            ..
+        }
+        | Effect::InputLost {
+            generation,
+            session,
+            ..
+        }
+        | Effect::Drain {
+            generation,
+            session,
+            ..
+        }
+        | Effect::Finalize {
+            generation,
+            session,
+            ..
+        } => {
+            let saved = c.after_of(*generation).and_then(SessionSeen::saved);
+            saved.is_some_and(|saved| saved.session == *session)
+        }
+        _ => true,
+    });
+    !revived && consecutive && right_note && shown_right && right_row
 }
 
 /// Nothing about a text grant exists yet. A new field here must get a rule before this compiles.
@@ -218,6 +260,46 @@ fn no_inherited_grant(c: &Change) -> bool {
         // The setup is the one that the user confirmed for this session.
         c.after_of(*generation).is_some_and(|s| s.setup == *setup)
     })
+}
+
+/// Nothing but the confirmed inputs is checked, nothing but the confirmed destination, and the
+/// user reads the title that they confirmed.
+fn confirmed_setup_is_used(c: &Change) -> bool {
+    let used = c.effects.iter().all(|effect| match effect {
+        Effect::CheckInputs {
+            generation, inputs, ..
+        } => c
+            .after_of(*generation)
+            .is_some_and(|session| session.setup.inputs == *inputs),
+        Effect::CheckDestination { destination, .. } => {
+            c.after.destination.as_ref() == Some(destination)
+        }
+        Effect::RecordingStarted {
+            generation,
+            missing,
+            ..
+        } => c.after_of(*generation).is_some_and(|session| {
+            let inputs = session.inputs.iter();
+            let unusable = inputs.filter(|(_, input)| !input.usable());
+            unusable.map(|(source, _)| source).eq(missing)
+        }),
+        _ => true,
+    });
+    let state = &c.after.state;
+    let meeting = state.meeting.as_ref().is_none_or(|meeting| {
+        let session = c.after.newest();
+        session.is_some_and(|session| session.setup.title == meeting.title)
+    });
+    let outcome = state.outcome.as_ref().is_none_or(|outcome| {
+        let session = c.after_of(outcome.generation);
+        session.is_some_and(|session| session.setup.title == outcome.title)
+    });
+    let switch = state.switch.as_ref().is_none_or(|switch| {
+        c.after.destination.as_ref().is_some_and(|destination| {
+            destination.setup.title == switch.title && destination.kind == switch.kind
+        })
+    });
+    used && meeting && outcome && switch
 }
 
 // Preparing
@@ -488,7 +570,19 @@ fn gap_is_not_incomplete(c: &Change) -> bool {
 }
 
 fn indicator_is_honest(c: &Change) -> bool {
-    c.after.state.indicator == c.after.any_input(InputSeen::held)
+    let state = &c.after.state;
+    let expected: Vec<_> = c
+        .after
+        .newest()
+        .filter(|_| state.phase != Phase::Idle)
+        .into_iter()
+        .flat_map(|session| &session.inputs)
+        .map(|(source, input)| InputStatus {
+            source: *source,
+            state: input.shown(),
+        })
+        .collect();
+    state.indicator == c.after.any_input(InputSeen::held) && state.inputs == expected
 }
 
 // Saving
@@ -529,10 +623,14 @@ fn store_reports_truth(c: &Change) -> bool {
         let told = |effect: &Effect| matches!(effect, Effect::EndCommits { generation } if *generation == session.generation);
         implies(session.expired() && !expired_before, c.count(told) == 1)
     });
+    // Once at the end of the capture, unless a failed write has ended the commits already.
+    let ending = c.moved(Phase::Recording, Phase::Stopping);
+    let drains = c.count(|effect| matches!(effect, Effect::Drain { .. }));
+    let drained_once = drains == usize::from(ending.is_some_and(|session| !session.write_failed));
     let ends_with_store = c
         .moved(Phase::Stopping, Phase::Idle)
         .is_none_or(|session| implies(session.recorded, session.finalized.is_some()));
-    finalize && commits_end && ends_with_store
+    finalize && commits_end && drained_once && ends_with_store
 }
 
 fn saved_is_complete(c: &Change) -> bool {
@@ -561,6 +659,7 @@ fn outcome_matches_store(c: &Change) -> bool {
         let row = rows.find(|row| row.generation == outcome.generation);
         row.is_some_and(|row| {
             row.saved == outcome.saved
+                && row.length == outcome.length
                 && match outcome.kind {
                     // SavedIsComplete checks this one.
                     OutcomeKind::Saved => true,
@@ -638,10 +737,10 @@ fn check_only_while_recording(c: &Change) -> bool {
 }
 
 fn blocked_switch_keeps_recording(c: &Change) -> bool {
-    let faulted = matches!(
-        c.event,
-        Event::InputEnded { .. } | Event::WriteFailed { .. }
-    );
+    // GapIsNotIncomplete checks that it was the last input.
+    let faulted = matches!(c.event,
+        Event::InputEnded { generation, .. } | Event::WriteFailed { generation }
+            if *generation == c.before.state.generation);
     if c.moved(Phase::Recording, Phase::Stopping).is_none() || c.stops() || faulted {
         return true;
     }
@@ -731,7 +830,13 @@ fn destination_rechecked(c: &Change) -> bool {
 
 // Rules of the code
 
+/// The limits are written out here, so that changing a constant in the code shows.
 fn requests_have_deadlines(c: &Change) -> bool {
+    const SETUP: Duration = Duration::from_secs(120);
+    const OPEN: Duration = Duration::from_secs(5);
+    const CLOSE: Duration = Duration::from_secs(2);
+    const DRAIN: Duration = Duration::from_secs(5);
+    const SWITCH_CHECK: Duration = Duration::from_secs(2);
     let deadline = |wanted: OperationId, limit| {
         c.count(|effect| {
             matches!(effect, Effect::SetDeadline { operation, after }
@@ -739,10 +844,10 @@ fn requests_have_deadlines(c: &Change) -> bool {
         }) == 1
     };
     let bounded = c.effects.iter().all(|effect| match effect {
-        Effect::CheckInputs { operation, .. } => deadline(*operation, SETUP_DEADLINE),
-        Effect::OpenInput { operation, .. } => deadline(*operation, OPEN_DEADLINE),
-        Effect::CloseInput { operation, .. } => deadline(*operation, CLOSE_DEADLINE),
-        Effect::CheckDestination { operation, .. } => deadline(*operation, SWITCH_CHECK_DEADLINE),
+        Effect::CheckInputs { operation, .. } => deadline(*operation, SETUP),
+        Effect::OpenInput { operation, .. } => deadline(*operation, OPEN),
+        Effect::CloseInput { operation, .. } => deadline(*operation, CLOSE),
+        Effect::CheckDestination { operation, .. } => deadline(*operation, SWITCH_CHECK),
         _ => true,
     });
     let drains = c.effects.iter().filter_map(|effect| match effect {
@@ -753,7 +858,7 @@ fn requests_have_deadlines(c: &Change) -> bool {
         _ => None,
     });
     let ended = c.moved(Phase::Recording, Phase::Stopping).is_some();
-    bounded && drains.eq(ended.then_some(DRAIN_DEADLINE))
+    bounded && drains.eq(ended.then_some(DRAIN))
 }
 
 fn every_change_is_published(c: &Change) -> bool {
@@ -774,30 +879,34 @@ fn every_change_is_published(c: &Change) -> bool {
     }
 }
 
-/// Something that may be open is always named, an attempt that failed says why, and a refused
-/// switch is mentioned only while the meeting still records.
+/// Exactly the message that fits: which input, which destination and why. `messages.rs` works it out.
 fn problem_is_explained(c: &Change) -> bool {
-    let problem = c.after.state.problem.as_ref();
-    let open = matches!(problem, Some(Problem::InputMayBeOpen { .. }));
-    let failed = c
-        .moved(Phase::Preparing, Phase::Idle)
-        .is_some_and(|session| !session.stopped);
-    let dropped = c.before.state.switch.is_some()
-        && c.after.state.switch.is_none()
-        && c.new_session().is_none()
-        && !c.stops()
-        && !matches!(c.event, Event::KeepRecording { .. });
-    let missing = c.after.state.phase == Phase::Recording
-        && c.after
-            .newest()
-            .is_some_and(|session| !session.all(InputSeen::usable));
-    let still_true = implies(
-        matches!(problem, Some(Problem::SwitchBlocked { .. })),
-        c.after.state.phase == Phase::Recording,
-    );
-    open == c.after.input_in_doubt()
-        && still_true
-        && implies(failed || dropped || missing, problem.is_some())
+    messages::shown(c.after)
+}
+
+/// The store and the user get the times at which the recording began and ended, and the store gets
+/// the reason.
+fn recorded_end_is_true(c: &Change) -> bool {
+    let reported = c.effects.iter().all(|effect| match effect {
+        Effect::RecordingStarted { at, .. } => *at == c.after.now,
+        Effect::Finalize {
+            generation,
+            ended_at,
+            reason,
+            ..
+        } => c
+            .after_of(*generation)
+            .is_some_and(|session| session.capture_ended == Some((*ended_at, *reason))),
+        _ => true,
+    });
+    let begins = usize::from(c.moved(Phase::Preparing, Phase::Recording).is_some());
+    let told = c.count(|effect| matches!(effect, Effect::RecordingStarted { .. }));
+    let state = &c.after.state;
+    let shown = state.meeting.as_ref().is_none_or(|meeting| {
+        let session = c.after.newest();
+        session.is_some_and(|session| session.started_at == meeting.started_at)
+    });
+    reported && begins == told && shown
 }
 
 fn panel_follows_meeting(c: &Change) -> bool {
@@ -824,16 +933,17 @@ fn panel_follows_meeting(c: &Change) -> bool {
     // Only MeetingSwitched keeps a manual Hide.
     let keeps_hide =
         c.count(|e| matches!(e, Effect::Panel(PanelEvent::MeetingSwitched { .. }))) == 1;
-    implies(
-        state.phase != Phase::Idle || state.outcome.is_some(),
-        current,
-    ) && implies(
-        shown.is_some(),
-        state.phase != Phase::Idle
-            || state.outcome.is_some()
-            || state.switch.is_some()
-            || state.problem.is_some(),
-    ) && implies(switched, keeps_hide)
+    // Also while an input that may be open hides the message.
+    let next_not_started = c
+        .after
+        .messages
+        .iter()
+        .any(|message| matches!(message, Problem::NextNotStarted { .. }));
+    let needed = state.phase != Phase::Idle
+        || state.outcome.is_some()
+        || state.switch.is_some()
+        || next_not_started;
+    shown.is_some() == needed && implies(needed, current) && implies(switched, keeps_hide)
 }
 
 fn empty_attempt_leaves_nothing(c: &Change) -> bool {

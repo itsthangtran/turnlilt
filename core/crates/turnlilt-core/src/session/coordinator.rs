@@ -418,6 +418,8 @@ impl Coordinator {
             }
             Event::Acknowledge { generation } => self.acknowledge(generation),
             Event::Sleep => {
+                // Cancelled as by Stop, not dropped because the meeting ended by a fault.
+                self.switch = None;
                 for source in Source::ALL {
                     self.lose_input(self.last_generation, source, EndReason::Slept, now, gates);
                 }
@@ -1056,16 +1058,17 @@ impl Coordinator {
             .session
             .as_ref()
             .filter(|session| session.stage == Stage::Recording);
-        let mut inputs = recording.iter().flat_map(|session| &session.inputs);
-        if let Some(missing) = inputs.find(|input| input.gap.is_some()) {
-            return Some(Problem::InputMissing {
-                source: missing.source,
-            });
-        }
         // A refused switch says that the meeting still records.
         let over = |problem: &&Problem| {
             matches!(problem, Problem::SwitchBlocked { .. }) && recording.is_none()
         };
-        self.problem.as_ref().filter(|p| !over(p)).cloned()
+        if let Some(problem) = self.problem.as_ref().filter(|p| !over(p)) {
+            return Some(problem.clone());
+        }
+        let mut inputs = recording.iter().flat_map(|session| &session.inputs);
+        let missing = inputs.find(|input| input.gap.is_some())?;
+        Some(Problem::InputMissing {
+            source: missing.source,
+        })
     }
 }
