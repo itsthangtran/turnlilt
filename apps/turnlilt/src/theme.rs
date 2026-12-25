@@ -11,29 +11,30 @@ pub struct Palette {
     pub text_tertiary: Color,
     pub accent: Color,
     pub warning: Color,
+    pub error: Color,
     /// The width of a solid outline, only with Increase Contrast.
     pub outline: f32,
 }
 
 impl Palette {
     pub const LIGHT: Self = Self::new(
-        [0xFAF9F6, 0x1C1B19, 0x45423D, 0x6D6962, 0x2A6B57, 0x8F4E0E],
+        [0xFAF9F6, 0x1C1B19, 0x45423D, 0x6D6962, 0x2A6B57, 0x8F4E0E, 0xB42318],
         0.0,
     );
     pub const DARK: Self = Self::new(
-        [0x262624, 0xF2F0EC, 0xD2CEC6, 0x9D9890, 0x79C1A6, 0xE9A55A],
+        [0x262624, 0xF2F0EC, 0xD2CEC6, 0x9D9890, 0x79C1A6, 0xE9A55A, 0xFF8A80],
         0.0,
     );
     pub const LIGHT_CONTRAST: Self = Self::new(
-        [0xFFFFFF, 0x000000, 0x22201C, 0x45423C, 0x1D5141, 0x6E3A00],
+        [0xFFFFFF, 0x000000, 0x22201C, 0x45423C, 0x1D5141, 0x6E3A00, 0x8E1B12],
         1.5,
     );
     pub const DARK_CONTRAST: Self = Self::new(
-        [0x121211, 0xFFFFFF, 0xEDE9E2, 0xCFCAC1, 0x9AD7BF, 0xFFC07A],
+        [0x121211, 0xFFFFFF, 0xEDE9E2, 0xCFCAC1, 0x9AD7BF, 0xFFC07A, 0xFFB0A8],
         1.5,
     );
 
-    const fn new(colors: [u32; 6], outline: f32) -> Self {
+    const fn new(colors: [u32; 7], outline: f32) -> Self {
         let [
             bg_panel,
             text_primary,
@@ -41,6 +42,7 @@ impl Palette {
             text_tertiary,
             accent,
             warning,
+            error,
         ] = colors;
         Self {
             bg_panel: rgb(bg_panel),
@@ -49,6 +51,7 @@ impl Palette {
             text_tertiary: rgb(text_tertiary),
             accent: rgb(accent),
             warning: rgb(warning),
+            error: rgb(error),
             outline,
         }
     }
@@ -135,6 +138,7 @@ mod tests {
                 (palette.text_tertiary, small),
                 (palette.accent, 4.5),
                 (palette.warning, 3.0),
+                (palette.error, 3.0),
             ] {
                 let (a, b) = (luminance(color), luminance(palette.bg_panel));
                 let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);

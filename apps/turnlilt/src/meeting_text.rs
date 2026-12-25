@@ -124,6 +124,8 @@ pub struct Menu {
     /// Why, when `problem` alone does not say it.
     pub detail: Option<&'static str>,
     pub fix: Option<Fix>,
+    /// An input that this recording lost, when `problem` is about something else.
+    pub lost: Option<&'static str>,
     /// How the last meeting ended. Only while the panel does not show it.
     pub outcome: Option<String>,
     pub outcome_failed: bool,
@@ -183,6 +185,7 @@ pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu 
         problem,
         detail,
         fix,
+        lost: also_lost(state),
         outcome: outcome.map(ending),
         outcome_failed: outcome.is_some_and(|it| it.kind == OutcomeKind::NotSaved),
         offers_start: state.can_start && fix.is_none(),
@@ -248,6 +251,11 @@ pub fn panel(state: &MeetingState) -> Panel {
             .outcome
             .as_ref()
             .map(|outcome| (outcome_icon(outcome.kind), ending(outcome))),
+    };
+    let message = match (message, also_lost(state)) {
+        (Some((icon, message)), Some(lost)) => Some((icon, format!("{message} {lost}"))),
+        (None, Some(lost)) => Some((Icon::Warning, lost.to_owned())),
+        (message, None) => message,
     };
     let plain = message.is_none();
     Panel {
@@ -323,6 +331,19 @@ pub fn missing(source: Source, state: &MeetingState) -> &'static str {
         (Source::SystemAudio, true) => "System audio didn’t open.",
         (Source::SystemAudio, false) => "System audio stopped.",
     }
+}
+
+/// The core names one problem at a time. A gap in the recording must show beside any other.
+fn also_lost(state: &MeetingState) -> Option<&'static str> {
+    let named = match state.problem {
+        Some(Problem::InputMissing { source } | Problem::InputMayBeOpen { source }) => Some(source),
+        _ => None,
+    };
+    let mut inputs = state.inputs.iter();
+    let lost = inputs.find(|input| {
+        matches!(input.state, InputState::Missing | InputState::Lost) && Some(input.source) != named
+    })?;
+    (state.phase == Phase::Recording).then(|| missing(lost.source, state))
 }
 
 fn switch_blocked(state: &MeetingState) -> String {
