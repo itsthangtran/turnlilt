@@ -103,7 +103,7 @@ GitHub sometimes gives `Core (macos-15)` or `Mac build and Swift tests` no runne
 
 A later attempt without a runner does not hide an earlier failure. If the newest result of a job in the pull request's earlier runs is a failure, local results cannot excuse it at the head commit, even after a rebase or a force-push: it needs a hosted success. While the newest result on `main` is a failure, only a fix merges, with the check ID `fixes-main` and both jobs green. All other required checks must be green in every case.
 
-**Not in effect yet:** GitHub still requires both jobs. Until its required list changes, every merge needs both hosted macOS jobs green. A complete `verify.sh run` writes the version 3 manifest.
+GitHub does not require these two jobs itself, so only the gate enforces this table. A complete `verify.sh run` writes the version 3 manifest.
 
 After a merge, run `node scripts/merge-gate.mjs rerun-main` to retry a job on `main` that got no runner. The M1 exit needs both hosted macOS jobs green on the final commit. Local results do not replace that run.
 
