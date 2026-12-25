@@ -1,6 +1,6 @@
 ---
 name: verify-turnlilt
-description: Prove a Turnlilt Mac app change through the real menu, panel and Settings, on the signed app with a temporary profile, and save evidence. Use before calling a change to apps/macos or core done, for "/verify-turnlilt", "verify the app", "run the journeys", or to check another session's exact commit. Covers the menu bar app only; core tests run with cargo.
+description: Prove a Turnlilt Mac app change through the real menu, panel and Settings, on the signed app with a temporary profile, and save evidence. Use before calling a change to apps/macos or core done, for "/verify-turnlilt", "verify the app", "run the journeys", or to check another session's exact commit. A complete run also repeats the core tests, Swift tests and build of the hosted macOS jobs.
 ---
 
 # verify-turnlilt
@@ -17,11 +17,16 @@ evidence stays in `.evidence/`, which Git ignores.
 
 ```sh
 apps/macos/scripts/verify.sh build               # build and sign both apps
-apps/macos/scripts/verify.sh run                 # build, then run every journey
+apps/macos/scripts/verify.sh run                 # build, run the core and Swift tests, then every journey
 apps/macos/scripts/verify.sh run launch quit     # build, then run the named journeys
 apps/macos/scripts/verify.sh run @any-screen     # build, then run what works behind the lock
 apps/macos/scripts/verify.sh run @unlocked       # build, then run what needs an unlocked screen
 ```
+
+Without names, `run` repeats the build, core tests and Swift tests that `ci.yml` runs in its two macOS jobs, with the same
+commands. The merge gate can then accept a commit when GitHub had no macOS runner. A failed, skipped, ignored or filtered
+test fails the run, and so do no tests at all and a summary that cannot be read. The journeys then do not start. A run with
+names skips these tests and proves nothing about them.
 
 `run` needs no setup. It starts Turnlilt with an empty temporary profile and treats it as ready when Settings is usable or
 the menu shows a problem. The Mac must have one Apple Development
@@ -38,7 +43,7 @@ reports a process that did not stop.
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Every requested check passed. |
-| 1 | A journey failed, or a planted fault was missed. |
+| 1 | The build, a test or a journey failed, or a planted fault was missed. |
 | 2 | The environment stopped the run. This is never a pass. |
 | 64 | Wrong command or name. |
 | 129, 130, 143 | A signal interrupted the run. |
@@ -83,6 +88,9 @@ To cover a new behavior:
 
 `launch` requires that no window is open.
 
+The commands for the build and tests are in `apps/macos/Verify/suites.mjs`. A complete run exits 2 when `ci.yml` runs
+something else. Change both together, and add a fault to `SUITE_FAULTS` for a new suite.
+
 Never weaken a check or repeat a failed run to get a pass. Report the failure with its check name.
 
 ## Evidence
@@ -94,7 +102,17 @@ Each run writes `.evidence/<commit>/<run-id>/`:
 - `<journey>/journey.json` has every check, state and stored row.
 - `<journey>/<step>-<name>.png` shows the open menu, the panel, the warning or Settings. A blank capture stops the run with
   exit code 2.
-- `build.log` is the build output.
+- `build.log`, `core-tests.log` and `swift-tests.log` hold the output of the build and tests. They contain machine paths.
+
+In a complete run the manifest also has `results`:
+
+| Entry | Fields |
+| --- | --- |
+| `results.build` | `outcome`, `log` |
+| `results.core`, `results.swift` | `outcome`, `passed`, `failed`, `skipped`, `log` |
+
+A failed entry has `failedCheck`, and `failedAt` names the suite and check that stopped the run. No other kind of run has
+`results`.
 
 A proof for a commit needs `kind: "run"`, `outcome: "pass"`, `cleanTree: true` and `fullSet: true` at that commit. A
 `faults` manifest is never a proof of the app: it runs some journeys only, and has `allFaults` instead of `fullSet`. Name
@@ -120,14 +138,16 @@ Only one session can run per user, across all worktrees. A second one exits 2 at
 apps/macos/scripts/verify.sh faults                       # every planted fault
 apps/macos/scripts/verify.sh faults hidden-write-error    # one fault
 apps/macos/scripts/verify.sh faults launch @unlocked      # every fault of a journey or group
+apps/macos/scripts/verify.sh faults build core swift      # every fault of the build and tests
 apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
 
-`faults` first runs the journeys on the unpatched source, where they must pass. It then builds a disposable copy per fault
-and requires the journey to fail at the named check. A patch that no longer applies exits 2. Update that patch to break
-the same behavior in the new source.
+`faults` first runs the journeys or tests on the unpatched source, where they must pass. It then makes a disposable copy per
+fault and requires the journey or suite to fail at the named check. A patch that no longer applies exits 2. Update that
+patch to break the same behavior in the new source.
 
 `self-test` starts look-alike processes and requires cleanup to stop ours and leave the others. It also requires blank
-captures to be rejected and every fault to apply to the current source. Run it after you change the runner.
+captures to be rejected, test output to be counted correctly and every fault to apply to the current source. Run it after
+you change the runner.
 
 Adapted from the pstack `create-verification-skill`; see [NOTICE.md](NOTICE.md).

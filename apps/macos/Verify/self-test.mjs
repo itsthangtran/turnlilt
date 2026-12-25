@@ -1,5 +1,6 @@
 // Tests the parts of the harness that no journey can: that cleanup stops only our processes, that
-// empty captures are rejected, and that every journey has a planted fault that still applies.
+// empty captures are rejected, that test output is counted correctly, and that every journey and
+// suite has a planted fault that still applies.
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -9,6 +10,7 @@ import { FAULTS, JOURNEYS } from './journeys.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
 import { hasContent } from './screenshot.mjs';
+import { SUITES, SUITE_FAULTS, judge, matchesCi } from './suites.mjs';
 
 /** A PNG without checksums, which screenshot.mjs does not read. `color` returns [r, g, b, a]. */
 function png(width, height, color) {
@@ -31,12 +33,59 @@ function png(width, height, color) {
 function testPatches(report) {
   const patches = path.join(import.meta.dirname, 'patches');
   const files = fs.readdirSync(patches).map((file) => path.parse(file).name);
-  const used = ['mismatched-core', ...Object.keys(FAULTS)];
+  const used = ['mismatched-core', ...Object.keys(FAULTS), ...Object.keys(SUITE_FAULTS)];
   report('every patch belongs to a fault', files.toSorted().join() === used.toSorted().join());
   for (const id of files) {
     report(`${id}.patch applies`, capture('/usr/bin/git', ['apply', '--check', path.join(patches, `${id}.patch`)],
       { cwd: path.join(import.meta.dirname, '../../..') }) !== null);
   }
+}
+
+function testCounts(report) {
+  const cargo = (counts, tests = 3) => `running ${tests} tests\ntest result: ok. ${counts}; finished in 0.00s\n`;
+  const clean = cargo('3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out');
+  const xctest = (line) => `Test Suite 'All tests' started at 1.\nTest Suite 'All tests' passed at 2.\n\t ${line} (0 unexpected) in 1.0 (1.0) seconds\n`;
+  const testing = (line, tests = '') => `◇ Test run started.\n${tests}${line} after 0.001 seconds.\n`;
+  const none = testing('✔ Test run with 0 tests in 0 suites passed');
+  const four = xctest('Executed 4 tests, with 0 failures');
+  // Each row: name, suite, output, then the failed check with passed, failed and skipped, and the exit code.
+  for (const [name, id, output, expected, code = 0] of [
+    ['clean core output', 'core', clean + clean, [undefined, 6, 0, 0]],
+    ['a filtered core test', 'core', cargo('3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out'), ['none-skipped', 3, 0, 1]],
+    ['an ignored test in one of two core suites', 'core', clean + cargo('2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'), ['none-skipped', 5, 0, 1]],
+    ['a core suite that ended without a summary', 'core', `${clean}running 5 tests\n`, ['summary-readable']],
+    ['a core summary that does not add up', 'core', cargo('3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out', 4), ['summary-readable']],
+    ['a core summary in another format', 'core', 'running 3 tests\ntest result: ok. all 3 passed\n', ['summary-readable']],
+    ['core suites without tests', 'core', cargo('0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out', 0), ['tests-ran', 0, 0, 0]],
+    ['a core command that fails after its tests', 'core', clean, ['command-succeeded', 3, 0, 0], 101],
+    ['clean Swift output', 'swift', four + none, [undefined, 4, 0, 0]],
+    ['both Swift test libraries', 'swift', four + testing('✔ Test run with 2 tests in 1 suite passed'), [undefined, 6, 0, 0]],
+    ['a skipped XCTest', 'swift', xctest('Executed 4 tests, with 1 test skipped and 0 failures') + none, ['none-skipped', 3, 0, 1]],
+    ['a skipped Swift Testing test', 'swift', four + testing('✔ Test run with 2 tests in 0 suites passed', '➜ Test later() skipped.\n'), ['none-skipped', 5, 0, 1]],
+    ['a failed Swift Testing test', 'swift', four + testing('✘ Test run with 2 tests in 0 suites failed', '✘ Test bad() failed after 0.001 seconds with 1 issue.\n'), ['none-failed', 5, 1, 0]],
+    ['another word about skipping', 'swift', `${four}${none}2 cases were skipped\n`, ['none-skipped', 4, 0, 1]],
+    ['an XCTest run that crashed', 'swift', `Test Suite 'All tests' started at 1.\n${none}`, ['summary-readable']],
+    ['an XCTest summary in another format', 'swift', xctest('Ran 4 tests, all good') + none, ['summary-readable']],
+    ['a Swift Testing run that crashed', 'swift', `${four}◇ Test run started.\n`, ['summary-readable']],
+    ['Swift suites without tests', 'swift', xctest('Executed 0 tests, with 0 failures') + none, ['tests-ran', 0, 0, 0]],
+    ['a failed build', 'build', 'error', ['command-succeeded'], 1],
+    ['a build without output', 'build', '', ['log-written']],
+  ]) {
+    const { failedCheck, passed, failed, skipped } = judge(id, code, output);
+    report(`${name}: ${expected[0] ?? 'passes'}`, [failedCheck, passed, failed, skipped].every((value, i) => value === expected[i]));
+  }
+}
+
+function testCiCommands(report, root) {
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
+  report('ci.yml runs the commands that a complete run repeats', matchesCi(workflow));
+  for (const [name, from, to] of [
+    ['another core command', '-p turnlilt-core)', '--workspace)'],
+    ['another Swift command', 'swift test --package-path', 'swift test --parallel --package-path'],
+    ['another build command', 'build.sh 2>&1', 'build.sh --release 2>&1'],
+    ['another environment', 'CARGO_INCREMENTAL: "0"', 'CARGO_INCREMENTAL: "1"'],
+    ['one more test command', 'jobs:', 'jobs:\n  more:\n    run: cargo test -p turnlilt-bindings'],
+  ]) report(`${name} in ci.yml is noticed`, workflow.includes(from) && !matchesCi(workflow.replace(from, to)));
 }
 
 function testPointer(report) {
@@ -135,7 +184,7 @@ async function testCleanup(report, turnlilt) {
   }
 }
 
-export async function selfTest(turnlilt) {
+export async function selfTest(turnlilt, root) {
   let passed = true;
   const report = (name, ok) => {
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`);
@@ -144,7 +193,12 @@ export async function selfTest(turnlilt) {
   for (const id of Object.keys(JOURNEYS)) {
     report(`${id} has a planted fault`, Object.values(FAULTS).some(({ journey }) => journey === id));
   }
+  for (const id of Object.keys(SUITES)) {
+    report(`${id} has a planted fault`, Object.values(SUITE_FAULTS).some(({ suite }) => suite === id));
+  }
   testPatches(report);
+  testCounts(report);
+  testCiCommands(report, root);
   testPointer(report);
   testCaptures(report);
   await testInterrupt(report);

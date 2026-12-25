@@ -1,0 +1,10 @@
+diff --git a/apps/macos/Tests/TurnliltTests/PlantedTests.swift b/apps/macos/Tests/TurnliltTests/PlantedTests.swift
+new file mode 100644
+--- /dev/null
++++ b/apps/macos/Tests/TurnliltTests/PlantedTests.swift
+@@ -0,0 +1,5 @@
++import XCTest
++
++final class PlantedTests: XCTestCase {
++    func testPlantedSkip() throws { throw XCTSkip("planted") }
++}
