@@ -245,7 +245,7 @@ fn prepare(
         .map(|source| (source.into(), None))
         .collect();
     let refused = |error: CoreError| match error.code() {
-        ErrorCode::RequestInvalid => Blocker::PlaceMissing,
+        ErrorCode::RequestInvalid if existing.is_some() => Blocker::PlaceMissing,
         _ => Blocker::SetupNotSaved,
     };
     let attempt = store
@@ -275,7 +275,7 @@ fn commit(store: &mut Store, session: SessionId, parts: &[Part]) -> Result<(), C
 /// The store decides the outcome from its own offsets. If it cannot, the next launch finishes the
 /// session from what is committed.
 fn finish(store: &mut Store, job: &Finalize, saved_ns: Option<i64>) -> Done {
-    // A gap that cannot be stored must not disappear behind a complete save.
+    // The last thing before the end. A gap that cannot be stored must not disappear behind a complete save.
     let tails = job.tails.is_empty() || commit(store, job.session, &job.tails).is_ok();
     let cutoffs = job.end.cutoffs();
     let end = job.end.stored(&cutoffs);

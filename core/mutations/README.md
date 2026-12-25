@@ -12,7 +12,7 @@ The script works on a copy under `target/`. It fails if a patch no longer applie
 
 ## Run the generated orders
 
-The test in `session/tests/orders.rs` drives the real `Coordinator` against a fake Mac, store and timer. It checks every property after each event. Then it lets everything end in three ways: with devices that answer at once, after their deadlines, and never. The history that it checks comes from the delivered events, the effects, the gate calls and the published states, never from the private state or helpers of the coordinator.
+The test in `session/tests/orders.rs` drives the real `Coordinator` against a fake Mac, store and timer. It checks every property after each event. Then it lets everything end in seven ways. Devices answer at once, after their deadlines or never. The app stops first or quits at once, and then the store may also be stuck. The history that it checks comes from the delivered events, the effects, the gate calls and the published states, never from the private state or helpers of the coordinator.
 
 `cargo test` runs seeds 0 to 9,999, the same on every system.
 
@@ -76,9 +76,9 @@ One call to `apply()` can take several steps of the model, for example the last 
 | `RecordingCanSave` | `write_failed()` | `WriteFailureKeepsRecording` |
 | `GapIsNotIncomplete` | `lose_input()`, `end_capture()` | `GapMarksIncomplete`, `GapEndsRecording`, `GapSpoilsMeetingAtStop`, `GapSpoilsMeetingAtSwitch`, `CloseTimeoutSpoilsMeeting`, `LateAnswerSpoilsMeeting` |
 | `IndicatorIsHonest` | `publish()`, computed from the inputs each time | `IndicatorOffAtDeadline` |
-| `StoreReportsTruth` | `finalize_when_ready()`, `end_commits()`. The store tests cover the other half. | `CommitAfterDeadline`, `FinalizeBeforeDrained` |
+| `StoreReportsTruth` | `finalize_when_ready()`, `end_commits()`. The store tests cover the other half. | `CommitAfterDeadline`, `FinalizeBeforeDrained`, `DrainAfterFailedWrite` |
 | `SavedIsComplete` | `finalized()` | `PartialShownAsSaved` |
-| `OutcomeMatchesStore` | `finalized()` | `RecoverableDataHidden`, `RecoveryPromisedWithoutData`, `LateCommitIgnored` |
+| `OutcomeMatchesStore` | `finalized()` | `RecoverableDataHidden`, `RecoveryPromisedWithoutData`, `LateCommitIgnored`, `LaterOutcomeAcknowledged` |
 | `FinishedSessionIsFinal` | `finalized()`, and no event reaches an ended session | `LateCloseSpoilsNote` |
 | `SwitchKeepsItsOrder` | `request_switch()` | `CompetingSwitchAdmitted` |
 | `CheckOnlyWhileRecording` | `request_switch()`, `drop_unready_switch()` | `SwitchWhilePreparing`, `FaultKeepsSwitch` |
@@ -95,13 +95,15 @@ These rules have no counterpart in the model:
 
 | Property | Rule | Planted faults |
 | --- | --- | --- |
-| `RequestsHaveDeadlines` | Each check, open, close and drain sets its own fixed deadline. | `CloseWithoutDeadline` |
+| `RequestsHaveDeadlines` | Each check, open, close and drain sets its own fixed deadline. The test repeats the limits. | `CloseWithoutDeadline`, `CloseLimitChanged` |
 | `EveryChangeIsPublished` | Clients get each change once, with the next revision. | `ChangeNotPublished` |
-| `ProblemIsExplained` | An input that may be open is named. A failed Start or switch says why. | `FailedStartUnexplained` |
+| `ProblemIsExplained` | The state shows exactly the message that fits: first an input that may be open, then a failed Start or refused switch with its reason, then a missing input. A message goes only once the user could see it. | `FailedStartUnexplained`, `LostInputHidesBlockedSwitch`, `WrongReasonShown`, `SleepLeavesMessage`, `HiddenMessageAcknowledged`, `LaterMessageAcknowledged`, `RefusalEndsWithMeeting` |
+| `ConfirmedSetupIsUsed` | Only the inputs that the user selected are checked, and only the destination that they confirmed. The state shows their titles. | `UnselectedInputChecked`, `OtherDestinationRechecked` |
+| `RecordedEndIsTrue` | The store and the user get the times at which the recording began and ended, and the store gets the reason. | `WrongEndTime` |
 | `PanelFollowsMeeting` | The panel stays with its meeting until the outcome is acknowledged. A switch keeps a manual Hide. | `HideLostAtSwitch`, `PanelLeftOpen` |
 | `EmptyAttemptLeavesNothing` | An attempt that never recorded is removed from the store, also when its setup was saved after Stop. | `LateSetupKept` |
-| `QuitWaitsForSave` | The app is told to quit once, after the inputs and the save, or after their deadlines. | `QuitWithoutSaving` |
-| `QuitEnds` | A silent input never keeps the app from quitting. | `QuitWaitsForSilentInput` |
+| `QuitWaitsForSave` | The app is told to quit once: after each input that answered its open is closed or past its close deadline, and after the save or its drain deadline. An open without an answer does not delay it, because the end of the process releases that input. | `QuitWithoutSaving` |
+| `QuitEnds` | A silent input or a stuck store never keeps the app from quitting, also without a Stop before. | `QuitWaitsForSilentInput` |
 
 ## Change the coordinator
 

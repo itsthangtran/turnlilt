@@ -1,5 +1,6 @@
 // Tests the parts of the harness that no journey can: that cleanup stops only our processes, that
-// empty captures are rejected, and that every journey has a planted fault that still applies.
+// empty captures are rejected, that test output is counted correctly, and that every journey and
+// suite has a planted fault that still applies.
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -8,7 +9,9 @@ import { deflateSync } from 'node:zlib';
 import { FAULTS, JOURNEYS } from './journeys.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
+import { ciChange, hiddenChange } from './checkout.mjs';
 import { hasContent } from './screenshot.mjs';
+import { SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
 
 /** A PNG without checksums, which screenshot.mjs does not read. `color` returns [r, g, b, a]. */
 function png(width, height, color) {
@@ -32,14 +35,129 @@ function testPatches(report) {
   const patches = path.join(import.meta.dirname, 'patches');
   const inFolder = (folder) => fs.readdirSync(path.join(patches, folder), { withFileTypes: true })
     .filter((entry) => entry.isFile()).map((entry) => path.join(folder, path.parse(entry.name).name));
-  const [files, rust] = [inFolder(''), inFolder('rust')];
-  const used = ['mismatched-core', ...Object.keys(FAULTS)];
-  report('every patch belongs to a fault', files.toSorted().join() === used.toSorted().join()
+  const rust = inFolder('rust');
+  const files = inFolder('');
+  const used = new Set(['mismatched-core', ...Object.keys(FAULTS), ...Object.entries(SUITE_FAULTS).map(([id, { patch = id }]) => patch)]);
+  report('every patch belongs to a fault', files.toSorted().join() === [...used].toSorted().join()
     && rust.every((file) => Object.hasOwn(FAULTS, path.basename(file))));
   for (const id of [...files, ...rust]) {
     report(`${id}.patch applies`, capture('/usr/bin/git', ['apply', '--check', path.join(patches, `${id}.patch`)],
       { cwd: path.join(import.meta.dirname, '../../..') }) !== null);
   }
+}
+
+function testCounts(report) {
+  const cargo = (counts, tests = 3) => `running ${tests} tests\ntest result: ok. ${counts}; finished in 0.00s\n`;
+  const clean = cargo('3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out');
+  const xctest = (line) => `Test Suite 'All tests' started at 1.\nTest Suite 'All tests' passed at 2.\n\t ${line} (0 unexpected) in 1.0 (1.0) seconds\n`;
+  const testing = (line, tests = '') => `◇ Test run started.\n${tests}${line} after 0.001 seconds.\n`;
+  const none = testing('✔ Test run with 0 tests in 0 suites passed');
+  const four = xctest('Executed 4 tests, with 0 failures');
+  // Each row: name, suite, output, then the failed check with passed, failed and skipped, and the exit code.
+  for (const [name, id, output, expected, code = 0] of [
+    ['clean core output', 'core', clean + clean, [undefined, 6, 0, 0]],
+    ['a filtered core test', 'core', cargo('3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out'), ['none-skipped', 3, 0, 1]],
+    ['an ignored test in one of two core suites', 'core', clean + cargo('2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'), ['none-skipped', 5, 0, 1]],
+    ['a core suite that ended without a summary', 'core', `${clean}running 5 tests\n`, ['summary-readable']],
+    ['a core summary that does not add up', 'core', cargo('3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out', 4), ['summary-readable']],
+    ['a core summary in another format', 'core', 'running 3 tests\ntest result: ok. all 3 passed\n', ['summary-readable']],
+    ['core suites without tests', 'core', cargo('0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out', 0), ['tests-ran', 0, 0, 0]],
+    ['a core command that fails after its tests', 'core', clean, ['command-succeeded', 3, 0, 0], 101],
+    ['an ignored capture test', 'capture', cargo('2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'), ['none-skipped', 2, 0, 1]],
+    ['clean Swift output', 'swift', four + none, [undefined, 4, 0, 0]],
+    ['both Swift test libraries', 'swift', four + testing('✔ Test run with 2 tests in 1 suite passed'), [undefined, 6, 0, 0]],
+    ['a skipped XCTest', 'swift', xctest('Executed 4 tests, with 1 test skipped and 0 failures') + none, ['none-skipped', 3, 0, 1]],
+    ['a skipped Swift Testing test', 'swift', four + testing('✔ Test run with 2 tests in 0 suites passed', '➜ Test later() skipped.\n'), ['none-skipped', 5, 0, 1]],
+    ['a failed Swift Testing test', 'swift', four + testing('✘ Test run with 2 tests in 0 suites failed', '✘ Test bad() failed after 0.001 seconds with 1 issue.\n'), ['none-failed', 5, 1, 0]],
+    ['another word about skipping', 'swift', `${four}${none}2 cases were skipped\n`, ['none-skipped', 4, 0, 1]],
+    ['an XCTest run that crashed', 'swift', `Test Suite 'All tests' started at 1.\n${none}`, ['summary-readable']],
+    ['an XCTest summary in another format', 'swift', xctest('Ran 4 tests, all good') + none, ['summary-readable']],
+    ['a Swift Testing run that crashed', 'swift', `${four}◇ Test run started.\n`, ['summary-readable']],
+    ['Swift suites without tests', 'swift', xctest('Executed 0 tests, with 0 failures') + none, ['tests-ran', 0, 0, 0]],
+    ['a failed build', 'build', 'error', ['command-succeeded'], 1],
+    ['a build without output', 'build', '', ['log-written']],
+  ]) {
+    const { failedCheck, passed, failed, skipped } = judge(id, code, output);
+    report(`${name}: ${expected[0] ?? 'passes'}`, [failedCheck, passed, failed, skipped].every((value, i) => value === expected[i]));
+  }
+}
+
+function testCiCommands(report, root) {
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
+  const pinned = fs.readFileSync(path.join(import.meta.dirname, 'ci-commands.txt'), 'utf8');
+  report('ci.yml runs the commands that a complete run repeats', ciChange(workflow, pinned) === null);
+  const mac = '      - name: Swift tests\n';
+  const step = (text) => [mac, `      - ${text}\n${mac}`];
+  const action = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1';
+  for (const [name, noticed, [from, to]] of [
+    ['another core command', true, ['-p turnlilt-core)', '--workspace)']],
+    ['another argument where the core command runs', true, ['"${cmd[@]}" 2>&1', '"${cmd[@]}" --all-features 2>&1']],
+    ['another capture command', true, ['-p turnlilt-capture-macos 2>&1', '-p turnlilt-capture-macos --lib 2>&1']],
+    ['another Swift command', true, ['swift test --package-path', 'swift test --parallel --package-path']],
+    ['another build command', true, ['build.sh 2>&1', 'build.sh --release 2>&1']],
+    ['another value in the environment', true, ['CARGO_INCREMENTAL: "0"', 'CARGO_INCREMENTAL: "1"']],
+    ['a new variable in the environment', true, ['env:\n', 'env:\n  RUSTFLAGS: -Dwarnings\n']],
+    ['another shell', true, ['shell: bash', 'shell: sh']],
+    ['an environment for the Mac job', true, ['    runs-on: macos-15\n', '    runs-on: macos-15\n    env:\n      SDKROOT: x\n']],
+    ['a new step with cargo run', true, step('run: cargo run -p turnlilt-bindings')],
+    ['a new step with node', true, step('run: node scripts/check.mjs')],
+    ['a new step with swift build', true, step('run: swift build --package-path apps/macos')],
+    ['a new step with cargo +nightly test', true, step('run: cargo +nightly test')],
+    ['a new named step', true, step('name: More\n        run: |\n          true')],
+    ['a new step in braces', true, step('{ run: "true" }')],
+    ['a new step with a quoted key', true, step('"run": "true"')],
+    ['a renamed job', true, ['  macos-app:\n', '  macos:\n']],
+    ['a test in a Linux job', false, ['  lint:\n', '  more:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: cargo test -p turnlilt-bindings\n\n  lint:\n']],
+    ['a script in a Linux job', false, ['        run: cargo fmt', '        run: scripts/lint.sh && cargo fmt']],
+    ['an action update', false, [action, 'actions/checkout@0000000000000000000000000000000000000000 # v8.0.0']],
+    ['a new action with a list', false, step('uses: actions/cache@0 # v9\n        with:\n          path: |\n            a: b\n            c')],
+    ['a comment', false, step('name: Same\n        # run: true')],
+  ]) {
+    // A function, because replaceAll gives `$` in a plain replacement a special meaning.
+    const problem = ciChange(workflow.replaceAll(from, () => to), pinned);
+    report(`${name} in ci.yml ${noticed ? 'stops a complete run' : 'is accepted'}`, workflow.includes(from)
+      && (noticed ? /suites\.mjs.*ci-commands\.txt/.test(problem) : problem === null));
+  }
+  const updated = pinned.replace('--no-fail-fast', '--workspace');
+  report('a pinned copy that suites.mjs does not repeat stops a complete run',
+    /^SUITES or CI_ENV/.test(ciChange(workflow.replace('--no-fail-fast', '--workspace'), updated)));
+}
+
+function testEnvironment(report) {
+  const hostile = ['RUSTFLAGS', 'RUSTUP_TOOLCHAIN', 'CARGO_PROFILE_DEV_OVERFLOW_CHECKS', 'DEVELOPER_DIR', 'TOOLCHAINS', 'SDKROOT', 'GIT_DIR', 'BASH_ENV'];
+  const kept = cleanEnv({ PATH: 'p', HOME: 'h', ...Object.fromEntries(hostile.map((name) => [name, 'x'])) });
+  report('a hostile variable does not reach a build or test', Object.keys(kept).join() === 'PATH,HOME');
+  const child = must('/usr/bin/env', []).split('\n').filter(Boolean).map((line) => line.split('=')[0]);
+  report('a process gets no other variable from the caller', child.length > 0 && child.toSorted().join() === Object.keys(cleanEnv(process.env)).toSorted().join());
+}
+
+function testHiddenChanges(report) {
+  const root = path.join(SESSION, 'repository');
+  const git = (...args) => must('/usr/bin/git', ['-C', root, ...args]);
+  const check = (name, expected) => {
+    const problem = hiddenChange(root, ['core']);
+    report(`${name} ${expected ? 'stops a complete run' : 'is accepted'}`, expected ? expected.test(problem) : problem === null);
+  };
+  fs.mkdirSync(path.join(root, 'core'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'core/lib.rs'), '');
+  fs.writeFileSync(path.join(root, '.gitignore'), '*.ignored\n.DS_Store\n');
+  must('/usr/bin/git', ['init', '-q', root]);
+  git('add', '.');
+  fs.writeFileSync(path.join(root, 'core/.DS_Store'), '');
+  check('a plain checkout', null);
+  for (const flag of ['skip-worktree', 'assume-unchanged']) {
+    git('update-index', `--${flag}`, 'core/lib.rs');
+    check(`a file marked ${flag}`, /hides changes to 1 files/);
+    git('update-index', `--no-${flag}`, 'core/lib.rs');
+  }
+  fs.writeFileSync(path.join(root, 'core/a.ignored'), '');
+  check('an ignored source file', /1 ignored files/);
+  fs.rmSync(path.join(root, 'core/a.ignored'));
+  fs.mkdirSync(path.join(root, '.cargo'));
+  fs.writeFileSync(path.join(root, '.cargo/config.toml'), '');
+  check('a Cargo configuration outside the commit', /Cargo configuration/);
+  git('add', '.cargo');
+  check('a committed Cargo configuration', null);
 }
 
 function testPointer(report) {
@@ -138,7 +256,7 @@ async function testCleanup(report, turnlilt) {
   }
 }
 
-export async function selfTest(turnlilt) {
+export async function selfTest(turnlilt, root) {
   let passed = true;
   const report = (name, ok) => {
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`);
@@ -147,7 +265,14 @@ export async function selfTest(turnlilt) {
   for (const id of Object.keys(JOURNEYS)) {
     report(`${id} has a planted fault`, Object.values(FAULTS).some(({ journey }) => journey === id));
   }
+  for (const id of Object.keys(SUITES)) {
+    report(`${id} has a planted fault`, Object.values(SUITE_FAULTS).some(({ suite }) => suite === id));
+  }
   testPatches(report);
+  testCounts(report);
+  testCiCommands(report, root);
+  testEnvironment(report);
+  testHiddenChanges(report);
   testPointer(report);
   testCaptures(report);
   await testInterrupt(report);

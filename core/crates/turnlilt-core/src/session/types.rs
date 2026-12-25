@@ -1,6 +1,8 @@
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
+use crate::UserText;
+
 /// How long a permission check, with its prompts, and the first save may take together. Then the
 /// attempt ends as blocked.
 pub const SETUP_DEADLINE: Duration = Duration::from_secs(120);
@@ -70,7 +72,7 @@ impl Inputs {
 /// What the user saw and started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingSetup {
-    pub title: String,
+    pub title: UserText,
     pub inputs: Inputs,
 }
 
@@ -159,9 +161,10 @@ pub enum Event {
     },
     /// The user keeps the current meeting. Ignored once that meeting is ending.
     KeepRecording { switch: OperationId },
-    /// The user has seen the outcome or problem, or the Saved panel closed by itself. Carries
-    /// [`MeetingState::generation`]. A problem that still exists stays.
-    Acknowledge { generation: Generation },
+    /// The user has seen the outcome and problem of the state with this
+    /// [`MeetingState::revision`], or a panel that showed exactly them closed by itself. Removes
+    /// nothing that appeared later or that was hidden, and no problem that still exists.
+    Acknowledge { revision: u64 },
     /// The Mac is about to sleep. Every open input counts as lost, and nothing starts on wake.
     Sleep,
     /// The app is quitting. Applies Stop and admits nothing more. [`Effect::ReadyToQuit`] answers.
@@ -329,8 +332,13 @@ pub enum Effect {
     Panel(crate::PanelEvent),
     /// Clients: the state changed.
     Publish(Box<MeetingState>),
-    /// App: exit now. Each input is closed or past its deadline, and the save has finished or its
-    /// drain deadline has passed. The next launch recovers an unfinished save. Sent once.
+    /// App: exit now. Sent once after Quit, when both of these hold:
+    /// - Each input that answered its open is closed or past its close deadline.
+    /// - The save has finished or its drain deadline has passed. The next launch recovers an
+    ///   unfinished save.
+    ///
+    /// An open without an answer does not delay it, and an input that did not confirm its close may
+    /// still be on. The system releases both when the process ends, so the app must exit now.
     ReadyToQuit,
 }
 
@@ -358,7 +366,7 @@ pub enum Phase {
 /// The meeting that prepares, records or stops.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meeting {
-    pub title: String,
+    pub title: UserText,
     /// `None` until the setup is saved.
     pub saved: Option<SavedSetup>,
     /// `None` until it records.
@@ -386,7 +394,8 @@ pub struct InputStatus {
     pub state: InputState,
 }
 
-/// The first thing the user should know about. One at a time.
+/// The first thing the user should know about. One at a time: an input that may be open, until
+/// it closes. Then a failed Start or switch, until it is acknowledged. Then a missing input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
     /// An input missed a deadline. Nothing can start until it closes or the app restarts.
@@ -396,10 +405,10 @@ pub enum Problem {
     /// The meeting did not start.
     NotStarted { blocker: Blocker },
     /// The switch was refused and the current meeting still records.
-    SwitchBlocked { title: String, blocker: Blocker },
-    /// The current meeting ended for a switch, and the next one did not start.
-    /// [`MeetingState::outcome`] says what happened to the one before.
-    NextNotStarted { title: String, blocker: Blocker },
+    SwitchBlocked { title: UserText, blocker: Blocker },
+    /// The user asked for this meeting, and it did not start. The one before has ended, for the
+    /// switch, by a fault or because the Mac slept. [`MeetingState::outcome`] says what happened to it.
+    NextNotStarted { title: UserText, blocker: Blocker },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -416,7 +425,7 @@ pub enum OutcomeKind {
 pub struct Outcome {
     pub generation: Generation,
     pub saved: SavedSetup,
-    pub title: String,
+    pub title: UserText,
     pub kind: OutcomeKind,
     pub length: Duration,
 }
@@ -437,7 +446,7 @@ pub struct PendingSwitch {
     /// Identifies this switch in [`Event::KeepRecording`].
     pub id: OperationId,
     pub kind: SwitchKind,
-    pub title: String,
+    pub title: UserText,
     pub phase: SwitchPhase,
 }
 

@@ -17,7 +17,11 @@ pub struct Coordinator {
     abandoned: Vec<OperationId>,
     switch: Option<Switch>,
     outcome: Option<Outcome>,
+    /// May wait behind an input that may be open.
     problem: Option<Problem>,
+    /// The revisions that first showed the current outcome and the current visible problem.
+    outcome_since: u64,
+    problem_since: u64,
     /// The session that the panel belongs to.
     panel: Option<Generation>,
     quit: Quit,
@@ -382,6 +386,8 @@ impl Coordinator {
             switch: None,
             outcome: None,
             problem: None,
+            outcome_since: 0,
+            problem_since: 0,
             panel: None,
             quit: Quit::No,
             state: MeetingState {
@@ -418,8 +424,10 @@ impl Coordinator {
                 };
                 self.switch.take_if(checking);
             }
-            Event::Acknowledge { generation } => self.acknowledge(generation),
+            Event::Acknowledge { revision } => self.acknowledge(revision),
             Event::Sleep => {
+                // Cancelled as by Stop, not dropped because the meeting ended by a fault.
+                self.switch = None;
                 for source in Source::ALL {
                     self.lose_input(self.last_generation, source, EndReason::Slept, now, gates);
                 }
@@ -569,12 +577,14 @@ impl Coordinator {
         });
     }
 
-    fn acknowledge(&mut self, generation: Generation) {
-        if generation != self.last_generation {
-            return;
+    fn acknowledge(&mut self, revision: u64) {
+        if self.outcome_since <= revision {
+            self.outcome = None;
         }
-        self.outcome = None;
-        self.problem = None;
+        // A message that waits behind an open input has not been seen.
+        if self.problem_since <= revision && self.problem == self.state.problem {
+            self.problem = None;
+        }
     }
 
     // Preparing
@@ -818,10 +828,13 @@ impl Coordinator {
         capture.map_or(NoteChoice::New, |c| NoteChoice::Existing(c.saved.note))
     }
 
-    /// A fault ended the meeting while the destination was still being checked.
+    /// The meeting ended without the user while the destination was still being checked, or before
+    /// the user acknowledged that it was refused.
     fn drop_unready_switch(&mut self) {
         if let Some(switch) = self.switch.take() {
             self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
+        } else if let Some(Problem::SwitchBlocked { title, blocker }) = self.problem.take() {
+            self.problem = Some(Problem::NextNotStarted { title, blocker });
         }
     }
 
@@ -1046,6 +1059,12 @@ impl Coordinator {
         }
         if state != self.state {
             state.revision += 1;
+            if state.outcome != self.state.outcome {
+                self.outcome_since = state.revision;
+            }
+            if state.problem != self.state.problem {
+                self.problem_since = state.revision;
+            }
             self.out.push(Effect::Publish(Box::new(state.clone())));
             self.state = state;
         }
@@ -1059,16 +1078,17 @@ impl Coordinator {
             .session
             .as_ref()
             .filter(|session| session.stage == Stage::Recording);
-        let mut inputs = recording.iter().flat_map(|session| &session.inputs);
-        if let Some(missing) = inputs.find(|input| input.gap.is_some()) {
-            return Some(Problem::InputMissing {
-                source: missing.source,
-            });
-        }
         // A refused switch says that the meeting still records.
         let over = |problem: &&Problem| {
             matches!(problem, Problem::SwitchBlocked { .. }) && recording.is_none()
         };
-        self.problem.as_ref().filter(|p| !over(p)).cloned()
+        if let Some(problem) = self.problem.as_ref().filter(|p| !over(p)) {
+            return Some(problem.clone());
+        }
+        let mut inputs = recording.iter().flat_map(|session| &session.inputs);
+        let missing = inputs.find(|input| input.gap.is_some())?;
+        Some(Problem::InputMissing {
+            source: missing.source,
+        })
     }
 }

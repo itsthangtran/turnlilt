@@ -12,6 +12,10 @@ unsafe_op_in_unsafe_fn = "deny"
 [lints.clippy]
 undocumented_unsafe_blocks = "warn"
 
+[features]
+# Adds a test that takes minutes and needs a quiet Mac. See src/acceptance.rs.
+measurement = []
+
 [dependencies]
 turnlilt-core.workspace = true
 

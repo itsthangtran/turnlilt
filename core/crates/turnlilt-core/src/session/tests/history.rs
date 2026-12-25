@@ -1,6 +1,8 @@
 //! What a run has shown so far, rebuilt from the delivered events, the effects, the gate calls and
 //! the published states only.
 
+use std::time::SystemTime;
+
 use super::host::{GateCall, Timer};
 use crate::PanelEvent;
 use crate::session::*;
@@ -27,6 +29,8 @@ pub struct InputSeen {
     pub open_deadline: bool,
     pub opened: Option<bool>,
     pub ended: bool,
+    /// It ended while the meeting recorded.
+    pub lost: bool,
     pub close: Option<OperationId>,
     pub close_deadline: bool,
     pub closed: bool,
@@ -38,6 +42,23 @@ impl InputSeen {
     /// Requested, without an answer or a deadline.
     pub fn waiting(&self) -> bool {
         self.asked.is_some() && self.opened.is_none() && !self.open_deadline
+    }
+
+    /// What the user is told about it.
+    pub fn shown(&self) -> InputState {
+        if self.in_doubt() {
+            InputState::MayBeOpen
+        } else if self.lost {
+            InputState::Lost
+        } else if self.ended || self.open_deadline || self.opened == Some(false) {
+            InputState::Missing
+        } else if self.close.is_some() {
+            InputState::Closed
+        } else if self.opened == Some(true) {
+            InputState::Open
+        } else {
+            InputState::Waiting
+        }
     }
 
     /// Opened in time and not given back.
@@ -79,6 +100,9 @@ pub struct SessionSeen {
     /// The user stopped it, the Mac slept or the app quit before it ended.
     pub stopped: bool,
     pub recorded: bool,
+    pub started_at: Option<SystemTime>,
+    /// When and why its capture ended.
+    pub capture_ended: Option<(SystemTime, EndReason)>,
     pub write_failed: bool,
     pub drain: Option<OperationId>,
     /// The drain deadline passed before the final save began.
@@ -135,6 +159,13 @@ pub struct History {
     pub quit: bool,
     pub ready_to_quit: u32,
     pub panel: Option<String>,
+    /// The time of the last event.
+    pub now: SystemTime,
+    /// What the user must be told, whichever fits. See `messages.rs`.
+    pub messages: Vec<Problem>,
+    /// The revisions that first showed the current outcome and problem.
+    pub outcome_since: u64,
+    pub problem_since: u64,
 }
 
 impl History {
@@ -148,6 +179,10 @@ impl History {
             quit: false,
             ready_to_quit: 0,
             panel: None,
+            now: SystemTime::UNIX_EPOCH,
+            messages: Vec::new(),
+            outcome_since: 0,
+            problem_since: 0,
         }
     }
 
@@ -173,12 +208,14 @@ impl History {
     pub fn record(
         &mut self,
         event: &Event,
+        now: SystemTime,
         effects: &[Effect],
         calls: &[GateCall],
         timer: impl Fn(OperationId) -> Timer,
     ) {
-        let phase = self.state.phase;
-        self.delivered(event, phase);
+        self.now = now;
+        let before = self.state.phase;
+        self.delivered(event, before);
         for effect in effects {
             if let Effect::Publish(state) = effect {
                 self.published(event, state);
@@ -199,6 +236,20 @@ impl History {
         let phase = self.state.phase;
         if let Some(session) = self.sessions.last_mut() {
             session.recorded |= phase == Phase::Recording;
+            if (before, phase) == (Phase::Preparing, Phase::Recording) {
+                session.started_at = Some(now);
+            }
+            if (before, phase) == (Phase::Recording, Phase::Stopping) {
+                let reason = match event {
+                    Event::Stop => EndReason::Stopped,
+                    Event::Quit => EndReason::Quit,
+                    Event::Sleep => EndReason::Slept,
+                    Event::InputEnded { .. } => EndReason::InputsLost,
+                    Event::WriteFailed { .. } => EndReason::WriteFailed,
+                    _ => EndReason::Switched,
+                };
+                session.capture_ended = Some((now, reason));
+            }
             session.ended |= phase == Phase::Idle;
         }
     }
@@ -210,11 +261,15 @@ impl History {
                 self.quit |= *event == Event::Quit;
                 if let Some(session) = self.sessions.last_mut() {
                     session.stopped |= !session.ended;
-                    if *event == Event::Sleep && phase == Phase::Recording {
+                    let recording = phase == Phase::Recording;
+                    if *event == Event::Sleep && (recording || phase == Phase::Preparing) {
                         for (_, input) in &mut session.inputs {
-                            input.ended |= input.usable();
+                            if input.usable() {
+                                input.ended = true;
+                                input.lost = recording;
+                            }
                         }
-                        session.lost_last = true;
+                        session.lost_last |= recording;
                     }
                 }
             }
@@ -228,6 +283,7 @@ impl History {
                     && input.usable()
                 {
                     input.ended = true;
+                    input.lost = recording;
                     session.lost_last |= recording && !session.any(InputSeen::usable);
                 }
             }
@@ -318,7 +374,7 @@ impl History {
             };
             self.stopped &= self.quit || matches!(origin, Origin::Switch(_));
             let setup = setup.cloned().unwrap_or(MeetingSetup {
-                title: String::new(),
+                title: "".into(),
                 inputs: Inputs::Both,
             });
             let selected = Source::ALL.into_iter();
@@ -337,6 +393,8 @@ impl History {
                 setup_deadline: false,
                 stopped: false,
                 recorded: false,
+                started_at: None,
+                capture_ended: None,
                 write_failed: false,
                 drain: None,
                 drain_deadline: false,
@@ -346,6 +404,12 @@ impl History {
                 finalized: None,
                 ended: false,
             });
+        }
+        if state.outcome != self.state.outcome {
+            self.outcome_since = state.revision;
+        }
+        if state.problem != self.state.problem {
+            self.problem_since = state.revision;
         }
         self.state = state.clone();
     }

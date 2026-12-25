@@ -18,6 +18,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::audio::{CaptureInput, Gate, InputEvent, InputProblem, Report};
+use crate::media::AudioFile;
 use crate::placement::Placement;
 use crate::session::{
     Coordinator, Effect, Event, Gates, Generation, MeetingState, OutcomeKind, Phase, Source,
@@ -75,6 +76,9 @@ pub struct State {
     pub panel: PanelState,
     /// Meetings that an earlier run left unfinished and this launch repaired.
     pub recovered: Vec<Recovered>,
+    /// Audio that an older, new or restored store does not know. It stays until the user decides.
+    /// Oldest first.
+    pub kept_audio: Vec<KeptAudio>,
     /// Kept audio that is past its time and could not be deleted yet. Tried again every hour.
     pub undeleted_audio: usize,
     /// After [`crate::Core::quit`]: drop the core and end the process.
@@ -87,6 +91,32 @@ pub struct Recovered {
     pub kind: OutcomeKind,
     /// Everything up to here is saved.
     pub length: Duration,
+}
+
+/// The audio files of one recording that has no complete entry in the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptAudio {
+    /// When its newest file last changed, which is when the recording ended or was cut off. `None`
+    /// when the system does not say.
+    pub last_written: Option<SystemTime>,
+    pub bytes: u64,
+}
+
+/// One entry per recording, whose files share the part of their name before the source.
+fn kept_audio(files: Vec<AudioFile>) -> Vec<KeptAudio> {
+    let mut recordings = BTreeMap::<String, KeptAudio>::new();
+    for file in files {
+        let session = file.name.split('-').next().unwrap_or_default();
+        let kept = recordings.entry(session.to_owned()).or_insert(KeptAudio {
+            last_written: None,
+            bytes: 0,
+        });
+        kept.last_written = kept.last_written.max(file.modified);
+        kept.bytes += file.bytes;
+    }
+    let mut kept: Vec<_> = recordings.into_values().collect();
+    kept.sort_by_key(|kept| kept.last_written);
+    kept
 }
 
 pub(crate) struct Panel {
@@ -264,6 +294,7 @@ impl Runtime {
             meeting: coordinator.state().clone(),
             panel: panel.visibility.state(),
             recovered: recovered.collect(),
+            kept_audio: kept_audio(recovery.unlisted),
             undeleted_audio: 0,
             may_exit: false,
         };
