@@ -339,6 +339,7 @@ struct Step: Sendable {
             case "modifiers": try app.chooseSetting(0, title)
             case "key": try app.chooseSetting(1, title)
             case "waitFor": awaited = { $0.menu.contains { $0.title == title } }
+            case "waitForNoPanel": awaited = { $0.panel == nil }
             case "capture":
                 try capture(app.panelID, title)
             case "captureSettings":

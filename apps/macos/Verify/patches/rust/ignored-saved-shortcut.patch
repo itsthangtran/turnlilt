@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -262,7 +262,7 @@
+@@ -316,7 +316,7 @@
              .preferences()
              .and_then(|preferences| preferences.hide_shortcut);
          if let Some(native) = &mut self.native {

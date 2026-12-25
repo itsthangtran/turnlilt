@@ -8,12 +8,19 @@ const HIDE = 'Hide Suggestions';
 const SHOW = 'Show Suggestions';
 const SAMPLE_HEADER = 'Sample Data, Not Recording';
 const SAMPLE = 'Sample Data';
+const START = 'Start Meeting';
+const NOTE = 'Open Note';
+const DISMISS = 'Dismiss';
+const SWITCH_NOW = 'Switch Without Asking';
+const switchItem = (title) => `Switch to ${title}…`;
+const RECORDING = /^Recording · (?:under 1|\d+) min$/;
+const SAVED = /^Saved · (?:under 1|\d+) min$/;
 const IDLE_MENU = [SETTINGS, QUIT];
 const DEFAULT_MODIFIERS = '⌃⇧⌘  Control-Shift-Command';
 const conflict = (letter) => `⌃⇧⌘${letter} is used by macOS or another app. Choose another shortcut in Settings.`;
 const LOOKS = [['light', ['-NSRequiresAquaSystemAppearance', 'YES']], ['dark', ['-AppleInterfaceStyle', 'Dark']]];
 
-// SampleMeeting.swift. Written out here so that a missing or reordered sentence is noticed.
+// The replies of sample.rs. Written out here so that a missing or reordered sentence is noticed.
 const LISTENING = 'Suggestions appear here when there’s something useful to say.';
 const REPLIES = {
   one: ['Sample · QA sign-off', 'I’d like to check the error rates first.'],
@@ -64,6 +71,15 @@ function checkProblem(t, id, seen, message) {
   t.check(`${id}-readable`, seen.captured.menu.firstLineContrast >= 7, 'the message, which is the first line, has a contrast of at least 7:1');
   t.check(`${id}-disables-action`, enabled(seen.menu, SETTINGS) === false, 'Settings cannot be used');
 }
+
+/** The menu while the sample meeting records. `toggle` is Hide or Show. */
+const recordingMenu = (items, toggle, next = 'Design Review') => {
+  const [header, recording, ...rest] = titles(items);
+  return header === SAMPLE_HEADER && RECORDING.test(recording)
+    && same(rest, [STOP, switchItem(next), toggle, NOTE, SAMPLE, SETTINGS, QUIT]);
+};
+/** Nothing records, and a meeting can start. */
+const canStart = (items) => titles(items).includes(START) && !titles(items).some((title) => title === STOP || RECORDING.test(title));
 
 function checkUsable(t, id, { menu: items, settled }) {
   t.check(id, settled && same(titles(items), IDLE_MENU) && enabled(items, SETTINGS), 'Settings is usable, and no problem is shown');
@@ -130,8 +146,7 @@ export const JOURNEYS = {
       t.check('panel-shown', Boolean(panel), 'the panel is on the screen');
       t.check('top-center', panel.box.width === 440 && Math.abs(panel.box.x + 220 - (display.x + display.width / 2)) <= 1
         && panel.box.y === display.y + 8, 'the panel is at the top center of the first display to use');
-      t.check('menu-items', same(titles(seen.before.menu), [SAMPLE_HEADER, STOP, HIDE, SAMPLE, SETTINGS, QUIT]),
-        'the menu says that this is sample data and offers Stop and Hide');
+      t.check('menu-items', recordingMenu(seen.before.menu, HIDE), 'the menu says that this is sample data that records, and offers Stop and Hide');
       t.check('no-false-promise', seen.captured.panel.shareable, 'the panel does not claim to be hidden from screen shares');
       checkInactive(t, seen);
       await t.quit(app);
@@ -163,14 +178,14 @@ export const JOURNEYS = {
       const hiding = await t.act(app, menu('Next Reply'), menu(HIDE));
       const [reply, hidden] = hiding.after;
       t.check('hidden', !hidden.panel, 'Hide removes the panel');
-      t.check('menu-offers-show', same(titles(hidden.menu), [SAMPLE_HEADER, STOP, SHOW, SAMPLE, SETTINGS, QUIT]),
-        'the menu offers Show and still offers Stop');
-      const seen = await t.act(app, menu(SHOW), menu(STOP), menu('Start Meeting'), menu(HIDE), menu(STOP), menu('Start Meeting'));
+      t.check('menu-offers-show', recordingMenu(hidden.menu, SHOW), 'the menu offers Show and still offers Stop');
+      const seen = await t.act(app, menu(SHOW), menu(STOP), menu(START), menu(HIDE), menu(STOP), menu(START));
       const [shown, stopped, restarted, , stoppedHidden, last] = seen.after;
       t.check('same-panel-back', Boolean(shown.panel) && same(shown.panel, reply.panel), 'Show brings the panel back unchanged');
-      t.check('stopped', !stopped.panel && same(titles(stopped.menu), [SAMPLE, SETTINGS, QUIT]), 'Stop ends the sample meeting');
+      t.check('stopped', Boolean(stopped.panel) && canStart(stopped.menu), 'Stop ends the meeting, and the panel stays to say how it ended');
       t.check('new-meeting-shows', Boolean(restarted.panel), 'a separate new meeting starts visible');
-      t.check('stopped-while-hidden', !stoppedHidden.panel && !titles(stoppedHidden.menu).includes(STOP), 'Stop works while the panel is hidden');
+      t.check('stopped-while-hidden', !stoppedHidden.panel && canStart(stoppedHidden.menu) && titles(stoppedHidden.menu).some((title) => SAVED.test(title)),
+        'Stop works while the panel is hidden, and the menu says that the meeting is saved');
       t.check('hide-ends-with-meeting', Boolean(last.panel), 'Hide does not carry over to a separate new meeting');
       checkInactive(t, hiding);
       checkInactive(t, seen);
@@ -179,16 +194,36 @@ export const JOURNEYS = {
     },
   },
 
+  'saved-goes-away': {
+    summary: 'After Stop the panel stays for a moment and then leaves by itself, and a hidden panel leaves the result to the menu.',
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const seen = await t.act(app, menu('Next Reply'), menu(STOP), { do: 'waitForNoPanel' });
+      const [, stopped, gone] = seen.after;
+      t.check('says-how-it-ended', Boolean(stopped.panel) && stopped.panel.box.height === 50, 'the panel says in one line how the meeting ended');
+      const [{ startedAt: shownAt }, { samples, settled }] = [seen.actions[1], seen.actions[2]];
+      t.check('leaves-by-itself', settled && !gone.panel, 'the panel leaves without a click');
+      const seconds = (samples.at(-1).at - shownAt) / 1000;
+      t.check('time-to-read', seconds >= 9.5 && seconds < 20, 'it leaves after about ten seconds');
+      t.check('nothing-left', same(titles(gone.menu), [START, 'No Folder', SAMPLE, SETTINGS, QUIT]), 'the menu says nothing about the ended meeting any more');
+      checkInactive(t, seen);
+      await t.quit(app);
+      const saved = t.query(profile, 'SELECT count(*) AS sessions FROM sessions');
+      t.check('meeting-stored', saved[0]?.sessions === 1, 'the store holds the meeting');
+    },
+  },
+
   'no-surprise-reveal': {
     summary: 'A hidden panel stays hidden through replies, sharing, a meeting switch and opening Settings.',
     async run(t) {
       const app = t.launch(t.profile('profile'), { sample: true });
       const seen = await t.act(app, menu(HIDE), menu('Next Reply'), menu('Next Reply'), menu('Start Sharing'), menu('End Sharing'),
-        menu('Switch Meeting'), menu(SETTINGS), menu('Next Reply'), menu(SHOW));
+        menu(SWITCH_NOW), menu(SETTINGS), menu('Next Reply'), menu(SHOW));
       t.check('shown-before', Boolean(seen.before.panel), 'the panel shows before Hide');
       t.check('hidden', !seen.after[0].panel, 'the panel is hidden');
       t.check('stays-hidden', seen.actions.slice(1, -1).every(hiddenThroughout), 'no state until Show has the panel on the screen');
-      t.check('show-works', seen.now.panel?.box.height === 296, 'Show brings the panel back at the size of the current reply');
+      t.check('show-works', seen.now.panel?.box.height === 87, 'Show brings the panel back at the size of the first reply of the new meeting');
       await t.quit(app);
     },
   },
@@ -381,7 +416,11 @@ export const JOURNEYS = {
       t.check('focus-reveals', seen.after[0].panel.lineWidth < reply.panel.lineWidth - 60, 'the line beside the buttons makes room for them on focus');
       t.check('hidden', !seen.after[1].panel && titles(seen.after[1].menu).includes(SHOW), 'Hide in the panel removes it');
       t.check('same-panel-back', same(seen.after[2].panel, reply.panel), 'Show brings back the same reply in the same place');
-      t.check('stopped', !seen.now.panel && same(titles(seen.now.menu), [SAMPLE, SETTINGS, QUIT]), 'Stop in the panel ends the sample meeting');
+      const { texts, buttons } = seen.now.panel ?? {};
+      t.check('stopped', texts?.length === 1 && SAVED.test(texts[0]) && canStart(seen.now.menu), 'Stop in the panel ends the meeting, and the panel says that it is saved');
+      t.check('only-dismiss', same(buttons, [DISMISS]), 'nothing is left to hide or stop, only to dismiss');
+      const dismissed = await t.act(app, button(DISMISS));
+      t.check('dismissed', !dismissed.now.panel && canStart(dismissed.now.menu), 'Dismiss removes the panel');
       checkInactive(t, seen);
       await t.quit(app);
       for (const [look, args] of LOOKS) {
@@ -467,8 +506,26 @@ export const JOURNEYS = {
       const second = await t.act(app, ...confirm, menu('End Sharing'));
       t.check('confirmed-again', Boolean(second.after[1].panel), 'it can be confirmed again');
       t.check('one-share-left-hides', !second.now.panel, 'ending one of two shares does not reveal the panel to the other');
-      const next = await t.act(app, ...confirm, menu('Switch Meeting'));
+      const next = await t.act(app, ...confirm, menu(SWITCH_NOW));
       t.check('switch-hides', Boolean(next.after[1].panel) && !next.now.panel, 'a confirmation does not carry over to the next meeting');
+      await t.quit(app);
+    },
+  },
+
+  'leave-meeting': {
+    summary: 'Switching to another meeting asks once, names both, and keeps recording unless the user confirms.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(t.profile('profile'), { sample: true });
+      const kept = await t.act(app, menu(switchItem('Design Review')), answer('Keep Recording'));
+      const [asked, still] = kept.after;
+      t.check('asks', asked.warning?.title === 'Stop Weekly Sync and start Design Review?', 'the question names both meetings');
+      t.check('answers', same(asked.warning.buttons, ['Stop and Start', 'Keep Recording']), 'it offers both answers');
+      t.check('keep-is-default', asked.warning.defaultButton === 'Keep Recording', 'Return keeps the meeting');
+      t.check('records-meanwhile', recordingMenu(asked.menu, HIDE), 'the meeting still records while the question shows');
+      t.check('kept', !still.warning && recordingMenu(still.menu, HIDE), 'Keep Recording changes nothing');
+      const left = await t.act(app, menu(switchItem('Design Review')), answer('Stop and Start'));
+      t.check('switched', !left.now.warning && recordingMenu(left.now.menu, HIDE, 'Weekly Sync'), 'the other meeting records after the confirmation');
       await t.quit(app);
     },
   },
@@ -550,7 +607,7 @@ export const JOURNEYS = {
     async run(t) {
       const profile = t.profile('profile');
       const seen = await t.actWhileTyping(profile, menu('Next Reply'), move(-250, 200), menu('Next Reply'), button(HIDE), menu(SHOW),
-        menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu('Start Meeting'));
+        menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu(START));
       const { typing } = seen;
       t.check('typed-throughout', typing.sent > 100 && typing.fullscreen, 'the call was typed in and stayed fullscreen');
       t.check('panel-over-call', typing.panelTicks > 0 && typing.panelInFrontTicks === typing.panelTicks, 'the panel shows in front of the fullscreen call');
@@ -607,6 +664,8 @@ export const FAULTS = {
   'grows-upward': { journey: 'panel-grows', check: 'light-corner-stays' },
   'always-dark': { journey: 'panel-grows', check: 'light-background' },
   'ignored-hide': { journey: 'hide-and-show', check: 'hidden' },
+  'saved-stays': { journey: 'saved-goes-away', check: 'leaves-by-itself' },
+  'saved-too-short': { journey: 'saved-goes-away', check: 'time-to-read' },
   'reply-reveals': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
   'brief-reveal': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
   'unprotected-share': { journey: 'sharing-hides', check: 'hidden-by-sharing' },
@@ -632,6 +691,8 @@ export const FAULTS = {
   'position-not-saved': { journey: 'drag-and-relaunch', check: 'position-saved' },
   'cancel-shows': { journey: 'sharing-warning', check: 'cancel-keeps-hidden' },
   'lasting-confirmation': { journey: 'second-share', check: 'second-share-hides' },
+  'switch-without-asking': { journey: 'leave-meeting', check: 'asks' },
+  'keep-switches': { journey: 'leave-meeting', check: 'kept' },
   'early-shortcut': { journey: 'shortcut-change', check: 'old-until-saved' },
   'shortcut-not-saved': { journey: 'shortcut-change', check: 'store-saved' },
   'hidden-write-error': { journey: 'write-failure', check: 'error-shown' },

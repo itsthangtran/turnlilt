@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/platform/panel/content.rs
 +++ b/apps/turnlilt/src/platform/panel/content.rs
-@@ -421,7 +421,9 @@
+@@ -542,7 +542,9 @@
              NSSize::new(NUMBER_MARGIN + MEASURE + 2.0, height),
          ));
          let below = if height > 0.0 { 8.0 + height } else { 0.0 };

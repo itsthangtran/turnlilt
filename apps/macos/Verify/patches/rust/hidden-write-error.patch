@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -394,7 +394,6 @@
+@@ -569,7 +569,6 @@
          match request {
              Request::Shortcut => {
                  self.saving_shortcut = false;

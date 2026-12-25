@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -320,9 +320,22 @@
+@@ -485,9 +485,22 @@
  
      /// Reports an event and shows what the core allows.
      pub fn panel_event(&mut self, event: PanelEvent, tx: &mut Tx) {

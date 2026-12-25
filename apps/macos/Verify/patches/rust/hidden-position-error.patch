@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -396,7 +396,7 @@
+@@ -571,7 +571,7 @@
                  self.saving_shortcut = false;
                  self.problems.shortcut_not_saved = failed;
              }

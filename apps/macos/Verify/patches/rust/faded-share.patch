@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/platform/panel.rs
 +++ b/apps/turnlilt/src/platform/panel.rs
-@@ -208,7 +208,7 @@
+@@ -236,7 +236,7 @@
              self.end_drag();
              window.makeFirstResponder(None);
              // A fade would leave the reply in the first frames that others see.

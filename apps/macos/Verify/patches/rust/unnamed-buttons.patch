@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/platform/panel/content.rs
 +++ b/apps/turnlilt/src/platform/panel/content.rs
-@@ -117,7 +117,7 @@
+@@ -122,7 +122,7 @@
          unsafe {
              let () = msg_send![&*this, setAccessibilityElement: true];
              let () = msg_send![&*this, setAccessibilityRole: NSAccessibilityButtonRole];
