@@ -8,6 +8,7 @@
 - The author of a change never verifies it. A separate session checks the exact commit before merge.
 - Use the [verification guide](docs/verification.md) before closing an item. Report missing device or provider evidence as unverified, never as a pass.
 - Read the UI design from the [design snapshot](docs/design/README.md). Where it departs from the product documents, follow the documents until the user settles the difference. Refresh the copied files only with the `design-snapshot` skill.
+- The interface moves from Swift to [Rune](docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune) within M1. On `main` the app is still Swift, and it stays until the Rune app passes every S01 journey.
 
 ## What enforces each rule
 
@@ -22,6 +23,8 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | No `SFSpeech*` recognition in `apps/macos/Sources`. Apple may process that audio on a server. | Same script: `no-server-speech` |
 | No `std::net` or `tokio::net` in `core/` Rust files, including build scripts | Same script: `no-core-network` |
 | No database or preference store in `apps/macos/Sources`. Rust owns durable state. | Same script: `no-second-store` |
+| The four `apps/macos` rules above also hold for the Rune app: no network, no server speech, no remote package other than Rune, no store of its own | Judgment, until the change that adds the app extends the script |
+| Rune stays out of `turnlilt-core`, is pinned to one commit with its network features off, and is not forked | `scripts/check-core-dependencies.mjs` for the core. The rest is judgment until the change that adds the app extends the scripts. |
 | No tracked evidence, recording, database, screenshot or log | Same script: `no-tracked-artifact` |
 | No home path, private email address or signing identity in a tracked file or its name | Same script: `no-home-path`, `no-private-email`, `no-signing-identity` |
 | Relative Markdown links and anchors resolve | Same script: `markdown-link` |

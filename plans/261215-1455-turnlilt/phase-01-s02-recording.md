@@ -2,6 +2,8 @@
 
 Limits and choices for the S02 item in [M1](phase-01-native-meeting.md), recorded 2026-12-25 before any measurement. After the first measurement, a limit changes only with a dated note that gives the reason. Statements marked *unproven* need the named check.
 
+**2026-12-25, after [ADR-012](../../docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune):** capture is written in Rust and lives in the Rune app, never in `turnlilt-core`. No audio crosses between Swift and Rust, so the comparison of UniFFI with a C ABI is cancelled. Its limits stay, with the same values, as [acceptance limits](#audio-path-limits). None of this is on `main` yet.
+
 **Done means:** in the signed app, one click on Start Meeting creates a note and a session and records the selected inputs. Stop works from the menu and the panel. Every active source has a final accepted frame, nothing after it is kept, and gaps are visible. With Keep Audio off, no media file ever exists.
 
 ## Owner decisions
@@ -32,25 +34,20 @@ Accepted 2026-12-25.
 - *Unproven, first task in P6:* whether a device with only a tap keeps a running clock in silence and survives a change of output. If it needs a rebuild, report a gap and give up after 3 s.
 - *Unproven, before P6:* start the app under test so that macOS asks for Turnlilt, not for the terminal, and confirm that in the permission log. Never grant the terminal anything instead.
 
-## Transport experiment
+## Audio path limits
 
-How do samples get from the audio callback into Rust?
-
-- **U, UniFFI:** the callback calls a generated `pushAudio(source, generation, offset, hostTime, samples)`.
-- **C, dedicated ABI:** a C callback calls `turnlilt_audio_push(port, ptr, frames, offset, host_time)`.
-
-Both end in the same single-producer, single-consumer ring in `turnlilt-core`, which stays free of `unsafe`.
+The audio callback, written in Rust, pushes each batch into a single-producer, single-consumer ring in `turnlilt-core`, which stays free of `unsafe`. The `unsafe` code that talks to macOS stays in the app.
 
 A measurement or an unlocked UI run has the whole Mac to itself: other lanes' builds wait, each round records system CPU use just before it starts and just after it ends, and a round started above 15% busy or disturbed by other load counts as not run, never as a pass or a rejection. Report the number of discarded rounds.
 
-**Workload,** per candidate: release build, three rounds, two sources at 48 kHz mono. Every sample carries its source and index.
+**Workload:** release build, three rounds, two sources at 48 kHz mono. Every sample carries its source and index.
 
 1. Steady: 512 frames (10.67 ms) for 30 s, drained every 20 ms. Then the same with 128 frames (2.67 ms).
 2. Slow consumer: sleeps 1 s between drains for 30 s. Then one 12 s stall against a 10 s ring, and recovery.
 3. Concurrent Stop: 200 Stops at seeded points, 100 of them with a full ring.
 4. Teardown: 1,000 cycles of open, push and close, with a push in flight at close.
 
-| Metric | Pass | Reject the candidate |
+| Metric | Pass | Fail |
 | --- | --- | --- |
 | Heap allocations on the callback thread, counted by an interposed `malloc` | 0 | 1 or more |
 | Locks, waits or dispatch on the callback path, by reading the code | None | Any |
@@ -64,7 +61,7 @@ A measurement or an unlocked UI run has the whole Mac to itself: other lanes' bu
 
 Also report copies per sample and the deepest queue.
 
-**Decision.** A rejected candidate is out. If one passes, it wins. **If both pass, UniFFI wins,** because one boundary with generated ownership is simpler than a faster second one that nobody needs. If both fail, stop and report. Record the result here, then remove the harness.
+**Decision.** Every row must pass before capture merges. If one fails, fix the path and run the whole workload again. Do not change a limit to fit a result. Record the result here.
 
 ## Limits
 
@@ -84,7 +81,7 @@ Also report copies per sample and the deepest queue.
 | Switch check | 2 s | Local checks only. |
 | Microphone level | At most 15 updates a second, 4 with Reduce Motion | The second number is from the design. |
 
-UI journeys do not check speed. Measure these in Swift and Rust tests and in one recorded signed run.
+UI journeys do not check speed. Measure these in Rust tests and in one recorded signed run.
 
 ## Pull requests
 
@@ -93,10 +90,10 @@ UI journeys do not check speed. Measure these in Swift and Rust tests and in one
 | **P1** | These limits and decisions, and the late commit in the [session model](../../formal/SessionLifecycle.tla) | `docs/`, `plans/`, `formal/`, the model's skill, `check-formal.mjs` | S01 |
 | **P2** | Coordinator, generated event orders, mutations | `turnlilt-core/src/session/`, `core/mutations/` and its script, `ci.yml` | P1 |
 | **P3** | Store schema 3, backup, recovery, Keep Audio, expiry, media writer | `turnlilt-core/src/store.rs`, `store/`, `media.rs` | P1, P2 |
-| **P4** | Ring and cutoff gate, both transport candidates, the decision | `turnlilt-core/src/audio/`, `turnlilt-bindings/`, `build.sh`, `Package.swift`, `CaptureIO` | P1, P2 |
-| **P5** | Start, Stop, indicator and panel on synthetic input. The sample's own Stop goes away. | `turnlilt-core/src/lib.rs`, `visibility.rs`, bindings, `Sources/Turnlilt/`, `Verify/` | P2, P3, P4 |
-| **P6** | Real tap, probe, permissions and entitlement. The microphone code runs against the tap. | `Capture/HALInput`, `SystemTap`, `Permissions`, `Info.plist`, entitlements | P7 |
-| **P7** | Switch, Keep Audio in Settings, all outcome messages | `MeetingClient`, `StatusMenu`, `SettingsWindow`, `Verify/` | P5 |
+| **P4** | Ring and cutoff gate, the Rust callback, the [audio path limits](#audio-path-limits) | `turnlilt-core/src/audio/`, the Rune app's capture module | P1, P2 |
+| **P5** | Start, Stop, indicator and panel on synthetic input. The sample's own Stop goes away. | `turnlilt-core/src/lib.rs`, `visibility.rs`, the Rune app, its journeys | P2, P3, P4, and the Rune app once it passes every S01 journey |
+| **P6** | Real tap, probe, permissions and entitlement. The microphone code runs against the tap. | The Rune app's capture module, `Info.plist`, entitlements | P7 |
+| **P7** | Switch, Keep Audio in Settings, all outcome messages | The Rune app's menu and Settings, its journeys | P5 |
 | **P8** | Microphone evidence and fixes | As needed | P6, P7, a connected microphone |
 
 - P2, P3 and P4 are written in parallel. Each adds a module line to `lib.rs` and codes to `error.rs`, so P2 merges first and the others rebase.

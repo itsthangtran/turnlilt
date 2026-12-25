@@ -143,7 +143,7 @@ property changed meaning. Fix either before trusting a pass.
 
 Confirmed against the documents at commit `d22325a` plus the lifecycle rules added together with the late commit: missing or
 denied inputs at the check, a commit that runs past the drain deadline, sleep and Quit. Expect only those in this output until
-the commit moves:
+the commit moves, and in `platform-boundary.md` the note about ADR-012, which changes no session rule:
 
 ```sh
 git diff d22325a -- docs/architecture/session-lifecycle.md docs/architecture/platform-boundary.md docs/lld.md docs/product-design.md

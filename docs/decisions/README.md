@@ -2,7 +2,9 @@
 
 ## ADR-001: macOS native first
 
-**Accepted.** Use Swift with SwiftUI for the main window and AppKit for the recommendation panel. Prioritize the two-display call experience over a cross-platform shell. Verify focus, fullscreen and device permissions in the signed app. Do not infer a supported OS floor from an upstream recorder.
+**Accepted. Swift and SwiftUI are superseded by [ADR-012](#adr-012-replace-the-swift-interface-with-rune).** macOS first, the two-display call, checks in the signed app and the release order still hold.
+
+Use Swift with SwiftUI for the main window and AppKit for the recommendation panel. Prioritize the two-display call experience over a cross-platform shell. Verify focus, fullscreen and device permissions in the signed app. Do not infer a supported OS floor from an upstream recorder.
 
 ADR-010 assigns application logic to Rust. This decision still governs native UI and release order.
 
@@ -42,7 +44,9 @@ This adds cost controls, cancellation and [separate disclosure](../architecture/
 
 ## ADR-010: Shared Rust core with native applications
 
-**Accepted.** Implement the session coordinator and shared product logic once in Rust. Keep SwiftUI, AppKit and OS integrations in the macOS application. A Swift-only core would simplify the first build but make later clients duplicate or migrate recording and privacy rules. A shared UI would compromise the native experience in ADR-001.
+**Accepted. The separate native interface is superseded by [ADR-012](#adr-012-replace-the-swift-interface-with-rune).** The shared Rust core, its independence from any interface and the three-OS core matrix still hold.
+
+Implement the session coordinator and shared product logic once in Rust. Keep SwiftUI, AppKit and OS integrations in the macOS application. A Swift-only core would simplify the first build but make later clients duplicate or migrate recording and privacy rules. A shared UI would compromise the native experience in ADR-001.
 
 [TablePro’s staged migration](../references.md#tablepro-shared-core-and-native-clients) illustrates the cost of replacing an existing client’s data ownership. Start with one application-owned Rust instance across views and keep its dependency graph free of native adapters. Rust clients can use the core directly.
 
@@ -50,6 +54,21 @@ Accept the cost of two toolchains and a [three-OS core matrix](../verification.m
 
 ## ADR-011: Typed in-process native integration
 
-**Accepted.** Use a [typed in-process boundary](../architecture/platform-boundary.md) for native commands, queries, events and platform effects. Keep raw audio on a bounded data path. Do not add a local HTTP server or daemon for app integration. An in-process fault can affect the whole app. Reconsider process isolation for a specific runtime only with evidence that it needs a separate failure boundary.
+**Accepted. The generated bindings and the audio transport comparison are superseded by [ADR-012](#adr-012-replace-the-swift-interface-with-rune).** The in-process boundary, its typed messages, the bounded audio path and the ban on a local server still hold.
+
+Use a [typed in-process boundary](../architecture/platform-boundary.md) for native commands, queries, events and platform effects. Keep raw audio on a bounded data path. Do not add a local HTTP server or daemon for app integration. An in-process fault can affect the whole app. Reconsider process isolation for a specific runtime only with evidence that it needs a separate failure boundary.
 
 The [TablePro spike](../references.md#tablepro-shared-core-and-native-clients) motivates evaluating generated bindings for commands independently of a specialized C path for high-volume data. It does not prove audio safety. Choose control bindings only after the S00 lifecycle and packaging comparison. Evaluate audio transport separately in S02. The choice must not move business rules into a bridge or export native framework types to the core.
+
+## ADR-012: Replace the Swift interface with Rune
+
+**Accepted 2026-12-25 by the owner. Not yet true on `main`, which still ships the Swift app.** Within M1, write the Mac interface in Rust with [Rune](https://github.com/anomalyco/rune), a pre-release Rust interface framework. This supersedes the Swift and SwiftUI choice in ADR-001, the separate native interface in ADR-010, and the bindings and audio transport comparison in ADR-011.
+
+The reasons are that agents can build and check the interface headlessly, that the product uses one language, that a path to Windows and Linux opens later, and the look. The costs are an API that can change without notice, custom-drawn controls that must earn accessibility and native behavior, repeating S01, and a later M1.
+
+- Rune never enters `turnlilt-core`. The Rune app calls the core's public Rust API directly.
+- Pin Rune to one commit with its network features off. Do not fork it.
+- Where a window fails the focus, VoiceOver, menu bar or macOS 14 requirements, write that window with AppKit from Rust.
+- The Swift app stays until the Rune app passes every S01 journey. Then remove it together with `turnlilt-bindings`.
+- Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
+- M1 has no Windows or Linux app.
