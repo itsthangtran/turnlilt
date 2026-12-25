@@ -4,6 +4,12 @@
 //!
 //!   cargo test --release -p turnlilt-capture-macos -- --ignored --nocapture acceptance
 //!
+//! The short round and the callback tests also run under Address Sanitizer, which replaces the heap
+//! that one test counts:
+//!
+//!   RUSTC_BOOTSTRAP=1 RUSTFLAGS=-Zsanitizer=address cargo test --release \
+//!     --target aarch64-apple-darwin -p turnlilt-capture-macos --lib -- --skip never_uses_the_heap
+//!
 //! A round counts only if the Mac was at most 15% busy just before and just after it, and other
 //! processes used at most 15% on average during it.
 
