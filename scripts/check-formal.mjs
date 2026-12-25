@@ -31,8 +31,8 @@ const INVARIANTS = ['TypeOK', 'OneCapture', 'FreshIdentity', 'NoInheritedGrant',
   'CheckOnlyWhileRecording', 'DestinationWaitsForSave'];
 const TEMPORAL = ['StartWaitsForCurrent', 'NewSessionNeedsClosedInputs', 'SetupSavedFirst', 'HandleUsedOnce',
   'RecordingStartsAnswered', 'SwitchNeedsEveryInput', 'StartUsesRemainingInput', 'LifecycleFollowsDiagram',
-  'NoFrameAfterCutoff', 'CutoffIsFrozen', 'GapIsNotIncomplete', 'StoreReportsTruth', 'FinishedSessionIsFinal',
-  'SwitchKeepsItsOrder', 'BlockedSwitchKeepsRecording', 'SwitchDroppedForAReason', 'DestinationRechecked',
+  'NoFrameAfterCutoff', 'CutoffIsFrozen', 'GapIsNotIncomplete', 'IncompleteStaysIncomplete', 'StoreReportsTruth',
+  'FinishedSessionIsFinal', 'SwitchKeepsItsOrder', 'BlockedSwitchKeepsRecording', 'SwitchDroppedForAReason', 'DestinationRechecked',
   'PreparingEnds', 'StopTerminates', 'SwitchEnds', 'InputsEventuallyClose'];
 const PROPERTIES = [...INVARIANTS, ...TEMPORAL];
 const LIVENESS = ['PreparingEnds', 'StopTerminates', 'SwitchEnds', 'InputsEventuallyClose'];
@@ -75,7 +75,8 @@ const FAULTS = {
   WriteFailureKeepsRecording: ['RecordingCanSave'],
   RecoveryPromisedWithoutData: ['StoreReportsTruth', 'OutcomeMatchesStore'],
   CommitAfterDeadline: ['StoreReportsTruth'],
-  LateCommitCompletesMeeting: ['StoreReportsTruth'],
+  LateCommitCompletesMeeting: ['StoreReportsTruth', 'IncompleteStaysIncomplete'],
+  CommitClearsIncomplete: ['IncompleteStaysIncomplete'],
   LateCommitIgnored: ['OutcomeMatchesStore', 'StoreReportsTruth', 'FinishedSessionIsFinal'],
   RecoverableDataHidden: ['OutcomeMatchesStore'],
   LateCloseSpoilsNote: ['FinishedSessionIsFinal', 'GapIsNotIncomplete'],

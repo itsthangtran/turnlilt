@@ -413,7 +413,8 @@ BeginCommit(s, some) ==
 CommitLands(s) ==
   /\ req[s] # com[s]
   /\ com' = [com EXCEPT ![s] = req[s]]
-  /\ bad' = IF Fault = "LateCommitCompletesMeeting" /\ save[s] = "expired" /\ req[s] = acc[s]
+  /\ bad' = IF \/ Fault = "LateCommitCompletesMeeting" /\ save[s] = "expired" /\ req[s] = acc[s]
+               \/ Fault = "CommitClearsIncomplete" /\ save[s] = "pending"
             THEN [bad EXCEPT ![s] = FALSE] ELSE bad
   /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, req, save, lamp, switchVars, userStop>>
 
@@ -727,6 +728,10 @@ GapIsNotIncomplete ==
                 /\ \E i \in Inputs :
                      /\ dev[s][i] = "open" /\ dev'[s][i] = "closing"
                      /\ \A j \in Inputs \ {i} : dev[s][j] # "open" /\ dev'[s][j] = dev[s][j] ]_vars
+
+\* Once a meeting is marked incomplete, nothing clears the mark.
+IncompleteStaysIncomplete ==
+  [][ \A s \in Sessions : (save[s] # "none" /\ bad[s]) => bad'[s] ]_vars
 
 \* The indicator is on exactly while the core knows of an input that is or may be open.
 IndicatorIsHonest ==
