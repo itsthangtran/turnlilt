@@ -1,4 +1,4 @@
-# Turnlilt for macOS, in Rust
+# Turnlilt for macOS
 
 What is visible during a call is native AppKit, written in Rust. Every window that the user opens to
 read or change something is [Rune](https://github.com/anomalyco/rune).
@@ -13,5 +13,5 @@ read or change something is [Rune](https://github.com/anomalyco/rune).
 that opens anything outside Turnlilt. The reasons for this split, and what would
 let a part move to Rune, are in the architecture decisions.
 
-    apps/turnlilt/scripts/build.sh                                    # apps/turnlilt/.build/Turnlilt.app
-    TURNLILT_VERIFY_APP=rust apps/macos/scripts/verify.sh run         # the journeys, on this app
+    apps/turnlilt/scripts/build.sh          # apps/turnlilt/.build/Turnlilt.app
+    apps/macos/scripts/verify.sh run         # the tests and the journeys

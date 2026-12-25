@@ -18,10 +18,10 @@ Starting with S00, run the same headless Rust core suite on macOS, Windows and L
 | Gate | Exercise | Required evidence |
 | --- | --- | --- |
 | S00 dependency gate | In CI inspect the resolved core dependency graph for each supported target and enabled feature set, including transitive edges. Build core alone. | Fail on a path to bindings, GUI toolkit, native client or platform implementation. Report the offending path. A green native build cannot waive this check. |
-| Shared preferences | Start from an isolated empty store, set the Hide shortcut and the panel position, reopen, repeat the same value and inject a failed write. Migrate a version 1 store and interrupt it at each stage. | Same defaults, durable values and unchanged state on failure on all three OSes. An interrupted migration leaves a store that opens. No dependency on native bindings. |
-| S00 Mac integration | Compare [binding candidates](architecture/platform-boundary.md#binding-decision-and-delivery). Change a preference in the actual app and relaunch. Cancel work, deliver a stale callback and close during pending work. | A signed, packaged app loads its matching core from a clean build. Only the core response changes the value shown. Show typed errors, safe teardown and no callback into a released target. Record reproducible build steps and the choice. |
-| S00 ownership and errors | Open two observers, close one, issue an explicit preference value and inject a persistence failure. Repeat with an unknown error code. | One root instance and one durable value. The other observer still works. Both failures preserve state. Error codes survive conversion without relying on localized prose. |
-| S00 clean integration | From a fresh checkout without generated files or cached build outputs, run the documented build path with pinned inputs. Repeat after changing the binding interface. | Produce a matching native package and signed app without copying files. Reject a stale pair before actions. Record generation, linking and launch separately from the three core runs. |
+| Shared preferences | Start from an isolated empty store, set the Hide shortcut and the panel position, reopen, repeat the same value and inject a failed write. Migrate a version 1 store and interrupt it at each stage. | Same defaults, durable values and unchanged state on failure on all three OSes. An interrupted migration leaves a store that opens. |
+| Mac integration | Change a preference in the actual app and relaunch. Cancel work, deliver a stale callback and close during pending work. | A signed app from a clean build. Only the core response changes the value shown. Show typed errors, safe teardown and no callback into a released target. |
+| S00 ownership and errors | Open two observers, close one, issue an explicit preference value and inject a persistence failure. Repeat with an unknown error code. | One root instance and one durable value. The other observer still works. Both failures preserve state. The app acts on the error code, not on localized prose. |
+| Clean integration | From a fresh checkout without cached build outputs, run the documented build with pinned inputs. | Produce the signed app without copying files. Record building, signing and launch separately from the three core runs. |
 | S02 audio transport | Run the bounded buffer handoff under slow consumption, concurrent Stop and teardown, against the [limits set before testing](../plans/261215-1455-turnlilt/phase-01-s02-recording.md#audio-path-limits). | Record callback latency, copies, queue depth, gaps and teardown behavior. Require no blocked callbacks, leaked buffers or frames accepted after cutoff. Control-call results do not count as audio evidence. |
 | S01–S03 native Mac | Test focus and privacy on real displays, permissions on real inputs and buffer pressure during Stop. | No focus theft, silent device substitution, unreported gap, blocked Stop, double release or accepted frame beyond cutoff. Check partial and final ASR ordering separately. |
 | Later shared behavior | As each item lands, extend the three-OS suite with synthetic event sequences and temporary stores for lifecycle, grants, recovery, retention, presentation, evidence, research and stale results. | Equivalent decisions and durable records on each OS. No provider, capture or UI support claim follows from a headless pass. |
@@ -91,12 +91,12 @@ The verifying session runs `apps/macos/scripts/verify.sh run` at the pull reques
 
 ### Hosted macOS jobs
 
-GitHub sometimes gives `Core (macos-15)` or `Mac build and Swift tests` no runner. The second one may be named `Mac build and tests` instead once the app is in Rust. The gate reads both jobs itself:
+GitHub sometimes gives `Core (macos-15)` or `Mac build and tests` no runner. The gate reads both jobs itself:
 
 | Job at the head commit | Merge |
 | --- | --- |
 | Succeeded | Allowed |
-| Queued, or cancelled without a runner | Allowed only with passing core tests, Swift tests and app build in a version 3 manifest, or when a `--no-app-change` verdict covers only files the jobs do not use |
+| Queued, or cancelled without a runner | Allowed only with passing core tests, app tests and app build in a version 3 manifest, or when a `--no-app-change` verdict covers only files the jobs do not use |
 | Running | Wait |
 | Failed, timed out, or cancelled on a runner | Refused |
 | Missing | Refused |

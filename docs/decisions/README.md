@@ -62,14 +62,14 @@ The [TablePro spike](../references.md#tablepro-shared-core-and-native-clients) m
 
 ## ADR-012: Replace the Swift interface with Rune
 
-**Accepted by owner decision of 2026-12-25. Not yet true on `main`, which still ships the Swift app.** Within M1, write the Mac interface in Rust with [Rune](https://github.com/anomalyco/rune), a pre-release Rust interface framework. This supersedes the Swift and SwiftUI choice in ADR-001, the separate native interface in ADR-010, and the bindings and audio transport comparison in ADR-011.
+**Accepted by owner decision of 2026-12-25.** Within M1, write the Mac interface in Rust with [Rune](https://github.com/anomalyco/rune), a pre-release Rust interface framework. This supersedes the Swift and SwiftUI choice in ADR-001, the separate native interface in ADR-010, and the bindings and audio transport comparison in ADR-011.
 
 The reasons are that agents can build and check the interface headlessly, that the product uses one language, that a path to Windows and Linux opens later, and the look. The costs are an API that can change without notice, custom-drawn controls that must earn accessibility and native behavior, repeating S01, and a later M1.
 
 - Rune never enters `turnlilt-core`. The Rune app calls the core's public Rust API directly.
 - Pin Rune to one commit with its network features off. Do not fork it.
 - Where a window fails the focus, VoiceOver, menu bar or macOS 14 requirements, write that window with AppKit from Rust.
-- The Swift app stays until the Rune app passes every S01 journey. Then remove it together with `turnlilt-bindings`.
+- The Rune app replaces the Swift app and `turnlilt-bindings` in one change, which must pass every S01 journey.
 - Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
 - M1 has no Windows or Linux app.
 
@@ -98,7 +98,7 @@ The panel may move to Rune once the journeys that drive the app from outside sho
 
 Known limits at the pinned commit:
 
-- **Network framework.** Rune always links a monitor that reads whether a network exists, and has no feature to leave it out. The monitor opens no connection and starts only if the app asks for that status, which Turnlilt never does. The check that arrives with the app allows only the 12 functions of this monitor and fails on any other network function, or if the app asks for the status.
+- **Network framework.** Rune always links a monitor that reads whether a network exists, and has no feature to leave it out. The monitor opens no connection and starts only if the app asks for that status, which Turnlilt never does. `scripts/check-app-dependencies.mjs` allows only the 12 functions of this monitor and fails on any other network function, or if the app asks for the status.
 - **macOS 14.** The minimum stays 14.0 on static evidence only: the program declares 14.0 and links nothing newer. GitHub no longer hosts macOS 14, so no run proves it. The oldest hosted run is macOS 15. Report macOS 14 as unverified until a run exists.
 - **Accessibility.** Rune removes a control with an opacity of 0.01 or less from the accessibility tree. Never hide a control that VoiceOver must reach by making it transparent.
 - **Size.** The program is many times larger than the Swift one.

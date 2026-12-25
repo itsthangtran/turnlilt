@@ -2,7 +2,7 @@
 
 Limits and choices for the S02 item in [M1](phase-01-native-meeting.md), recorded 2026-12-25 before any measurement. After the first measurement, a limit changes only with a dated note that gives the reason. Statements marked *unproven* need the named check.
 
-**2026-12-25, after [ADR-012](../../docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune):** capture is written in Rust and lives in the Rune app, never in `turnlilt-core`. No audio crosses between Swift and Rust, so the comparison of UniFFI with a C ABI is cancelled. Its limits stay, with the same values, as [acceptance limits](#audio-path-limits). None of this is on `main` yet.
+**2026-12-25, after [ADR-012](../../docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune):** capture is written in Rust and lives in the Rune app, never in `turnlilt-core`. No audio crosses between Swift and Rust, so the comparison of UniFFI with a C ABI is cancelled. Its limits stay, with the same values, as [acceptance limits](#audio-path-limits).
 
 **Done means:** in the signed app, one click on Start Meeting creates a note and a session and records the selected inputs. Stop works from the menu and the panel. Every active source has a final accepted frame, nothing after it is kept, and gaps are visible. With Keep Audio off, no media file ever exists.
 
