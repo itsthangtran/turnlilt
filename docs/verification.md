@@ -101,7 +101,7 @@ GitHub sometimes gives `Core (macos-15)` or `Mac build and Swift tests` no runne
 | Failed, timed out, or cancelled on a runner | Refused |
 | Missing | Refused |
 
-A later attempt without a runner does not hide an earlier failure. While the newest result on `main` is a failure, only a fix merges, with the check ID `fixes-main` and both jobs green. All other required checks must be green in every case.
+A later attempt without a runner does not hide an earlier failure. If the newest result of a job in the pull request's earlier runs is a failure, local results cannot excuse it at the head commit, even after a rebase or a force-push: it needs a hosted success. While the newest result on `main` is a failure, only a fix merges, with the check ID `fixes-main` and both jobs green. All other required checks must be green in every case.
 
 **Not in effect yet:** `verify.sh` writes version 2 manifests, which never stand in for a macOS job, and GitHub still requires both jobs. Until version 3 evidence and the change to GitHub's required list are both in place, every merge needs both hosted macOS jobs green.
 

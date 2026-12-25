@@ -41,7 +41,9 @@ Hosted macOS jobs: GitHub often has no macOS runner. merge reads both jobs itsel
 of the CI workflow at the head commit, and the newest attempt that got a runner decides. Success
 passes. A failure, a cancellation on a runner, a running job and a missing job are refused. If no
 attempt got a runner, a pass needs local proof: a version 3 manifest, or --no-app-change when the
-jobs use none of the changed files. A version 2 manifest proves nothing here.
+jobs use none of the changed files. A version 2 manifest proves nothing here. Local proof is not
+enough while the job's newest result in the pull request's earlier runs is a failure, also after a
+rebase or a force-push: then the head commit needs a hosted success.
 When the newest result of either job on main is a failure, merge refuses everything except a pull
 request with the check ID "fixes-main" and both hosted macOS jobs green.
 
@@ -81,8 +83,11 @@ const CONTEXT = 'verify/mac-local';
 const BASE = 'main';
 const CHECKS_CHANGED = 'checks-changed';
 const FIXES_MAIN = 'fixes-main';
-// Job names in ci.yml. To rename one, first merge a gate that knows the new name.
+// Job names in ci.yml. main has no result under a new name, and a missing result refuses every merge.
+// So to rename a job, first merge a gate that accepts both names, at the head and on main. Then
+// rename the job. Remove the old name here once main has a result under the new one.
 const MACOS_JOBS = ['Core (macos-15)', 'Mac build and Swift tests'];
+const MACOS_LABEL = 'macos-15';
 const GATE_FILES = ['merge-gate.mjs', 'check-repository-rules.mjs'];
 const DESCRIPTION_LIMIT = 140; // GitHub rejects longer status descriptions.
 
@@ -138,6 +143,9 @@ const REFUSALS = {
   'macos-missing': 'a hosted macOS job does not exist for this commit; if it was renamed, update this script first',
   'macos-running': 'a hosted macOS job is running; wait for its result',
   'macos-failed': 'a hosted macOS job failed, or was cancelled after it got a runner',
+  'macos-ambiguous': `a hosted macOS job appears twice in one attempt or does not run on ${MACOS_LABEL}; fix ci.yml`,
+  'macos-failed-before': 'a hosted macOS job got no runner, and its newest result in an earlier run of this pull request is a failure; only a hosted success clears it',
+  'runs-incomplete': 'GitHub did not list every CI run or job; try again',
   'macos-unproven': 'GitHub gave a hosted macOS job no runner and nothing local stands in for it; rerun the job, or use a version 3 manifest',
   'main-red': `the newest hosted macOS result on ${BASE} is a failure; only a fix may merge, with ${FIXES_MAIN} in --checks and both macOS jobs green`,
   'main-unknown': `no recent CI run on ${BASE} has a result for a hosted macOS job`,
@@ -356,59 +364,97 @@ function requireGreenChecks(io, pr, statuses) {
 // so no other app or workflow can supply a result under the same name.
 
 const WORKFLOW = 'actions/workflows/ci.yml/runs';
-const readJobs = (io, api, run) => getPages(io, `${api}/actions/runs/${run.id}/jobs?filter=all`).flatMap((page) => page.jobs);
 const byNewest = (a, b) => b.id - a.id;
+
+/** Every entry of a list that reports its own length. */
+function getAll(io, url, key) {
+  const pages = getPages(io, url);
+  const entries = pages.flatMap((page) => page[key]);
+  if (entries.length !== pages[0].total_count) refuse('runs-incomplete');
+  return entries;
+}
+const readJobs = (io, api, run) => getAll(io, `${api}/actions/runs/${run.id}/jobs?filter=all`, 'jobs');
 
 /** What one attempt of a job says. Anything unknown is a failure. */
 function attemptState({ status, conclusion, runner_id: runnerId, runner_name: runnerName, steps }) {
-  if (status === 'completed' && conclusion === 'success') return 'success';
-  const started = Boolean(runnerId || runnerName || steps?.length);
-  if (!started && (status === 'queued' || (status === 'completed' && conclusion === 'cancelled'))) return 'no-runner';
-  return status === 'completed' ? 'failed' : 'running';
+  if (status === 'queued') return runnerId || runnerName || steps?.length ? 'running' : 'no-runner';
+  if (status !== 'completed') return 'running';
+  if (conclusion === 'success') return 'success';
+  // How GitHub reports a job that never got a runner. A missing field does not count.
+  return conclusion === 'cancelled' && runnerId === 0 && runnerName === '' && Array.isArray(steps) && steps.length === 0 ? 'no-runner' : 'failed';
 }
 
 /** The state of a named job over all its attempts. One without a runner must not hide an earlier failure. */
 function jobState(jobs, name) {
-  const states = jobs.filter((job) => job.name === name).sort(byNewest).map(attemptState);
+  const attempts = jobs.filter((job) => job.name === name).sort(byNewest);
+  const isOnlyOne = (job) => attempts.filter((other) => other.run_id === job.run_id && other.run_attempt === job.run_attempt).length === 1;
+  if (!attempts.every((job) => isOnlyOne(job) && job.labels?.length === 1 && job.labels[0] === MACOS_LABEL)) return 'ambiguous';
+  const states = attempts.map(attemptState);
   return states.find((state) => state !== 'no-runner') ?? states[0] ?? 'missing';
 }
 
-/** The newest hundred CI runs of main, newest first. A fork can also call its branch main. */
-const readMainRuns = (io, api) => get(io, `${api}/${WORKFLOW}?branch=${BASE}&per_page=100`).workflow_runs
-  .filter((run) => run.event !== 'pull_request').sort(byNewest);
+/**
+ * Whether a push cancelled this job: a newer run of the branch was created while the job ran. GitHub
+ * can also report a job that hit its time limit as cancelled, and that is a failure.
+ */
+const wasReplaced = (job, run, newerRuns) => job.conclusion === 'cancelled' && !job.steps?.some((step) => step.conclusion === 'failure')
+  && newerRuns.some((newer) => newer.event === run.event
+    && Date.parse(newer.created_at) >= Date.parse(job.started_at) && Date.parse(newer.created_at) <= Date.parse(job.completed_at));
 
-/** The newest result of each macOS job on main. A newer run without a result does not hide it. */
-function readMainResults(io, api) {
+/** The newest result of each macOS job in these runs. An unfinished attempt hides neither an earlier attempt nor an older run. */
+function newestResults(io, api, runs, { pushesCancel }) {
   const results = new Map();
-  for (const run of readMainRuns(io, api)) {
-    const jobs = readJobs(io, api, run);
+  for (const [index, run] of runs.entries()) {
+    const jobs = readJobs(io, api, run)
+      .filter((job) => job.status === 'completed' && !(pushesCancel && wasReplaced(job, run, runs.slice(0, index))));
     for (const name of MACOS_JOBS) {
       const state = jobState(jobs, name);
-      if (!results.has(name) && (state === 'success' || state === 'failed')) results.set(name, state);
+      if (!results.has(name) && !['missing', 'no-runner'].includes(state)) results.set(name, state === 'success' ? 'success' : 'failed');
     }
     if (results.size === MACOS_JOBS.length) break;
   }
   return results;
 }
 
+/** The newest hundred CI runs of main, newest first. A fork can also call its branch main. */
+const readMainRuns = (io, api) => get(io, `${api}/${WORKFLOW}?branch=${BASE}&per_page=100`).workflow_runs
+  .filter((run) => run.event !== 'pull_request').sort(byNewest);
+
+/**
+ * The runs of this pull request, newest first, including commits that a force-push removed. GitHub can
+ * leave a run's pull request out, so a run of the branch since the pull request opened also counts.
+ */
+function readBranchRuns(io, pr, headRuns) {
+  const { head: { ref, repo }, created_at: opened } = pr.data;
+  const runs = getAll(io, `${pr.api}/${WORKFLOW}?branch=${encodeURIComponent(ref)}`, 'workflow_runs');
+  if (!headRuns.some(({ id }) => runs.some((run) => run.id === id))) refuse('runs-incomplete');
+  return runs.filter((run) => (run.pull_requests?.length
+    ? run.pull_requests.some(({ number }) => number === pr.number)
+    : (run.head_repository?.id ?? repo.id) === repo.id && !(Date.parse(run.created_at) < Date.parse(opened)))).sort(byNewest);
+}
+
 function requireMacosJobs(io, pr, { checks, paths, proof }) {
-  const runs = getPages(io, `${pr.api}/${WORKFLOW}?head_sha=${pr.head}`).flatMap((page) => page.workflow_runs);
+  const runs = getAll(io, `${pr.api}/${WORKFLOW}?head_sha=${pr.head}`, 'workflow_runs');
   const jobs = runs.flatMap((run) => readJobs(io, pr.api, run));
   const states = MACOS_JOBS.map((name) => [name, jobState(jobs, name)]);
   for (const [name, state] of states) {
     if (state === 'missing') refuse('macos-missing', name);
+    if (state === 'ambiguous') refuse('macos-ambiguous', name);
     if (state === 'running') refuse('macos-running', name);
     if (state === 'failed') refuse('macos-failed', name);
   }
-  const main = readMainResults(io, pr.api);
+  const main = newestResults(io, pr.api, readMainRuns(io, pr.api), { pushesCancel: false });
   const red = MACOS_JOBS.find((name) => main.get(name) === 'failed');
   if (red && !(checks.includes(FIXES_MAIN) && states.every(([, state]) => state === 'success'))) refuse('main-red', red);
   const unknown = MACOS_JOBS.find((name) => !main.has(name));
   if (unknown) refuse('main-unknown', unknown);
+  const starved = states.filter(([, state]) => state !== 'success').map(([name]) => name);
+  if (!starved.length) return;
   const local = proof ? proof.manifest.schemaVersion === 3 : paths.every((file) => NOT_IN_MACOS_JOBS.some((pattern) => pattern.test(file)));
-  for (const [name, state] of states) {
-    if (state === 'success') continue;
-    if (!local) refuse('macos-unproven', name);
+  if (!local) refuse('macos-unproven', starved[0]);
+  const earlier = newestResults(io, pr.api, readBranchRuns(io, pr, runs), { pushesCancel: true });
+  for (const name of starved) {
+    if (earlier.get(name) === 'failed') refuse('macos-failed-before', name);
     io.say(`${name} got no runner. ${proof ? 'The local results in the manifest stand in for it.' : 'It uses none of the changed files.'}`);
   }
 }
@@ -424,9 +470,18 @@ function rerunMain(io, { dryRun }) {
   else if (run.status !== 'completed') io.say(`${BASE}'s newest CI run has not finished. Try again later.`);
   else if (dryRun) io.say(`Dry run: would rerun ${waiting.join(' and ')} on ${run.head_sha}.`);
   else {
-    // Also reruns any other job of this run that did not succeed.
-    io.gh(['api', '--method', 'POST', `${api}/actions/runs/${run.id}/rerun-failed-jobs`]);
-    io.say(`Requested a rerun of ${waiting.join(' and ')} on ${run.head_sha}.`);
+    for (const [index, name] of waiting.entries()) {
+      const { id } = jobs.filter((job) => job.name === name).sort(byNewest)[0];
+      try {
+        io.gh(['api', '--method', 'POST', `${api}/actions/jobs/${id}/rerun`]);
+      } catch (error) {
+        // GitHub may refuse a second rerun in a run that the first one has restarted.
+        if (index === 0) throw error;
+        io.say(`GitHub did not accept a rerun of ${name} yet. Run rerun-main again when this run has finished.`);
+        return;
+      }
+      io.say(`Requested a rerun of ${name} on ${run.head_sha}.`);
+    }
   }
 }
 
@@ -556,8 +611,13 @@ const ATTEMPTS = {
   queued: { status: 'queued', conclusion: null, runner_id: null, runner_name: null, steps: [] },
   skipped: { status: 'completed', conclusion: 'skipped', runner_id: 0, runner_name: '', steps: [] },
 };
-const attempt = (id, job, kind) => ({ id, name: MACOS_JOBS[job], ...ATTEMPTS[kind] });
-const ciRun = (id, ...kinds) => ({ id, event: 'push', status: 'completed', head_sha: HEAD, jobs: kinds.map((kind, job) => attempt(id * 10 + job, job, kind)) });
+const minute = (count) => new Date(Date.UTC(2026, 0, 1, 0, count)).toISOString();
+const attempt = (id, job, kind, number = 1) => ({ id, run_attempt: number, name: MACOS_JOBS[job], labels: [MACOS_LABEL], ...ATTEMPTS[kind] });
+/** A CI run that starts at minute `id` of a fixed day. Its jobs end half a minute later. */
+const ciRun = (id, ...kinds) => ({
+  id, event: 'push', status: 'completed', head_sha: HEAD, created_at: minute(id), pull_requests: [], head_repository: { id: 3 },
+  jobs: kinds.map((kind, job) => ({ ...attempt(id * 10 + job, job, kind), started_at: minute(id), completed_at: minute(id + 0.5) })),
+});
 
 /** An acceptable pull request, its evidence and a fake gh and git. A case then breaks one thing. */
 function fakeWorld(dir) {
@@ -565,12 +625,15 @@ function fakeWorld(dir) {
   const evidence = path.join(dir, 'worktree/.evidence/run');
   const world = {
     file: (name) => path.join(evidence, name),
-    pr: { state: 'open', title: 'test: sample', base: { ref: 'main' }, head: { sha: HEAD }, user: { id: 1 }, changed_files: 1, commits: 1 },
+    pr: { state: 'open', title: 'test: sample', base: { ref: 'main' }, head: { sha: HEAD, ref: 'topic/a+b', repo: { id: 3 } }, user: { id: 1 },
+      created_at: minute(12), changed_files: 1, commits: 1 },
     files: [{ filename: 'apps/macos/Sources/Turnlilt/main.swift' }],
     commits: [{ commit: { message: 'test: sample\n\nWhy.' } }],
     required: [{ context: 'Core', app_id: 5 }, { context: CONTEXT, app_id: -1 }],
     headRuns: [ciRun(20, 'success', 'success')],
+    earlierRuns: [],
     mainRuns: [ciRun(10, 'success', 'success')],
+    unlisted: {}, // entries that GitHub counts but does not return, by list
     scripts: GATE_FILES.map((name) => ({ path: name, sha: blobHash(path.join(import.meta.dirname, name)) })),
     checkRuns: [{ id: 10, name: 'Core', status: 'completed', conclusion: 'success', app: { id: 5 } }],
     statuses: [],
@@ -596,18 +659,24 @@ function fakeWorld(dir) {
     'repos/o/r/branches/main/protection/required_status_checks': () => ({ checks: world.required }),
     'repos/o/r/actions/workflows/ci.yml/runs?branch=main': () => ({ workflow_runs: world.mainRuns }),
   };
+  const counted = (key, list, first = []) => {
+    const total_count = first.length + list.length + (world.unlisted[key] ?? 0);
+    const name = key === 'jobs' ? 'jobs' : 'workflow_runs';
+    return [{ total_count, [name]: first }, { total_count, [name]: list }];
+  };
   // Two pages each, so that reading only the first page is noticed.
   const pages = {
     'repos/o/r/pulls/7/files': () => [[], world.files],
     'repos/o/r/pulls/7/commits': () => [[], world.commits],
     [`repos/o/r/commits/${HEAD}/check-runs`]: () => [{ check_runs: [] }, { check_runs: world.checkRuns }],
     [`repos/o/r/commits/${HEAD}/status`]: () => [{ statuses: [] }, { statuses: world.statuses }],
-    [`repos/o/r/actions/workflows/ci.yml/runs?head_sha=${HEAD}`]: () => [{ workflow_runs: [] }, { workflow_runs: world.headRuns }],
+    [`repos/o/r/actions/workflows/ci.yml/runs?head_sha=${HEAD}`]: () => counted('head', world.headRuns),
+    'repos/o/r/actions/workflows/ci.yml/runs?branch=topic%2Fa%2Bb': () => counted('branch', world.earlierRuns, world.hideHeadRun ? [] : world.headRuns),
   };
   const jobPages = (url) => {
     const id = Number(/^repos\/o\/r\/actions\/runs\/(\d+)\/jobs\?filter=all$/.exec(url)?.[1]);
-    const run = [...world.headRuns, ...world.mainRuns].find((candidate) => candidate.id === id);
-    return run && (() => [{ jobs: run.jobs.slice(0, 1) }, { jobs: run.jobs.slice(1) }]);
+    const jobs = [...world.headRuns, ...world.earlierRuns, ...world.mainRuns].find((run) => run.id === id)?.jobs.map((job) => ({ ...job, run_id: id }));
+    return jobs && (() => counted('jobs', jobs.slice(1), jobs.slice(0, 1)));
   };
   const gitAnswers = {
     'rev-parse HEAD': () => `${world.checkout.head}\n`,
@@ -623,6 +692,7 @@ function fakeWorld(dir) {
         return '';
       }
       if (args.includes('POST')) {
+        if (world.refuseWrite?.(args)) throw new Error('refused by GitHub');
         world.writes.push(args);
         if (!args.includes('-f')) return '';
         const fields = args.filter((_, i) => args[i - 1] === '-f').map((field) => /^(\w+)=(.*)$/s.exec(field).slice(1));
@@ -735,6 +805,16 @@ const editRecord = (world, change) => {
 // Runs at the head commit, or on main, given as the kinds of attempt of the two macOS jobs.
 const head = (...kinds) => (w) => { w.headRuns = [ciRun(20, ...kinds)]; };
 const main = (...runs) => (w) => { w.mainRuns = runs.map((kinds, i) => ciRun(10 - i, ...kinds)); };
+/** Earlier runs of the pull request, newest first, before a head commit that got no runner. */
+const earlier = (...runs) => (w) => {
+  head('starved', 'success')(w);
+  w.earlierRuns = runs.map((kinds, i) => ciRun(19 - i, ...kinds));
+};
+/** Changes the core job of the run at the head commit. */
+const headJob = (kind, change) => (w) => {
+  head('success', 'success')(w);
+  Object.assign(w.headRuns[0].jobs[0], ATTEMPTS[kind], change);
+};
 
 // Planted after an accepted verdict. `docs` makes that a docs-only verdict, `version3` one with results.
 const MERGE_CASES = [
@@ -773,9 +853,63 @@ const MERGE_CASES = [
       [code, `Mac build job ${kind}, the other ${other}`, head(other, kind), 'version3'],
     ];
   })),
-  ['macos-running', 'queued macOS job that has a runner', (w) => { Object.assign(w.headRuns[0].jobs[0], ATTEMPTS.queued, { runner_id: 9 }); }, 'version3'],
-  ['macos-failed', 'cancelled macOS job with steps', (w) => { Object.assign(w.headRuns[0].jobs[0], ATTEMPTS.starved, { steps: [{}] }); }, 'version3'],
-  ['macos-failed', 'cancelled macOS job with only a runner name', (w) => { Object.assign(w.headRuns[0].jobs[0], ATTEMPTS.starved, { runner_name: 'x' }); }, 'version3'],
+  ...[{ runner_id: 9 }, { runner_name: 'x' }, { steps: [{}] }].map((change) => [
+    'macos-running', `queued macOS job with ${Object.keys(change)}`, headJob('queued', change), 'version3']),
+  ...[
+    { runner_id: 9 }, { runner_name: 'x' }, { steps: [{}] },
+    { runner_id: undefined }, { runner_name: undefined }, { steps: undefined }, { runner_id: null }, { runner_name: null }, { steps: null },
+  ].map((change) => ['macos-failed', `cancelled macOS job with ${Object.keys(change)} ${Object.values(change)}`, headJob('starved', change), 'version3']),
+  ...[['macos-14'], ['macos-15', 'other'], [], undefined].map((labels) => [
+    'macos-ambiguous', `macOS job with the labels ${labels}`, headJob('starved', { labels }), 'version3']),
+  ['macos-ambiguous', 'green second job of the same name over a failure', (w) => {
+    head('failure', 'success')(w);
+    w.headRuns[0].jobs.push({ ...w.headRuns[0].jobs[0], ...ATTEMPTS.success, id: 300 });
+  }, 'version3'],
+  ['macos-failed-before', 'failure in an earlier run', earlier(['failure', 'success']), 'version3'],
+  ['macos-failed-before', 'failure in an earlier run of a documents change', earlier(['failure', 'success']), 'docs'],
+  ['macos-failed-before', 'failure before an earlier run without a runner', earlier(['starved', 'success'], ['failure', 'success'], ['success', 'success']), 'version3'],
+  ['macos-failed-before', 'running rerun of a failure in an earlier run', (w) => {
+    earlier(['failure', 'success'])(w);
+    w.earlierRuns[0].jobs.push(attempt(300, 0, 'running', 2));
+  }, 'version3'],
+  ['macos-failed-before', 'time limit in an earlier run', earlier(['cancelledOnRunner', 'success']), 'version3'],
+  ['macos-failed-before', 'time limit in a rerun that started after the newer run', (w) => {
+    earlier(['cancelledOnRunner', 'success'])(w);
+    Object.assign(w.earlierRuns[0].jobs[0], { started_at: minute(21), completed_at: minute(51) });
+  }, 'version3'],
+  ['macos-failed-before', 'earlier failed step in a job that a push cancelled', (w) => {
+    earlier(['cancelledOnRunner', 'success'])(w);
+    Object.assign(w.earlierRuns[0].jobs[0], { completed_at: minute(20.1), steps: [{ conclusion: 'failure' }] });
+  }, 'version3'],
+  ['macos-failed-before', 'job that failed while a newer run started', (w) => {
+    earlier(['failure', 'success'])(w);
+    w.earlierRuns[0].jobs[0].completed_at = minute(20.1);
+  }, 'version3'],
+  ['macos-failed-before', 'job cancelled while a run of another event started', (w) => {
+    earlier(['cancelledOnRunner', 'success'])(w);
+    w.earlierRuns[0].jobs[0].completed_at = minute(20.1);
+    w.earlierRuns[0].event = 'workflow_dispatch';
+  }, 'version3'],
+  ['macos-failed-before', 'failure behind a job that a push cancelled', (w) => {
+    earlier(['cancelledOnRunner', 'success'], ['failure', 'success'])(w);
+    w.earlierRuns[0].jobs[0].completed_at = minute(20.1);
+  }, 'version3'],
+  ['macos-failed-before', 'failure at an earlier commit in a run that names the pull request', (w) => {
+    earlier(['failure', 'success'])(w);
+    Object.assign(w.earlierRuns[0], { pull_requests: [{ number: 7 }], created_at: minute(1), head_sha: MOVED });
+  }, 'version3'],
+  ['macos-failed-before', 'failure in a run without a repository', (w) => {
+    earlier(['failure', 'success'])(w);
+    w.earlierRuns[0].head_repository = null;
+  }, 'version3'],
+  ...['head', 'branch', 'jobs'].map((list) => ['runs-incomplete', `${list} list cut short`, (w) => {
+    head('starved', 'success')(w);
+    w.unlisted[list] = 1;
+  }, 'version3']),
+  ['runs-incomplete', 'branch list without the head run', (w) => {
+    head('starved', 'success')(w);
+    w.hideHeadRun = true;
+  }, 'version3'],
   ['macos-missing', 'no CI run at the head', (w) => { w.headRuns = []; }, 'version3'],
   ['macos-missing', 'renamed macOS job', (w) => { w.headRuns[0].jobs[1].name = 'Mac build'; }, 'version3'],
   ['macos-missing', 'macOS result from another app', (w) => {
@@ -784,10 +918,10 @@ const MERGE_CASES = [
   }, 'version3'],
   ['macos-failed', 'rerun without a runner after a failure', (w) => {
     head('failure', 'success')(w);
-    w.headRuns[0].jobs.push(attempt(300, 0, 'starved'));
+    w.headRuns[0].jobs.push(attempt(300, 0, 'starved', 2));
   }, 'version3'],
   ['macos-failed', 'second run without a runner after a failure', (w) => { w.headRuns = [ciRun(21, 'starved', 'success'), ciRun(20, 'failure', 'success')]; }, 'version3'],
-  ['macos-failed', 'failed rerun of a green macOS job', (w) => { w.headRuns[0].jobs.push(attempt(300, 0, 'failure')); }, 'version3'],
+  ['macos-failed', 'failed rerun of a green macOS job', (w) => { w.headRuns[0].jobs.push(attempt(300, 0, 'failure', 2)); }, 'version3'],
   ...['starved', 'queued'].flatMap((kind) => [
     ['macos-unproven', `${kind} macOS core job with a version 2 manifest`, head(kind, 'success')],
     ['macos-unproven', `${kind} Mac build job with a version 2 manifest`, head('success', kind)],
@@ -806,7 +940,19 @@ const MERGE_CASES = [
   ['main-red', 'failure listed after an older success', (w) => { w.mainRuns = [ciRun(9, 'success', 'success'), ciRun(10, 'success', 'failure')]; }],
   ['main-red', 'rerun without a runner over a failure on main', (w) => {
     main(['success', 'failure'])(w);
-    w.mainRuns[0].jobs.push(attempt(200, 1, 'starved'));
+    w.mainRuns[0].jobs.push(attempt(200, 1, 'starved', 2));
+  }],
+  ['main-red', 'running rerun of a failure on main', (w) => {
+    main(['success', 'failure'], ['success', 'success'])(w);
+    w.mainRuns[0].jobs.push(attempt(200, 1, 'running', 2));
+  }],
+  ['main-red', 'cancelled on a runner on main while a newer run started', (w) => {
+    main(['success', 'starved'], ['success', 'cancelledOnRunner'])(w);
+    w.mainRuns[1].jobs[1].completed_at = minute(11);
+  }],
+  ['main-red', 'second job of the same name over a failure on main', (w) => {
+    main(['success', 'failure'], ['success', 'success'])(w);
+    w.mainRuns[0].jobs.push({ ...w.mainRuns[0].jobs[1], ...ATTEMPTS.success, id: 200 });
   }],
   ['main-red', 'green main run of a fork over a failure', (w) => {
     w.mainRuns = [{ ...ciRun(11, 'success', 'success'), event: 'pull_request' }, ciRun(10, 'success', 'failure')];
@@ -941,11 +1087,32 @@ function selfTest() {
       ['both jobs without a runner and a version 3 manifest', 'version3', head('starved', 'starved')],
       ['queued jobs and a version 3 manifest', 'version3', head('queued', 'queued')],
       ['no runner and a documents change', 'docs', head('starved', 'queued')],
-      ['rerun without a runner after a success', 'manifest', (w) => { w.headRuns[0].jobs.push(attempt(300, 0, 'starved')); }],
+      ['rerun without a runner after a success', 'manifest', (w) => { w.headRuns[0].jobs.push(attempt(300, 0, 'starved', 2)); }],
+      ['hosted success after a failure in an earlier run', 'manifest', (w) => { w.earlierRuns = [ciRun(19, 'failure', 'failure')]; }],
+      ['no runner after an earlier run fixed a failure', 'version3', earlier(['success', 'success'], ['failure', 'success'])],
+      ['no runner while the other job failed before', 'version3', earlier(['success', 'failure'])],
+      ['no runner after a push cancelled the earlier job', 'version3', (w) => {
+        earlier(['cancelledOnRunner', 'success'])(w);
+        w.earlierRuns[0].jobs[0].completed_at = minute(20.1);
+      }],
+      ['no runner and a failure of an older pull request from the same branch', 'version3', (w) => {
+        earlier(['failure', 'success'])(w);
+        w.earlierRuns[0].created_at = minute(1);
+      }],
+      ['no runner and a failure of another open pull request', 'version3', (w) => {
+        earlier(['failure', 'success'])(w);
+        w.earlierRuns[0].pull_requests = [{ number: 8 }];
+      }],
+      ['no runner and a failure of a fork with the same branch name', 'version3', (w) => {
+        earlier(['failure', 'success'])(w);
+        w.earlierRuns[0].head_repository = { id: 4 };
+      }],
       ['green rerun of a failed macOS job', 'manifest', (w) => {
         head('failure', 'success')(w);
-        w.headRuns[0].jobs.unshift(attempt(300, 0, 'success'));
+        w.headRuns[0].jobs.unshift(attempt(300, 0, 'success', 2));
       }],
+      ['running rerun of a green job on main', 'manifest', (w) => { w.mainRuns[0].jobs.push(attempt(200, 1, 'running', 2)); }],
+      ['running jobs on main after a green run', 'manifest', main(['running', 'queued'], ['success', 'success'])],
       ['older failure on main before a success', 'manifest', main(['starved', 'success'], ['success', 'failure'], ['failure', 'success'])],
       ['starved job that GitHub still requires', 'version3', (w) => {
         w.required.push({ context: MACOS_JOBS[0], app_id: 5 });
@@ -966,19 +1133,33 @@ function selfTest() {
       });
     }
     for (const [name, plant, reruns] of [
-      ['no runner', main(['success', 'starved'], ['success', 'success']), true],
-      ['only an older run without a runner', main(['success', 'success'], ['starved', 'starved']), false],
-      ['a failure', main(['success', 'failure']), false],
-      ['an unfinished run', (w) => { main(['success', 'starved'])(w); w.mainRuns[0].status = 'in_progress'; }, false],
+      ['no runner', main(['success', 'starved'], ['success', 'success']), [101]],
+      ['two jobs without a runner', main(['starved', 'starved']), [100, 101]],
+      ['two attempts without a runner', (w) => { main(['success', 'starved'])(w); w.mainRuns[0].jobs.push(attempt(200, 1, 'starved', 2)); }, [200]],
+      ['a second rerun that GitHub refuses', (w) => { main(['starved', 'starved'])(w); w.refuseWrite = (args) => args.at(-1).includes('/101/'); }, [100]],
+      ['only an older run without a runner', main(['success', 'success'], ['starved', 'starved']), []],
+      ['a failure', main(['success', 'failure']), []],
+      ['an unfinished run', (w) => { main(['success', 'starved'])(w); w.mainRuns[0].status = 'in_progress'; }, []],
     ]) {
       test(`rerun-main with ${name}`, (world) => {
         plant(world);
         run(world.io, ['rerun-main', '--dry-run']);
         expectWrites(world);
         run(world.io, ['rerun-main']);
-        expectWrites(world, ...(reruns ? [['api', '--method', 'POST', 'repos/o/r/actions/runs/10/rerun-failed-jobs']] : []));
+        expectWrites(world, ...reruns.map((id) => ['api', '--method', 'POST', `repos/o/r/actions/jobs/${id}/rerun`]));
       });
     }
+    test('rerun-main that GitHub refuses', (world) => {
+      main(['starved', 'starved'])(world);
+      world.refuseWrite = () => true;
+      let error;
+      try {
+        run(world.io, ['rerun-main']);
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error?.message === 'refused by GitHub', 'hid the refusal');
+    });
     test('rerun-main without runs on main', (world) => {
       world.mainRuns = [];
       expectRefusal(world, 'main-unknown', ['rerun-main']);
