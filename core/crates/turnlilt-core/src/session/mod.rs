@@ -15,3 +15,6 @@ mod types;
 
 pub use coordinator::Coordinator;
 pub use types::*;
+
+#[cfg(test)]
+mod tests;
