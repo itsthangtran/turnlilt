@@ -193,7 +193,7 @@ The run only deletes, inverts or narrows lines that exist. It cannot find a wron
 that also marks the meeting incomplete. For each variable that a new or changed action sets, ask which property limits that
 change, and plant a wrong effect as a fault.
 
-These 12 edits survive, because they change nothing that the design can do. Any other survivor is a rule without a check: add
+These 14 edits survive, because they change nothing that the design can do. Any other survivor is a rule without a check: add
 a property and a fault for it.
 
 | Edit | Why it changes nothing |
@@ -201,6 +201,7 @@ a property and a fault for it.
 | `InputsSettled`: without `open` | The action that ends or gives up a session has already asked every open input to close. `LateOpenNeverRecords` checks that. |
 | `RequestSwitch`: no reset of `destOk` | It is already true when no switch is pending. `TypeOK` checks that. |
 | `AcceptFrame`: input condition deleted, or without `closing` or `unconfirmed` (3 edits) | The cutoff already rejects every frame from an input that is not open. `CutoffIsFrozen` checks that. The states stay in the model so that `FrameAfterCutoff` can deliver late frames. |
+| `CommitLands`, `LateCommitFails`: without the running commit (2 edits) | With no commit running, both change nothing. |
 | `Finalize`: without the Stopping condition | A recording session always has an open input, so its inputs are never settled. |
 | `PreflightReady`: without the Recording condition | A check exists only while recording. `CheckOnlyWhileRecording` checks that. |
 | `DropSwitch`: no late reply after a cancelled recheck | The design ignores every late reply. `StaleCheckAccepted` tests one from the first check. A late reply from a recheck is not tested separately. |

@@ -38,7 +38,7 @@ Accepted 2026-12-25.
 
 The audio callback, written in Rust, pushes each batch into a single-producer, single-consumer ring in `turnlilt-core`, which stays free of `unsafe`. The `unsafe` code that talks to macOS stays in the app.
 
-A measurement or an unlocked UI run has the whole Mac to itself: other lanes' builds wait, each round records system CPU use just before it starts and just after it ends, and a round started above 15% busy or disturbed by other load counts as not run, never as a pass or a rejection. Report the number of discarded rounds.
+A timed measurement needs a quiet Mac with no other Turnlilt command running: each round records system CPU use just before it starts and just after it ends, and a round started above 15% busy or disturbed by other load counts as not run, never as a pass or a rejection. Report the number of discarded rounds.
 
 **Workload:** release build, three rounds, two sources at 48 kHz mono. Every sample carries its source and index.
 

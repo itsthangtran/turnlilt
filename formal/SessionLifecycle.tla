@@ -898,6 +898,8 @@ NeverOnlyLateCommitIsKept ==
   [][ ~ \E s \in Sessions :
           /\ save[s] = "expired" /\ \A i \in Inputs : com[s][i] = 0
           /\ com'[s] # com[s] ]_vars
+NeverLateCommitFails ==
+  [][ ~ \E s \in Sessions : save[s] = "expired" /\ req'[s] # req[s] ]_vars
 NeverFailedAfterCapture ==
   ~ \E s \in Sessions : st[s] = "Failed" /\ save[s] = "failed"
 NeverSavedWithFrames ==
