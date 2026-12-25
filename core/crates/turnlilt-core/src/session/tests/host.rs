@@ -96,6 +96,8 @@ pub struct Host {
     pub store_replies: VecDeque<Event>,
     /// Commits that landed after `EndCommits` as the only data of their session.
     pub only_late_commit: bool,
+    /// A commit failed after the coordinator had given up on commits.
+    pub late_commit_failed: bool,
     /// A commit began that left out accepted frames of another input.
     pub commit_skipped_input: bool,
     /// A session was removed although it had recorded.
@@ -259,6 +261,7 @@ impl Host {
             return true;
         };
         if !landed {
+            self.late_commit_failed |= row.commits_ended;
             row.write_failed = true;
             self.store_replies
                 .push_back(Event::WriteFailed { generation });
