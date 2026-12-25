@@ -441,7 +441,6 @@ fn open_error(error: rusqlite::Error) -> CoreError {
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
             ErrorCode::StoreInUse
         }
-        Some(rusqlite::ErrorCode::ReadOnly) => ErrorCode::StoreNotWritable,
         _ => ErrorCode::StoreUnavailable,
     };
     CoreError::new(code)
