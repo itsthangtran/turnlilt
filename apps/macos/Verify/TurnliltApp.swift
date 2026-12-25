@@ -331,7 +331,9 @@ struct TurnliltApp {
 
     func snapshot() throws -> Snapshot {
         try whole {
-            let readable = try readableWindows() != nil
+            // An app without windows has none that macOS hides, so the list alone would call a locked
+            // screen readable, and a panel that appears during this snapshot would then end the step.
+            let readable = try !Step.isLocked() && readableWindows() != nil
             return Snapshot(menu: try items(), panel: try panel(readable: readable), warning: try warning(readable: readable),
                 settings: readable ? try settings() : nil, active: isActive)
         }
