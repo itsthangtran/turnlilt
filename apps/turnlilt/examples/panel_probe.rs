@@ -9,6 +9,9 @@
 //! out of the accessibility tree. `--window` checks an ordinary window with two buttons instead, and
 //! what the app keeps in memory after its windows close. With `--release-gpu`, Rune gives its GPU
 //! device back then. This mode activates the probe, as opening Settings would.
+//! `--keyboard` compares Tab, Shift-Tab, Space and Return in a Rune window with a plain AppKit
+//! window that has the same buttons. `--keyboard-change` does so again after macOS's Keyboard
+//! navigation setting changed while the probe runs. It changes that setting, so only for a hosted Mac.
 //!
 //! Exit codes: 0 measured, 1 a requirement failed, 3 the main thread hung.
 #![allow(unsafe_code)] // sends AppKit messages to accessibility objects without a Rust type
@@ -23,7 +26,9 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, class, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSBackingStoreType, NSColor, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSApplication, NSBackingStoreType, NSButton, NSColor, NSWindow, NSWindowStyleMask,
+};
 use objc2_foundation::{NSArray, NSOperationQueue, NSPoint, NSRect, NSSize, NSString};
 use rune::{
     App, AppHandle, AppSpec, Cx, El, OverlayHandle, OverlayOptions, OverlaySpec, SharedWindowSpec,
@@ -43,6 +48,7 @@ static FAINT: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
 static FOCUSED: AtomicBool = AtomicBool::new(false);
 static STOPS: AtomicU64 = AtomicU64::new(0);
+static CANCELS: AtomicU64 = AtomicU64::new(0);
 static SAVES: AtomicU64 = AtomicU64::new(0);
 static HIDES: AtomicU64 = AtomicU64::new(0);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -448,9 +454,8 @@ fn window_view(_: &(), _: &mut Cx<()>) -> El {
                 FOCUSED.fetch_or(focused, Relaxed);
             })
             .on_press(move |_: &mut ()| {
-                if label == "Save" {
-                    SAVES.fetch_add(1, Relaxed);
-                }
+                let count = if label == "Save" { &SAVES } else { &CANCELS };
+                count.fetch_add(1, Relaxed);
             })
             .child(text(label).a11y_hidden())
     };
@@ -507,22 +512,6 @@ fn ordinary_window(app: &AppHandle<()>) {
     stage("focus in the window");
     focus(window, "Cancel");
     reports_focus("focus moves through accessibility", window, "Cancel");
-    on_main(move |main| {
-        let window = panel(main, window);
-        let (tab, no_context) = (NSString::from_str("\t"), None::<&AnyObject>);
-        for (kind, flags, tab_key) in [(10_usize, 0_usize, 48_u16), (11, 0, 48)] {
-            // SAFETY: NSEvent's own way to make a key event. The kinds are key down and key up.
-            let event: Option<Retained<AnyObject>> = unsafe {
-                msg_send![class!(NSEvent), keyEventWithType: kind, location: NSPoint::ZERO,
-                    modifierFlags: flags, timestamp: 0.0_f64, windowNumber: window.windowNumber(),
-                    context: no_context, characters: &*tab, charactersIgnoringModifiers: &*tab,
-                    isARepeat: false, keyCode: tab_key]
-            };
-            // SAFETY: a window takes any event.
-            let () = unsafe { msg_send![&*window, sendEvent: event.as_deref()] };
-        }
-    });
-    reports_focus("the Tab key moves it on", window, "Save");
     stage("memory");
     memory("with one small window");
     if open(LARGE, (900.0, 640.0)).is_none() {
@@ -541,6 +530,242 @@ fn ordinary_window(app: &AppHandle<()>) {
         return check("open again", false, "not visible");
     }
     memory("with the large window again");
+}
+
+const NATIVE: &str = "AppKit window for comparison";
+
+/// The same two buttons as in [`window_view`], made only of AppKit. A press turns a button over.
+fn native_window(main: MainThreadMarker) {
+    // SAFETY: plain AppKit, on the main thread. The window is kept.
+    unsafe {
+        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(main),
+            NSRect::new(NSPoint::new(300.0, 300.0), NSSize::new(320.0, 120.0)),
+            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        window.setReleasedWhenClosed(false);
+        window.setTitle(&NSString::from_str(NATIVE));
+        let content = window.contentView().expect("a window has a view");
+        for (index, title) in ["Cancel", "Save"].into_iter().enumerate() {
+            let button: Retained<NSButton> = msg_send![class!(NSButton), new];
+            button.setTitle(&NSString::from_str(title));
+            let () = msg_send![&*button, setButtonType: 1_usize]; // push on, push off
+            let () = msg_send![&*button, setBezelStyle: 1_usize];
+            button.setFrame(NSRect::new(
+                NSPoint::new(24.0 + 100.0 * index as f64, 60.0),
+                NSSize::new(90.0, 24.0),
+            ));
+            content.addSubview(&button);
+        }
+        let () = msg_send![&*window, recalculateKeyViewLoop];
+        window.orderFrontRegardless();
+        let _ = Retained::into_raw(window);
+    }
+}
+
+/// How often each button was pressed. For AppKit, whether it is turned over.
+fn presses(number: isize, native: bool) -> [u64; 2] {
+    if !native {
+        return [CANCELS.load(Relaxed), SAVES.load(Relaxed)];
+    }
+    on_main(move |main| {
+        let views = panel(main, number)
+            .contentView()
+            .expect("a view")
+            .subviews();
+        // SAFETY: the two buttons that `native_window` added.
+        [0, 1].map(|index| unsafe {
+            let state: isize = msg_send![&*views.objectAtIndex(index), state];
+            state as u64
+        })
+    })
+}
+
+/// Puts a key press in the app's event queue, where those of a keyboard arrive.
+fn key(number: isize, code: u16, text: &'static str, flags: usize) {
+    on_main(move |main| {
+        let text = NSString::from_str(text);
+        // SAFETY: NSEvent's own way to make a key event. The kinds are key down and key up.
+        unsafe {
+            let info: Retained<AnyObject> = msg_send![class!(NSProcessInfo), processInfo];
+            let now: f64 = msg_send![&*info, systemUptime];
+            for kind in [10_usize, 11] {
+                let event: Option<Retained<AnyObject>> = msg_send![class!(NSEvent), keyEventWithType: kind,
+                    location: NSPoint::ZERO, modifierFlags: flags, timestamp: now, windowNumber: number,
+                    context: None::<&AnyObject>, characters: &*text, charactersIgnoringModifiers: &*text,
+                    isARepeat: false, keyCode: code];
+                let app = NSApplication::sharedApplication(main);
+                let () = msg_send![&*app, postEvent: event.as_deref(), atStart: false];
+            }
+        }
+    });
+    sleep(Duration::from_millis(150));
+}
+
+/// The button with the focus: AppKit's own answer for an AppKit window, else what assistive
+/// technology sees.
+fn focused(number: isize, native: bool) -> String {
+    on_main(move |main| {
+        if native {
+            let window = panel(main, number);
+            let views = window.contentView().expect("a view").subviews();
+            // SAFETY: plain getters. The first responder is only compared.
+            let first: Option<Retained<AnyObject>> = unsafe { msg_send![&*window, firstResponder] };
+            let at = views.iter().position(|view| {
+                first.as_ref().is_some_and(|first| {
+                    std::ptr::eq(
+                        Retained::as_ptr(first).cast::<()>(),
+                        Retained::as_ptr(&view).cast(),
+                    )
+                })
+            });
+            return at.map_or("no button", |at| ["Cancel", "Save"][at]).into();
+        }
+        let app = NSApplication::sharedApplication(main);
+        // SAFETY: the app answers with an element or nil.
+        let element: Option<Retained<AnyObject>> =
+            unsafe { msg_send![&*app, accessibilityFocusedUIElement] };
+        match element {
+            Some(element) if string(&element, "role") == "AXButton" => {
+                let label = string(&element, "label");
+                if label.is_empty() {
+                    string(&element, "title")
+                } else {
+                    label
+                }
+            }
+            _ => "no button".into(),
+        }
+    })
+}
+
+/// Everything that the keys do in one window, as text, so that two windows can be compared.
+fn keys(title: &'static str, native: bool) -> Vec<String> {
+    let number = on_main(move |main| {
+        let app = NSApplication::sharedApplication(main);
+        let windows = app.windows();
+        let window = windows
+            .iter()
+            .find(|window| window.title().to_string() == title)
+            .expect("the window is open");
+        #[allow(deprecated)] // the new call only asks, and nothing here gives way to the probe
+        app.activateIgnoringOtherApps(true);
+        window.makeKeyAndOrderFront(None);
+        window.windowNumber()
+    });
+    let key_window = wait_until(HANG, || {
+        on_main(move |main| panel(main, number).isKeyWindow())
+    });
+    let mut seen = vec![
+        format!("has the keyboard: {}", key_window.is_some()),
+        format!("before: {}", focused(number, native)),
+    ];
+    const SHIFT: usize = 1 << 17;
+    let (tab, back) = (("Tab", "\t", 0), ("Shift-Tab", "\u{19}", SHIFT));
+    for (name, text, flags) in [tab, tab, tab, back, back] {
+        let from = focused(number, native);
+        key(number, 48, text, flags);
+        seen.push(format!("{name} at {from}: {}", focused(number, native)));
+    }
+    for (name, code, text) in [("Space", 49, " "), ("Return", 36, "\r")] {
+        let (at, before) = (focused(number, native), presses(number, native));
+        key(number, code, text, 0);
+        let after = presses(number, native);
+        let pressed: Vec<_> = ["Cancel", "Save"]
+            .into_iter()
+            .zip(before.iter().zip(after))
+            .filter(|(_, (before, after))| *before != after)
+            .map(|(name, _)| name)
+            .collect();
+        seen.push(format!("{name} at {at}: pressed {pressed:?}"));
+    }
+    seen
+}
+
+fn compare(when: &str) {
+    let on: bool = on_main(|main| {
+        // SAFETY: a plain getter of the app.
+        unsafe {
+            msg_send![
+                &*NSApplication::sharedApplication(main),
+                isFullKeyboardAccessEnabled
+            ]
+        }
+    });
+    let setting = if on { "on" } else { "off" };
+    println!("info {when}: AppKit says Keyboard navigation is {setting}");
+    let (native, rune) = (keys(NATIVE, true), keys(WINDOW, false));
+    for (native, rune) in native.iter().zip(&rune) {
+        println!("info   AppKit {native} | Rune {rune}");
+    }
+    // Where the focus starts can differ, so only the same key at the same button is compared.
+    let shared: Vec<_> = native
+        .iter()
+        .filter_map(|line| line.split_once(": "))
+        .filter(|(key, _)| key.contains(" at "))
+        .filter_map(|(key, did)| {
+            let same =
+                |line: &&String| line.split_once(": ").is_some_and(|(other, _)| other == key);
+            Some((key, did, rune.iter().find(same)?.split_once(": ")?.1))
+        })
+        .collect();
+    let differ: Vec<_> = shared.iter().filter(|(_, a, b)| a != b).collect();
+    let passed = shared.len() >= 3 && differ.is_empty();
+    let detail = format!("{} keys compared, different: {differ:?}", shared.len());
+    check(&format!("keys {when}"), passed, detail);
+}
+
+fn keyboard(app: &AppHandle<()>, change: bool) {
+    stage("keyboard");
+    app.update(|(), tx| {
+        tx.open_shared_window(SharedWindowSpec::new(
+            WINDOW,
+            WINDOW,
+            (320.0, 120.0),
+            window_view,
+        ));
+    });
+    on_main(native_window);
+    let opened = wait_until(HANG, || {
+        on_main(|main| {
+            let windows = NSApplication::sharedApplication(main).windows();
+            windows
+                .iter()
+                .any(|window| window.isVisible() && window.title().to_string() == WINDOW)
+        })
+    });
+    if opened.is_none() {
+        return check("window", false, "not visible");
+    }
+    sleep(Duration::from_secs(1));
+    compare("as found at launch");
+    if !change {
+        return;
+    }
+    for mode in ["2", "0"] {
+        let written = process::Command::new("/usr/bin/defaults")
+            .args(["write", "-g", "AppleKeyboardUIMode", "-int", mode])
+            .status()
+            .is_ok_and(|status| status.success());
+        println!("info wrote AppleKeyboardUIMode {mode}: {written}");
+        sleep(Duration::from_secs(2));
+        compare(&format!("after a change to {mode} while running"));
+        // What System Settings tells running apps, as far as known. `defaults` does not.
+        on_main(|_| {
+            let name = NSString::from_str("com.apple.KeyboardUIModeDidChange");
+            // SAFETY: a notification with a name and nothing else.
+            unsafe {
+                let center: Retained<AnyObject> =
+                    msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
+                let () = msg_send![&*center, postNotificationName: &*name, object: None::<&NSString>,
+                    userInfo: None::<&AnyObject>, deliverImmediately: true];
+            }
+        });
+        sleep(Duration::from_secs(2));
+        compare(&format!("after a change to {mode} and its notification"));
+    }
 }
 
 fn scenario(handle: &OverlayHandle<Reply>, started: Instant, stress: Duration, still: Duration) {
@@ -765,6 +990,15 @@ fn main() {
     };
     let handle = app.handle();
     let mut app = app.init(|| ());
+    let change = wants("--keyboard-change");
+    if change || wants("--keyboard") {
+        thread::spawn(move || {
+            keyboard(&handle, change);
+            process::exit(i32::from(FAILED.load(Relaxed)));
+        });
+        app.run();
+        return;
+    }
     if wants("--window") {
         thread::spawn(move || {
             ordinary_window(&handle);
