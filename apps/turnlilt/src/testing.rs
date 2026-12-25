@@ -9,6 +9,7 @@ use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
 use turnlilt_core::{Core, State};
 
 use crate::app::Ui;
+use crate::controls::load_serif;
 use crate::launch::LaunchOptions;
 use crate::note_samples::START;
 
@@ -74,6 +75,7 @@ pub fn settle(window: &mut Runtime<Ui>) {
 pub fn window(ui: Ui, view: View, size: (f32, f32), look: Look) -> Runtime<Ui> {
     let mut window = Runtime::new(ui, view, size, Env::new(look.dark, 2.0));
     window.set_system_increased_contrast(look.contrast);
+    window.update(|_, tx| load_serif(tx));
     settle(&mut window);
     window
 }
@@ -119,7 +121,10 @@ pub fn picture(name: &str, view: View, size: (f32, f32), make: fn() -> Ui) {
             })
             .unwrap();
         let wall = Duration::from_millis(START.unsigned_abs() + 12 * 60_000);
-        stepper.runtime_mut().set_wall_time(UNIX_EPOCH + wall);
+        let runtime = stepper.runtime_mut();
+        runtime.set_wall_time(UNIX_EPOCH + wall);
+        runtime.set_system_increased_contrast(look.contrast);
+        runtime.update(|_, tx| load_serif(tx));
         let mut frame = stepper.step_and_read_rgba().unwrap();
         for _ in 0..40 {
             frame = stepper.step_and_read_rgba().unwrap();
