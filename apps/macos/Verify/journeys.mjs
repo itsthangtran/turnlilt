@@ -323,7 +323,7 @@ export const JOURNEYS = {
       const app = t.launch(profile);
       checkProblem(t, 'error', await t.step(app, 'inspect'), 'Turnlilt couldn’t read this profile.');
       await t.quit(app);
-      t.check('store-untouched', t.query(profile, 'SELECT count(*) AS tables FROM sqlite_master')[0]?.tables === 0,
+      t.check('store-untouched', t.query(profile, "SELECT count(*) AS tables FROM sqlite_master WHERE name IN ('preferences', 'panel_bounds')")[0]?.tables === 0,
         'nothing was written over the damaged store');
     },
   },

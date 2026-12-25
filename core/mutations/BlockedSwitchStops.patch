@@ -1,0 +1,15 @@
+Property: BlockedSwitchKeepsRecording
+A blocked destination still ends the current meeting.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -802,6 +802,9 @@
+             }
+             Err(blocker) if rechecked => self.next_not_started(switch.destination, blocker),
+             Err(blocker) => {
++                if let Some(session) = &mut self.session {
++                    session.end_capture(EndReason::Switched, now, gates, &mut self.out);
++                }
+                 self.problem = Some(Problem::SwitchBlocked {
+                     title: switch.destination.setup.title,
+                     blocker,

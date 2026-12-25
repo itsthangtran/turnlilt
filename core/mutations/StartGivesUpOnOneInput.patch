@@ -1,0 +1,17 @@
+Property: StartUsesRemainingInput
+Start gives up when one of two inputs fails.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -914,10 +914,7 @@
+             let waits = |i: &Input| matches!(i.handle, Handle::Opening(_));
+             let open = |i: &Input| i.handle == Handle::Open;
+             let gone = session.inputs.iter().find(|i| !waits(i) && !open(i));
+-            let remaining = session.inputs.iter().any(|i| waits(i) || open(i));
+-            if let Some(gone) = gone
+-                && (session.switched || !remaining)
+-            {
++            if let Some(gone) = gone {
+                 let source = gone.source;
+                 session.stage = Stage::GivenUp(Blocker::DidNotOpen { source });
+                 session.close_open_inputs(&mut self.out);

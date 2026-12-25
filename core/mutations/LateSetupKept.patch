@@ -1,0 +1,17 @@
+Property: EmptyAttemptLeavesNothing
+A setup that is saved after Stop is never removed.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -603,11 +603,6 @@
+     fn prepared(&mut self, operation: OperationId, result: Result<SavedSetup, Blocker>) {
+         if let Some(index) = self.abandoned.iter().position(|id| *id == operation) {
+             self.abandoned.swap_remove(index);
+-            if let Ok(saved) = result {
+-                self.out.push(Effect::Discard {
+-                    session: saved.session,
+-                });
+-            }
+             return;
+         }
+         if let Some(session) = &mut self.session

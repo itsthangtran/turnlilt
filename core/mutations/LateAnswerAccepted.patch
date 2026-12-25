@@ -1,0 +1,14 @@
+Property: HandleUsedOnce
+An input that opened after its deadline is used.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -638,7 +638,7 @@
+         if !opened {
+             input.handle = Handle::Failed;
+             input.gap = Some(InputState::Missing);
+-        } else if input.handle == waiting[0] && preparing == Some(input.generation) {
++        } else if preparing == Some(input.generation) {
+             input.handle = Handle::Open;
+         } else {
+             // Late or unwanted. It is only ever closed.
