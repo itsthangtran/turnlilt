@@ -7,7 +7,9 @@ use turnlilt_core::Core;
 
 use super::*;
 use crate::app::Request;
-use crate::testing::{LIGHT, LOOKS, assert_nothing_is_cut, picture, saved_ui, state, ui, window, words};
+use crate::testing::{
+    LIGHT, LOOKS, assert_nothing_is_cut, picture, saved_ui, state, ui, window, words,
+};
 
 const TALL: (f32, f32) = (SIZE.0, 320.0);
 

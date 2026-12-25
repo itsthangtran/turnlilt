@@ -337,10 +337,10 @@ mod tests {
     #[test]
     fn colors_reach_the_screen_as_the_tokens_say() {
         let light = Colors::current(false, false);
-        assert_eq!(light.window.hex(), "#fcfbf9");
-        assert_eq!(light.base.text_primary.hex(), "#1c1b19");
+        assert_eq!(light.window.hex(), "#fcfbf9ff");
+        assert_eq!(light.base.text_primary.hex(), "#1c1b19ff");
         let dark = Colors::current(true, false);
-        assert_eq!(dark.window.hex(), "#1c1c1b");
-        assert_eq!(dark.base.accent.hex(), "#79c1a6");
+        assert_eq!(dark.window.hex(), "#1c1c1bff");
+        assert_eq!(dark.base.accent.hex(), "#79c1a6ff");
     }
 }
