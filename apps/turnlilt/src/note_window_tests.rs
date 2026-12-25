@@ -581,3 +581,19 @@ fn at_the_end_the_newest_words_stay_in_view() {
     let [_, y, _, height] = element(&window, "speech-0-90").unwrap().rect;
     assert!(y > 0.0 && y + height <= SIZE.1 + 0.6);
 }
+
+#[test]
+fn stop_has_the_keyboard_only_with_keyboard_navigation() {
+    let cases = [
+        (true, live(Phase::Recording, None, talk()), Some("stop")),
+        (false, live(Phase::Recording, None, talk()), None),
+        (true, stored(SessionState::Saved, talk(), None), None),
+    ];
+    for (on, mut ui, expected) in cases {
+        ui.keyboard_navigation = if on { || true } else { || false };
+        let window = shown(ui, LIGHT);
+        let elements = window.elements();
+        let focused = elements.iter().find(|it| it.focused);
+        assert_eq!(focused.and_then(|it| it.key.as_deref()), expected);
+    }
+}

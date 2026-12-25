@@ -302,3 +302,18 @@ fn every_state_has_its_own_sentence_and_nothing_is_cut() {
         picture(&format!("settings-{name}"), view, TALL, make);
     }
 }
+
+#[test]
+fn the_first_control_has_the_keyboard_only_with_keyboard_navigation() {
+    for (on, expected) in [(true, Some("modifiers")), (false, None)] {
+        let mut ui = saved_ui();
+        ui.keyboard_navigation = if on { || true } else { || false };
+        let mut window = window(ui, view, TALL, LIGHT);
+        let elements = window.elements();
+        let focused = elements.iter().find(|it| it.focused);
+        assert_eq!(focused.and_then(|it| it.key.as_deref()), expected);
+        // Taking the focus opens no menu and saves nothing.
+        assert!(!elements.iter().any(|it| it.role == "menu"));
+        window.update(|ui, _| assert!(!ui.saving_shortcut));
+    }
+}

@@ -63,6 +63,8 @@ pub struct Ui {
     sample: SampleMeeting,
     /// Brings what other threads finished back to the main thread.
     pub app: Option<AppHandle<Self>>,
+    /// Whether Tab reaches every control. Tests answer for macOS.
+    pub keyboard_navigation: fn() -> bool,
     /// Absent in tests, which have no menu bar and open no panel.
     native: Option<Native>,
 }
@@ -216,6 +218,7 @@ impl Ui {
             questions: 0,
             sample: SampleMeeting::default(),
             app: None,
+            keyboard_navigation: platform::keyboard_navigation,
             native: None,
         }
     }

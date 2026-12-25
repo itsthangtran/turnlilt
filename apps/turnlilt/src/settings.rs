@@ -5,7 +5,7 @@ use rune::{Cx, El, PopupMenu, Tx, col, el, row, text};
 use turnlilt_core::{KeepAudio, Shortcut};
 
 use crate::app::Ui;
-use crate::controls::{Colors, HELP, LABEL, field_problem, pop_up_button};
+use crate::controls::{Colors, HELP, LABEL, field_problem, focus_first, pop_up_button};
 
 pub const SIZE: (f32, f32) = (560.0, 200.0);
 const LABELS: f32 = 176.0;
@@ -261,7 +261,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     )
     .w(140.0)
     .self_start();
-    col()
+    focus_first(col(), "modifiers")
         .key("settings")
         .w_full()
         .padding(24.0)

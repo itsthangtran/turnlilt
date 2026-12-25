@@ -13,7 +13,8 @@ use turnlilt_core::transcript::TranscriptView;
 
 use crate::app::Ui;
 use crate::controls::{
-    Colors, HELP, Icon, LABEL, NOTE_TITLE, SPEAKER, SPEECH, TIME, button, icon, message,
+    Colors, HELP, Icon, LABEL, NOTE_TITLE, SPEAKER, SPEECH, TIME, button, focus_first, icon,
+    message,
 };
 use crate::meeting_text;
 use crate::note::{
@@ -179,7 +180,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         None => "Your meeting notes appear here.",
     };
     let has_rows = header.is_some() && !pane.rows.is_empty();
-    let page = col()
+    let page = focus_first(col(), "stop")
         .key("note")
         .w_full()
         .h_full()

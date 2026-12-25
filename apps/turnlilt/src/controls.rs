@@ -6,6 +6,7 @@ use std::sync::Once;
 use rune::tok::{Family, TextStyle};
 use rune::{Color, Cx, El, HasPopup, LineCap, Shape, Tx, col, el, row, text};
 
+use crate::app::Ui;
 use crate::theme::{self, Palette};
 
 /// The colors of a window with ordinary content. The panel needs only [`Palette`].
@@ -115,6 +116,16 @@ pub const TIME: TextStyle = TextStyle {
 };
 pub const SPEAKER: TextStyle = style(12.0, 16.0, 600.0);
 pub const SPEECH: TextStyle = style(14.0, 21.0, 400.0);
+
+/// Puts the keyboard on the first control when the window opens, as AppKit does while Keyboard
+/// navigation is on. It only takes the focus and presses nothing.
+pub fn focus_first(page: El, key: &'static str) -> El {
+    page.on_mount(move |ui: &mut Ui, tx: &mut Tx| {
+        if (ui.keyboard_navigation)() {
+            tx.focus(key, true);
+        }
+    })
+}
 
 /// Adds macOS's serif font, New York. Rune does not find it, because macOS hides it from the list
 /// of fonts. Without it the title is in Georgia.
