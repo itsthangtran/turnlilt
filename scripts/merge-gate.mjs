@@ -74,12 +74,14 @@ Version 3 adds "results", from commands that verify.sh runs itself at the manife
   core   {"outcome": "pass", "passed": 12, "failed": 0, "skipped": 0, "log": "core-tests.log"}
   swift  the same fields, for the Swift tests
   build  {"outcome": "pass", "log": "build.log"}
-Every other suite has the fields of core. The list is SUITES in apps/macos/Verify/suites.mjs, read
-from GitHub at the head commit, never from the manifest. A new suite needs no change here. Keep one
-suite per line, as this script reads that file as text and does not run it.
+The suites are SUITES in apps/macos/Verify/suites.mjs, read from GitHub at the head commit, never
+from the manifest. Any other test suite has the fields of core. One without "count" in that list,
+such as a lint, only passes or fails, and has the fields of build. Its command must not contain the
+word "test", so a test suite cannot lose its count. A new suite needs no change here. Keep one suite
+per line, as this script reads that file as text and does not run it.
 Ignored and filtered tests count as skipped. Each log is a listed evidence file. This script refuses
 a version 3 pass unless every listed suite and no other has a result, all passed, tests ran in each
-suite except build, and none failed or was skipped.
+test suite, and none failed or was skipped.
 
 Exit codes: 0 done, 1 refused or stopped, 64 wrong usage.`;
 
@@ -128,6 +130,7 @@ const REFUSALS = {
   'dirty-tree': 'the run did not start from a clean tree',
   'partial-set': 'the run did not cover every journey; run verify.sh run without names',
   'suites-unreadable': `${SUITE_LIST} at the head commit does not list ${MACOS_SUITES.join(', ')} and any other suite on one line each`,
+  'suite-uncounted': `${SUITE_LIST} at the head commit lists a suite that runs tests without counting them; give it a count`,
   'suite-unknown': `the manifest has a result for a suite that ${SUITE_LIST} at the head commit does not list`,
   'results-unproven': 'the manifest does not show every listed suite passing, with tests run and none failed or skipped',
   'missing-file': 'an evidence file is missing',
@@ -270,8 +273,10 @@ function requireProof(io, pr, { manifest, file: manifestFile }) {
 }
 
 /**
- * The suites that the runner lists at the head commit. Reads the file as text, because importing it
- * would run the pull request's code here. Any line it cannot read is refused, so no suite is missed.
+ * The suites that the runner lists at the head commit, each with whether it runs tests. Without
+ * `count` a suite is a command that only passes or fails, so one that runs tests must not lack it.
+ * Reads the file as text, because importing it would run the pull request's code here. Any line it
+ * cannot read is refused, so no suite is missed.
  */
 function readSuites(io, pr) {
   const { type, content } = get(io, `${pr.api}/contents/${SUITE_LIST}?ref=${pr.head}`);
@@ -282,25 +287,31 @@ function readSuites(io, pr) {
 function parseSuites(text) {
   const list = /^export const SUITES = \{\n(.*?)^\};$/ms.exec(text);
   if (!list || text.match(/\bSUITES\s*=/g).length !== 1) refuse('suites-unreadable');
-  const ids = list[1].split('\n').filter((line) => line && !line.startsWith('  // ')).map((line) => {
+  const suites = list[1].split('\n').filter((line) => line && !line.startsWith('  // ')).map((line) => {
     const entry = /^ {2}(?:([a-z][a-z0-9]*)|'([a-z][a-z0-9-]*)'): \{ log: .*\},$/.exec(line);
     if (!entry || line.match(/\blog:/g).length !== 1) refuse('suites-unreadable');
-    return entry[1] ?? entry[2];
+    const id = entry[1] ?? entry[2];
+    const runsTests = /\bcount:/.test(line);
+    const command = /, command: \[([^\]]*)\]/.exec(line)?.[1] ?? refuse('suites-unreadable');
+    if (!runsTests && (id === 'core' || id === 'swift' || /test/i.test(command))) refuse('suite-uncounted', id);
+    return [id, runsTests];
   });
-  if (new Set(ids).size !== ids.length || !MACOS_SUITES.every((id) => ids.includes(id))) refuse('suites-unreadable');
-  return ids;
+  const byId = new Map(suites);
+  if (byId.size !== suites.length || !MACOS_SUITES.every((id) => byId.has(id))) refuse('suites-unreadable');
+  return byId;
 }
 
 /** Requires the test and build results that can stand in for a hosted macOS job. */
 function requireResults({ results, files }, suites) {
-  const unknown = Object.keys(results ?? {}).find((id) => !suites.includes(id));
+  const unknown = Object.keys(results ?? {}).find((id) => !suites.has(id));
   if (unknown) refuse('suite-unknown', unknown);
-  for (const id of suites) {
+  for (const [id, runsTests] of suites) {
     const result = results?.[id];
     if (result?.outcome !== 'pass') refuse('results-unproven', id);
-    if (id !== 'build' && !(Number.isInteger(result.passed) && result.passed > 0 && result.failed === 0 && result.skipped === 0)) {
-      refuse('results-unproven', `${id} counts`);
-    }
+    const { passed, failed, skipped } = result;
+    const counted = Number.isInteger(passed) && passed > 0 && failed === 0 && skipped === 0;
+    const uncounted = [passed, failed, skipped].every((count) => count === undefined);
+    if (!(runsTests ? counted : uncounted)) refuse('results-unproven', `${id} counts`);
     if (!files.some((file) => file.path === result.log && file.bytes > 0)) refuse('missing-file', `the ${id} log is not listed or is empty`);
   }
 }
@@ -659,6 +670,7 @@ const SUITE_LINES = [
   "swift: { log: 'swift-tests.log', command: ['swift', 'test'], count: countSwift, needs: 'build' },",
 ];
 const CAPTURE_LINE = "capture: { log: 'capture-tests.log', command: ['cargo', 'test'], count: countCargo },";
+const LINT_LINE = "'capture-lint': { log: 'capture-lint.log', command: ['cargo', 'clippy', '--all-targets'] },";
 
 /** An acceptable pull request, its evidence and a fake gh and git. A case then breaks one thing. */
 function fakeWorld(dir) {
@@ -683,7 +695,7 @@ function fakeWorld(dir) {
     writes: [],
     said: [],
   };
-  const files = ['build.log', 'core-tests.log', 'swift-tests.log', 'capture-tests.log', ...JOURNEY_IDS.map((id) => `${id}/journey.json`)].map((name) => {
+  const files = ['build.log', 'core-tests.log', 'swift-tests.log', 'capture-tests.log', 'capture-lint.log', ...JOURNEY_IDS.map((id) => `${id}/journey.json`)].map((name) => {
     const data = `evidence for ${name}\n`;
     fs.mkdirSync(path.dirname(world.file(name)), { recursive: true });
     fs.writeFileSync(world.file(name), data);
@@ -767,11 +779,12 @@ const version3 = (world) => {
     build: { outcome: 'pass', log: 'build.log' },
   };
 };
-/** The same for a head commit that has the capture crate and lists its suite. */
+/** The same for a head commit that has the capture crate and lists its tests and its lint. */
 const withCapture = (world) => {
   version3(world);
-  world.suites.text = suiteList(...SUITE_LINES, '// The capture crate.', CAPTURE_LINE);
+  world.suites.text = suiteList(...SUITE_LINES, '// The capture crate.', CAPTURE_LINE, LINT_LINE);
   world.manifest.results.capture = { outcome: 'pass', passed: 9, failed: 0, skipped: 0, log: 'capture-tests.log' };
+  world.manifest.results['capture-lint'] = { outcome: 'pass', log: 'capture-lint.log' };
 };
 const badResults = (change) => (world) => {
   withCapture(world);
@@ -801,7 +814,7 @@ const VERDICT_CASES = [
   ['manifest-unreadable', 'old manifest version', (w) => { w.manifest.schemaVersion = 1; }],
   ['manifest-unreadable', 'unknown manifest version', (w) => { w.manifest.schemaVersion = 4; }],
   ['results-unproven', 'version 3 without results', (w) => { w.manifest.schemaVersion = 3; }],
-  ...['core', 'swift', 'build', 'capture'].flatMap((id) => [
+  ...['core', 'swift', 'build', 'capture', 'capture-lint'].flatMap((id) => [
     ['results-unproven', `missing ${id} result`, badResults((r) => { delete r[id]; })],
     ['results-unproven', `failed ${id} result`, badResults((r) => { r[id].outcome = 'fail'; })],
     ['missing-file', `${id} log that is not listed`, badResults((r) => { r[id].log = 'other.log'; })],
@@ -815,6 +828,17 @@ const VERDICT_CASES = [
     version3(w);
     w.suites.text = suiteList(...SUITE_LINES, CAPTURE_LINE.replace('capture', "'speech-model'"));
   }],
+  ...['core', 'swift', 'capture'].map((id) => ['results-unproven', `${id} tests without any count`, badResults((r) => {
+    r[id] = { outcome: 'pass', log: r[id].log };
+  })]),
+  ...['build', 'capture-lint'].flatMap((id) => ['passed', 'failed', 'skipped'].map((field) => [
+    'results-unproven', `${id} command with a ${field} count`, badResults((r) => { r[id][field] = 0; })])),
+  ...[SUITE_LINES[1], SUITE_LINES[2], CAPTURE_LINE].map((line) => ['suite-uncounted', `test suite listed without a count: ${line.split(':')[0]}`,
+    badSuites(suiteList(...SUITE_LINES.filter((other) => other !== line), line.replace(/ count: \w+,?/, '')))]),
+  ['suite-uncounted', 'core listed as another command', badSuites(suiteList(SUITE_LINES[0], "core: { log: 'x', command: ['cargo', 'check'] },", SUITE_LINES[2]))],
+  ['suite-uncounted', 'swift listed as another command', badSuites(suiteList(SUITE_LINES[0], SUITE_LINES[1], "swift: { log: 'x', command: ['swift', 'build'] },"))],
+  ['suite-uncounted', 'script that runs tests without a count', badSuites(suiteList(...SUITE_LINES, "speech: { log: 'x', command: ['scripts/runTests.sh'] },"))],
+  ['suites-unreadable', 'suite without a command', badSuites(suiteList(...SUITE_LINES, "speech: { log: 'x' },"))],
   ['suite-unknown', 'capture result at a head commit without the crate', (w) => {
     withCapture(w);
     w.suites.text = suiteList(...SUITE_LINES);
@@ -1245,7 +1269,7 @@ function selfTest() {
       world.scripts[0].sha = MOVED;
       expectRefusal(world, 'not-from-main', ['rerun-main']);
     });
-    test('accepted capture result', (world) => {
+    test('accepted capture tests and lint', (world) => {
       withCapture(world);
       saveManifest(world);
       run(world.io, withManifest(world));
