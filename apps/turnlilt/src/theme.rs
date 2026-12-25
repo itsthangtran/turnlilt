@@ -63,7 +63,7 @@ impl Palette {
     }
 }
 
-const fn rgb(value: u32) -> Color {
+pub const fn rgb(value: u32) -> Color {
     Color {
         r: (value >> 16 & 255) as f32 / 255.0,
         g: (value >> 8 & 255) as f32 / 255.0,
@@ -79,7 +79,7 @@ pub const FOLLOW: TextStyle = style(19.0, 26.0, 400.0);
 pub const CONTEXT: TextStyle = style(11.0, 14.0, 400.0);
 pub const BODY: TextStyle = style(13.0, 16.0, 400.0);
 
-const fn style(size: f32, line_height: f32, weight: f32) -> TextStyle {
+pub const fn style(size: f32, line_height: f32, weight: f32) -> TextStyle {
     TextStyle {
         size,
         weight,

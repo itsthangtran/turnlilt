@@ -8,6 +8,9 @@ use turnlilt_core::{Core, CoreError, Preferences, PreferencesObserver, Subscript
 
 use crate::launch::LaunchOptions;
 use crate::messages;
+use crate::saves::Saves;
+use crate::settings::Settings;
+use crate::sharing_warning;
 use crate::platform::StatusItem;
 use crate::windows::{self, WindowId};
 
@@ -19,6 +22,13 @@ pub struct Ui {
     pub preferences: Option<Preferences>,
     /// Why the profile cannot be used.
     pub problem: Option<&'static str>,
+    pub settings: Settings,
+    /// Present while the core is.
+    pub saves: Option<Saves>,
+    /// Another app or macOS itself uses the saved shortcut.
+    pub shortcut_taken: bool,
+    /// The question about sharing that is on the screen.
+    pub warning: Option<sharing_warning::Open>,
     /// Set once Quit was chosen. Nothing new is accepted from then on.
     quitting: bool,
     subscription: Option<Subscription>,
@@ -65,7 +75,7 @@ pub fn run(options: LaunchOptions) {
                 .update(move |ui, _| ui.opened(core, opening));
         });
     if opener.is_err() {
-        handle.update(|ui, _| ui.fail("Turnlilt couldn’t complete this request."));
+        handle.update(|ui, _| ui.fail(messages::REQUEST_FAILED));
     }
     app.run();
 }
@@ -78,6 +88,10 @@ impl Ui {
             core: None,
             preferences: None,
             problem: None,
+            settings: Settings::default(),
+            saves: None,
+            shortcut_taken: false,
+            warning: None,
             quitting: false,
             subscription: None,
             status: None,
@@ -88,6 +102,7 @@ impl Ui {
         if self.quitting {
             return;
         }
+        let answers = app.clone();
         let read = core.and_then(|core| {
             // Subscribed first, so that no change is missed. An older state never replaces a newer one.
             let subscription = core.subscribe(Arc::new(Observer(app)));
@@ -96,7 +111,15 @@ impl Ui {
         });
         match read {
             Ok((core, subscription, preferences)) => {
-                self.core = Some(Arc::new(core));
+                let core = Arc::new(core);
+                let saves = Saves::start(Arc::clone(&core), move |change, result| {
+                    answers.update(move |ui, _| ui.saved(change, result));
+                });
+                let Ok(saves) = saves else {
+                    return self.fail(messages::REQUEST_FAILED);
+                };
+                self.core = Some(core);
+                self.saves = Some(saves);
                 self.subscription = Some(subscription);
                 self.changed(preferences);
                 if let Some(status) = &self.status {
@@ -114,7 +137,7 @@ impl Ui {
         }
     }
 
-    fn changed(&mut self, preferences: Preferences) {
+    pub fn changed(&mut self, preferences: Preferences) {
         let shown = self.preferences.as_ref().map(|shown| shown.revision);
         if shown.is_none_or(|shown| preferences.revision > shown) {
             self.preferences = Some(preferences);
@@ -133,6 +156,7 @@ impl Ui {
     /// Releases the profile before the process ends.
     fn quit(&mut self) -> QuitResponse {
         self.quitting = true;
+        self.saves = None; // first, because it still saves what was accepted
         self.subscription = None;
         self.core = None;
         QuitResponse::Quit
