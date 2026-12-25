@@ -18,7 +18,7 @@ import { pointerInTheWay } from './pointer.mjs';
 import { selfTest } from './self-test.mjs';
 import { CI_ENV, SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
 
-const { TURNLILT_SIGN_IDENTITY, TURNLILT_VERIFY_TMP } = process.env;
+const { TURNLILT_SIGN_IDENTITY, TURNLILT_VERIFY_APP, TURNLILT_VERIFY_TMP } = process.env;
 // Before anything starts, so that Git, the compilers, the tests and the apps all get this one.
 process.env = cleanEnv(process.env);
 
@@ -26,7 +26,7 @@ const VERIFY = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE = path.dirname(VERIFY);
 const ROOT = path.resolve(PACKAGE, '../..');
 // TURNLILT_VERIFY_APP=rust judges the Rust app instead of the Swift one, with the same journeys.
-const RUST = process.env.TURNLILT_VERIFY_APP === 'rust';
+const RUST = TURNLILT_VERIFY_APP === 'rust';
 const APP = RUST ? 'apps/turnlilt' : 'apps/macos';
 const TURNLILT = path.join(ROOT, APP, '.build/Turnlilt.app');
 const DRIVER = path.join(PACKAGE, '.build/Turnlilt Verify.app');
