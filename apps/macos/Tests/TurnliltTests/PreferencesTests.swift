@@ -128,7 +128,9 @@ final class PreferencesTests: XCTestCase {
         await client.attach(to: root)
         XCTAssertEqual(settings.modifiers.titleOfSelectedItem, "⌃⇧⌘  Control-Shift-Command")
         XCTAssertEqual(settings.key.titleOfSelectedItem, "H")
-        settings.key.selectItem(withTitle: "J")
+        settings.key.selectItem(withTitle: "J") // as AppKit does before it sends the action
+        XCTAssertEqual(settings.key.title, "H")
+        XCTAssertEqual(settings.key.cell?.accessibilityValue() as? String, "H")
         _ = settings.key.sendAction(settings.key.action, to: settings.key.target)
         XCTAssertEqual(settings.key.titleOfSelectedItem, "H")
         XCTAssertFalse(settings.key.isEnabled)

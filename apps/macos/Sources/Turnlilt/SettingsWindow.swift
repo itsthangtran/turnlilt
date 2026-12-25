@@ -6,8 +6,8 @@ import TurnliltBindings
 @MainActor
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private let preferences: PreferencesClient
-    let modifiers = NSPopUpButton()
-    let key = NSPopUpButton()
+    let modifiers = CommittedPopUp()
+    let key = CommittedPopUp()
     private let problem = NSTextField(wrappingLabelWithString: "")
     private(set) lazy var window = makeWindow()
     var isActive: () -> Bool = { NSApp.isActive }
@@ -89,8 +89,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func render(problem text: String?) {
         let shortcut = preferences.state?.hideShortcut
         let index = Self.combinations.firstIndex { $0.modifiers == shortcut?.modifiers }
-        modifiers.selectItem(at: index.map { $0 + 1 } ?? 0)
-        if let shortcut { key.selectItem(withTitle: shortcut.key) }
+        modifiers.show(index.map { $0 + 1 } ?? 0)
+        key.show(shortcut.flatMap { Self.keys.firstIndex(of: $0.key) } ?? key.indexOfSelectedItem)
         let ready = preferences.state != nil && !preferences.isSavingShortcut
         modifiers.isEnabled = ready
         key.isEnabled = ready && shortcut != nil
@@ -99,4 +99,17 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     func close() { window.close() }
+}
+
+/// AppKit shows a new choice while its menu still closes, before anything can be saved. This one
+/// shows, and tells VoiceOver, only what `show` was given.
+final class CommittedPopUp: NSPopUpButton {
+    func show(_ index: Int) {
+        selectItem(at: index)
+        guard let cell = cell as? NSPopUpButtonCell else { return }
+        let title = itemTitle(at: index)
+        cell.usesItemFromMenu = false
+        cell.menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        cell.setAccessibilityValue(title)
+    }
 }

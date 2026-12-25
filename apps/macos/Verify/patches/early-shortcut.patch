@@ -11,4 +11,4 @@ diff --git a/apps/macos/Sources/Turnlilt/SettingsWindow.swift b/apps/macos/Sourc
 +        }
          let shortcut = preferences.state?.hideShortcut
          let index = Self.combinations.firstIndex { $0.modifiers == shortcut?.modifiers }
-         modifiers.selectItem(at: index.map { $0 + 1 } ?? 0)
+         modifiers.show(index.map { $0 + 1 } ?? 0)
