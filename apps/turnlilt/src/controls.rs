@@ -28,7 +28,7 @@ impl Colors {
         Self::current(cx.system_dark(), cx.system_increased_contrast())
     }
 
-    pub const fn current(dark: bool, contrast: bool) -> Self {
+    pub fn current(dark: bool, contrast: bool) -> Self {
         let [
             window,
             elevated,
@@ -59,14 +59,14 @@ impl Colors {
             (true, true) => 0.16,
         };
         Self {
-            base: Palette::current(dark, contrast),
-            window: theme::rgb(window),
-            elevated: theme::rgb(elevated),
-            subtle: theme::rgb(subtle),
-            separator: theme::rgb(separator),
-            border: theme::rgb(border),
-            error: theme::rgb(error),
-            accent_fill: theme::rgb(accent_fill),
+            base: for_rune(Palette::current(dark, contrast)),
+            window: Color::srgb(window),
+            elevated: Color::srgb(elevated),
+            subtle: Color::srgb(subtle),
+            separator: Color::srgb(separator),
+            border: Color::srgb(border),
+            error: Color::srgb(error),
+            accent_fill: Color::srgb(accent_fill),
             on_accent: Color::WHITE,
             hover: Color {
                 r: shade,
@@ -75,6 +75,23 @@ impl Colors {
                 a: strength,
             },
         }
+    }
+}
+
+/// The palette holds sRGB values, as AppKit takes them. Rune mixes colors in linear light.
+fn for_rune(palette: Palette) -> Palette {
+    let linear = |color: Color| {
+        let [r, g, b] = [color.r, color.g, color.b].map(|part| (part * 255.0).round() as u8);
+        Color::srgb_u8(r, g, b)
+    };
+    Palette {
+        bg_panel: linear(palette.bg_panel),
+        text_primary: linear(palette.text_primary),
+        text_secondary: linear(palette.text_secondary),
+        text_tertiary: linear(palette.text_tertiary),
+        accent: linear(palette.accent),
+        warning: linear(palette.warning),
+        ..palette
     }
 }
 
@@ -97,8 +114,8 @@ pub const TIME: TextStyle = TextStyle {
 pub const SPEAKER: TextStyle = style(12.0, 16.0, 600.0);
 pub const SPEECH: TextStyle = style(14.0, 21.0, 400.0);
 pub const NOTE_TITLE: TextStyle = TextStyle {
-    family: Family::Named("ui-serif, New York"),
-    ..style(26.0, 39.0, 600.0)
+    family: Family::Named("'.New York', 'Iowan Old Style', Georgia"),
+    ..style(26.0, 32.0, 600.0)
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,4 +294,53 @@ pub fn message(sign: Icon, title: &str, detail: Option<&str>, colors: &Colors) -
                         .wrap()
                 })),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Relative luminance. Rune's colors are linear already.
+    fn luminance(color: Color) -> f32 {
+        0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+    }
+
+    #[test]
+    fn text_and_signs_can_be_read_on_every_surface() {
+        for (dark, contrast) in [(false, false), (true, false), (false, true), (true, true)] {
+            let colors = Colors::current(dark, contrast);
+            let small = if contrast { 7.0 } else { 4.5 };
+            let base = colors.base;
+            let mut pairs = vec![(colors.on_accent, colors.accent_fill, 4.5)];
+            for surface in [colors.window, colors.elevated, colors.subtle] {
+                pairs.extend([
+                    (base.text_primary, surface, 7.0),
+                    (base.text_secondary, surface, 4.5),
+                    (base.warning, surface, 3.0),
+                    (base.accent, surface, 3.0),
+                    (colors.error, surface, 3.0),
+                ]);
+            }
+            for surface in [colors.window, colors.elevated] {
+                pairs.push((base.text_tertiary, surface, small));
+                pairs.push((colors.border, surface, 3.0));
+            }
+            for (ink, surface, floor) in pairs {
+                let (a, b) = (luminance(ink), luminance(surface));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                let (ink, surface) = (ink.hex(), surface.hex());
+                assert!(ratio >= floor, "{ink} on {surface}: {ratio}");
+            }
+        }
+    }
+
+    #[test]
+    fn colors_reach_the_screen_as_the_tokens_say() {
+        let light = Colors::current(false, false);
+        assert_eq!(light.window.hex(), "#fcfbf9");
+        assert_eq!(light.base.text_primary.hex(), "#1c1b19");
+        let dark = Colors::current(true, false);
+        assert_eq!(dark.window.hex(), "#1c1c1b");
+        assert_eq!(dark.base.accent.hex(), "#79c1a6");
+    }
 }

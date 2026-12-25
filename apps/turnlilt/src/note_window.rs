@@ -208,7 +208,9 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             .grow(1.0)
             .w_full()
             .items_center()
-            .scroll(ScrollSpec::stick_bottom())
+            .scroll(ScrollSpec {
+                stick_bottom: pane.stored.is_none(),
+            })
             .scroll_anchor()
             .child(
                 col()
