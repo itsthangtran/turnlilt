@@ -119,8 +119,9 @@ pub(crate) struct SessionId(pub(super) String);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NoteId(pub(super) String);
 
-/// The user action behind a session, which also decides the note that holds it.
-#[derive(Debug, Clone, Copy)]
+/// The user action behind a session, which also decides the note that holds it. Without `Debug`,
+/// because a title is private.
+#[derive(Clone, Copy)]
 pub(crate) enum Origin<'a> {
     Start { title: &'a str },
     SwitchMeeting { title: &'a str },
