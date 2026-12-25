@@ -51,6 +51,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         window.title = "Turnlilt Settings"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
+        // Comes to the Space the user is in. Otherwise it would pull the user out of a fullscreen call,
+        // and closing it would leave the keyboard in another Space.
+        window.collectionBehavior = .moveToActiveSpace
         window.delegate = self
         let content = NSView()
         content.addSubview(grid)
