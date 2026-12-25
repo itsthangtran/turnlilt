@@ -77,6 +77,7 @@ enum State {
 
 fn run(mut work: impl Work, mut report: Report, commands: &Receiver<Command>) {
     let mut state = State::New;
+    let mut open_gate: Option<Gate> = None;
     loop {
         let waits = matches!(state, State::Open | State::Closing);
         let command = if waits {
@@ -97,14 +98,17 @@ fn run(mut work: impl Work, mut report: Report, commands: &Receiver<Command>) {
                             rate,
                             consumer,
                             gate,
-                        }) => (
-                            State::Open,
-                            InputEvent::Opened {
-                                rate,
-                                consumer,
-                                gate,
-                            },
-                        ),
+                        }) => {
+                            open_gate = Some(gate.clone());
+                            (
+                                State::Open,
+                                InputEvent::Opened {
+                                    rate,
+                                    consumer,
+                                    gate,
+                                },
+                            )
+                        }
                         Err(problem) => (State::Finished, InputEvent::NotOpened(problem)),
                     };
                     state = next;
@@ -131,6 +135,10 @@ fn run(mut work: impl Work, mut report: Report, commands: &Receiver<Command>) {
             && let Some(cause) = work.ended()
         {
             state = State::Ended;
+            // The frames that still come may have another rate or time.
+            if let Some(gate) = &open_gate {
+                gate.close();
+            }
             report(InputEvent::Ended(cause));
         }
         if state == State::Closing

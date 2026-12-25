@@ -31,7 +31,11 @@ struct Slot {
     /// Callbacks and listeners inside this slot.
     inside: AtomicU32,
     producer: UnsafeCell<Option<Producer>>,
+    /// When the last usable batch came. One that has no data or time does not count.
     last_callback: AtomicU64,
+    /// The frame after the last batch, and how many batches in a row began before it.
+    next_frame: AtomicU64,
+    behind: AtomicU32,
     signals: AtomicU32,
     overloads: AtomicU32,
 }
@@ -40,12 +44,30 @@ struct Slot {
 /// it, or under `TABLE` once `token` is 0 and nothing is inside. The rest is atomic.
 unsafe impl Sync for Slot {}
 
+impl Slot {
+    /// Notes a usable batch. One that overlaps the last is dropped and shows as a gap. Two in a row
+    /// that begin before its end mean that the device has started to count again.
+    fn follow(&self, frames: u64, offset: u64) {
+        self.last_callback.store(clock::now(), Ordering::Relaxed);
+        if offset >= self.next_frame.load(Ordering::Relaxed) {
+            self.next_frame
+                .store(offset.saturating_add(frames), Ordering::Relaxed);
+            self.behind.store(0, Ordering::Relaxed);
+        } else if self.behind.fetch_add(1, Ordering::Relaxed) > 0 {
+            self.signals
+                .fetch_or(signal::FRAMES_RESTARTED, Ordering::Relaxed);
+        }
+    }
+}
+
 static INPUTS: [Slot; SLOTS] = [const {
     Slot {
         token: AtomicU64::new(0),
         inside: AtomicU32::new(0),
         producer: UnsafeCell::new(None),
         last_callback: AtomicU64::new(0),
+        next_frame: AtomicU64::new(0),
+        behind: AtomicU32::new(0),
         signals: AtomicU32::new(0),
         overloads: AtomicU32::new(0),
     }
@@ -64,13 +86,20 @@ fn slot(token: u64) -> &'static Slot {
 
 /// Runs `work` while the slot of a current token is protected from release.
 fn enter(token: u64, work: impl FnOnce(&Slot)) {
+    /// Leaves the slot, also when `work` panics. Otherwise the slot could never be freed.
+    struct Inside(&'static Slot);
+    impl Drop for Inside {
+        fn drop(&mut self) {
+            self.0.inside.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
     let slot = slot(token);
     // SeqCst pairs with `free`: either it sees this entry, or this sees that the token is gone.
     slot.inside.fetch_add(1, Ordering::SeqCst);
+    let _inside = Inside(slot);
     if token != 0 && slot.token.load(Ordering::SeqCst) == token {
         work(slot);
     }
-    slot.inside.fetch_sub(1, Ordering::SeqCst);
 }
 
 /// Frees the producer of a released slot unless something is still inside. True when it is free.
@@ -90,6 +119,7 @@ pub(crate) mod signal {
     pub(crate) const STOPPED: u32 = 2;
     pub(crate) const SERVICE_RESTARTED: u32 = 4;
     pub(crate) const RATE_CHANGED: u32 = 8;
+    pub(crate) const FRAMES_RESTARTED: u32 = 16;
 }
 
 /// An input that callbacks can reach through its token.
@@ -105,6 +135,8 @@ impl Registration {
         let slot = &INPUTS[index];
         // Fetches the time base now, so that the callback only reads it.
         slot.last_callback.store(clock::now(), Ordering::Relaxed);
+        slot.next_frame.store(0, Ordering::Relaxed);
+        slot.behind.store(0, Ordering::Relaxed);
         slot.signals.store(0, Ordering::Relaxed);
         slot.overloads.store(0, Ordering::Relaxed);
         *table += 1;
@@ -120,7 +152,7 @@ impl Registration {
         self.token as usize as *mut c_void
     }
 
-    /// When the last callback began, or when the input was registered.
+    /// When the last usable batch came, or when the input was registered.
     pub(crate) fn last_callback(&self) -> u64 {
         slot(self.token).last_callback.load(Ordering::Relaxed)
     }
@@ -192,10 +224,9 @@ pub(crate) unsafe extern "C-unwind" fn io_proc(
         };
         // SAFETY: this is the only callback of a current token, so nothing else has the producer.
         let producer = unsafe { &mut *slot.producer.get() };
-        slot.last_callback.store(clock::now(), Ordering::Relaxed);
         if let Some(producer) = producer {
             // SAFETY: the caller promises that the buffers hold what they say.
-            unsafe { push(producer, buffers, time) };
+            unsafe { push(slot, producer, buffers, time) };
         }
     });
     0
@@ -207,7 +238,12 @@ pub(crate) unsafe extern "C-unwind" fn io_proc(
 /// # Safety
 ///
 /// Each buffer with data holds `mDataByteSize` readable bytes.
-unsafe fn push(producer: &mut Producer, buffers: &[AudioBuffer], time: &AudioTimeStamp) -> Push {
+unsafe fn push(
+    slot: &Slot,
+    producer: &mut Producer,
+    buffers: &[AudioBuffer],
+    time: &AudioTimeStamp,
+) -> Push {
     let known = AudioTimeStampFlags::SampleHostTimeValid;
     let Some(first) = buffers.first() else {
         return Push::Refused;
@@ -225,22 +261,35 @@ unsafe fn push(producer: &mut Producer, buffers: &[AudioBuffer], time: &AudioTim
     let Some(left) = (unsafe { samples(first) }) else {
         return producer.drop_batch(frames as u64, offset);
     };
-    let right = match buffers {
-        [_] if stride == 2 => Some(&left[1..]),
+    if frames == 0 {
+        return Push::Refused;
+    }
+    slot.follow(frames as u64, offset);
+    let host_time = clock::nanoseconds(time.mHostTime);
+    // By whole frames and without an index, because a panic here would end the app.
+    let whole = left.chunks_exact(stride);
+    match buffers {
+        [_] if stride == 2 => {
+            let mean = whole.map(|frame| frame.iter().sum::<f32>() * 0.5);
+            producer.push(mean, offset, host_time)
+        }
         [_, second] if stride == 1 && second.mNumberChannels == 1 => {
             // SAFETY: passed on from the caller.
-            unsafe { samples(second) }.filter(|right| right.len() == left.len())
+            match unsafe { samples(second) } {
+                Some(right) if right.len() == left.len() => {
+                    let mean = left
+                        .iter()
+                        .zip(right)
+                        .map(|(left, right)| (left + right) * 0.5);
+                    producer.push(mean, offset, host_time)
+                }
+                _ => producer.push(left.iter().copied(), offset, host_time),
+            }
         }
-        _ => None,
-    };
-    let host_time = clock::nanoseconds(time.mHostTime);
-    match right {
-        Some(right) => producer.push(
-            (0..frames).map(|at| (left[at * stride] + right[at * stride]) * 0.5),
-            offset,
-            host_time,
-        ),
-        None => producer.push((0..frames).map(|at| left[at * stride]), offset, host_time),
+        _ => {
+            let first = whole.map(|frame| frame.first().copied().unwrap_or_default());
+            producer.push(first, offset, host_time)
+        }
     }
 }
 

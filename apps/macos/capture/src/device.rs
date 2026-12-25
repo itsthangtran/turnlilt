@@ -11,7 +11,8 @@ use crate::callback::{Registration, signal};
 use crate::clock;
 use crate::input::{Opened, Work};
 
-/// A microphone that is silent still calls back. After this long without a callback it is lost.
+/// A microphone that is silent still calls back. After this long without a usable batch, with a time
+/// and data, it is lost.
 const CALLBACK_LIMIT: Duration = Duration::from_secs(2);
 
 /// Between attempts to release a device that did not open.
@@ -227,6 +228,9 @@ impl<H: Hal> Device<H> {
             && self.hal.format(device).map(|format| format.rate) != Ok(self.rate)
         {
             return Some(EndCause::RateChanged);
+        }
+        if signals & signal::FRAMES_RESTARTED != 0 {
+            return Some(EndCause::FramesRestarted);
         }
         // Whether a tap calls back while nothing plays is not known yet.
         let quiet = now.saturating_sub(input.last_callback());

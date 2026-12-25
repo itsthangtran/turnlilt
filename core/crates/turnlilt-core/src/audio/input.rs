@@ -77,6 +77,8 @@ pub enum EndCause {
     ServiceRestarted,
     /// The device changed its sample rate, so its frames no longer fit the recording.
     RateChanged,
-    /// The device stopped calling back without saying so.
+    /// The device stopped delivering usable audio without saying so.
     NoCallbacks,
+    /// The device counts its frames from an earlier number again, so they no longer fit.
+    FramesRestarted,
 }
