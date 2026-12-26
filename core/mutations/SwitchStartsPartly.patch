@@ -3,12 +3,12 @@ A switch destination records without one of its inputs.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -916,7 +916,7 @@
+@@ -1002,7 +1002,7 @@
              let gone = session.inputs.iter().find(|i| !waits(i) && !open(i));
              let remaining = session.inputs.iter().any(|i| waits(i) || open(i));
              if let Some(gone) = gone
 -                && (session.switched || !remaining)
 +                && !remaining
              {
-                 let source = gone.source;
-                 session.stage = Stage::GivenUp(Blocker::DidNotOpen { source });
+                 let problem = match gone.cause {
+                     Some(InputCause::NotOpened(problem)) => problem,

@@ -24,6 +24,7 @@ unsafe_code = "deny"
 
 [dependencies]
 turnlilt-core.workspace = true
+turnlilt-speech = { path = "../../core/crates/turnlilt-speech" }
 # No default features: they bring media, web, image codecs and developer tools. Fonts come from the system.
 rune = { workspace = true, features = [
     "aat",

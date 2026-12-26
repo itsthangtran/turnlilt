@@ -9,18 +9,24 @@
 //! Frames are offsets within one source. `session_ns` counts from the start of the recording.
 
 use std::io;
+use std::time::Duration;
 
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
+use super::notes::AUDIO;
 use super::{Store, step};
 use crate::media::{self, AudioFile, Media};
+use crate::notes::KeptAudio;
+use crate::session::MissingAudio;
 use crate::{CoreError, ErrorCode, Preferences};
 
 /// Milliseconds since 1970. The caller owns the clock.
 pub(crate) type UnixMillis = i64;
 
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
+/// From this much speech without words in one source, a meeting is not simply saved.
+const UNHEARD_NS: i64 = 1_000_000_000;
 
 /// A crash leaves at most one ring of uncommitted audio in a file. More than that means that the
 /// store is older than the file.
@@ -83,7 +89,13 @@ stored! {
         Saved = "saved",
         /// Something is missing. Everything up to [`Finished::saved_ns`] is there.
         Recoverable = "recoverable",
-        /// Nothing was committed.
+        /// All audio was committed, but some words are missing: the end, or a second or more of one
+        /// source.
+        WordsMissing = "words_missing",
+        /// All audio was committed but not kept, speech was left out, and there is not one word.
+        NothingTranscribed = "nothing_transcribed",
+        /// The audio is incomplete, and there is nothing to show: no committed audio, or no word of
+        /// a transcript whose audio was not kept.
         Failed = "failed",
     }
 
@@ -117,8 +129,9 @@ pub(crate) struct SessionId(pub(super) String);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NoteId(pub(super) String);
 
-/// The user action behind a session, which also decides the note that holds it.
-#[derive(Debug, Clone, Copy)]
+/// The user action behind a session, which also decides the note that holds it. Without `Debug`,
+/// because a title is private.
+#[derive(Clone, Copy)]
 pub(crate) enum Origin<'a> {
     Start { title: &'a str },
     SwitchMeeting { title: &'a str },
@@ -170,6 +183,9 @@ pub(crate) struct Finished {
     pub(crate) outcome: Outcome,
     /// Everything before this time is saved.
     pub(crate) saved_ns: i64,
+    /// What the files say, not the setting.
+    pub(crate) audio: KeptAudio,
+    pub(crate) missing: Vec<MissingAudio>,
 }
 
 /// What opening the store had to repair.
@@ -309,11 +325,13 @@ impl Store {
     }
 
     /// `opened` lists each open input with its sample rate. The others get a gap for the whole
-    /// session. `now` is the time at which the session clock is zero.
+    /// session. `now` is the time at which the session clock is zero. With `transcript`, the
+    /// session is complete only once every accepted frame is transcribed or in a stated gap.
     pub(crate) fn begin_recording(
         &mut self,
         session: &SessionId,
         opened: &[(Source, u32)],
+        transcript: bool,
         now: UnixMillis,
     ) -> Result<(), CoreError> {
         let mut created = Vec::new();
@@ -355,6 +373,12 @@ impl Store {
                  WHERE session_id = ?1 AND rate IS NULL",
                 [&session.0],
             )?;
+            if transcript {
+                tx.execute(
+                    "UPDATE session_inputs SET transcribed = 0 WHERE session_id = ?1",
+                    [&session.0],
+                )?;
+            }
             Ok(())
         });
         if result.is_err() {
@@ -382,16 +406,20 @@ impl Store {
         })
     }
 
-    /// One source ended by itself. The others go on.
+    /// One source ended by itself. The others go on. `gap` is the frame and time from which it
+    /// gave nothing. That is before the cutoff if it only gave silence at the end.
     pub(crate) fn end_input(
         &mut self,
         session: &SessionId,
         source: Source,
         cutoff: u64,
-        session_ns: i64,
+        gap: (u64, i64),
     ) -> Result<(), CoreError> {
         self.change(|tx, _| {
-            let cutoff = frames(cutoff)?;
+            let (cutoff, start) = (frames(cutoff)?, frames(gap.0)?);
+            if start > cutoff {
+                return Err(Fault::Refused);
+            }
             one(tx.execute(
                 "UPDATE session_inputs SET cutoff = ?3, end_reason = 'device'
                  WHERE session_id = ?1 AND source = ?2 AND cutoff IS NULL AND committed <= ?3
@@ -401,7 +429,7 @@ impl Store {
             tx.execute(
                 "INSERT INTO gaps (session_id, source, start_frame, start_ns, reason)
                  VALUES (?1, ?2, ?3, ?4, 'device')",
-                params![session.0, source, cutoff, session_ns],
+                params![session.0, source, start, gap.1],
             )?;
             Ok(())
         })
@@ -425,8 +453,9 @@ impl Store {
     ) -> Result<(Finished, Vec<String>), CoreError> {
         let (finished, settled) = self.change(|tx, media| {
             stop(tx, session, end)?;
-            let finished = finish(tx, session, incomplete)?;
-            Ok((finished, settle_media(tx, media, Some(session))?))
+            let outcome = finish(tx, session, incomplete)?;
+            let settled = settle_media(tx, media, Some(session))?;
+            Ok((finished(tx, session, outcome)?, settled))
         })?;
         for file in &settled.files {
             self.media.close(file);
@@ -436,6 +465,37 @@ impl Store {
             let _ = self.media.delete_empty(file);
         }
         Ok((finished, settled.problems))
+    }
+
+    /// What the files say about a session whose final save failed. Writes nothing. Files that nobody
+    /// can look at now are unavailable.
+    pub(crate) fn kept_audio(&self, session: &SessionId) -> KeptAudio {
+        let rows = || {
+            self.conn
+                .prepare(
+                    "SELECT source, file, frames FROM media WHERE session_id = ?1 AND frames > 0",
+                )?
+                .query_map([&session.0], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect::<rusqlite::Result<Vec<(Source, String, i64)>>>()
+        };
+        let Ok(rows) = rows() else {
+            return KeptAudio::Unavailable;
+        };
+        let is_there = |file: &str, frames| matches!(self.media.frames(file), Ok(Some(found)) if found.cast_signed() >= frames);
+        let mut gone = rows
+            .iter()
+            .filter(|(_, file, frames)| !is_there(file, *frames))
+            .map(|(source, ..)| *source);
+        match (gone.next(), rows.len()) {
+            (_, 0) => KeptAudio::NotKept,
+            (None, _) => KeptAudio::Kept,
+            (Some(source), 2) if gone.next().is_none() => KeptAudio::Partly {
+                missing: source.into(),
+            },
+            _ => KeptAudio::Unavailable,
+        }
     }
 
     /// Deletes the audio that is due. Call it at launch, hourly and before any use of audio.
@@ -467,6 +527,7 @@ impl Store {
                 delete_attempt(tx, &session)?;
             }
             let mut recovery = Recovery::default();
+            let mut ended = Vec::new();
             let open = "SELECT id FROM sessions WHERE state IN ('recording', 'stopping')";
             for session in in_state(tx, open)? {
                 // The clock at the crash is unknown. The last committed moment is not.
@@ -483,9 +544,13 @@ impl Store {
                      WHERE session_id = ?1 AND end_reason IS NULL",
                     params![session.0, EndReason::Interrupted],
                 )?;
-                recovery.sessions.push(finish(tx, &session, true)?);
+                let outcome = finish(tx, &session, true)?;
+                ended.push((session, outcome));
             }
             let settled = settle_media(tx, media, None)?;
+            for (session, outcome) in ended {
+                recovery.sessions.push(finished(tx, &session, outcome)?);
+            }
             recovery.media_problems = settled.problems;
             recovery.unlisted = settled.longer;
             Ok(recovery)
@@ -527,7 +592,7 @@ impl Store {
         Ok(())
     }
 
-    fn change<T>(
+    pub(super) fn change<T>(
         &mut self,
         work: impl FnOnce(&Transaction<'_>, &mut Media) -> Result<T, Fault>,
     ) -> Result<T, CoreError> {
@@ -689,39 +754,85 @@ fn stop(tx: &Transaction<'_>, session: &SessionId, end: &CaptureEnd) -> Result<(
     Ok(())
 }
 
+/// Everything in the row of `sessions` before this time is saved: up to the first missing end, or
+/// all that is committed. Missing words count only without kept audio, and not if they are all that
+/// is missing. Zero if nothing of the session was kept.
+pub(super) const SAVED_NS: &str =
+    "iif(sessions.state IN ('failed', 'nothing_transcribed'), 0, coalesce(
+    (SELECT min(start_ns) FROM (
+        SELECT session_id, start_ns, reason FROM gaps
+        UNION ALL SELECT session_id, start_ns, reason FROM transcript_gaps
+            WHERE sessions.state <> 'words_missing' AND sessions.keep_audio = 'off')
+     WHERE session_id = sessions.id AND reason = 'interrupted'),
+    (SELECT max((
+        SELECT session_ns FROM clock_marks AS mark
+        WHERE mark.session_id = input.session_id AND mark.source = input.source
+            AND mark.frame <= input.committed
+        ORDER BY frame DESC, session_ns DESC LIMIT 1))
+     FROM session_inputs AS input WHERE input.session_id = sessions.id),
+    0))";
+
 /// Decides the outcome from the stored offsets alone, marks missing tails and starts the expiry.
-fn finish(tx: &Transaction<'_>, session: &SessionId, incomplete: bool) -> Result<Finished, Fault> {
+fn finish(tx: &Transaction<'_>, session: &SessionId, incomplete: bool) -> Result<Outcome, Fault> {
+    type Input = (Source, i64, Option<i64>, Option<i64>);
     let inputs = tx
         .prepare(
-            "SELECT source, committed, cutoff, coalesce((
-                 SELECT max(session_ns) FROM clock_marks AS mark
-                 WHERE mark.session_id = input.session_id AND mark.source = input.source
-                     AND mark.frame <= input.committed), 0)
-             FROM session_inputs AS input WHERE session_id = ?1",
+            "SELECT source, committed, cutoff, transcribed
+             FROM session_inputs WHERE session_id = ?1",
         )?
         .query_map([&session.0], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
-        .collect::<rusqlite::Result<Vec<(Source, i64, Option<i64>, i64)>>>()?;
-    let mut last_ns = 0;
-    let mut first_missing_ns = None;
-    let mut any = false;
-    for (source, committed, cutoff, ns) in inputs {
-        any |= committed > 0;
-        last_ns = last_ns.max(ns);
-        if cutoff != Some(committed) {
-            first_missing_ns = Some(first_missing_ns.map_or(ns, |first: i64| first.min(ns)));
+        .collect::<rusqlite::Result<Vec<Input>>>()?;
+    let mut audio_missing = incomplete;
+    let mut words_missing = too_much_unheard(tx, session)?;
+    for (source, committed, cutoff, transcribed) in &inputs {
+        if *cutoff != Some(*committed) {
+            audio_missing = true;
             tx.execute(
                 "INSERT INTO gaps (session_id, source, start_frame, end_frame, start_ns, reason)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'interrupted')",
-                params![session.0, source, committed, cutoff, ns],
+                 VALUES (?1, ?2, ?3, ?4, coalesce((
+                     SELECT max(session_ns) FROM clock_marks
+                     WHERE session_id = ?1 AND source = ?2 AND frame <= ?3), 0), 'interrupted')",
+                params![session.0, source, committed, cutoff],
+            )?;
+        }
+        if transcribed.is_some() && transcribed != cutoff {
+            words_missing = true;
+            // The last mark can lie before the last words, which are there.
+            tx.execute(
+                "INSERT INTO transcript_gaps
+                     (session_id, source, start_frame, end_frame, start_ns, reason)
+                 SELECT ?1, ?2, ?3, ?4, coalesce(max(ns), 0), 'interrupted' FROM (
+                     SELECT session_ns AS ns FROM clock_marks
+                     WHERE session_id = ?1 AND source = ?2 AND frame <= ?3
+                     UNION ALL
+                     SELECT end_ns FROM segments WHERE session_id = ?1 AND source = ?2
+                     UNION ALL
+                     SELECT end_ns FROM transcript_gaps WHERE session_id = ?1 AND source = ?2)",
+                params![session.0, source, transcribed, cutoff],
             )?;
         }
     }
-    let outcome = match (incomplete || first_missing_ns.is_some(), any) {
-        (false, _) => Outcome::Saved,
+    let (any, unheard): (bool, bool) = tx.query_row(
+        // Without kept audio, the words are all there is.
+        "SELECT CASE WHEN keep_audio = 'off'
+                 AND EXISTS (SELECT 1 FROM session_inputs
+                             WHERE session_id = ?1 AND transcribed IS NOT NULL)
+             THEN EXISTS (SELECT 1 FROM segments WHERE session_id = ?1)
+             ELSE EXISTS (SELECT 1 FROM session_inputs WHERE session_id = ?1 AND committed > 0)
+         END, EXISTS (SELECT 1 FROM transcript_gaps WHERE session_id = ?1)
+         FROM sessions WHERE id = ?1",
+        [&session.0],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let outcome = match (audio_missing, any) {
         (true, true) => Outcome::Recoverable,
         (true, false) => Outcome::Failed,
+        // A quiet meeting has no words either, but then nothing was left out.
+        (false, false) if unheard => Outcome::NothingTranscribed,
+        (false, _) if words_missing => Outcome::WordsMissing,
+        (false, _) => Outcome::Saved,
     };
     let (ended_at, keep_audio): (i64, KeepAudio) = tx.query_row(
         "UPDATE sessions SET state = ?2 WHERE id = ?1 RETURNING ended_at, keep_audio",
@@ -735,11 +846,96 @@ fn finish(tx: &Transaction<'_>, session: &SessionId, incomplete: bool) -> Result
             keep_audio.days().map(|days| ended_at + days * DAY_MILLIS)
         ],
     )?;
+    Ok(outcome)
+}
+
+/// Whether the stated gaps of one source add up to a second. Shared time counts once, and sources
+/// are never added up.
+fn too_much_unheard(tx: &Transaction<'_>, session: &SessionId) -> Result<bool, Fault> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM (
+             SELECT source,
+                 end_ns - max(start_ns, coalesce(max(end_ns) OVER earlier, start_ns)) AS ns
+             FROM transcript_gaps WHERE session_id = ?1 AND reason <> 'interrupted'
+             WINDOW earlier AS (PARTITION BY source ORDER BY start_ns
+                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING))
+         WHERE ns > 0 GROUP BY source HAVING sum(ns) >= ?2)",
+        params![session.0, UNHEARD_NS],
+        |row| row.get(0),
+    )?)
+}
+
+/// What to report about a session with an outcome. The rows must agree with the files already.
+fn finished(
+    tx: &Transaction<'_>,
+    session: &SessionId,
+    outcome: Outcome,
+) -> Result<Finished, Fault> {
+    let (saved_ns, audio) = tx.query_row(
+        &format!("SELECT {SAVED_NS}, {AUDIO} FROM sessions WHERE id = ?1"),
+        [&session.0],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     Ok(Finished {
         session: session.clone(),
         outcome,
-        saved_ns: first_missing_ns.unwrap_or(last_ns),
+        saved_ns,
+        audio,
+        missing: missing_audio(tx, session)?,
     })
+}
+
+/// The time that each source lacks, without a missing end. A gap that stays open lasts until the
+/// latest stored moment of any source.
+pub(super) fn missing_audio(
+    conn: &Connection,
+    session: &SessionId,
+) -> Result<Vec<MissingAudio>, Fault> {
+    let gaps = conn
+        .prepare_cached(
+            "SELECT source, start_ns, end_ns,
+                 committed = 0 OR (start_frame = 0 AND end_frame IS NULL)
+             FROM gaps JOIN session_inputs USING (session_id, source)
+             WHERE session_id = ?1 AND reason IN ('overflow', 'device', 'not_opened')
+             ORDER BY source, start_ns",
+        )?
+        .query_map([&session.0], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(Source, i64, Option<i64>, bool)>>>()?;
+    if gaps.is_empty() {
+        return Ok(Vec::new());
+    }
+    let heard: i64 = conn
+        .prepare_cached(
+            "SELECT coalesce(max((
+                 SELECT session_ns FROM clock_marks AS mark
+                 WHERE mark.session_id = input.session_id AND mark.source = input.source
+                 ORDER BY frame DESC, session_ns DESC LIMIT 1)), 0)
+             FROM session_inputs AS input WHERE session_id = ?1",
+        )?
+        .query_row([&session.0], |row| row.get(0))?;
+    let ends = gaps.iter().map(|&(_, start, end, _)| end.unwrap_or(start));
+    let last = ends.fold(heard, i64::max);
+    let mut missing = Vec::new();
+    for source in [Source::Mic, Source::System] {
+        let (mut length, mut counted, mut whole) = (0, 0, false);
+        for &(_, start, end, nothing) in gaps.iter().filter(|gap| gap.0 == source) {
+            let end = end.unwrap_or(last);
+            // Gaps can overlap, for example when a device ends while its last frames are lost.
+            length += (end - start.max(counted)).max(0);
+            counted = end.max(counted);
+            whole |= nothing;
+        }
+        if length > 0 {
+            missing.push(MissingAudio {
+                source: source.into(),
+                length: Duration::from_nanos(length.cast_unsigned()),
+                whole,
+            });
+        }
+    }
+    Ok(missing)
 }
 
 #[derive(Default)]
@@ -818,11 +1014,11 @@ fn in_state(tx: &Transaction<'_>, query: &str) -> Result<Vec<SessionId>, Fault> 
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn frames(count: u64) -> Result<i64, Fault> {
+pub(super) fn frames(count: u64) -> Result<i64, Fault> {
     i64::try_from(count).map_err(|_| Fault::Refused)
 }
 
-fn one(changed: usize) -> Result<(), Fault> {
+pub(super) fn one(changed: usize) -> Result<(), Fault> {
     if changed == 1 {
         Ok(())
     } else {

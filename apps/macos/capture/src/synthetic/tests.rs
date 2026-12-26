@@ -12,7 +12,7 @@ fn start(script: Script) -> (Box<dyn CaptureInput>, Receiver<InputEvent>) {
     let mut input = crate::synthetic(script, report);
     input.check();
     input.open();
-    assert_eq!(next(&received), "Checked(Ok(()))");
+    assert_eq!(next(&received), "Checked(Ok(Works))");
     (input, received)
 }
 
@@ -180,4 +180,40 @@ fn dropping_an_input_stops_its_device() {
     while consumer.read(&mut samples).is_some() {}
     thread::sleep(Duration::from_millis(50));
     assert_eq!(consumer.read(&mut samples), None);
+}
+
+#[test]
+fn a_check_can_wait_for_the_user() {
+    let (report, received) = events();
+    let mut input = crate::synthetic(
+        Script {
+            check_delay: Duration::from_millis(2_500),
+            ..Script::default()
+        },
+        report,
+    );
+    input.check();
+    assert_eq!(next(&received), "NeedsAccess");
+    assert_eq!(next(&received), "Checked(Ok(Works))");
+}
+
+#[test]
+fn silence_is_reported_once_it_lasts_and_only_where_it_means_something() {
+    let script = |reports_silence| Script {
+        tone: None,
+        reports_silence,
+        ..Script::default()
+    };
+    let (_system, system) = start(script(true));
+    let (_microphone, microphone) = start(script(false));
+    assert_eq!(next(&system), "Opened(48000)");
+    assert_eq!(next(&microphone), "Opened(48000)");
+    let event = system.recv_timeout(WAIT);
+    let Ok(InputEvent::Silent { since: Some(since) }) = event else {
+        panic!("{event:?}");
+    };
+    assert!(clock::now() - since > 5_000_000_000);
+    // It is said once.
+    assert!(system.recv_timeout(Duration::from_millis(500)).is_err());
+    assert!(microphone.try_recv().is_err());
 }

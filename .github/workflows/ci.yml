@@ -124,6 +124,22 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY" ci-logs/core-summary.md
           [ "$outcome" = pass ]
 
+      # On macOS this also compiles the model runtime. No test needs a model.
+      - name: Test speech
+        run: |
+          cargo test --locked --no-fail-fast -p turnlilt-speech 2>&1 | tee ci-logs/speech-test.txt
+          if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/speech-test.txt; then
+            echo "::error::Speech tests reported skipped cases"; exit 1
+          fi
+          if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/speech-test.txt; then
+            echo "::error::Speech tests ran no cases"; exit 1
+          fi
+
+      # The Rust lint job runs on Linux, where the helper with the model runtime is empty.
+      - name: Lint speech
+        if: runner.os == 'macOS'
+        run: cargo clippy --locked -p turnlilt-speech --all-targets --all-features -- -D warnings
+
       # The same faults on one system are enough: the coordinator has no platform code.
       - name: Planted session faults
         if: runner.os == 'Linux'
@@ -185,6 +201,15 @@ jobs:
             echo "::error::Capture tests ran no cases"; exit 1
           fi
 
+      # Only an optimized build can fail this test, and other tests in the same process can hide the
+      # fault. A name that matches no test must not pass.
+      - name: Test the memory of the audio ring
+        run: |
+          cargo test --locked --release -p turnlilt-capture-macos --lib -- --exact acceptance::the_ring_is_in_memory_before_the_first_callback 2>&1 | tee ci-logs/ring-memory-test.txt
+          if ! grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; ' ci-logs/ring-memory-test.txt; then
+            echo "::error::Not exactly one ring test ran"; exit 1
+          fi
+
       # The Rust lint job runs on Linux, where this crate is empty.
       - name: Lint capture
         run: cargo clippy --locked -p turnlilt-capture-macos --all-targets --all-features -- -D warnings
@@ -193,11 +218,18 @@ jobs:
       - name: Lint app
         run: cargo clippy --locked -p turnlilt-app --all-targets -- -D warnings
 
+      # The build checks the SHA-256 of every model, also when it comes from the cache. Without the
+      # cache it downloads 530 MB.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/speech
+          key: speech-${{ hashFiles('core/crates/turnlilt-speech/models.json') }}
+
       - name: Build and sign app
         run: apps/turnlilt/scripts/build.sh 2>&1 | tee ci-logs/app-build.txt
 
       - name: Check the program
-        run: node scripts/check-app-dependencies.mjs --binary apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt 2>&1 | tee ci-logs/app-program.txt
+        run: node scripts/check-app-dependencies.mjs --bundle apps/turnlilt/.build/Turnlilt.app 2>&1 | tee ci-logs/app-program.txt
 
       - name: Test app
         run: |

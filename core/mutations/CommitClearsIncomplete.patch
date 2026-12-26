@@ -3,7 +3,7 @@ A commit that saves the rest makes a meeting complete although its last input wa
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -460,6 +460,10 @@
+@@ -471,6 +471,10 @@
                      && let Some(input) = session.inputs.iter_mut().find(|i| i.source == source)
                  {
                      input.committed = input.committed.max(through);
@@ -13,4 +13,4 @@ A commit that saves the rest makes a meeting complete although its last input wa
 +                    }
                  }
              }
-             Event::WriteFailed { generation } => self.write_failed(generation, now, gates),
+             Event::SpeechEnded { generation } => {

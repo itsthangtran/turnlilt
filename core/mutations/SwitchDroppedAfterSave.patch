@@ -3,17 +3,17 @@ The switch is given up although the meeting was saved.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -741,7 +741,7 @@
-             },
-             length,
+@@ -817,7 +817,7 @@
+             missing,
+             inputs: session.inputs.iter().map(Input::status).collect(),
          });
 -        let Some(mut switch) = self.switch.take() else {
 +        let Some(switch) = self.switch.take() else {
              return;
          };
          if let Some(source) = self.possibly_open() {
-@@ -749,8 +749,7 @@
-         } else if result != SaveResult::Complete {
+@@ -826,8 +826,7 @@
+             // Something is wrong with the capture or the store. Late speech is not such a sign.
              self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
          } else {
 -            switch.step = SwitchStep::Rechecking(self.check_destination(&switch.destination));

@@ -1,0 +1,14 @@
+Property: SpeechRunsWhileRecording
+The words end when the recording begins.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -289,6 +289,8 @@
+         out: &mut Outbox,
+     ) {
+         self.stage = Stage::Recording;
++        let generation = self.generation;
++        out.push(Effect::EndWords { generation });
+         self.capture = Some(Capture {
+             saved,
+             started_at: now,

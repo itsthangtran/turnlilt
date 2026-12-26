@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/meeting_text.rs
++++ b/apps/turnlilt/src/meeting_text.rs
+@@ -725,7 +725,7 @@
+         OutcomeKind::Saved => format!("Saved · {}", length(outcome.length)),
+         OutcomeKind::WordsMissing => {
+             let (length, audio) = (length(outcome.length), audio(outcome.audio));
+-            format!("Saved · {length}. {WORDS_MISSING} {audio}")
++            format!("Saved · {length}. {audio}")
+         }
+         OutcomeKind::NothingTranscribed => {
+             format!("Nothing from this meeting was kept. {NOTHING_KEPT}")

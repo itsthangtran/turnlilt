@@ -1,0 +1,10 @@
+--- a/apps/turnlilt/src/meeting_text.rs
++++ b/apps/turnlilt/src/meeting_text.rs
+@@ -661,6 +661,7 @@
+     }
+     let words = match state.speech {
+         SpeechState::Ready => return None,
++        _ if records => return None,
+         SpeechState::Loading => "Getting the transcript ready…",
+         SpeechState::NotWorking if records && keeps_audio => {
+             "There is no transcript right now. Recording continues."

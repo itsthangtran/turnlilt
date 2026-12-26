@@ -1,0 +1,14 @@
+Property: IndicatorIsHonest
+Nobody learns why an input did not open.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -722,7 +722,7 @@
+         };
+         if let Err(problem) = result {
+             input.handle = Handle::Failed;
+-            input.cause = Some(InputCause::NotOpened(problem));
++            let _ = problem;
+             input.gap = Some(InputState::Missing);
+         } else if input.handle == waiting[0] && preparing == Some(input.generation) {
+             input.handle = Handle::Open;

@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/note.rs
++++ b/apps/turnlilt/src/note.rs
+@@ -232,7 +232,7 @@
+ pub const fn speaker(source: Source) -> &'static str {
+     match source {
+         Source::Microphone => "You",
+-        Source::SystemAudio => "Others",
++        Source::SystemAudio => "",
+     }
+ }
+ 

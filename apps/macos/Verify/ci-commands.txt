@@ -42,6 +42,15 @@ core:
             echo "| $RUNNER_OS | $RUNNER_ARCH | $(rustc -V) | \`${cmd[*]}\` | $passed | $failed | $skipped | $outcome |"
           } | tee -a "$GITHUB_STEP_SUMMARY" ci-logs/core-summary.md
           [ "$outcome" = pass ]
+        run: |
+          cargo test --locked --no-fail-fast -p turnlilt-speech 2>&1 | tee ci-logs/speech-test.txt
+          if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/speech-test.txt; then
+            echo "::error::Speech tests reported skipped cases"; exit 1
+          fi
+          if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/speech-test.txt; then
+            echo "::error::Speech tests ran no cases"; exit 1
+          fi
+        run: cargo clippy --locked -p turnlilt-speech --all-targets --all-features -- -D warnings
         run: node scripts/check-mutations.mjs 2>&1 | tee ci-logs/session-mutations.txt
 macos-app:
         run: |
@@ -57,10 +66,15 @@ macos-app:
           if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/capture-test.txt; then
             echo "::error::Capture tests ran no cases"; exit 1
           fi
+        run: |
+          cargo test --locked --release -p turnlilt-capture-macos --lib -- --exact acceptance::the_ring_is_in_memory_before_the_first_callback 2>&1 | tee ci-logs/ring-memory-test.txt
+          if ! grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; ' ci-logs/ring-memory-test.txt; then
+            echo "::error::Not exactly one ring test ran"; exit 1
+          fi
         run: cargo clippy --locked -p turnlilt-capture-macos --all-targets --all-features -- -D warnings
         run: cargo clippy --locked -p turnlilt-app --all-targets -- -D warnings
         run: apps/turnlilt/scripts/build.sh 2>&1 | tee ci-logs/app-build.txt
-        run: node scripts/check-app-dependencies.mjs --binary apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt 2>&1 | tee ci-logs/app-program.txt
+        run: node scripts/check-app-dependencies.mjs --bundle apps/turnlilt/.build/Turnlilt.app 2>&1 | tee ci-logs/app-program.txt
         run: |
           cargo test --locked --no-fail-fast -p turnlilt-app 2>&1 | tee ci-logs/app-test.txt
           if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/app-test.txt; then

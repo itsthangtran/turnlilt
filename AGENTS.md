@@ -18,7 +18,7 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | --- | --- |
 | No `unsafe` in any `turnlilt-core` target | `unsafe_code = "forbid"` in its manifest, kept there by `scripts/check-repository-rules.mjs`: `core-forbids-unsafe` |
 | `unsafe` in `apps/` only in `apps/turnlilt/src/platform`, `apps/macos/capture`, and the test and probe of the panel | `scripts/check-repository-rules.mjs`: `app-unsafe-in-platform`. `unsafe_code = "deny"` in the manifest of the app, and each exception names its reason. |
-| The core depends only on reviewed crates: no bindings, GUI or network. Rune is not one of them. No network crate in `turnlilt-capture-macos`. | `scripts/check-core-dependencies.mjs` |
+| The core depends only on reviewed crates: no bindings, GUI or network. Rune is not one of them. No network crate in `turnlilt-speech` or `turnlilt-capture-macos`. | `scripts/check-core-dependencies.mjs` |
 | The app depends only on reviewed crates with reviewed licenses. Rune comes from one pinned commit, with its network, web and media features off. The finished program links no network framework, imports no network function beyond the 12 of Rune’s monitor, and accepts macOS 14.0. | `scripts/check-app-dependencies.mjs`. That Rune is not forked is judgment. |
 | No network API or crate, and no `http(s)` or `ws(s)` address, in Rust and Swift files of `apps/`, except Turnlilt Verify. M1 sends nothing. | `scripts/check-repository-rules.mjs`: `no-network-api` |
 | No `SFSpeech*` recognition in the same files. Apple may process that audio on a server. | Same script: `no-server-speech` |

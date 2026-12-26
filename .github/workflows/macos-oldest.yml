@@ -1,6 +1,6 @@
 # Runs the Rust app on the oldest macOS that GitHub hosts. Runs only by hand or on a probe branch.
 # GitHub removed its macOS 14 image, so this cannot prove the minimum of 14.0. A run here proves
-# macOS 15; for 14 there are only static checks (scripts/check-app-dependencies.mjs --binary).
+# macOS 15; for 14 there are only static checks (scripts/check-app-dependencies.mjs --bundle).
 name: Oldest macOS
 
 on:
@@ -35,7 +35,7 @@ jobs:
       - name: Build and sign
         run: apps/turnlilt/scripts/build.sh
       - name: Check the program
-        run: node scripts/check-app-dependencies.mjs --binary apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt
+        run: node scripts/check-app-dependencies.mjs --bundle apps/turnlilt/.build/Turnlilt.app
       - name: Launch, one menu bar item, quit
         run: swift apps/turnlilt/scripts/launch-check.swift apps/turnlilt/.build/Turnlilt.app
       # Measures the panel and reports every requirement that fails. A shared runner is slow, so

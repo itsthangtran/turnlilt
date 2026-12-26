@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/launch.rs
++++ b/apps/turnlilt/src/launch.rs
+@@ -73,7 +73,7 @@
+             (true, true) => return Err("choose --sample-meeting or --real-inputs".into()),
+             (true, false) => Sound::MadeUp,
+             (false, true) => Sound::Real,
+-            (false, false) if profile.is_some() => Sound::None,
++            (false, false) if profile.is_some() => Sound::Real,
+             // The user opened the app.
+             (false, false) => Sound::Real,
+         };

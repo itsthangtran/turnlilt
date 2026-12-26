@@ -9,6 +9,7 @@ mod properties;
 mod reachability;
 mod world;
 
+use crate::audio::EndCause;
 use std::time::Duration;
 
 use super::Inputs::Both;
@@ -16,7 +17,7 @@ use super::Source::{Microphone, SystemAudio};
 use super::*;
 use crate::visibility::{Presentation, Visibility};
 use crate::{PanelEvent, PanelState};
-use host::Timer;
+use host::{Timer, Words};
 use world::Step::{self, *};
 use world::{PRIVATE, World};
 
@@ -48,8 +49,10 @@ fn play(world: &mut World, steps: &[Step]) {
     }
 }
 
+/// Speech has caught up, unless a test says otherwise. So this also shows that it adds no wait.
 fn recording() -> World {
     let mut world = World::new(None);
+    world.caught_up = true;
     play(&mut world, &RECORD);
     play(&mut world, &[StoreRuns(true)]);
     assert_eq!(world.state().phase, Phase::Recording);
@@ -182,7 +185,13 @@ fn a_lost_input_is_a_gap_and_the_meeting_goes_on() {
     play(&mut world, &[Frame(Microphone)]);
     let generation = world.state().generation;
     let source = Microphone;
-    let effects = stop(&mut world, Event::InputEnded { generation, source });
+    let cause = EndCause::DeviceGone;
+    let ended = Event::InputEnded {
+        generation,
+        source,
+        cause,
+    };
+    let effects = stop(&mut world, ended);
     let lost = effects.iter().find_map(|effect| match effect {
         Effect::InputLost { cutoff, .. } => Some(*cutoff),
         _ => None,
@@ -352,6 +361,7 @@ fn a_panel_that_closes_by_itself_leaves_a_message_that_came_later() {
 fn no_title_appears_in_debug_output() {
     let switch = Step::Switch(SwitchKind::Meeting, Both);
     let mut world = World::new(None);
+    world.caught_up = true;
     world.log = Some(String::new());
     play(&mut world, &RECORD);
     play(
@@ -477,6 +487,74 @@ fn a_meeting_stays_incomplete_after_its_last_input_was_lost_although_all_is_save
     assert_eq!(outcome.length, Duration::from_secs(1), "all of it is saved");
 }
 
+/// Records one frame of each input, commits them after the cutoff and closes both inputs.
+fn ends_before_speech(end: &[Step]) -> World {
+    let mut world = recording();
+    world.caught_up = false;
+    play(&mut world, &[Frame(Microphone), Frame(SystemAudio)]);
+    play(&mut world, end);
+    play(&mut world, &[CommitBegins(Both), CommitEnds(true)]);
+    play(&mut world, &[StoreReplies, StoreReplies]);
+    play(&mut world, &SAVE[..4]);
+    assert_eq!(
+        world.state().phase,
+        Phase::Stopping,
+        "the words are missing"
+    );
+    world
+}
+
+#[test]
+fn stop_and_quit_wait_for_the_last_words_after_the_drain_deadline() {
+    let mut world = ends_before_speech(&[Quit]);
+    play(&mut world, &[Step::Deadline(Timer::Drain), Quit]);
+    assert_eq!(
+        world.history.ready_to_quit, 0,
+        "a second Quit skips nothing"
+    );
+    assert_eq!(world.state().phase, Phase::Stopping);
+    play(
+        &mut world,
+        &[SpeechEnds(Words::All), StoreRuns(true), StoreReplies],
+    );
+    assert_eq!(world.history.ready_to_quit, 1);
+    let kind = world.state().outcome.as_ref().map(|outcome| outcome.kind);
+    assert_eq!(kind, Some(OutcomeKind::Saved));
+}
+
+#[test]
+fn late_words_never_complete_a_transcript() {
+    for late in [
+        &[Step::Deadline(Timer::Speech), SpeechEnds(Words::All)][..],
+        &[SpeechEnds(Words::Part)],
+    ] {
+        let mut world = ends_before_speech(&[Stop]);
+        play(&mut world, late);
+        play(&mut world, &[StoreRuns(true), StoreReplies]);
+        let outcome = world.state().outcome.clone().expect("an outcome");
+        assert_eq!(outcome.kind, OutcomeKind::WordsMissing);
+        assert_eq!(outcome.length, Duration::from_secs(1), "all audio is saved");
+    }
+}
+
+#[test]
+fn a_switch_goes_ahead_when_only_words_are_missing() {
+    for (end, expected) in [
+        (Step::Deadline(Timer::Speech), OutcomeKind::WordsMissing),
+        (SpeechEnds(Words::None), OutcomeKind::NothingTranscribed),
+    ] {
+        let switch = Step::Switch(SwitchKind::Meeting, Both);
+        let mut world = ends_before_speech(&[switch, DestinationChecked(true)]);
+        play(&mut world, &[end, StoreRuns(true), StoreReplies]);
+        let kind = world.state().outcome.as_ref().map(|outcome| outcome.kind);
+        assert_eq!(kind, Some(expected));
+        play(&mut world, &[DestinationChecked(true)]);
+        play(&mut world, &RECORD[1..]);
+        assert_eq!(world.state().phase, Phase::Recording);
+        assert_eq!(world.state().generation, Generation(2));
+    }
+}
+
 /// Applies what the coordinator sends to the panel rules.
 fn show(panel: &mut Visibility, effects: Vec<Effect>) -> PanelState {
     for effect in effects {
@@ -490,6 +568,7 @@ fn show(panel: &mut Visibility, effects: Vec<Effect>) -> PanelState {
 #[test]
 fn a_hidden_panel_stays_hidden_through_the_outcome_and_a_switch() {
     let mut world = World::new(None);
+    world.caught_up = true;
     let mut panel = Visibility::default();
     let setup = MeetingSetup {
         title: "A".into(),

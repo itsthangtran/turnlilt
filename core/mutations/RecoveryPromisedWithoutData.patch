@@ -3,12 +3,12 @@ A meeting without saved data is shown as incomplete instead of not saved.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -737,7 +737,7 @@
-             kind: match result {
-                 SaveResult::Complete => OutcomeKind::Saved,
+@@ -834,7 +834,7 @@
+                 SaveResult::WordsMissing => OutcomeKind::WordsMissing,
+                 SaveResult::NothingTranscribed => OutcomeKind::NothingTranscribed,
                  SaveResult::Partial => OutcomeKind::Incomplete,
 -                SaveResult::Nothing => OutcomeKind::NotSaved,
 +                SaveResult::Nothing => OutcomeKind::Incomplete,
              },
              length,
-         });
+             audio,

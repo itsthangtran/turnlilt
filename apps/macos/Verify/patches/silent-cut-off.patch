@@ -1,11 +1,11 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -330,7 +330,7 @@ impl Ui {
-                 panel.render(presentation, content, meeting.revision);
-             }
+@@ -380,7 +380,7 @@
+         if let Some(view) = native.panel.as_ref().filter(|_| has_panel) {
+             view.render(presentation, Content::new(&self.reply, panel), revision);
          }
 -        let earlier = self.state.as_deref().map(meeting_text::earlier);
-+        let earlier: Option<[Option<String>; 3]> = None;
++        let earlier: Option<[Option<String>; meeting_text::EARLIER]> = None;
          let refused = self.refused.filter(|page| menu.fix == Some(*page));
          let active = native.shortcut.status == ShortcutStatus::Active;
          native.status.render(&MenuState {

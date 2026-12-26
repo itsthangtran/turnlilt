@@ -1,0 +1,15 @@
+Property: IncompleteStaysIncomplete
+The end of speech makes a meeting with missing audio complete.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -527,6 +527,9 @@
+                 if let Some(end) = self.capture_end(generation) {
+                     end.speech = None;
+                 }
++                if let Some(capture) = self.session.as_mut().and_then(|s| s.capture.as_mut()) {
++                    capture.complete = true;
++                }
+             }
+             Event::WriteFailed { generation } => self.write_failed(generation, now, gates),
+             Event::Finalized {

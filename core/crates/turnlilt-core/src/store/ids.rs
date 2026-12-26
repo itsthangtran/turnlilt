@@ -26,7 +26,9 @@ impl From<Outcome> for OutcomeKind {
     fn from(outcome: Outcome) -> Self {
         match outcome {
             Outcome::Saved => Self::Saved,
+            Outcome::WordsMissing => Self::WordsMissing,
             Outcome::Recoverable => Self::Incomplete,
+            Outcome::NothingTranscribed => Self::NothingTranscribed,
             Outcome::Failed => Self::NotSaved,
         }
     }

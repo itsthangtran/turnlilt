@@ -1,10 +1,10 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -268,9 +268,7 @@
+@@ -304,9 +304,7 @@
          if let Some(native) = &mut self.native {
              let run = Rc::new(sender(&native.app));
              native.panel = Some(LivePanel::new(native.main, core.share(), run));
--            if self.options.sample_meeting {
+-            if self.options.is_sample() {
 -                native.status.add_sample();
 -            }
 +            native.status.add_sample();

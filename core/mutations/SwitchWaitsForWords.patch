@@ -1,0 +1,14 @@
+Property: RequestsHaveDeadlines
+A switch waits for the last words as long as Stop does.
+
+--- a/core/crates/turnlilt-core/src/session/types.rs
++++ b/core/crates/turnlilt-core/src/session/types.rs
+@@ -286,7 +286,7 @@
+     /// How long the save waits for the last words.
+     pub const fn speech_deadline(self) -> Duration {
+         match self {
+-            Self::Switched => SWITCH_SPEECH_DEADLINE,
++            Self::Switched => SPEECH_DEADLINE,
+             _ => SPEECH_DEADLINE,
+         }
+     }

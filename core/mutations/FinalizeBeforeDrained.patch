@@ -3,12 +3,12 @@ The final save begins before every accepted frame is committed.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -333,7 +333,7 @@
+@@ -364,7 +364,7 @@
      }
  
      fn finalize_when_ready(&mut self, out: &mut Outbox) {
--        let ready = self.settled() && (self.drained() || !self.commits());
-+        let ready = self.settled();
+-        let saved = self.drained() && !self.awaits_words();
++        let saved = !self.awaits_words();
+         let ready = self.settled() && (saved || !self.commits());
          let cutoffs = ready.then(|| self.cutoffs());
          if let Some(capture) = &mut self.capture
-             && let Some(end) = &mut capture.end

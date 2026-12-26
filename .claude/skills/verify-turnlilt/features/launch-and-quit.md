@@ -1,12 +1,13 @@
 # Launch and quit
 
-Turnlilt starts as an item in the menu bar, with no window, panel or Dock icon. The first menu has Settings and Quit.
+Turnlilt starts as an item in the menu bar, with no window, panel or Dock icon. The first menu has Start Meeting,
+its Folder, Settings and Quit.
 Quit ends the process.
 
 ## Sub-features
 
 - `launch` proves the menu bar item, the exact menu, the stored defaults, and that there is no meeting, panel, window or
-  Dock icon.
+  Dock icon. It never clicks Start. With `--profile` alone the app cannot record.
 - `quit` proves that Quit ends the process normally, leaves nothing running and lets the same profile open again.
 
 ## How to get to it (user POV)

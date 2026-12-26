@@ -22,5 +22,9 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Turnlilt records the other people in a meeting on this Mac when you click Start.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Turnlilt records your side of a meeting on this Mac when you click Start.</string>
 </dict>
 </plist>

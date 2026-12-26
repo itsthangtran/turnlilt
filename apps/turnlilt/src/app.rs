@@ -6,17 +6,19 @@ use std::time::{Instant, SystemTime};
 
 use objc2::MainThreadMarker;
 use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, WindowHandle, el};
-use turnlilt_core::session::{Destination, Generation, OutcomeKind, Phase};
+use turnlilt_core::session::{Destination, Generation, Inputs, MeetingSetup, NoteId, Phase};
 use turnlilt_core::{
     Core, CoreError, KeepAudio, PanelEvent, PanelState, Preferences, Presentation, Shortcut, State,
     Subscription, UserText,
 };
 
-use crate::capture::{OpenCore, can_capture, open_core};
+use crate::capture::{OpenCore, open_core};
 use crate::countdown::Countdown;
-use crate::launch::LaunchOptions;
-use crate::meeting_text::{self, Fix, Glyph, Menu};
+use crate::launch::{LaunchOptions, Sound};
+use crate::meeting_text::{self, Fix, Shown};
 use crate::messages;
+use crate::note::Clock;
+use crate::note_window::NotePane;
 use crate::platform::{
     self, HideShortcut, LivePanel, MenuState, Observation, ShortcutStatus, StatusItem, Timer,
 };
@@ -42,6 +44,11 @@ pub struct Ui {
     pub saving_shortcut: bool,
     pub settings: Settings,
     pub(crate) settings_window: Option<WindowHandle>,
+    pub note: NotePane,
+    pub(crate) note_window: Option<WindowHandle>,
+    /// The meeting that runs, and whether its audio is kept. A later change of the setting does not
+    /// count for it.
+    keeps: (Generation, bool),
     /// The question about sharing that is on the screen.
     pub warning: Option<sharing_warning::Open>,
     pub(crate) problems: Problems,
@@ -79,6 +86,8 @@ struct Native {
     shortcut: HideShortcut,
     /// Ends the time that a saved meeting shows.
     timer: Option<Timer>,
+    /// Says that this Mac has been silent for a minute.
+    silence: Option<Timer>,
     /// Opens the menu again.
     menu_opens: Option<Timer>,
     _keyboard: Observation,
@@ -89,6 +98,8 @@ struct Native {
 #[derive(Debug, Default)]
 pub(crate) struct Problems {
     pub profile: Option<&'static str>,
+    /// The launch gave the app nothing to record.
+    pub no_inputs: bool,
     pub shortcut_not_saved: bool,
     pub placement_not_saved: bool,
     pub shortcut_taken: Option<Shortcut>,
@@ -97,6 +108,7 @@ pub(crate) struct Problems {
 impl Problems {
     fn first(&self) -> Option<String> {
         self.profile
+            .or(self.no_inputs.then_some(messages::NO_INPUTS))
             .or(self
                 .shortcut_not_saved
                 .then_some(messages::SHORTCUT_NOT_SAVED))
@@ -122,8 +134,11 @@ pub enum Command {
     Dismiss(u64),
     AskToSwitch,
     KeepRecording,
+    OpenNote,
     /// The user came to the panel or left it.
     Attention,
+    /// This Mac has played nothing for a minute.
+    SilenceLasts,
     /// The saved meeting showed for long enough.
     CountdownOver,
     /// The user put the panel somewhere else.
@@ -132,6 +147,7 @@ pub enum Command {
     MenuOpens,
     /// The same letter can be on another key now.
     KeyboardChanged,
+    MenuCloses,
     Sample(SampleAction),
 }
 
@@ -193,6 +209,7 @@ impl Native {
             panel: None,
             shortcut: hide_shortcut(main, hide),
             timer: None,
+            silence: None,
             menu_opens: None,
             _sleep: None,
             _keyboard: platform::observe_keyboard(move || keyboard(Command::KeyboardChanged)),
@@ -217,6 +234,9 @@ impl Ui {
             saving_shortcut: false,
             settings: Settings::default(),
             settings_window: None,
+            note: NotePane::default(),
+            note_window: None,
+            keeps: (Generation(0), false),
             warning: None,
             problems: Problems::default(),
             quitting: false,
@@ -248,14 +268,20 @@ impl Ui {
     /// Opens the profile off the main thread, because it can wait for the disk.
     fn open(&mut self, app: AppHandle<Self>) {
         let options = self.options.clone();
+        let outage = self.sample.outage.clone();
         let opening = Worker::spawn("turnlilt-open", move || {
-            let core = open_core(&options);
+            let core = open_core(&options, outage);
             app.update(move |ui, tx| ui.opened(core, tx));
         });
         match opening {
             Ok(opening) => self.opening = Some(opening),
             Err(_) => self.fail(messages::UNEXPECTED),
         }
+    }
+
+    /// Whether the running meeting keeps its audio.
+    pub(crate) const fn keeps_audio(&self) -> bool {
+        self.keeps.1
     }
 
     pub fn opened(&mut self, core: Result<OpenCore, CoreError>, tx: &mut Tx) {
@@ -278,7 +304,7 @@ impl Ui {
         if let Some(native) = &mut self.native {
             let run = Rc::new(sender(&native.app));
             native.panel = Some(LivePanel::new(native.main, core.share(), run));
-            if self.options.sample_meeting {
+            if self.options.is_sample() {
                 native.status.add_sample();
             }
             // Straight to the core, because the Mac sleeps when these have returned.
@@ -289,7 +315,8 @@ impl Ui {
         }
         self.core = Some(core);
         self.refresh(tx);
-        if self.options.sample_meeting {
+        self.read_note(None);
+        if self.options.is_sample() {
             self.run(Command::Start, tx);
         }
     }
@@ -304,13 +331,21 @@ impl Ui {
         let Some(core) = &self.core else { return };
         let state = core.state();
         self.panel = state.panel;
-        if self.options.sample_meeting
+        if self.keeps.0 != state.meeting.generation {
+            let keeps = state.preferences.keep_audio != KeepAudio::Off;
+            self.keeps = (state.meeting.generation, keeps);
+        }
+        let ended = self.note.follow(&state);
+        if self.options.is_sample()
             && let Some(first) = self.sample.follow(state.meeting.generation)
         {
             self.reply = first;
         }
         self.state = Some(state);
         switch_question::follow(self);
+        if ended.is_some() {
+            self.read_note(ended);
+        }
         show_warning(self, self.panel.warning, tx);
         self.register_shortcut();
         self.render();
@@ -330,30 +365,33 @@ impl Ui {
 
     fn render(&mut self) {
         let problem = self.problem();
-        let next = can_capture(&self.options).then(|| self.next_meeting().setup.title);
+        let sample = self.options.is_sample();
+        let next = sample.then(|| self.next_meeting().setup.title);
         let Some(native) = &self.native else { return };
         let presentation = self.panel.presentation;
-        let meeting = self.state.as_ref().map(|state| &state.meeting);
-        let mut menu = Menu::default();
-        let mut glyph = Glyph::default();
-        if let Some(meeting) = meeting {
+        let revision = self
+            .state
+            .as_ref()
+            .map_or(0, |state| state.meeting.revision);
+        let shown = self.state.as_ref().map(|state| {
             let visible = presentation == Presentation::Visible;
-            menu = meeting_text::menu(meeting, visible, SystemTime::now());
-            glyph = meeting_text::glyph(meeting);
-            if let Some(panel) = &native.panel {
-                let content = Content::new(&self.reply, meeting_text::panel(meeting));
-                panel.render(presentation, content, meeting.revision);
-            }
+            let now = SystemTime::now();
+            meeting_text::shown(state, self.keeps.1, visible, &Clock::system(), now)
+        });
+        let has_panel = shown.is_some();
+        let Shown { menu, glyph, panel } = shown.unwrap_or_default();
+        if let Some(view) = native.panel.as_ref().filter(|_| has_panel) {
+            view.render(presentation, Content::new(&self.reply, panel), revision);
         }
         let earlier = self.state.as_deref().map(meeting_text::earlier);
         let refused = self.refused.filter(|page| menu.fix == Some(*page));
         let active = native.shortcut.status == ShortcutStatus::Active;
         native.status.render(&MenuState {
             meeting: &menu,
-            revision: meeting.map_or(0, |meeting| meeting.revision),
+            revision,
             glyph: &glyph,
             next: next.as_ref().map(UserText::as_str),
-            can_capture: can_capture(&self.options),
+            has_note: self.note.has_note(),
             earlier: &earlier.unwrap_or_default(),
             presentation,
             shortcut: native.shortcut.shortcut.filter(|_| active),
@@ -362,6 +400,19 @@ impl Ui {
             settings_enabled: self.state.is_some(),
         });
         self.count_down();
+        self.wait_for_silence();
+    }
+
+    /// The core publishes silence at once. It is worth a word only when it lasts.
+    fn wait_for_silence(&mut self) {
+        let meeting = self.state.as_ref().map(|state| &state.meeting);
+        let left = meeting.and_then(|it| meeting_text::until_silence(it, SystemTime::now()));
+        if let Some(native) = &mut self.native {
+            native.silence = left.map(|left| {
+                let run = sender(&native.app);
+                Timer::after(native.main, left, move || run(Command::SilenceLasts))
+            });
+        }
     }
 
     /// Counts the time in which the panel says that a meeting was saved and the user does nothing
@@ -372,10 +423,10 @@ impl Ui {
         };
         let meeting = self.state.as_ref().map(|state| &state.meeting);
         let saved = meeting.filter(|meeting| {
-            let outcome = meeting.outcome.as_ref().map(|outcome| outcome.kind);
+            let outcome = meeting.outcome.as_ref();
             meeting.phase == Phase::Idle
                 && meeting.problem.is_none()
-                && outcome == Some(OutcomeKind::Saved)
+                && outcome.is_some_and(meeting_text::is_complete)
         });
         let busy = native.panel.as_ref().is_none_or(LivePanel::has_attention);
         let paused = busy || self.panel.presentation != Presentation::Visible;
@@ -450,7 +501,15 @@ impl Ui {
                 if self.shortcut_taken {
                     self.register_shortcut();
                 }
+                if let Some(core) = &self.core {
+                    core.meeting_offered(); // the menu has Start
+                }
                 self.render(); // the menu says how long the meeting has been recording
+            }
+            Command::MenuCloses => {
+                if let Some(core) = &self.core {
+                    core.offer_ended();
+                }
             }
             Command::KeyboardChanged => {
                 if let Some(native) = &mut self.native {
@@ -460,7 +519,18 @@ impl Ui {
                 self.render();
             }
             Command::Start => {
-                self.meeting(tx, |core| core.start_meeting(sample::setup()));
+                let setup = match self.options.sound {
+                    Sound::MadeUp => sample::setup(),
+                    Sound::Real => MeetingSetup {
+                        title: "Meeting".into(), // no calendar knows a better one yet
+                        inputs: Inputs::Both,
+                    },
+                    Sound::None => {
+                        self.problems.no_inputs = true;
+                        return self.render();
+                    }
+                };
+                self.meeting(tx, |core| core.start_meeting(setup));
             }
             Command::Fix => self.open_fix(tx),
             Command::Dismiss(revision) => self.meeting(tx, |core| core.acknowledge(revision)),
@@ -475,7 +545,9 @@ impl Ui {
                     self.meeting(tx, |core| core.keep_recording(switch));
                 }
             }
+            Command::OpenNote => windows::open(self, tx, WindowId::Note),
             Command::Attention => self.count_down(),
+            Command::SilenceLasts => self.render(),
             Command::CountdownOver => match self.countdown.ended(Instant::now()) {
                 Some(revision) => self.meeting(tx, |core| core.acknowledge(revision)),
                 None => self.count_down(),
@@ -513,6 +585,8 @@ impl Ui {
                     self.switch_meeting(from, to, tx);
                 }
             }
+            SampleAction::BreakTranscript => self.sample.outage.set(true),
+            SampleAction::RepairTranscript => self.sample.outage.set(false),
         }
     }
 
@@ -534,6 +608,23 @@ impl Ui {
                 core.set_keep_audio(id, keep_audio)
             });
         }
+    }
+
+    /// Reads this note for the note window, or the newest one.
+    fn read_note(&self, note: Option<NoteId>) {
+        let (Some(saver), Some(app)) = (&self.saver, self.app.clone()) else {
+            return;
+        };
+        let read = move |core: &Core, _: &str| match note {
+            Some(note) => core.note(&note).map(Some),
+            None => core.notes().and_then(|notes| {
+                let newest = notes.first();
+                newest.map(|note| core.note(&note.id)).transpose()
+            }),
+        };
+        saver.save(read, move |note| {
+            app.update(move |ui, _| ui.note.opened(note));
+        });
     }
 
     fn save(

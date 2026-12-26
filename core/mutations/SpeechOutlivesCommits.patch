@@ -1,0 +1,16 @@
+Property: SpeechEndsWithCommits
+After a failed write the save waits for words that nobody can store.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -365,7 +365,9 @@
+ 
+     fn finalize_when_ready(&mut self, out: &mut Outbox) {
+         let saved = self.drained() && !self.awaits_words();
+-        let ready = self.settled() && (saved || !self.commits());
++        let end = self.capture.as_ref().and_then(|c| c.end.as_ref());
++        let speaks = end.is_some_and(|end| end.speech.is_some());
++        let ready = self.settled() && !speaks && (saved || !self.commits());
+         let cutoffs = ready.then(|| self.cutoffs());
+         if let Some(capture) = &mut self.capture
+             && let Some(end) = &mut capture.end

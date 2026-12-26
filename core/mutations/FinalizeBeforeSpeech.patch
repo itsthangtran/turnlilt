@@ -1,0 +1,14 @@
+Property: SaveWaitsForSpeech
+The final save does not wait for the last words.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -364,7 +364,7 @@
+     }
+ 
+     fn finalize_when_ready(&mut self, out: &mut Outbox) {
+-        let saved = self.drained() && !self.awaits_words();
++        let saved = self.drained();
+         let ready = self.settled() && (saved || !self.commits());
+         let cutoffs = ready.then(|| self.cutoffs());
+         if let Some(capture) = &mut self.capture

@@ -2,9 +2,9 @@
 
 [ADR-010](../decisions/README.md#adr-010-shared-rust-core-with-native-applications) and [ADR-011](../decisions/README.md#adr-011-typed-in-process-native-integration) define the target. Two preferences use the path that S00 proved: the panel position and the Hide shortcut. The Rust core also decides when the panel may show. The Rust core must run headless on macOS, Windows and Linux. Only the Mac application is in scope.
 
-The Mac app is written in Rust and calls the core's public API directly. [ADR-012](../decisions/README.md#adr-012-replace-the-swift-interface-with-rune) says what [Rune](https://github.com/anomalyco/rune) draws and what is AppKit. Only the sample meeting can record so far, with made-up sound. Recording a real call comes with the capture item of S02.
+The Mac app is written in Rust and calls the core's public API directly. [ADR-012](../decisions/README.md#adr-012-replace-the-swift-interface-with-rune) says what [Rune](https://github.com/anomalyco/rune) draws and what is AppKit. Start Meeting records the microphone and system audio of this Mac. Only the sample meeting uses made-up sound.
 
-Not decided: whether a thin Swift layer is needed for speech, which depends on the S03 comparison, and whether Rune stays if VoiceOver cannot learn the focus in an ordinary Rune window.
+Speech needs no Swift layer: the [comparison](../../plans/261215-1455-turnlilt/phase-01-s03-transcript.md#decision) chose an engine that runs in a helper process. Not decided: whether Rune stays if VoiceOver cannot learn the focus in an ordinary Rune window.
 
 Below, “native app” means that app and its adapters. The core depends on no interface, device or platform code.
 
@@ -13,13 +13,14 @@ Below, “native app” means that app and its adapters. The core depends on no 
 | Location | Responsibility |
 | --- | --- |
 | `core/crates/turnlilt-core` | Shared domain and application logic, persistence and platform-neutral requests. Builds and tests without a UI runtime, device or production provider. |
+| `core/crates/turnlilt-speech` | Local speech recognition behind the core's `Speech` operation. The model runs in a helper process, `turnlilt-speech-engine`, so that native code cannot crash the app. Depend on the core, never the reverse. No policy or storage. |
 | `apps/turnlilt` | The Mac app. Rune windows, and in `src/platform` the live panel, the menu bar item, the shortcut and every other call to macOS. No session rules or storage. |
 | `apps/macos/capture` | Rust adapter for the microphone and system audio. It writes frames straight into the core's audio ring. |
 | `apps/macos` | Scripts and Turnlilt Verify, the small Swift app that drives the Mac app from outside for the [journeys](../../.claude/skills/verify-turnlilt/SKILL.md). It is never shipped. |
 
 Hand-written `unsafe` is allowed only in `apps/turnlilt/src/platform` and `apps/macos/capture`, each time with its reason.
 
-Keep one Cargo workspace and lockfile at the repository root. The core is the only shared crate. The capture adapter belongs to the Mac application. The core depends on no bindings, GUI toolkits, native clients or platform implementations, even transitively. Native adapters implement operations defined by the core. A future client in another language goes through bindings and gets the same admission, authorization and ordering rules. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
+Keep one Cargo workspace and lockfile at the repository root. The core and its speech crate are the only shared crates. The capture adapter belongs to the Mac application. The core depends on no bindings, GUI toolkits, native clients or platform implementations, even transitively. Native adapters implement operations defined by the core. A future client in another language goes through bindings and gets the same admission, authorization and ordering rules. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
 
 ## Application lifetime
 
@@ -62,7 +63,7 @@ Rust returns a stable machine-readable code, typed safe fields and the request i
 ## Threading, ownership and shutdown
 
 - Native UI updates run on the UI thread. Submit commands without blocking it. Core state transitions are serialized, but disk, capture and model work must not block admission or Stop. Never call back synchronously while holding a state lock.
-- The core has three threads of its own. One owns the inputs, their deadlines and the reader of the audio rings, and never waits for the disk. One performs the store work of a recording in order. One wakes the clients, which then read the newest state. After Quit the app exits when the state says so, even if the disk hangs. The next launch recovers what was committed.
+- The core has three threads of its own. One owns the inputs, their deadlines and the reader of the audio rings, and never waits for the disk or for speech. It also keeps the live transcript, which it stores with the audio and shows at most four times a second. One performs the store work of a recording in order. One wakes the clients, which then read the newest state. After Quit the app exits when the state says so, even if the disk hangs. The next launch recovers what was committed. If one of the first two threads breaks, the core tells the inputs to close, says so in its state and lets the app exit. The indicator stays on until each input has confirmed. It never goes on showing Recording.
 - Borrowed input expires on return. Copy or transfer ownership only when work outlives the call. The allocating side provides the release operation. Each owned result or handle has one release path, including cancellation and failure. Convert recoverable failures to typed errors with safe context. Never unwind into a callback of macOS or include raw payloads in diagnostics.
 - Cancellation closes the relevant request gate before asking workers to stop. Follow [session cutoffs](session-lifecycle.md#stop-and-finalization) and [delivery uncertainty](disclosure.md#cancellation-and-delivery). Repeated Stop is safe. A late successful device open must close the device, not start a new recording.
 - On termination, stop admitting work, finalize active capture, detach subscriptions and drain or invalidate callbacks before releasing their targets and the core. On lost state, hide suggestions immediately, prevent new capture and close active inputs safely. Never fabricate Saved. A process crash requires recovery from committed data on relaunch.

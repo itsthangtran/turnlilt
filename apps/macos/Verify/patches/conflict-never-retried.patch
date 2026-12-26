@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -445,7 +445,7 @@
+@@ -495,7 +495,7 @@
                  self.save(Request::Placement, |core, id| core.save_panel_placement(id))
              }
              Command::MenuOpens => {
@@ -8,4 +8,4 @@
 +                if false {
                      self.register_shortcut();
                  }
-                 self.render(); // the menu says how long the meeting has been recording
+                 if let Some(core) = &self.core {

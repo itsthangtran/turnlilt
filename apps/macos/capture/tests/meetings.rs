@@ -98,7 +98,8 @@ fn two_devices_with_different_rates_record_in_real_time_and_save() {
     );
     thread::sleep(Duration::from_millis(2_300));
     let outcome = stop(&core);
-    assert_eq!(outcome.kind, OutcomeKind::Saved);
+    // All audio is there, but this core has no speech engine.
+    assert_eq!(outcome.kind, OutcomeKind::WordsMissing);
     drop(core);
     assert!(outcome.length > Duration::from_secs(2), "{outcome:?}");
     let [microphone, system_audio] = [
@@ -133,7 +134,7 @@ fn an_unplugged_device_is_shown_while_the_other_one_records() {
         s.meeting.inputs[0].state == InputState::Lost
     });
     thread::sleep(Duration::from_secs(1));
-    assert_eq!(stop(&core).kind, OutcomeKind::Saved);
+    assert_eq!(stop(&core).kind, OutcomeKind::WordsMissing);
     drop(core);
     let [microphone, system_audio] =
         ["mic", "system"].map(|source| kept(profile.path(), source, 48_000));

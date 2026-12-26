@@ -3,10 +3,10 @@ A partly saved meeting is shown as saved.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -736,7 +736,7 @@
-             title: session.details.title.clone(),
-             kind: match result {
+@@ -833,7 +833,7 @@
                  SaveResult::Complete => OutcomeKind::Saved,
+                 SaveResult::WordsMissing => OutcomeKind::WordsMissing,
+                 SaveResult::NothingTranscribed => OutcomeKind::NothingTranscribed,
 -                SaveResult::Partial => OutcomeKind::Incomplete,
 +                SaveResult::Partial => OutcomeKind::Saved,
                  SaveResult::Nothing => OutcomeKind::NotSaved,

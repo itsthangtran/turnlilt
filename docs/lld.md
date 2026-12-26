@@ -61,6 +61,22 @@ Compose the note locally from authorized session sections. Summarize each sessio
 | Audio and playback | Local media by session, with a track or timeline index and explicit retained, unavailable or deleted state. Seek by session-clock offset. The player must not substitute another meeting's recording on a missing file. |
 | `SummaryRevision` | Session ID, job ID, source transcript revision, output language, text and completion state. Only the current uncancelled job for that session, revision and language may publish atomically. Keep the previous completed revision on failure or cancellation. |
 
+### Showing a transcript
+
+The core says at any time whether speech can become text. The app never guesses it from the words.
+
+| State | Before Start | While a meeting records |
+| --- | --- | --- |
+| Loading | “Getting the transcript ready…”, without a warning sign | The same. Audio waits, so no words are lost. |
+| Ready | Nothing | The transcript |
+| Not working | A warning that Turnlilt cannot transcribe. Start still works. | A warning that there is no transcript right now and that recording continues. It goes away once the engine works. The gap stays in the note. |
+
+While Keep Audio is off, both warnings add that nothing, or nothing said now, would be kept.
+
+Opening the menu offers a meeting and loads the engine. Closing it without a Start ends the offer. The note names each source, not a person. Text that can still change looks lighter and is never stored. A gap stands where the words or the audio are missing. While the user reads further up, new text does not move the page.
+
+Every end that lost something shows a warning until the user dismisses it. If a note is left, it names each source with missing audio. If words are missing, the same line says what became of the audio: kept, kept for one source only, not kept, not found or deleted. The newest note can be opened after a restart.
+
 ### Ordering live decisions
 
 Use arrival order to determine what was knowable and meeting offsets to place evidence. Never expose a future revision during replay. A request captures the [current opportunity](conversation-intelligence.md#state-owned-by-the-session). A new answer or correction changes the issue version even within the same topic. Reject a result from an obsolete version even if cancellation loses the race. Do not increment the session generation for unrelated speech.

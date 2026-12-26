@@ -1,11 +1,19 @@
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use rune::{Env, QuitReason, Runtime};
-use turnlilt_core::Core;
+use turnlilt_capture_macos::{Report, Script};
+use turnlilt_core::audio::CaptureInput;
+use turnlilt_core::session::{Cutoff, Source};
+use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechSink, SpeechState};
+use turnlilt_core::{Core, Platform};
 
 use super::*;
-use crate::testing::{app_with_a_slow_switch, recording_app, recording_core, saved_ui, ui};
+use crate::sample_speech::Outage;
+use crate::testing::{
+    app, app_with_a_slow_switch, recording_app, recording_core, saved_ui, ui, until,
+};
 
 /// Every input is closed, and the store has everything that was recorded.
 fn assert_ended_well(core: Arc<Core>, profile: &std::path::Path, route: &str) {
@@ -143,6 +151,7 @@ fn a_problem_goes_once_its_page_of_system_settings_is_open() {
     // This core cannot record, so that Start fails.
     let core = Core::open(profile.path()).map(OpenCore::from);
     app.update(|ui, tx| {
+        ui.options.sound = Sound::Real; // the core below has no inputs at all
         ui.opened(core, tx);
         ui.run(Command::Start, tx);
     });
@@ -166,4 +175,149 @@ fn a_problem_goes_once_its_page_of_system_settings_is_open() {
         ui.run(Command::Fix, tx);
     });
     assert!(problem(&app).is_none() && app.state.refused.is_none());
+}
+
+#[test]
+fn a_menu_that_can_start_a_meeting_gets_the_engine_ready() {
+    let profile = tempfile::tempdir().unwrap();
+    let options = LaunchOptions {
+        profile: profile.path().to_owned(),
+        sound: Sound::MadeUp,
+    };
+    let opened = open_core(&options, Outage::default()).unwrap();
+    let core = opened.share();
+    let mut app = app(opened);
+    assert_eq!(core.state().speech, SpeechState::Loading, "nobody asked");
+    app.update(|ui, tx| ui.run(Command::MenuOpens, tx));
+    until(&core, |state| state.speech == SpeechState::Ready);
+}
+
+/// Its clock runs ahead, and it notices when the engine gives its memory back.
+struct Rests {
+    ahead: Arc<AtomicU64>,
+    released: Arc<AtomicBool>,
+}
+
+impl Platform for Rests {
+    fn input(&self, _: Source, report: Report) -> Box<dyn CaptureInput> {
+        turnlilt_capture_macos::synthetic(Script::default(), report)
+    }
+
+    fn now(&self) -> u64 {
+        turnlilt_capture_macos::now() + self.ahead.load(Ordering::Relaxed)
+    }
+
+    fn speech(&self) -> Option<Arc<dyn Speech>> {
+        Some(Arc::new(Resting(Arc::clone(&self.released))))
+    }
+}
+
+struct Resting(Arc<AtomicBool>);
+
+impl Speech for Resting {
+    fn prepare(&self, answer: SpeechAnswer) {
+        answer(true);
+    }
+
+    fn release(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    fn begin(&self, _: Generation, _: &[(Source, u32)], _: Option<&str>, _: SpeechSink) {}
+    fn feed(&self, _: Generation, _: Source, _: u64, _: bool, _: &[f32]) {}
+    fn end_input(&self, _: Generation, _: Cutoff) {}
+    fn stop(&self, _: Generation, _: &[Cutoff], _: Duration) {}
+}
+
+#[test]
+fn the_engine_rests_only_after_the_menu_closed_without_a_start() {
+    let profile = tempfile::tempdir().unwrap();
+    let (ahead, released) = <(Arc<AtomicU64>, Arc<AtomicBool>)>::default();
+    let platform = Rests {
+        ahead: Arc::clone(&ahead),
+        released: Arc::clone(&released),
+    };
+    let opened = OpenCore::from(Core::open_with(profile.path(), Arc::new(platform)).unwrap());
+    let core = opened.share();
+    let mut app = app(opened);
+    // Hours pass in at most this many looks.
+    let rests = |looks: u32| {
+        (0..looks).any(|_| {
+            ahead.fetch_add(120_000_000_000, Ordering::Relaxed);
+            core.woke();
+            std::thread::sleep(Duration::from_millis(5));
+            released.load(Ordering::Relaxed)
+        })
+    };
+    app.update(|ui, tx| ui.run(Command::MenuOpens, tx));
+    until(&core, |state| state.speech == SpeechState::Ready);
+    assert!(!rests(20), "the menu still offers a meeting");
+    app.update(|ui, tx| ui.run(Command::MenuCloses, tx));
+    assert!(rests(1000), "the engine keeps its memory");
+}
+
+#[test]
+fn a_changed_setting_does_not_count_for_the_running_meeting() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = recording_app(profile.path());
+    let core = app.state.core.as_ref().unwrap().share();
+    assert!(!app.state.keeps_audio());
+    core.set_keep_audio("test", KeepAudio::Days7).unwrap();
+    until(&core, |state| {
+        state.preferences.keep_audio == KeepAudio::Days7
+    });
+    app.update(|ui, tx| ui.refresh(tx));
+    assert!(!app.state.keeps_audio());
+}
+
+/// Notes which inputs the core asks for.
+struct Noting(Arc<Mutex<Vec<Source>>>);
+
+impl Platform for Noting {
+    fn input(&self, source: Source, report: Report) -> Box<dyn CaptureInput> {
+        self.0.lock().unwrap().push(source);
+        turnlilt_capture_macos::synthetic(Script::default(), report)
+    }
+
+    fn now(&self) -> u64 {
+        turnlilt_capture_macos::now()
+    }
+}
+
+#[test]
+fn only_start_opens_the_inputs_and_it_opens_both() {
+    for sound in [Sound::Real, Sound::None] {
+        let profile = tempfile::tempdir().unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let platform = Arc::new(Noting(Arc::clone(&asked)));
+        let core = Core::open_with(profile.path(), platform).map(OpenCore::from);
+        let mut app = Runtime::new(
+            ui(profile.path()),
+            |_, _| el(),
+            (100.0, 100.0),
+            Env::default(),
+        );
+        app.update(|ui, tx| {
+            ui.options.sound = sound;
+            ui.opened(core, tx);
+            ui.run(Command::MenuOpens, tx);
+            ui.run(Command::MenuCloses, tx);
+        });
+        let core = app.state.core.as_ref().unwrap().share();
+        assert_eq!(core.state().meeting.phase, Phase::Idle);
+        assert!(asked.lock().unwrap().is_empty(), "nobody clicked Start");
+        app.update(|ui, tx| ui.run(Command::Start, tx));
+        if sound == Sound::None {
+            assert_eq!(app.state.problem().as_deref(), Some(messages::NO_INPUTS));
+            assert_eq!(core.state().meeting.phase, Phase::Idle);
+            continue;
+        }
+        let state = until(&core, |state| state.meeting.phase == Phase::Recording);
+        let title = state.meeting.meeting.as_ref().unwrap().title.clone();
+        assert_eq!(title.as_str(), "Meeting");
+        let asked = asked.lock().unwrap();
+        for source in [Source::Microphone, Source::SystemAudio] {
+            assert!(asked.contains(&source), "{source:?}");
+        }
+    }
 }

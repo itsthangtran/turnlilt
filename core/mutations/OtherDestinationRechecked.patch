@@ -3,8 +3,8 @@ The second check is about another destination than the user confirmed.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -759,7 +759,9 @@
-         } else if result != SaveResult::Complete {
+@@ -810,7 +810,9 @@
+             // Something is wrong with the capture or the store. Late speech is not such a sign.
              self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
          } else {
 -            switch.step = SwitchStep::Rechecking(self.check_destination(&switch.destination));

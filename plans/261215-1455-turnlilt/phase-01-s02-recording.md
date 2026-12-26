@@ -30,7 +30,8 @@ Accepted 2026-12-25.
 - The two inputs stay on separate devices. Rust places each batch on the session clock by its host time.
 - Do not set `kAudioAggregateDeviceTapAutoStartKey`. With it, start waits for the first sound, so a quiet Mac would look like a failed open.
 - Mono: the mean of one or two channels, otherwise channel 0. There is no echo cancellation in S02.
-- macOS has no known public call that tells whether system audio is allowed. A probe taps only Turnlilt, muted, plays a 200 ms tone and looks for it. **Drop the probe if it misjudges once in 20 allowed or 20 denied runs.** Start then proceeds, and the app says “No system audio heard yet” after 10 s of digital zeros without naming a cause.
+- macOS has no known public call that tells whether system audio is allowed. Before a recording, a check taps only Turnlilt, muted, plays a signal far below hearing and looks for it. Zeros count only while the output and that tap both call back. If they do not within 5 s, the check answers that it could not test, and Start proceeds. **Drop the check if it misjudges once in 20 allowed or 20 denied runs.**
+- A recording tests nothing, because a test could wake or take over a wireless output and could end a good recording. Silence never ends it. After 60 s of exact zeros the app says “No sound from this Mac since 14:05”, with the time at which they began and without naming a cause, until the next sound. So permission withdrawn during a recording shows only as this hint, and what the other people say after that is missing from the recording.
 - *Unproven, first task in P6:* whether a device with only a tap keeps a running clock in silence and survives a change of output. If it needs a rebuild, report a gap and give up after 3 s.
 - *Unproven, before P6:* start the app under test so that macOS asks for Turnlilt, not for the terminal, and confirm that in the permission log. Never grant the terminal anything instead.
 
@@ -63,6 +64,10 @@ Also report copies per sample and the deepest queue.
 
 **Decision.** Every row must pass before capture merges. If one fails, fix the path and run the whole workload again. Do not change a limit to fit a result. Record the result here.
 
+**Result, 2026-12-26, three quiet rounds of commit `52042de`: failed.** The p99.9 of a push with 512 frames was 115, 107 and 107 µs against 50 µs. Every other row that a round measures passed, and the longest push took 132 µs. No round was discarded.
+
+The push was slow, not the test. The ring was filled with zeros, and the optimized build turned that into memory whose pages macOS supplies at their first use. So during the first ten seconds of a recording the callback itself waited for each new page of 16 KB, once in eight batches. On a quiet Mac the slowest of these took about 100 µs, on a busy one much less, which hid the fault. In a diagnosis the slowest ones ran on processors 0 and 1. That these are the efficiency cores is an assumption. The ring is now filled with other values, and a test counts the page faults of the callback, which does not depend on the load. Only an optimized build can fail it, and among other tests it can pass by mistake, so the CI also runs it optimized and on its own. The test thread already had the scheduling of an audio thread, and a round now fails if macOS refuses it. A review could not repeat the 100 µs for one page in a fast loop, so the timing stays open until three new quiet rounds on the finished S03 branch pass. S02 at commit `d219a5c` has the old ring and stays as it is, so this row counts as failed there. The fix is in commit `1e93391`.
+
 ## Limits
 
 | Limit | Value | Reason |
@@ -75,7 +80,7 @@ Also report copies per sample and the deepest queue.
 | Ring size | 10 s per source at the device rate, allocated at open | Outlasts an ordinary disk stall. About 4 MB at 96 kHz. |
 | Overflow | Drop the whole newest batch, count it and show a gap | Never block, never fill with silence. |
 | Commit interval | 1 s | A crash loses at most about 2 s. |
-| Microphone loss without a signal | No callback for 2 s | Not applied to system audio until P6 settles the quiet case. |
+| Microphone loss without a signal | No usable batch for 5 s after the start, then for 2 s between batches. A wireless microphone may start at once and deliver later, so the first wait equals the open deadline. | A quiet Mac may stop the callbacks of system audio. There, 2 s without one count only while another app plays: the device is rebuilt once and the input ends after 2 s more. P6 must confirm that a tap calls back while an app plays silence. |
 | Stop to inputs closed | ≤ 500 ms in 19 of 20 runs, and never past 2 s without the warning | The system's microphone sign should go out while the user is still looking. |
 | Stop to visible Saving | ≤ 100 ms, measured inside the app | Feels immediate. |
 | Switch check | 2 s | Local checks only. |

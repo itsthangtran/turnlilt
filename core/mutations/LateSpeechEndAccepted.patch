@@ -1,0 +1,18 @@
+Property: MissingWordsStayMissing
+A late answer makes a meeting without its last words look complete.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -526,6 +526,12 @@
+             Event::SpeechEnded { generation } => {
+                 if let Some(end) = self.capture_end(generation) {
+                     end.speech = None;
++                }
++                if let Some(outcome) = &mut self.outcome
++                    && outcome.generation == generation
++                    && outcome.kind == OutcomeKind::WordsMissing
++                {
++                    outcome.kind = OutcomeKind::Saved;
+                 }
+             }
+             Event::WriteFailed { generation } => self.write_failed(generation, now, gates),

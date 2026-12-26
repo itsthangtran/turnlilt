@@ -1,0 +1,486 @@
+//! What the user must learn, or never notice, when something goes wrong around a recording.
+
+use super::*;
+use crate::audio::InputProblem::Denied;
+use crate::session::{Access, InputCause, NoteId};
+use crate::{PanelState, media};
+
+const MIC: Source = Source::Microphone;
+const SYSTEM: Source = Source::SystemAudio;
+
+fn sql(profile: &TempDir, query: &str) -> Vec<String> {
+    stored(profile, query)
+}
+
+/// Records until the ring is full and audio was dropped. All that was accepted is committed.
+fn dropped_at_the_end(rig: &Rig) {
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    rig.play(&[MIC], SECOND);
+    let stuck = lock(&rig.core.store);
+    rig.play(&[MIC], 20 * SECOND);
+    drop(stuck);
+    rig.commit(&[MIC]);
+    let device = rig.device(MIC);
+    let device = lock(&device);
+    assert!(device.next > device.accepted.len() as u64);
+}
+
+#[test]
+fn audio_dropped_at_the_very_end_is_a_gap() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    dropped_at_the_end(&rig);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    let missing = &rig.core.state().meeting.outcome.clone().unwrap().missing;
+    assert!(
+        matches!(missing[..], [m] if m.source == MIC && !m.whole),
+        "{missing:?}"
+    );
+    drop(rig);
+    assert_eq!(sql(&profile, "SELECT reason FROM gaps"), ["overflow"]);
+}
+
+#[test]
+fn a_last_gap_that_cannot_be_stored_is_not_hidden() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    dropped_at_the_end(&rig);
+    lock(&rig.core.store).refuse("INSERT ON gaps");
+    assert_eq!(rig.stop().0, OutcomeKind::Incomplete);
+}
+
+#[test]
+fn a_second_meeting_begins_its_own_time_and_its_own_save() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    for _ in 0..2 {
+        rig.record(Inputs::Microphone);
+        rig.play(&[MIC], 2 * SECOND);
+        let (kind, length) = rig.stop();
+        assert_eq!(kind, OutcomeKind::Saved);
+        assert_close(length, 2 * SECOND);
+        rig.advance(100 * SECOND);
+    }
+    // The third saves nothing. What the second saved is not its own.
+    rig.record(Inputs::Microphone);
+    lock(&rig.core.store).fail_writes(true);
+    rig.play(&[MIC], SECOND);
+    assert_eq!(rig.finished(), (OutcomeKind::NotSaved, Duration::ZERO));
+}
+
+#[test]
+fn a_recording_that_the_store_cannot_begin_ends_at_once() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    lock(&rig.core.store).refuse("UPDATE ON sessions WHEN new.state = 'recording'");
+    rig.core
+        .start_meeting(setup("Weekly Sync", Inputs::Microphone));
+    // Nothing plays and no time passes, so no other write can fail.
+    assert_eq!(rig.finished().0, OutcomeKind::NotSaved);
+}
+
+#[test]
+fn a_lost_input_whose_gap_cannot_be_stored_ends_the_recording() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    rig.commit(&BOTH);
+    lock(&rig.core.store).refuse("INSERT ON gaps");
+    (lock(&rig.device(MIC)).report)(InputEvent::Ended(EndCause::DeviceGone));
+    assert_eq!(rig.finished().0, OutcomeKind::Incomplete);
+}
+
+#[test]
+fn an_input_lost_before_a_stop_is_stored_before_it() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    let stuck = lock(&rig.core.store);
+    // More than waits in memory, so the ring still holds audio of the lost input at Stop.
+    rig.play(&BOTH, 6 * SECOND);
+    (lock(&rig.device(MIC)).report)(InputEvent::Ended(EndCause::DeviceGone));
+    rig.until("lost", |s| s.meeting.inputs[0].state == InputState::Lost);
+    rig.play(&[SYSTEM], SECOND);
+    rig.core.stop_meeting();
+    thread::sleep(200 * MS);
+    drop(stuck);
+    assert_eq!(rig.finished().0, OutcomeKind::Saved);
+    drop(rig);
+    let gaps = "SELECT source || reason || start_frame FROM gaps";
+    assert_eq!(sql(&profile, gaps), ["micdevice288000"]);
+}
+
+#[test]
+fn sleep_ends_the_recording_and_says_why() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, SECOND);
+    rig.core.sleeping();
+    rig.finished();
+    drop(rig);
+    assert_eq!(sql(&profile, "SELECT end_reason FROM sessions"), ["slept"]);
+}
+
+#[test]
+fn a_note_that_is_gone_is_named_as_the_reason() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let again = setup("Weekly Sync", Inputs::Microphone);
+    rig.core.resume_meeting(NoteId([7; 16]), again);
+    let state = rig.until("blocked", |s| s.meeting.problem.is_some());
+    let blocker = Blocker::PlaceMissing;
+    assert_eq!(state.meeting.problem, Some(Problem::NotStarted { blocker }));
+}
+
+/// Leaves one kept file behind, made in the first seconds of the clock.
+fn kept_file(profile: &TempDir) -> std::path::PathBuf {
+    let rig = Rig::open(profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    rig.play(&[MIC], SECOND);
+    rig.stop();
+    let mut files = fs::read_dir(profile.path().join(MEDIA_DIR)).unwrap();
+    files.next().unwrap().unwrap().path()
+}
+
+#[test]
+fn due_audio_is_deleted_at_launch() {
+    let profile = TempDir::new().unwrap();
+    let file = kept_file(&profile);
+    let rig = Rig::open_later(profile.path(), None, 8 * 24 * HOUR);
+    rig.wait("deleted", || !file.exists());
+}
+
+#[test]
+fn due_audio_is_deleted_when_the_mac_wakes() {
+    let profile = TempDir::new().unwrap();
+    let file = kept_file(&profile);
+    let rig = Rig::open_later(profile.path(), None, 7 * 24 * HOUR - HOUR / 2);
+    // The first run ends before the time comes. The next one would be half an hour too late.
+    rig.after(MS, "first run", |_| lock(&rig.sim.breaks).is_none());
+    thread::sleep(50 * MS);
+    assert!(file.exists());
+    rig.advance(HOUR * 3 / 4);
+    rig.wait("deleted", || !file.exists());
+}
+
+#[test]
+fn a_limit_ends_exactly_when_it_should() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let opens = None;
+    rig.script(MIC, Script { opens, ..WORKS });
+    rig.core.start_meeting(setup("Weekly Sync", Inputs::Both));
+    // Both limits run once the core has heard of the other input.
+    rig.until("open", |s| {
+        let mut inputs = s.meeting.inputs.iter();
+        inputs.any(|input| input.state == InputState::Open)
+    });
+    rig.advance(OPEN_DEADLINE - MS);
+    thread::sleep(50 * MS);
+    assert_eq!(rig.core.state().meeting.phase, Phase::Preparing);
+    rig.advance(MS);
+    rig.until("recording", |s| s.meeting.phase == Phase::Recording);
+}
+
+#[test]
+fn an_answer_that_came_in_time_counts_although_the_core_was_late() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    let stuck = lock(&rig.core.store);
+    rig.play(&[MIC], SECOND / 2);
+    rig.core.stop_meeting();
+    rig.until("closed", |s| !s.meeting.indicator);
+    // The session thread stands still while the last commit is answered and the deadline passes.
+    let machine = lock(&rig.core.shared().machine);
+    (lock(&rig.device(MIC)).report)(InputEvent::Ended(EndCause::DeviceGone));
+    thread::sleep(20 * MS);
+    rig.core.woke(); // waits in front of the answer
+    drop(stuck);
+    rig.wait("committed", || {
+        lock(&rig.core.store).committed(MIC.into()) == RATE / 2
+    });
+    rig.advance(DRAIN_DEADLINE);
+    drop(machine);
+    assert_eq!(rig.finished().0, OutcomeKind::Saved);
+}
+
+#[test]
+fn a_late_answer_does_not_count_for_a_newer_switch() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Microphone);
+    let destination = Destination {
+        kind: SwitchKind::Meeting,
+        setup: setup("Design Review", Inputs::Microphone),
+    };
+    let check = None;
+    rig.script(MIC, Script { check, ..WORKS });
+    let asked = |checks| {
+        rig.core.switch_meeting(Generation(1), destination.clone());
+        rig.wait("asked", || lock(&rig.sim.room).unanswered.len() == checks);
+    };
+    asked(1);
+    let state = rig.after(SECOND, "too late", |s| s.meeting.problem.is_some());
+    rig.core.acknowledge(state.meeting.revision);
+    asked(2);
+    let mut reports = std::mem::take(&mut lock(&rig.sim.room).unanswered);
+    reports[0](InputEvent::Checked(Ok(InputAccess::Works)));
+    // A question to the user does not make the check of a switch longer.
+    reports[1](InputEvent::NeedsAccess);
+    reports[1](InputEvent::Checked(Err(Denied)));
+    let state = rig.until("answered", |s| s.meeting.switch.is_none());
+    let Some(Problem::SwitchBlocked { blocker, .. }) = &state.meeting.problem else {
+        panic!("{state:?}");
+    };
+    assert_eq!(*blocker, Blocker::PermissionDenied { source: MIC });
+    assert_eq!(state.meeting.generation, Generation(1));
+}
+
+#[test]
+fn a_permission_that_is_gone_at_the_start_is_named() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    let opens = Some(Err(Denied));
+    rig.script(MIC, Script { opens, ..WORKS });
+    let state = rig.record(Inputs::Both);
+    let cause = Some(InputCause::NotOpened(Denied));
+    let input = state.meeting.inputs[0];
+    assert_eq!((input.state, input.cause), (InputState::Missing, cause));
+    rig.play(&[SYSTEM], SECOND);
+    (lock(&rig.device(SYSTEM)).report)(InputEvent::Ended(EndCause::NoCallbacks));
+    rig.finished();
+    let inputs = rig.core.state().meeting.outcome.clone().unwrap().inputs;
+    let ended = Some(InputCause::Ended(EndCause::NoCallbacks));
+    assert_eq!([inputs[0].cause, inputs[1].cause], [cause, ended]);
+    assert_eq!(inputs[1].overloads, OVERLOADS);
+
+    // Alone, it is the reason why nothing began.
+    rig.core
+        .start_meeting(setup("Weekly Sync", Inputs::Microphone));
+    let state = rig.until("blocked", |s| s.meeting.problem.is_some());
+    let blocker = Blocker::PermissionDenied { source: MIC };
+    assert_eq!(state.meeting.problem, Some(Problem::NotStarted { blocker }));
+}
+
+#[test]
+fn a_check_that_waits_for_access_says_so_and_goes_on() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let check = None;
+    rig.script(SYSTEM, Script { check, ..WORKS });
+    rig.core.start_meeting(setup("Weekly Sync", Inputs::Both));
+    rig.wait("asked", || !lock(&rig.sim.room).unanswered.is_empty());
+    let mut report = lock(&rig.sim.room).unanswered.remove(0);
+    report(InputEvent::NeedsAccess);
+    let access = |s: &State| {
+        let inputs = s.meeting.inputs.iter();
+        inputs.map(|input| input.access).collect::<Vec<_>>()
+    };
+    let works = Some(Access::Works);
+    let state = rig.until("told", |s| access(s) == [works, Some(Access::Needed)]);
+    assert_eq!(state.meeting.phase, Phase::Preparing);
+    assert_eq!(state.meeting.problem, None);
+    report(InputEvent::Checked(Ok(InputAccess::Unknown)));
+    let state = rig.until("recording", |s| s.meeting.phase == Phase::Recording);
+    assert_eq!(access(&state), [works, Some(Access::Unknown)]);
+}
+
+#[test]
+fn silence_is_told_with_its_time_and_is_never_a_failure() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Both);
+    let began = SimPlatform(Arc::clone(&rig.sim)).wall();
+    let since = Some(rig.sim.now());
+    let device = rig.device(SYSTEM);
+    let silent = |since| (lock(&device).report)(InputEvent::Silent { since });
+    rig.play(&BOTH, 5 * SECOND);
+    silent(since);
+    let state = rig.until("silent", |s| s.meeting.silent_since.is_some());
+    assert_eq!(state.meeting.silent_since, Some(began));
+    assert_eq!(state.meeting.problem, None);
+    silent(None);
+    rig.until("sound", |s| s.meeting.silent_since.is_none());
+    silent(since);
+    rig.until("silent", |s| s.meeting.silent_since.is_some());
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    let state = rig.core.state();
+    assert_eq!(state.meeting.silent_since, None);
+    assert_eq!(state.meeting.outcome.as_ref().unwrap().missing, []);
+}
+
+#[test]
+fn a_microphone_that_lost_its_access_is_missing_from_that_moment() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, 2 * SECOND);
+    let since = rig.sim.now();
+    rig.play(&BOTH, SECOND);
+    let cause = EndCause::AccessLost { since };
+    (lock(&rig.device(MIC)).report)(InputEvent::Ended(cause));
+    rig.until("lost", |s| s.meeting.inputs[0].state == InputState::Lost);
+    rig.play(&[SYSTEM], SECOND);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    let missing = rig.core.state().meeting.outcome.clone().unwrap().missing;
+    assert_eq!((missing.len(), missing[0].source), (1, MIC));
+    assert_close(missing[0].length, 2 * SECOND);
+    drop(rig);
+    let gaps = "SELECT source || reason || start_frame || '/' || (start_ns / 1000000) FROM gaps";
+    assert_eq!(sql(&profile, gaps), ["micdevice96000/2000"]);
+}
+
+#[test]
+fn a_broken_thread_ends_the_recording_openly_and_lets_the_app_exit() {
+    for thread in ["turnlilt-session", "turnlilt-store"] {
+        for quits_first in [false, true] {
+            let profile = TempDir::new().unwrap();
+            let rig = Rig::open(&profile);
+            rig.keep_audio();
+            rig.record(Inputs::Both);
+            rig.play(&BOTH, SECOND);
+            rig.commit(&BOTH);
+            let stuck = quits_first.then(|| lock(&rig.core.store));
+            *lock(&rig.sim.breaks) = Some(thread);
+            if quits_first {
+                rig.core.quit();
+            }
+            rig.advance(2 * HOUR);
+            drop(stuck);
+            let destination = Destination {
+                kind: SwitchKind::Meeting,
+                setup: setup("Design Review", Inputs::Both),
+            };
+            // The store thread breaks at its hourly work, the session thread at a check.
+            if thread == "turnlilt-session" {
+                rig.core.switch_meeting(Generation(1), destination);
+            }
+            // After Quit the app may exit even before that, while the save still waits for the disk.
+            let state = rig.until(thread, |s| s.broken);
+            assert_eq!(state.meeting.phase, Phase::Idle);
+            assert!(!state.meeting.can_start);
+            rig.released();
+            rig.until("closed", |s| !s.meeting.indicator);
+            for source in BOTH {
+                let push = lock(&rig.device(source)).batch(BATCH, rig.sim.now());
+                assert_eq!(push, Push::Refused);
+            }
+            if !quits_first {
+                assert!(!state.may_exit);
+                rig.core.quit();
+            }
+            rig.until("may exit", |s| s.may_exit);
+            drop(rig);
+            if !quits_first {
+                let state = Rig::open(&profile).core.state();
+                let [Recovered { length, .. }] = state.recovered[..] else {
+                    panic!("{state:?}");
+                };
+                assert_close(length, SECOND);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_core_that_breaks_while_nothing_records_starts_nothing_more() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    assert!(rig.core.state().meeting.can_start);
+    *lock(&rig.sim.breaks) = Some("turnlilt-store");
+    rig.advance(2 * HOUR);
+    let state = rig.until("broken", |s| s.broken);
+    assert!(!state.meeting.can_start && !state.meeting.indicator);
+}
+
+#[test]
+fn the_level_goes_at_stop_also_while_the_disk_is_slow() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    let stuck = lock(&rig.core.store);
+    // More than may wait in memory, so that some is still in the ring at Stop.
+    rig.play(&[MIC], 6 * SECOND);
+    rig.wait("a level", || rig.core.microphone_level().is_some());
+    rig.core.stop_meeting();
+    rig.wait("no level", || rig.core.microphone_level().is_none());
+    assert_eq!(rig.core.state().meeting.phase, Phase::Stopping);
+    drop(stuck);
+    assert_eq!(rig.finished().0, OutcomeKind::Saved);
+}
+
+#[test]
+fn a_broken_core_keeps_the_indicator_until_the_input_is_closed() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let closes = false;
+    rig.script(MIC, Script { closes, ..WORKS });
+    rig.record(Inputs::Both);
+    *lock(&rig.sim.breaks) = Some("turnlilt-store");
+    rig.advance(2 * HOUR);
+    let state = rig.until("broken", |s| s.broken);
+    assert!(state.meeting.indicator, "nobody knows that it is closed");
+    rig.released();
+    thread::sleep(20 * MS);
+    assert!(rig.core.state().meeting.indicator);
+    (lock(&rig.device(MIC)).report)(InputEvent::Closed { overloads: 0 });
+    rig.until("closed", |s| !s.meeting.indicator);
+    rig.core.quit();
+    rig.until("may exit", |s| s.may_exit);
+}
+
+#[test]
+fn a_switch_tests_no_access_while_the_meeting_records() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Both);
+    let checks = rig.sim.checks.load(Ordering::SeqCst);
+    let destination = Destination {
+        kind: SwitchKind::Meeting,
+        setup: setup("Design Review", Inputs::Both),
+    };
+    rig.core.switch_meeting(Generation(1), destination);
+    rig.until("switched", |s| {
+        s.meeting.generation == Generation(2) && s.meeting.phase == Phase::Recording
+    });
+    assert!(!rig.sim.tested.load(Ordering::SeqCst));
+    // The next meeting tests before it opens its inputs.
+    assert_eq!(rig.sim.checks.load(Ordering::SeqCst), checks + 2);
+}
+
+#[test]
+fn a_media_folder_that_cannot_be_read_is_told() {
+    let profile = TempDir::new().unwrap();
+    drop(Rig::open(&profile));
+    fs::write(profile.path().join(media::MEDIA_DIR), "").unwrap();
+    assert_eq!(Rig::open(&profile).core.state().media_problems, 1);
+}
+
+#[test]
+fn an_older_panel_never_replaces_a_newer_one() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let mut state = (*rig.core.state()).clone();
+    let panel = |revision, presentation| PanelState {
+        presentation,
+        warning: None,
+        revision,
+    };
+    let newer = panel(9, Presentation::Visible);
+    state.show_panel(newer);
+    state.show_panel(panel(8, Presentation::HiddenByUser));
+    assert_eq!(state.panel, newer);
+}

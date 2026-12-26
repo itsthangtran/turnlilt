@@ -4,7 +4,7 @@
 #
 #   apps/macos/scripts/verify.sh doctor              # read-only check of this Mac and the last build
 #   apps/macos/scripts/verify.sh build               # build and sign both apps
-#   apps/macos/scripts/verify.sh run                 # build, run the core, capture and app tests, then every journey
+#   apps/macos/scripts/verify.sh run                 # build, run the core, speech, capture and app tests, then every journey
 #   apps/macos/scripts/verify.sh run <name...>       # build, then run the named journeys
 #   apps/macos/scripts/verify.sh faults [name...]    # prove that the tests and journeys catch planted faults
 #   apps/macos/scripts/verify.sh self-test           # prove that cleanup, capture and count checks work

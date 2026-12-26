@@ -3,19 +3,13 @@ The drain deadline does not end the save.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -855,15 +855,11 @@
+@@ -970,9 +970,6 @@
              }
-             _ => {}
-         }
--        let commits = session.commits();
-         if let Some(capture) = &mut session.capture
-             && let Some(end) = &mut capture.end
-             && end.drain == operation
-         {
-             end.drain_deadline_passed = true;
--            if commits {
--                session.end_commits(&mut self.out);
--            }
+             if end.drain == operation {
+                 end.drain_deadline_passed = true;
+-                if late {
+-                    session.end_commits(&mut self.out);
+-                }
+             }
          }
      }
- 

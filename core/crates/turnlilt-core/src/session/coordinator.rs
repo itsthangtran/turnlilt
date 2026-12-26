@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use super::types::*;
 use crate::PanelEvent;
+use crate::audio::{EndCause, InputProblem};
 
 /// The one state machine that admits capture. See the [module](super) for how to drive it.
 #[cfg_attr(test, derive(Clone))]
@@ -113,6 +114,8 @@ struct CaptureEnd {
     reason: EndReason,
     drain: OperationId,
     drain_deadline_passed: bool,
+    /// The deadline of the last words, while they may still come.
+    speech: Option<OperationId>,
     finalize: Option<OperationId>,
 }
 
@@ -123,6 +126,10 @@ struct Input {
     handle: Handle,
     /// Why the meeting has a gap here.
     gap: Option<InputState>,
+    cause: Option<InputCause>,
+    access: Option<Access>,
+    silent_since: Option<SystemTime>,
+    overloads: u32,
     /// Set when the gate closed, or at the start of recording for an input that is not open.
     cutoff: Option<u64>,
     committed: u64,
@@ -212,6 +219,16 @@ impl Input {
             _ => InputState::Closed,
         })
     }
+
+    fn status(&self) -> InputStatus {
+        InputStatus {
+            source: self.source,
+            state: self.state(),
+            cause: self.cause,
+            access: self.access,
+            overloads: self.overloads,
+        }
+    }
 }
 
 impl Session {
@@ -244,6 +261,12 @@ impl Session {
     fn drained(&self) -> bool {
         let done = |input: &Input| input.cutoff == Some(input.committed);
         self.inputs.iter().all(done)
+    }
+
+    /// Speech may still answer, and the store may still take the answer.
+    fn awaits_words(&self) -> bool {
+        let end = self.capture.as_ref().and_then(|c| c.end.as_ref());
+        self.commits() && end.is_some_and(|end| end.speech.is_some())
     }
 
     /// Leaves nothing in the store of an attempt that never recorded.
@@ -307,15 +330,18 @@ impl Session {
         let Some(capture) = &mut self.capture else {
             return;
         };
-        let drain = out.operation();
+        let (drain, speech) = (out.operation(), out.operation());
         capture.end = Some(CaptureEnd {
             at: now,
             reason,
             drain,
             drain_deadline_passed: false,
+            speech: Some(speech),
             finalize: None,
         });
+        out.deadline(drain, DRAIN_DEADLINE);
         if capture.commits {
+            out.deadline(speech, reason.speech_deadline());
             out.push(Effect::Drain {
                 generation: self.generation,
                 session: capture.saved.session,
@@ -324,7 +350,6 @@ impl Session {
                 reason,
             });
         }
-        out.deadline(drain, DRAIN_DEADLINE);
     }
 
     /// Gives up on whatever is not committed yet.
@@ -339,7 +364,8 @@ impl Session {
     }
 
     fn finalize_when_ready(&mut self, out: &mut Outbox) {
-        let ready = self.settled() && (self.drained() || !self.commits());
+        let saved = self.drained() && !self.awaits_words();
+        let ready = self.settled() && (saved || !self.commits());
         let cutoffs = ready.then(|| self.cutoffs());
         if let Some(capture) = &mut self.capture
             && let Some(end) = &mut capture.end
@@ -398,6 +424,7 @@ impl Coordinator {
                 inputs: Vec::new(),
                 indicator: false,
                 can_start: true,
+                silent_since: None,
                 problem: None,
                 outcome: None,
                 switch: None,
@@ -429,7 +456,14 @@ impl Coordinator {
                 // Cancelled as by Stop, not dropped because the meeting ended by a fault.
                 self.switch = None;
                 for source in Source::ALL {
-                    self.lose_input(self.last_generation, source, EndReason::Slept, now, gates);
+                    self.lose_input(
+                        self.last_generation,
+                        source,
+                        None,
+                        EndReason::Slept,
+                        now,
+                        gates,
+                    );
                 }
                 self.stop(EndReason::Slept, now, gates);
             }
@@ -441,15 +475,42 @@ impl Coordinator {
             }
             Event::InputsChecked { operation, result } => self.inputs_checked(operation, result),
             Event::Prepared { operation, result } => self.prepared(operation, result),
-            Event::OpenAnswered { operation, opened } => self.open_answered(operation, opened),
-            Event::Closed { operation } => {
+            Event::OpenAnswered { operation, result } => self.open_answered(operation, result),
+            Event::Closed {
+                operation,
+                overloads,
+            } => {
                 let waiting = [Handle::Closing(operation), Handle::Unconfirmed(operation)];
                 if let Some(input) = self.input(waiting) {
                     input.handle = Handle::Closed;
+                    input.overloads = overloads;
                 }
             }
-            Event::InputEnded { generation, source } => {
-                self.lose_input(generation, source, EndReason::InputsLost, now, gates);
+            Event::Access {
+                generation,
+                source,
+                access,
+            } => {
+                if let Some(input) = self.input_of(generation, source) {
+                    input.access = Some(access);
+                }
+            }
+            Event::Silent {
+                generation,
+                source,
+                since,
+            } => {
+                if let Some(input) = self.input_of(generation, source) {
+                    input.silent_since = since;
+                }
+            }
+            Event::InputEnded {
+                generation,
+                source,
+                cause,
+            } => {
+                let reason = EndReason::InputsLost;
+                self.lose_input(generation, source, Some(cause), reason, now, gates);
             }
             Event::Committed {
                 generation,
@@ -462,12 +523,19 @@ impl Coordinator {
                     input.committed = input.committed.max(through);
                 }
             }
+            Event::SpeechEnded { generation } => {
+                if let Some(end) = self.capture_end(generation) {
+                    end.speech = None;
+                }
+            }
             Event::WriteFailed { generation } => self.write_failed(generation, now, gates),
             Event::Finalized {
                 operation,
                 result,
                 length,
-            } => self.finalized(operation, result, length),
+                audio,
+                missing,
+            } => self.finalized(operation, result, length, audio, missing),
             Event::DestinationChecked { operation, result } => {
                 self.destination_checked(operation, result, now, gates);
             }
@@ -529,6 +597,10 @@ impl Coordinator {
             source,
             handle: Handle::None,
             gap: None,
+            cause: None,
+            access: None,
+            silent_since: None,
+            overloads: 0,
             cutoff: None,
             committed: 0,
         };
@@ -636,7 +708,7 @@ impl Coordinator {
         }
     }
 
-    fn open_answered(&mut self, operation: OperationId, opened: bool) {
+    fn open_answered(&mut self, operation: OperationId, result: Result<(), InputProblem>) {
         let preparing = self
             .session
             .as_ref()
@@ -648,8 +720,9 @@ impl Coordinator {
         let Some(input) = inputs.find(|input| waiting.contains(&input.handle)) else {
             return;
         };
-        if !opened {
+        if let Err(problem) = result {
             input.handle = Handle::Failed;
+            input.cause = Some(InputCause::NotOpened(problem));
             input.gap = Some(InputState::Missing);
         } else if input.handle == waiting[0] && preparing == Some(input.generation) {
             input.handle = Handle::Open;
@@ -682,6 +755,7 @@ impl Coordinator {
         &mut self,
         generation: Generation,
         source: Source,
+        cause: Option<EndCause>,
         reason: EndReason,
         now: SystemTime,
         gates: &mut dyn Gates,
@@ -693,6 +767,7 @@ impl Coordinator {
         let Some(input) = session.inputs.iter_mut().find(open) else {
             return;
         };
+        input.cause = cause.map(InputCause::Ended);
         if session.stage != Stage::Recording {
             input.gap = Some(InputState::Missing);
             input.close(&mut self.out);
@@ -731,7 +806,14 @@ impl Coordinator {
         }
     }
 
-    fn finalized(&mut self, operation: OperationId, result: SaveResult, length: Duration) {
+    fn finalized(
+        &mut self,
+        operation: OperationId,
+        result: SaveResult,
+        length: Duration,
+        audio: KeptAudio,
+        missing: Vec<MissingAudio>,
+    ) {
         let Some(session) = &mut self.session else {
             return;
         };
@@ -749,17 +831,23 @@ impl Coordinator {
             title: session.details.title.clone(),
             kind: match result {
                 SaveResult::Complete => OutcomeKind::Saved,
+                SaveResult::WordsMissing => OutcomeKind::WordsMissing,
+                SaveResult::NothingTranscribed => OutcomeKind::NothingTranscribed,
                 SaveResult::Partial => OutcomeKind::Incomplete,
                 SaveResult::Nothing => OutcomeKind::NotSaved,
             },
             length,
+            audio,
+            missing,
+            inputs: session.inputs.iter().map(Input::status).collect(),
         });
         let Some(mut switch) = self.switch.take() else {
             return;
         };
         if let Some(source) = self.possibly_open() {
             self.next_not_started(switch.destination, Blocker::InputMayBeOpen { source });
-        } else if result != SaveResult::Complete {
+        } else if matches!(result, SaveResult::Partial | SaveResult::Nothing) {
+            // Something is wrong with the capture or the store. Late speech is not such a sign.
             self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
         } else {
             switch.step = SwitchStep::Rechecking(self.check_destination(&switch.destination));
@@ -871,14 +959,20 @@ impl Coordinator {
             }
             _ => {}
         }
-        let commits = session.commits();
+        // What is committed already stays complete, while the last words are still to come.
+        let late = session.commits() && !session.drained();
         if let Some(capture) = &mut session.capture
             && let Some(end) = &mut capture.end
-            && end.drain == operation
         {
-            end.drain_deadline_passed = true;
-            if commits {
-                session.end_commits(&mut self.out);
+            if end.speech.take_if(|speech| *speech == operation).is_some() {
+                let generation = session.generation;
+                self.out.push(Effect::EndWords { generation });
+            }
+            if end.drain == operation {
+                end.drain_deadline_passed = true;
+                if late {
+                    session.end_commits(&mut self.out);
+                }
             }
         }
     }
@@ -934,8 +1028,11 @@ impl Coordinator {
             if let Some(gone) = gone
                 && (session.switched || !remaining)
             {
-                let source = gone.source;
-                session.stage = Stage::GivenUp(Blocker::DidNotOpen { source });
+                let problem = match gone.cause {
+                    Some(InputCause::NotOpened(problem)) => problem,
+                    _ => InputProblem::Failed,
+                };
+                session.stage = Stage::GivenUp(Blocker::new(problem, gone.source));
                 session.close_open_inputs(&mut self.out);
             } else if !session.inputs.iter().any(waits)
                 && let Setup::Saved(saved) = session.setup
@@ -951,13 +1048,14 @@ impl Coordinator {
         }
     }
 
-    /// The close and drain limits are met or have passed.
+    /// The close, drain and speech limits are met or have passed.
     fn may_exit(&self) -> bool {
         let Some(session) = &self.session else {
             return true;
         };
         let end = session.capture.as_ref().and_then(|c| c.end.as_ref());
-        let saved = session.stage == Stage::Ended || end.is_some_and(|e| e.drain_deadline_passed);
+        let overdue = end.is_some_and(|e| e.drain_deadline_passed) && !session.awaits_words();
+        let saved = session.stage == Stage::Ended || overdue;
         saved && !self.inputs().any(|input| input.handle.in_use())
     }
 
@@ -974,6 +1072,16 @@ impl Coordinator {
         self.session
             .as_mut()
             .filter(|session| session.generation == generation)
+    }
+
+    fn input_of(&mut self, generation: Generation, source: Source) -> Option<&mut Input> {
+        let session = self.current(generation)?;
+        session.inputs.iter_mut().find(|i| i.source == source)
+    }
+
+    fn capture_end(&mut self, generation: Generation) -> Option<&mut CaptureEnd> {
+        let session = self.current(generation)?;
+        session.capture.as_mut()?.end.as_mut()
     }
 
     /// The inputs of every session, older ones first.
@@ -1024,6 +1132,7 @@ impl Coordinator {
                 .inputs()
                 .any(|input| input.handle.in_use() || input.handle.may_be_open()),
             can_start: self.can_start(),
+            silent_since: None,
             problem: self.visible_problem(),
             outcome: self.outcome.clone(),
             switch: self.switch.as_ref().map(|switch| PendingSwitch {
@@ -1051,11 +1160,9 @@ impl Coordinator {
                 },
                 started_at: session.capture.as_ref().map(|capture| capture.started_at),
             });
-            let status = |input: &Input| InputStatus {
-                source: input.source,
-                state: input.state(),
-            };
-            state.inputs = session.inputs.iter().map(status).collect();
+            state.inputs = session.inputs.iter().map(Input::status).collect();
+            let mut open = session.inputs.iter().filter(|i| i.handle == Handle::Open);
+            state.silent_since = open.find_map(|input| input.silent_since);
         }
         if state != self.state {
             state.revision += 1;

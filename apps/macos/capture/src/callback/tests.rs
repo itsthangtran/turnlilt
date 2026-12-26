@@ -13,7 +13,7 @@ fn input() -> (Registration, Consumer, Gate) {
     let (producer, consumer, gate) = audio_port(RATE).unwrap();
     gate.open();
     (
-        Registration::new(producer).expect("a free slot"),
+        Registration::new(producer, RATE).expect("a free slot"),
         consumer,
         gate,
     )
@@ -156,7 +156,7 @@ fn a_callback_never_uses_the_heap() {
     let ((), calls) = heap::calls(|| {
         // The ring takes 156 of these. The rest is dropped.
         for index in 0..400 {
-            deliver(&input, &mut samples, index * 512, index);
+            deliver(input.client(), &mut samples, index * 512, index);
         }
         call(input.client(), &[(2, &[0.5; 512])], |time| {
             time.mSampleTime = 1e6
@@ -164,9 +164,9 @@ fn a_callback_never_uses_the_heap() {
         let cutoff = gate.close();
         assert_eq!(cutoff.accepted, 156 * 512);
         assert_eq!(cutoff.tail.map(|tail| tail.dropped), Some(244 * 512 + 256));
-        deliver(&input, &mut samples, 2_000_000, 0);
+        deliver(input.client(), &mut samples, 2_000_000, 0);
         input.release_fully();
-        deliver(&input, &mut samples, 3_000_000, 0);
+        deliver(input.client(), &mut samples, 3_000_000, 0);
     });
     // Releasing the producer frees nothing yet, because the gate still holds the ring.
     assert_eq!(calls, 0);
@@ -326,5 +326,52 @@ fn a_reused_slot_knows_nothing_of_the_frames_before() {
             assert_eq!(input.take_signals(), 0, "{frame}");
         }
         input.release_fully();
+    }
+}
+
+#[test]
+fn only_a_sample_that_is_not_zero_counts_as_sound() {
+    let input = Registration::listener().expect("a free slot");
+    let before = input.last_sound();
+    let mut silence = [0.0; 512];
+    silence[7] = -0.0;
+    call(input.client(), &[(1, &silence)], |_| {});
+    call(input.client(), &[], |_| {});
+    assert_eq!(input.last_sound(), before);
+    assert!(input.last_callback() >= before);
+    silence[511] = f32::MIN_POSITIVE;
+    call(input.client(), &[(1, &[0.0; 512]), (1, &silence)], |_| {});
+    assert!(input.last_sound() > before);
+}
+
+#[test]
+fn the_signal_is_quiet_and_continuous_on_every_channel() {
+    let input = Registration::listener().expect("a free slot");
+    // SAFETY: a time stamp is plain numbers.
+    let mut time: AudioTimeStamp = unsafe { std::mem::zeroed() };
+    let mut played = Vec::new();
+    for batch in 0..4 {
+        time.mSampleTime = f64::from(batch) * 100.0;
+        let mut samples = [0.0_f32; 200];
+        let mut list = AudioBufferList {
+            mNumberBuffers: 1,
+            mBuffers: [AudioBuffer {
+                mNumberChannels: 2,
+                mDataByteSize: size_of_val(&samples) as u32,
+                mData: samples.as_mut_ptr().cast(),
+            }],
+        };
+        let (list, time) = (NonNull::from(&mut list), NonNull::from(&mut time));
+        // SAFETY: everything outlives the call.
+        unsafe { play_signal(0, time, list, time, list, time, input.client()) };
+        played.extend(samples.chunks(2).map(|frame| {
+            assert_eq!(frame[0], frame[1]);
+            frame[0]
+        }));
+    }
+    assert!(input.delivers());
+    for (frame, sample) in played.iter().enumerate() {
+        let expected = if frame / 24 % 2 == 0 { 1e-4 } else { -1e-4 };
+        assert_eq!(*sample, expected, "{frame}");
     }
 }

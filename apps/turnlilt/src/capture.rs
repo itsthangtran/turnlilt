@@ -1,18 +1,118 @@
-//! The inputs that the core opens.
+//! The inputs and the speech engine that the core uses.
 
 use std::ops::Deref;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
+use std::{env, io};
 
 use turnlilt_capture_macos::{Report, Script};
-use turnlilt_core::audio::CaptureInput;
+use turnlilt_core::audio::{CaptureInput, InputEvent, InputProblem};
 use turnlilt_core::session::Source;
+use turnlilt_core::speech::{SPEECH_DEADLINE, Speech};
 use turnlilt_core::{Core, CoreError, Platform};
+use turnlilt_speech::{EngineProcess, SpeechWorker};
 
-use crate::launch::LaunchOptions;
+use crate::launch::{LaunchOptions, Sound};
+use crate::sample_speech::{Outage, SampleSpeech};
 
-/// Made-up sound for the sample meeting. It opens no device and needs no permission.
-struct MadeUp;
+/// Turns speech into text on this Mac and has no inputs, so no meeting can start.
+struct NoInputs {
+    /// One for all meetings. `None` when it could not start.
+    speech: Option<Arc<dyn Speech>>,
+}
+
+impl NoInputs {
+    fn new() -> Self {
+        let speech = env::current_exe().and_then(|program| speech_worker(&program));
+        Self {
+            speech: speech.ok().map(|worker| Arc::new(worker) as _),
+        }
+    }
+}
+
+impl Platform for NoInputs {
+    fn input(&self, _: Source, report: Report) -> Box<dyn CaptureInput> {
+        Box::new(NoInput(report))
+    }
+
+    fn now(&self) -> u64 {
+        turnlilt_capture_macos::now()
+    }
+
+    fn speech(&self) -> Option<Arc<dyn Speech>> {
+        self.speech.clone()
+    }
+}
+
+struct NoInput(Report);
+
+impl CaptureInput for NoInput {
+    fn check(&mut self) {
+        (self.0)(InputEvent::Checked(Err(InputProblem::Unsupported)));
+    }
+
+    fn look(&mut self) {
+        self.check();
+    }
+
+    fn open(&mut self) {}
+
+    fn close(&mut self) {}
+}
+
+/// The microphone and the sound of this Mac. Not part of any test build, so that no mistake in a
+/// test can record whoever is near.
+#[cfg(not(test))]
+struct Mac(NoInputs);
+
+#[cfg(not(test))]
+impl Platform for Mac {
+    fn input(&self, source: Source, report: Report) -> Box<dyn CaptureInput> {
+        match source {
+            Source::Microphone => turnlilt_capture_macos::microphone(report),
+            Source::SystemAudio => turnlilt_capture_macos::system_audio(report),
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.0.now()
+    }
+
+    fn speech(&self) -> Option<Arc<dyn Speech>> {
+        self.0.speech()
+    }
+}
+
+#[cfg(not(test))]
+fn real_inputs() -> Arc<dyn Platform> {
+    Arc::new(Mac(NoInputs::new()))
+}
+
+#[cfg(test)]
+fn real_inputs() -> Arc<dyn Platform> {
+    panic!("a test asked for the real inputs")
+}
+
+/// Starts no process yet. A helper or model that is missing shows when a meeting is offered.
+fn speech_worker(program: &Path) -> io::Result<SpeechWorker> {
+    let (helper, models) = speech_files(program).ok_or(io::ErrorKind::NotFound)?;
+    SpeechWorker::new(EngineProcess::new(helper, models))
+}
+
+/// Where `scripts/build.sh` puts the helper and the folder of the models in the app bundle.
+fn speech_files(program: &Path) -> Option<(PathBuf, PathBuf)> {
+    let contents = program.parent()?.parent()?;
+    Some((
+        contents.join("Helpers/turnlilt-speech-engine"),
+        contents.join("Resources/speech"),
+    ))
+}
+
+/// Made-up sound and words for the sample meeting. It opens no device and needs no permission.
+struct MadeUp {
+    outage: Outage,
+}
 
 impl Platform for MadeUp {
     fn input(&self, source: Source, report: Report) -> Box<dyn CaptureInput> {
@@ -30,11 +130,10 @@ impl Platform for MadeUp {
     fn now(&self) -> u64 {
         turnlilt_capture_macos::now()
     }
-}
 
-/// Only a sample meeting can record so far, and only made-up sound.
-pub const fn can_capture(options: &LaunchOptions) -> bool {
-    options.sample_meeting
+    fn speech(&self) -> Option<Arc<dyn Speech>> {
+        Some(Arc::new(SampleSpeech::new(self.outage.clone())))
+    }
 }
 
 /// The core of the open profile. It always quits before it is dropped, so that a recording ends as a
@@ -71,6 +170,7 @@ impl Drop for OpenCore {
 
 /// The core closes its inputs and saves in less. The app ends without its word after that.
 const LONGEST_END: Duration = Duration::from_secs(12);
+const _: () = assert!(LONGEST_END.as_secs() > SPEECH_DEADLINE.as_secs());
 
 fn may_exit_within(core: &Core, limit: Duration) -> bool {
     let (changed, changes) = mpsc::channel();
@@ -89,14 +189,14 @@ fn may_exit_within(core: &Core, limit: Duration) -> bool {
     }
 }
 
-/// Waits for the disk.
-pub fn open_core(options: &LaunchOptions) -> Result<OpenCore, CoreError> {
-    let core = if can_capture(options) {
-        Core::open_with(&options.profile, Arc::new(MadeUp))
-    } else {
-        Core::open(&options.profile)
+/// Waits for the disk. `outage` stops the made-up engine of a sample meeting.
+pub fn open_core(options: &LaunchOptions, outage: Outage) -> Result<OpenCore, CoreError> {
+    let platform: Arc<dyn Platform> = match options.sound {
+        Sound::Real => real_inputs(),
+        Sound::MadeUp => Arc::new(MadeUp { outage }),
+        Sound::None => Arc::new(NoInputs::new()),
     };
-    core.map(OpenCore::from)
+    Core::open_with(&options.profile, platform).map(OpenCore::from)
 }
 
 #[cfg(test)]
@@ -118,13 +218,24 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "a test asked for the real inputs")]
+    fn a_test_cannot_have_the_real_inputs() {
+        let profile = tempfile::tempdir().unwrap();
+        let options = LaunchOptions {
+            profile: profile.path().to_owned(),
+            sound: Sound::Real,
+        };
+        let _ = open_core(&options, Outage::default());
+    }
+
+    #[test]
     fn a_sample_meeting_records_switches_and_is_saved() {
         let profile = tempfile::tempdir().unwrap();
         let options = LaunchOptions {
             profile: profile.path().to_owned(),
-            sample_meeting: true,
+            sound: Sound::MadeUp,
         };
-        let core = open_core(&options).unwrap();
+        let core = open_core(&options, Outage::default()).unwrap();
         let (changed, changes) = mpsc::channel();
         let _subscription = core.on_change(move || {
             let _ = changed.send(());

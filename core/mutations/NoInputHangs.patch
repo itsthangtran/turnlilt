@@ -3,7 +3,7 @@ Start never ends when no input opens.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -916,12 +916,14 @@
+@@ -1026,7 +1026,8 @@
              let gone = session.inputs.iter().find(|i| !waits(i) && !open(i));
              let remaining = session.inputs.iter().any(|i| waits(i) || open(i));
              if let Some(gone) = gone
@@ -11,8 +11,11 @@ Start never ends when no input opens.
 +                && session.switched
 +                && !remaining
              {
-                 let source = gone.source;
-                 session.stage = Stage::GivenUp(Blocker::DidNotOpen { source });
+                 let problem = match gone.cause {
+                     Some(InputCause::NotOpened(problem)) => problem,
+@@ -1034,7 +1035,8 @@
+                 };
+                 session.stage = Stage::GivenUp(Blocker::new(problem, gone.source));
                  session.close_open_inputs(&mut self.out);
 -            } else if !session.inputs.iter().any(waits)
 +            } else if remaining

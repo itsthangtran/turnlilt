@@ -3,9 +3,9 @@ Recording starts while an open is still unanswered.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -921,7 +921,7 @@
-                 let source = gone.source;
-                 session.stage = Stage::GivenUp(Blocker::DidNotOpen { source });
+@@ -1010,7 +1010,7 @@
+                 };
+                 session.stage = Stage::GivenUp(Blocker::new(problem, gone.source));
                  session.close_open_inputs(&mut self.out);
 -            } else if !session.inputs.iter().any(waits)
 +            } else if session.inputs.iter().any(open)

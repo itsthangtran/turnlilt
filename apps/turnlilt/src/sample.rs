@@ -5,6 +5,7 @@ use turnlilt_core::PanelEvent;
 use turnlilt_core::session::{Destination, Generation, Inputs, MeetingSetup, SwitchKind};
 
 use crate::reply::Reply;
+use crate::sample_speech::Outage;
 
 /// Chosen in the menu that stands in for a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub enum SampleAction {
     EndSharing,
     /// For checks behind the lock screen, where nothing can answer the question.
     SwitchWithoutAsking,
+    BreakTranscript,
+    RepairTranscript,
 }
 
 const TITLES: [&str; 2] = ["Weekly Sync", "Design Review"];
@@ -25,7 +28,7 @@ fn meeting(title: &str) -> MeetingSetup {
     }
 }
 
-/// The meeting that Start begins.
+/// The sample meeting that Start begins.
 pub fn setup() -> MeetingSetup {
     meeting(TITLES[0])
 }
@@ -41,6 +44,7 @@ pub fn destination(current: Option<&str>) -> Destination {
 
 #[derive(Debug, Default)]
 pub struct SampleMeeting {
+    pub outage: Outage,
     /// The index of the next reply.
     next: usize,
     meeting: Option<Generation>,

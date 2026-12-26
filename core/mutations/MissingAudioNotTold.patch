@@ -1,0 +1,14 @@
+Property: OutcomeMatchesStore
+The outcome does not say that an input recorded only a part.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -838,7 +838,7 @@
+             },
+             length,
+             audio,
+-            missing,
++            missing: Vec::new(),
+             inputs: session.inputs.iter().map(Input::status).collect(),
+         });
+         let Some(mut switch) = self.switch.take() else {

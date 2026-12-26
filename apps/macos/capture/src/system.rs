@@ -18,10 +18,15 @@ use objc2_core_audio_types::{
 use objc2_core_foundation::{CFDictionary, CFRetained, CFString};
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSProcessInfo, NSString, NSUUID};
 
-use crate::callback::{Registration, io_proc, property_changed};
-use crate::device::{Access, Format, Hal, Refusal, Tap};
+use crate::callback::{Registration, io_proc, play_signal, property_changed};
+use crate::device::{Access, Format, Hal, Refusal, Tap, Tapped};
 
-pub(crate) struct System;
+#[derive(Default)]
+pub(crate) struct System {
+    /// A device session records only the sound of its own helper, never that of other apps.
+    #[cfg(any(test, feature = "device-session"))]
+    pub(crate) only: Option<u32>,
+}
 
 const SYSTEM: AudioObjectID = kAudioObjectSystemObject as AudioObjectID;
 const GLOBAL: u32 = kAudioObjectPropertyScopeGlobal;
@@ -84,13 +89,21 @@ unsafe fn read<T, Q>(
     Ok(unsafe { value.assume_init() })
 }
 
-fn input_streams(device: AudioObjectID) -> Result<Vec<AudioObjectID>, Refusal> {
-    let mut address = address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput);
+/// The streams of a device in one direction, given as a scope.
+fn streams(device: AudioObjectID, scope: u32) -> Result<Vec<AudioObjectID>, Refusal> {
+    objects(device, address(kAudioDevicePropertyStreams, scope))
+}
+
+/// Reads a property that is a list of objects.
+fn objects(
+    object: AudioObjectID,
+    mut address: AudioObjectPropertyAddress,
+) -> Result<Vec<AudioObjectID>, Refusal> {
     let mut size = 0;
     // SAFETY: the pointers are valid for the call.
     check(unsafe {
         AudioObjectGetPropertyDataSize(
-            device,
+            object,
             NonNull::from(&mut address),
             0,
             ptr::null(),
@@ -105,7 +118,7 @@ fn input_streams(device: AudioObjectID) -> Result<Vec<AudioObjectID>, Refusal> {
     // SAFETY: `streams` has room for `size` bytes of object IDs, the type of this property.
     check(unsafe {
         AudioObjectGetPropertyData(
-            device,
+            object,
             NonNull::from(&mut address),
             0,
             ptr::null(),
@@ -117,7 +130,23 @@ fn input_streams(device: AudioObjectID) -> Result<Vec<AudioObjectID>, Refusal> {
     Ok(streams)
 }
 
-/// Without this, Core Audio reports changes on the main run loop, which may be busy or missing.
+fn is_float(stream: AudioObjectID) -> Result<bool, Refusal> {
+    // SAFETY: the value is an `AudioStreamBasicDescription`, without a qualifier.
+    let format: AudioStreamBasicDescription = unsafe {
+        read(
+            stream,
+            kAudioStreamPropertyVirtualFormat,
+            GLOBAL,
+            None::<&()>,
+        )
+    }?;
+    Ok(format.mFormatID == kAudioFormatLinearPCM
+        && format.mFormatFlags & kAudioFormatFlagIsFloat != 0
+        && format.mBitsPerChannel == 32)
+}
+
+/// Without this, Core Audio reports changes on the main run loop, which may be busy or missing. Then
+/// even a new question for the default device gets the old answer.
 fn use_own_notification_thread() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -157,9 +186,9 @@ unsafe fn optional<F: Copy>(name: &std::ffi::CStr) -> Result<F, Refusal> {
 type CreateTap = unsafe extern "C-unwind" fn(&CATapDescription, *mut AudioObjectID) -> i32;
 type DestroyTap = unsafe extern "C-unwind" fn(AudioObjectID) -> i32;
 
-/// The object that stands for this process in Core Audio.
-fn own_process() -> Result<AudioObjectID, Refusal> {
-    let pid = std::process::id() as libc::pid_t;
+/// The object that stands for a process in Core Audio.
+fn process(pid: u32) -> Result<AudioObjectID, Refusal> {
+    let pid = pid as libc::pid_t;
     // SAFETY: the qualifier is a `pid_t` and the value an object ID.
     let process: AudioObjectID = unsafe {
         read(
@@ -169,7 +198,7 @@ fn own_process() -> Result<AudioObjectID, Refusal> {
             Some(&pid),
         )
     }?;
-    // Without it the tap would record Turnlilt too.
+    // Without the one of Turnlilt, a tap of all others would record Turnlilt too.
     if process == kAudioObjectUnknown {
         return Err(Refusal::Other);
     }
@@ -212,6 +241,7 @@ impl Hal for System {
     }
 
     fn default_input(&self) -> Option<String> {
+        use_own_notification_thread();
         // SAFETY: the value is an object ID, without a qualifier.
         let device: AudioObjectID = unsafe {
             read(
@@ -271,40 +301,104 @@ impl Hal for System {
                 None::<&()>,
             )
         }?;
-        let stream = *input_streams(device)?.first().ok_or(Refusal::Other)?;
-        // SAFETY: the value is an `AudioStreamBasicDescription`, without a qualifier.
-        let format: AudioStreamBasicDescription = unsafe {
+        let streams = streams(device, kAudioObjectPropertyScopeInput)?;
+        let is_float = is_float(*streams.first().ok_or(Refusal::Other)?)?;
+        Ok(Format { rate, is_float })
+    }
+
+    fn default_output(&self) -> Option<AudioObjectID> {
+        use_own_notification_thread();
+        // SAFETY: the value is an object ID, without a qualifier.
+        let device: AudioObjectID = unsafe {
             read(
-                stream,
-                kAudioStreamPropertyVirtualFormat,
+                SYSTEM,
+                kAudioHardwarePropertyDefaultOutputDevice,
                 GLOBAL,
                 None::<&()>,
             )
-        }?;
-        Ok(Format {
-            rate,
-            is_float: format.mFormatID == kAudioFormatLinearPCM
-                && format.mFormatFlags & kAudioFormatFlagIsFloat != 0
-                && format.mBitsPerChannel == 32,
+        }
+        .ok()?;
+        (device != kAudioObjectUnknown).then_some(device)
+    }
+
+    fn others_play(&self) -> bool {
+        let list = address(kAudioHardwarePropertyProcessObjectList, GLOBAL);
+        let own = process(std::process::id()).ok();
+        #[cfg(any(test, feature = "device-session"))]
+        let helper = self.only.map(|pid| process(pid).ok());
+        objects(SYSTEM, list).is_ok_and(|processes| {
+            processes.into_iter().any(|process| {
+                #[cfg(any(test, feature = "device-session"))]
+                if helper.is_some_and(|helper| helper != Some(process)) {
+                    return false;
+                }
+                // SAFETY: the value is a `UInt32`, without a qualifier.
+                let is_running: Result<u32, _> = unsafe {
+                    read(
+                        process,
+                        kAudioProcessPropertyIsRunningOutput,
+                        GLOBAL,
+                        None::<&()>,
+                    )
+                };
+                Some(process) != own && is_running.is_ok_and(|running| running != 0)
+            })
         })
     }
 
-    fn create_tap(&self) -> Result<Tap, Refusal> {
+    fn set_rate(&self, device: AudioObjectID, rate: f64) -> Result<(), Refusal> {
+        let mut address = address(kAudioDevicePropertyNominalSampleRate, GLOBAL);
+        // SAFETY: the pointers are valid for the call, and the property is a `Float64`.
+        check(unsafe {
+            AudioObjectSetPropertyData(
+                device,
+                NonNull::from(&mut address),
+                0,
+                ptr::null(),
+                size_of_val(&rate) as u32,
+                NonNull::from(&rate).cast(),
+            )
+        })
+    }
+
+    fn create_tap(&self, tapped: Tapped) -> Result<Tap, Refusal> {
         // SAFETY: the signature is that of AudioHardwareTapping.h.
         let create: CreateTap = unsafe { optional(c"AudioHardwareCreateProcessTap") }?;
-        let itself = NSArray::from_retained_slice(&[NSNumber::new_u32(own_process()?)]);
-        // SAFETY: the array holds object IDs of processes.
-        let tap = unsafe {
-            CATapDescription::initStereoGlobalTapButExcludeProcesses(
-                CATapDescription::alloc(),
-                &itself,
-            )
+        let itself =
+            NSArray::from_retained_slice(&[NSNumber::new_u32(process(std::process::id())?)]);
+        #[cfg(any(test, feature = "device-session"))]
+        let helper = match self.only {
+            Some(pid) if tapped == Tapped::Others => Some(process(pid)?),
+            _ => None,
         };
-        // SAFETY: plain setters. Unmuted means that the user still hears everything.
+        let new = CATapDescription::alloc();
+        // SAFETY: the array holds object IDs of processes.
+        let (tap, mute) = unsafe {
+            match tapped {
+                #[cfg(any(test, feature = "device-session"))]
+                Tapped::Others if helper.is_some() => {
+                    let helper = helper.map(NSNumber::new_u32);
+                    let helper = NSArray::from_retained_slice(helper.as_slice());
+                    (
+                        CATapDescription::initStereoMixdownOfProcesses(new, &helper),
+                        CATapMuteBehavior::Unmuted,
+                    )
+                }
+                Tapped::Others => (
+                    CATapDescription::initStereoGlobalTapButExcludeProcesses(new, &itself),
+                    CATapMuteBehavior::Unmuted,
+                ),
+                Tapped::Own => (
+                    CATapDescription::initStereoMixdownOfProcesses(new, &itself),
+                    CATapMuteBehavior::Muted,
+                ),
+            }
+        };
+        // SAFETY: plain setters.
         let uid = unsafe {
             tap.setName(&NSString::from_str("Turnlilt"));
             tap.setPrivate(true);
-            tap.setMuteBehavior(CATapMuteBehavior::Unmuted);
+            tap.setMuteBehavior(mute);
             tap.UUID().UUIDString().to_string()
         };
         let mut id = kAudioObjectUnknown;
@@ -413,6 +507,30 @@ impl Hal for System {
             AudioDeviceCreateIOProcID(
                 device,
                 Some(io_proc),
+                input.client(),
+                NonNull::from(&mut callback),
+            )
+        })?;
+        Ok(callback)
+    }
+
+    fn create_signal(
+        &self,
+        device: AudioObjectID,
+        input: &Registration,
+    ) -> Result<AudioDeviceIOProcID, Refusal> {
+        // The bits of a quiet `f32` would be loud in a stream of integers.
+        for stream in streams(device, kAudioObjectPropertyScopeOutput)? {
+            if !is_float(stream)? {
+                return Err(Refusal::Other);
+            }
+        }
+        let mut callback = None;
+        // SAFETY: the client data is only a number, and every stream takes `f32`.
+        check(unsafe {
+            AudioDeviceCreateIOProcID(
+                device,
+                Some(play_signal),
                 input.client(),
                 NonNull::from(&mut callback),
             )

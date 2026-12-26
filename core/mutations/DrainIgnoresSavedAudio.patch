@@ -1,0 +1,14 @@
+Property: GapIsNotIncomplete
+The drain deadline cuts off the last words, although all audio is committed.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -960,7 +960,7 @@
+             _ => {}
+         }
+         // What is committed already stays complete, while the last words are still to come.
+-        let late = session.commits() && !session.drained();
++        let late = session.commits();
+         if let Some(capture) = &mut session.capture
+             && let Some(end) = &mut capture.end
+         {

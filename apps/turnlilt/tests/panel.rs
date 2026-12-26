@@ -248,7 +248,7 @@ fn quit_takes_open_windows_off_the_screen() {
     assert!(window.isVisible() && app.windows().containsObject(&window));
     let options = LaunchOptions {
         profile: PathBuf::new(),
-        sample_meeting: false,
+        sound: turnlilt_app::launch::Sound::None,
     };
     assert_eq!(Ui::new(options).quit(), QuitResponse::Quit);
     assert!(!window.isVisible());

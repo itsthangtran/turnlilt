@@ -293,11 +293,11 @@ struct Step: Sendable {
     }
 
     /// An accessibility press is not a real click, so macOS can refuse to activate Turnlilt for it.
-    private func settingsInFront(_ app: TurnliltApp, _ desk: TypingDesk?) throws {
-        guard let desk else { throw StepError.environment("only the focus step has a call") }
+    private func windowInFront(_ app: TurnliltApp, _ desk: TypingDesk?) throws {
         // It has to last, because macOS can pick another app at the end of a change of Space.
-        guard lasting(1, { app.isActive && !onMain { desk.hasKeyboard } }) else {
-            throw StepError.environment("macOS did not let Turnlilt Settings come to the front")
+        // Only the focus step has a call that could still have the keyboard.
+        guard lasting(1, { app.isActive && !(desk.map { desk in onMain { desk.hasKeyboard } } ?? false) }) else {
+            throw StepError.environment("macOS did not let Turnlilt come to the front")
         }
     }
 
@@ -321,7 +321,7 @@ struct Step: Sendable {
                 // At the end of a change of Space macOS can pick another app. The user then clicks the window.
                 _ = try app.settle()
                 if !app.isActive { try app.activate() }
-                try settingsInFront(app, desk)
+                try windowInFront(app, desk)
             case "switchTo": // `title` is `call` or `other`
                 guard let desk else { throw StepError.environment("only the focus step has a call") }
                 if title == "call" {
@@ -344,7 +344,7 @@ struct Step: Sendable {
             case "waitForNoPanel": awaited = { $0.panel == nil }
             case "capture":
                 try capture(app.panelID, title)
-            case "captureSettings":
+            case "captureSettings", "captureNote":
                 try capture(app.windowID(layer: 0), title)
             case "captureWarning":
                 try capture(app.windowID(layer: warningLayer), title)

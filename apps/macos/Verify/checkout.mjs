@@ -98,7 +98,9 @@ export function ciChange(workflow, pinned) {
     `cmd=(${SUITES.core.command.join(' ')})`,
     `run: ${SUITES.build.command.join(' ')} 2>&1 | tee ci-logs/app-build.txt`,
     `${SUITES.capture.command.join(' ')} 2>&1 | tee ci-logs/capture-test.txt`,
-    ...['capture-lint', 'app-lint'].map((id) => `run: ${SUITES[id].command.join(' ')}`),
+    `${SUITES['ring-memory'].command.join(' ')} 2>&1 | tee ci-logs/ring-memory-test.txt`,
+    ...['capture-lint', 'speech-lint', 'app-lint'].map((id) => `run: ${SUITES[id].command.join(' ')}`),
+    `${SUITES.speech.command.join(' ')} 2>&1 | tee ci-logs/speech-test.txt`,
     `${SUITES.app.command.join(' ')} 2>&1 | tee ci-logs/app-test.txt`,
     ...['app-gate', 'app-program'].map((id) => `run: ${SUITES[id].command.join(' ')} 2>&1 | tee ci-logs/${id}.txt`),
   ];

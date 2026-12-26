@@ -3,12 +3,12 @@ The store is asked to commit more after a write failed.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -315,7 +315,7 @@
-             drain_deadline_passed: false,
+@@ -340,7 +340,7 @@
              finalize: None,
          });
+         out.deadline(drain, DRAIN_DEADLINE);
 -        if capture.commits {
 +        if capture.commits || !capture.complete {
+             out.deadline(speech, reason.speech_deadline());
              out.push(Effect::Drain {
                  generation: self.generation,
-                 session: capture.saved.session,

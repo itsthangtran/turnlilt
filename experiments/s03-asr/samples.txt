@@ -1,0 +1,82 @@
+# Made-up sentences. Nothing here comes from a real meeting.
+# group|id|text. A tagged part is {category:spoken|other accepted notation|...}.
+# Categories: name, num, neg, term. Only the first notation is spoken.
+en|01|{name:Priya} said the {term:rollback|roll back} did {neg:not} finish before {num:three thirty|3:30|330|3.30}.
+en|02|We {neg:can't|cannot|can not} raise the rollout above {num:ten percent|10%} until QA signs off.
+en|03|{name:Arjun} moved the {term:webhook|web hook} retries to a separate {term:queue}.
+en|04|The {term:latency} went from {num:two hundred|200} to {num:eighty five|85} milliseconds.
+en|05|{name:Meera} does {neg:not} want to change the {term:database schema} this week.
+en|06|Please send the contract to {name:Marcus} by {num:the fourteenth|the 14th|14th|14} of March.
+en|07|There is {neg:no} {term:backup} for the {term:staging} server.
+en|08|{name:Lakshmi} found {num:seventeen|17} failed payments in the {term:audit log}.
+en|09|The {term:cache} {neg:never} expires when the {term:token} is empty.
+en|10|{name:Sofia} asked for {num:four thousand two hundred|4200|4,200} test accounts.
+en|11|We should {neg:not} merge the {term:pull request} before {name:Karthik} reviews it.
+en|12|The {term:API gateway} returned {num:five hundred and three|503|five hundred three} for {num:six|6} minutes.
+en|13|{name:Anjali} thinks the {term:encryption} key was {neg:never} rotated.
+en|14|Our budget is {num:sixty thousand|60000|60,000} dollars, {neg:not} {num:sixteen thousand|16000|16,000}.
+en|15|{name:Rohan} will restart the {term:Kubernetes} cluster at {num:nine fifteen|9:15|915|9.15}.
+en|16|The users {neg:didn't|did not} see the {term:migration} warning.
+en|17|{name:Daniel} wants {num:three|3} more engineers for the {term:payment service}.
+en|18|This {term:regression} is {neg:not} related to the {term:load balancer}.
+en|19|{name:Kavya} closed {num:twenty eight|28} tickets, but {num:two|2} are {neg:not} fixed.
+en|20|The {term:throughput} dropped by {num:forty percent|40%} after {name:Vikram} deployed.
+en|21|{neg:Don't|Do not} send the {term:invoice} until {name:Deepa} confirms the {num:third|3rd} address.
+en|22|{name:Farah} says the {term:feature flag} is still off for {num:one hundred and fifty|150|one hundred fifty} customers.
+en|23|We have {neg:no} {term:rate limit} on the {term:login endpoint|log in endpoint}.
+en|24|{name:Suresh} estimated {num:eleven|11} days, and {name:Helen} said {num:seven|7}.
+vi|01|Chị {name:Hương} nói bản cập nhật {neg:chưa} chạy xong trước {num:ba giờ rưỡi|3 giờ rưỡi|3 giờ 30|3:30|3h30|3.30}.
+vi|02|Chúng ta {neg:không} thể tăng quá {num:mười phần trăm|10%|10 phần trăm} khi {term:kiểm thử} chưa xong.
+vi|03|Anh {name:Tuấn} đã chuyển {term:máy chủ} sang khu vực mới.
+vi|04|{term:Độ trễ} giảm từ {num:hai trăm|200} xuống {num:tám mươi lăm|85} mili giây.
+vi|05|Bạn {name:Quỳnh} {neg:không} muốn đổi {term:cơ sở dữ liệu} trong tuần này.
+vi|06|Gửi hợp đồng cho anh {name:Đức} trước ngày {num:mười bốn|14} tháng {num:ba|3}.
+vi|07|{term:Máy chủ} thử nghiệm {neg:không} có {term:bản sao lưu}.
+vi|08|Chị {name:Lan} tìm thấy {num:mười bảy|17} {term:giao dịch} bị lỗi.
+vi|09|{term:Bộ nhớ đệm} {neg:không} bao giờ hết hạn khi {term:mã xác thực} bị trống.
+vi|10|Anh {name:Khoa} cần {num:bốn nghìn hai trăm|bốn ngàn hai trăm|4200|4.200} tài khoản thử nghiệm.
+vi|11|{neg:Đừng} gộp {term:mã nguồn} trước khi chị {name:Trang} xem lại.
+vi|12|Hệ thống báo lỗi {num:năm trăm linh ba|503|năm trăm lẻ ba} trong {num:sáu|6} phút.
+vi|13|Anh {name:Phúc} nghĩ {term:khóa mã hóa} {neg:chưa} được thay lần nào.
+vi|14|Ngân sách là {num:sáu mươi triệu|60 triệu|60000000}, {neg:không} phải {num:mười sáu triệu|16 triệu|16000000}.
+vi|15|Bạn {name:Vy} sẽ khởi động lại {term:dịch vụ} lúc {num:chín giờ mười lăm|9 giờ 15|9:15|9h15|9.15}.
+vi|16|Người dùng {neg:chưa} thấy {term:cảnh báo} về việc chuyển {term:dữ liệu}.
+vi|17|Anh {name:Bình} muốn thêm {num:ba|3} kỹ sư cho {term:cổng thanh toán}.
+vi|18|Lỗi này {neg:không} liên quan đến {term:cân bằng tải}.
+vi|19|Chị {name:Ngọc} đã đóng {num:hai mươi tám|28} yêu cầu, còn {num:hai|2} cái {neg:chưa} sửa.
+vi|20|{term:Lưu lượng} giảm {num:bốn mươi phần trăm|40%|40 phần trăm} sau khi anh {name:Sơn} {term:triển khai}.
+vi|21|{neg:Đừng} gửi {term:hóa đơn} cho đến khi chị {name:Yến} xác nhận địa chỉ thứ {num:ba|3}.
+vi|22|Bạn {name:Hải} nói tính năng vẫn tắt với {num:một trăm năm mươi|150} khách hàng.
+vi|23|Chúng ta {neg:không} có {term:giới hạn truy cập} ở trang {term:đăng nhập}.
+vi|24|Anh {name:Long} ước tính {num:mười một|11} ngày, còn chị {name:Mai} nói {num:bảy|7}.
+# One Vietnamese voice reads English terms inside Vietnamese.
+mixed|01|Anh {name:Tuấn} {neg:chưa} {term:merge} cái {term:pull request} đó.
+mixed|02|Mình {neg:không} {term:deploy} trước {num:năm|5} giờ chiều.
+mixed|03|Chị {name:Hương} nói {term:server} {term:staging} đang bị lỗi.
+mixed|04|Cái {term:webhook|web hook} này {neg:không} {term:retry} sau {num:ba|3} lần.
+mixed|05|{term:Rollback|Roll back} mất khoảng {num:mười|10} phút, {neg:không} phải {num:hai|2} phút.
+mixed|06|Bạn {name:Quỳnh} đang sửa {term:database} và {term:cache}.
+mixed|07|Khách hàng {neg:chưa} nhận được {term:email} và {term:invoice}.
+mixed|08|{term:Feature flag} vẫn tắt cho {num:hai mươi|20} người dùng.
+mixed|09|Anh {name:Khoa} nói {term:API} trả về lỗi {num:bốn trăm|400|4 trăm}.
+mixed|10|{neg:Đừng} đổi {term:token} khi {term:backup} đang chạy.
+mixed|11|{term:Sprint} này còn {num:bảy|7} {term:ticket} {neg:chưa} xong.
+mixed|12|Chị {name:Lan} sẽ gửi {term:report} cho {term:team} vào thứ {num:sáu|6}.
+# Two voices take turns in one source: Linh reads vi: parts, an Indian English voice reads en: parts.
+switch|01|vi:Anh {name:Tuấn} {neg:chưa} xong phần này. en:{name:Priya} will finish the {term:rollback|roll back} today.
+switch|02|en:We {neg:can't|cannot|can not} ship on Friday. vi:Vậy mình lùi lại {num:hai|2} ngày.
+switch|03|vi:{term:Máy chủ} bị lỗi từ {num:chín|9} giờ. en:The {term:load balancer} is {neg:not} the problem.
+switch|04|en:{name:Arjun} needs {num:twelve|12} test accounts. vi:Chị {name:Lan} sẽ tạo chiều nay.
+switch|05|vi:Mình {neg:không} thấy {term:cảnh báo} nào. en:Check the {term:audit log} for {num:three|3} errors.
+switch|06|en:The {term:migration} takes {num:forty|40} minutes. vi:{neg:Đừng} chạy trước {num:sáu|6} giờ.
+switch|07|vi:Khách hàng cần {term:hóa đơn} hôm nay. en:{name:Meera} did {neg:not} approve the {term:invoice}.
+switch|08|en:There is {neg:no} {term:backup} yet. vi:Anh {name:Đức} đang làm {term:bản sao lưu}.
+# Stop cuts the last word, so that word is not scored. Everything before it is.
+cut-en|01|{name:Priya} said the {term:payment service} is {neg:not} ready for the {num:second|2nd} customer demonstration
+cut-en|02|{name:Karthik} will check {num:nineteen|19} records in the {term:audit log} this afternoon
+cut-en|03|We {neg:never} tested the {term:encryption} key with {name:Anjali} and the administrators
+cut-en|04|The {term:migration} moved {num:three hundred|300} accounts without any interruption
+cut-vi|01|Chị {name:Hương} {neg:chưa} gửi {term:hóa đơn} cho {num:ba|3} khách hàng
+cut-vi|02|Anh {name:Tuấn} cần {num:mười hai|12} ngày để sửa {term:máy chủ} thử nghiệm
+cut-vi|03|Chúng ta {neg:không} nên đổi {term:cơ sở dữ liệu} vào ngày {num:mười|10} tháng giêng
+cut-vi|04|Bạn {name:Quỳnh} nói {term:bộ nhớ đệm} {neg:không} phải nguyên nhân

@@ -15,6 +15,14 @@ undocumented_unsafe_blocks = "warn"
 [features]
 # Adds a test that takes minutes and needs a quiet Mac. See src/acceptance.rs.
 measurement = []
+# Adds the tool for a session with real devices. See device-session/run.sh.
+device-session = []
+
+[[bin]]
+name = "device-session"
+path = "device-session/main.rs"
+required-features = ["device-session"]
+test = false
 
 [dependencies]
 turnlilt-core.workspace = true

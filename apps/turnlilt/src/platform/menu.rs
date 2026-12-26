@@ -19,7 +19,7 @@ use turnlilt_core::{Presentation, Shortcut};
 
 use super::{Timer, following, symbol};
 use crate::app::Command;
-use crate::meeting_text::{Glyph, Menu};
+use crate::meeting_text::{EARLIER, Glyph, Menu};
 use crate::sample::SampleAction;
 use crate::theme::Palette;
 
@@ -54,6 +54,7 @@ define_class!(
         #[unsafe(method(menuDidClose:))]
         fn menu_did_close(&self, _menu: &NSMenu) {
             let state = self.ivars();
+            (state.run)(Command::MenuCloses);
             if state.says_saved.get() {
                 (state.run)(Command::Dismiss(state.revision.get()));
             }
@@ -75,7 +76,7 @@ define_class!(
 );
 
 /// What an item does, and its title. The item's tag is the index.
-const COMMANDS: [(Command, &str); SAMPLE + 4] = [
+const COMMANDS: [(Command, &str); SAMPLE + 6] = [
     (Command::Fix, "Fix…"),
     (Command::Dismiss(0), "Dismiss"),
     (Command::Start, "Start Meeting"),
@@ -84,6 +85,7 @@ const COMMANDS: [(Command, &str); SAMPLE + 4] = [
     (Command::KeepRecording, "Keep Recording"),
     (Command::Hide, "Hide Suggestions"),
     (Command::Show, "Show Suggestions"),
+    (Command::OpenNote, "Open Note"),
     (Command::Settings, "Settings…"),
     (Command::Sample(SampleAction::NextReply), "Next Reply"),
     (Command::Sample(SampleAction::StartSharing), "Start Sharing"),
@@ -92,9 +94,17 @@ const COMMANDS: [(Command, &str); SAMPLE + 4] = [
         Command::Sample(SampleAction::SwitchWithoutAsking),
         "Switch Without Asking",
     ),
+    (
+        Command::Sample(SampleAction::BreakTranscript),
+        "Break Transcript",
+    ),
+    (
+        Command::Sample(SampleAction::RepairTranscript),
+        "Repair Transcript",
+    ),
 ];
 /// The first command of the menu that stands in for a call.
-const SAMPLE: usize = 9;
+const SAMPLE: usize = 10;
 
 /// What the menu shows.
 pub struct MenuState<'a> {
@@ -104,10 +114,9 @@ pub struct MenuState<'a> {
     pub glyph: &'a Glyph,
     /// The title of the meeting that the user could switch to.
     pub next: Option<&'a str>,
-    /// Whether anything could record.
-    pub can_capture: bool,
+    pub has_note: bool,
     /// What an earlier launch left behind.
-    pub earlier: &'a [Option<String>; 3],
+    pub earlier: &'a [Option<String>; EARLIER],
     pub presentation: Presentation,
     /// The active Hide shortcut.
     pub shortcut: Option<Shortcut>,
@@ -124,8 +133,12 @@ struct Lines {
     problem: Retained<NSMenuItem>,
     detail: Retained<NSMenuItem>,
     lost: Retained<NSMenuItem>,
+    silence: Retained<NSMenuItem>,
     notice: Retained<NSMenuItem>,
-    earlier: [Retained<NSMenuItem>; 3],
+    earlier: [Retained<NSMenuItem>; EARLIER],
+    /// Below Start, so that it does not move when they change while the menu is open.
+    speech: Retained<NSMenuItem>,
+    keeps: Retained<NSMenuItem>,
 }
 
 pub struct StatusItem {
@@ -171,8 +184,11 @@ impl StatusItem {
                 problem: words(""),
                 detail: words(""),
                 lost: words(""),
+                silence: words(""),
                 notice: words(""),
                 earlier: std::array::from_fn(|_| words("")),
+                speech: words(""),
+                keeps: words(""),
             },
             folder: words("No Folder"),
             commands: std::array::from_fn(|index| command_item(main, &target, index)),
@@ -183,16 +199,20 @@ impl StatusItem {
             main,
         };
         let lines = &this.lines;
-        for line in [
+        let told = [
             &lines.outcome,
             &lines.problem,
             &lines.detail,
             &lines.lost,
+            &lines.silence,
             &lines.notice,
-            &lines.earlier[0],
-            &lines.earlier[1],
-            &lines.earlier[2],
-        ] {
+        ];
+        let told = || {
+            told.into_iter()
+                .chain(&lines.earlier)
+                .chain([&lines.speech, &lines.keeps])
+        };
+        for line in told() {
             // SAFETY: a plain setter. The view of a line would make VoiceOver announce an action.
             unsafe {
                 let () = msg_send![&**line, setAccessibilityEnabled: false];
@@ -209,35 +229,31 @@ impl StatusItem {
             keep,
             hide,
             show,
+            note,
             settings,
         ] = &this.commands;
-        for item in [
-            &this.sample_header,
-            &this.header,
-            &lines.outcome,
-            &lines.problem,
-            &lines.detail,
-            &lines.lost,
-            &lines.notice,
-            &lines.earlier[0],
-            &lines.earlier[1],
-            &lines.earlier[2],
+        let first = [&this.sample_header, &this.header];
+        let above = told().take(told().count() - 2); // the last two stand below Start
+        for item in first.into_iter().chain(above).chain([
             fix,
             dismiss,
             start,
             &this.folder,
+            &lines.speech,
+            &lines.keeps,
             stop,
             switch,
             keep,
             hide,
             show,
+            note,
             &this.separators[0],
             &this.sample,
             &this.separators[1],
             settings,
             &this.separators[2],
             &quit,
-        ] {
+        ]) {
             this.menu.addItem(item);
         }
         if let Some(button) = this.item.button(main) {
@@ -248,8 +264,8 @@ impl StatusItem {
             revision: 0,
             glyph: &Glyph::default(),
             next: None,
-            can_capture: false,
-            earlier: &[None, None, None],
+            has_note: false,
+            earlier: &Default::default(),
             presentation: Presentation::NoMeeting,
             shortcut: None,
             fix_path: None,
@@ -306,9 +322,10 @@ impl StatusItem {
             keep,
             hide,
             show,
+            note,
             settings,
         ] = &self.commands;
-        let offers_start = meeting.offers_start && state.can_capture;
+        let offers_start = meeting.offers_start;
         for (item, shown) in [
             (fix, meeting.fix.is_some()),
             (dismiss, meeting.offers_dismiss),
@@ -319,6 +336,7 @@ impl StatusItem {
             (keep, meeting.offers_keep_recording),
             (hide, in_meeting && visible),
             (show, in_meeting && !visible),
+            (note, state.has_note),
         ] {
             item.setHidden(!shown);
         }
@@ -353,10 +371,15 @@ impl StatusItem {
         self.say(&lines.problem, meeting.problem.as_deref(), warning);
         self.say(&lines.detail, meeting.detail, None);
         self.say(&lines.lost, meeting.lost, warning);
+        self.say(&lines.silence, meeting.silence.as_deref(), None);
         self.say(&lines.notice, notice, warning);
         for (line, words) in lines.earlier.iter().zip(state.earlier) {
             self.say(line, words.as_deref(), warning);
         }
+        let speech = meeting.speech.as_ref();
+        let sign = warning.filter(|_| speech.is_some_and(|speech| speech.is_warning));
+        self.say(&lines.speech, speech.map(|it| it.words.as_str()), sign);
+        self.say(&lines.keeps, meeting.keeps.as_deref(), None);
 
         let sample = self.sample.hasSubmenu();
         self.sample.setHidden(!sample);
@@ -372,6 +395,7 @@ impl StatusItem {
             offers_start,
             meeting.offers_stop,
             in_meeting,
+            state.has_note,
             state.earlier.iter().any(Option::is_some),
         ];
         self.separators[0].setHidden(!of_meeting.contains(&true));

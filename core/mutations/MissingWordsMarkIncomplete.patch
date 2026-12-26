@@ -1,0 +1,13 @@
+Property: GapIsNotIncomplete
+Missing words mark the audio as incomplete.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -967,6 +967,7 @@
+             if end.speech.take_if(|speech| *speech == operation).is_some() {
+                 let generation = session.generation;
+                 self.out.push(Effect::EndWords { generation });
++                capture.complete = false;
+             }
+             if end.drain == operation {
+                 end.drain_deadline_passed = true;

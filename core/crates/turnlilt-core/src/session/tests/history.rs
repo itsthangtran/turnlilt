@@ -34,6 +34,10 @@ pub struct InputSeen {
     pub close: Option<OperationId>,
     pub close_deadline: bool,
     pub closed: bool,
+    pub cause: Option<InputCause>,
+    pub access: Option<Access>,
+    pub silent_since: Option<SystemTime>,
+    pub overloads: u32,
     pub gate: GateSeen,
     pub committed: u64,
 }
@@ -109,6 +113,15 @@ pub struct SessionSeen {
     pub drain_deadline: bool,
     /// The drain deadline passed.
     pub drain_over: bool,
+    /// From `Effect::Drain`.
+    pub cutoffs: Option<Vec<Cutoff>>,
+    pub speech: Option<OperationId>,
+    /// Speech ended after the cutoff.
+    pub speech_ended: bool,
+    /// The speech deadline passed.
+    pub speech_over: bool,
+    /// It passed before speech ended.
+    pub words_late: bool,
     /// The last usable input ended by itself while recording.
     pub lost_last: bool,
     pub finalize: Option<OperationId>,
@@ -136,6 +149,22 @@ impl SessionSeen {
 
     pub fn switched(&self) -> bool {
         matches!(self.origin, Origin::Switch(_))
+    }
+
+    /// The store holds every frame up to the cutoffs.
+    pub fn drained(&self) -> bool {
+        let committed = |cutoff: &Cutoff| {
+            let mut inputs = self.inputs.iter();
+            let input = inputs.find(|(source, _)| *source == cutoff.source);
+            input.is_some_and(|(_, input)| input.committed == cutoff.frames)
+        };
+        let cutoffs = self.cutoffs.as_ref();
+        cutoffs.is_some_and(|cutoffs| cutoffs.iter().all(committed))
+    }
+
+    /// Speech has answered, or its time is up.
+    pub fn words_decided(&self) -> bool {
+        self.speech_ended || self.speech_over
     }
 
     /// No further commit may begin.
@@ -276,7 +305,29 @@ impl History {
             Event::Switch { destination, .. } if self.state.switch.is_none() => {
                 self.destination = Some(destination.clone());
             }
-            Event::InputEnded { generation, source } => {
+            Event::Access {
+                generation,
+                source,
+                access,
+            } => {
+                if let Some(input) = self.session(*generation).and_then(|s| s.input(*source)) {
+                    input.access = Some(*access);
+                }
+            }
+            Event::Silent {
+                generation,
+                source,
+                since,
+            } => {
+                if let Some(input) = self.session(*generation).and_then(|s| s.input(*source)) {
+                    input.silent_since = *since;
+                }
+            }
+            Event::InputEnded {
+                generation,
+                source,
+                cause,
+            } => {
                 let recording = phase == Phase::Recording;
                 if let Some(session) = self.session(*generation)
                     && let Some(input) = session.input(*source)
@@ -284,6 +335,7 @@ impl History {
                 {
                     input.ended = true;
                     input.lost = recording;
+                    input.cause = Some(InputCause::Ended(*cause));
                     session.lost_last |= recording && !session.any(InputSeen::usable);
                 }
             }
@@ -300,6 +352,11 @@ impl History {
                 if let Some(session) = self.session(*generation) {
                     session.write_failed |=
                         session.recorded && session.finalize.is_none() && !session.expired();
+                }
+            }
+            Event::SpeechEnded { generation } => {
+                if let Some(session) = self.session(*generation) {
+                    session.speech_ended |= session.cutoffs.is_some();
                 }
             }
             Event::InputsChecked { operation, result } => self.each(|session| {
@@ -319,16 +376,25 @@ impl History {
                     session.finalized.get_or_insert(*result);
                 }
             }),
-            Event::OpenAnswered { operation, opened } => self.each(|session| {
+            Event::OpenAnswered { operation, result } => self.each(|session| {
                 for (_, input) in &mut session.inputs {
                     if input.asked == Some(*operation) {
-                        input.opened.get_or_insert(*opened);
+                        if input.opened.is_none() {
+                            input.cause = result.err().map(InputCause::NotOpened);
+                        }
+                        input.opened.get_or_insert(result.is_ok());
                     }
                 }
             }),
-            Event::Closed { operation } => self.each(|session| {
+            Event::Closed {
+                operation,
+                overloads,
+            } => self.each(|session| {
                 for (_, input) in &mut session.inputs {
-                    input.closed |= input.close == Some(*operation);
+                    if input.close == Some(*operation) {
+                        input.closed = true;
+                        input.overloads = *overloads;
+                    }
                 }
             }),
             Event::Deadline { operation } => self.each(|session| {
@@ -340,7 +406,12 @@ impl History {
                 session.drain_over |= session.drain == Some(*operation);
                 session.drain_deadline |= session.drain == Some(*operation)
                     && session.finalize.is_none()
-                    && !session.write_failed;
+                    && !session.write_failed
+                    && !session.drained();
+                session.words_late |= session.speech == Some(*operation)
+                    && !session.speech_ended
+                    && session.finalize.is_none();
+                session.speech_over |= session.speech == Some(*operation);
                 for (_, input) in &mut session.inputs {
                     input.open_deadline |=
                         input.asked == Some(*operation) && input.opened.is_none();
@@ -399,6 +470,11 @@ impl History {
                 drain: None,
                 drain_deadline: false,
                 drain_over: false,
+                cutoffs: None,
+                speech: None,
+                speech_ended: false,
+                speech_over: false,
+                words_late: false,
                 lost_last: false,
                 finalize: None,
                 finalized: None,
@@ -465,10 +541,21 @@ impl History {
                 self.destination_check = Some(*operation);
             }
             Effect::SetDeadline { operation, .. } => {
-                if timer(*operation) == Timer::Drain
-                    && let Some(session) = self.sessions.last_mut()
-                {
-                    session.drain = Some(*operation);
+                if let Some(session) = self.sessions.last_mut() {
+                    match timer(*operation) {
+                        Timer::Drain => session.drain = Some(*operation),
+                        Timer::Speech => session.speech = Some(*operation),
+                        _ => {}
+                    }
+                }
+            }
+            Effect::Drain {
+                generation,
+                cutoffs,
+                ..
+            } => {
+                if let Some(session) = self.session(*generation) {
+                    session.cutoffs = Some(cutoffs.clone());
                 }
             }
             Effect::Panel(event) => match event {
@@ -483,7 +570,7 @@ impl History {
             Effect::Discard { .. }
             | Effect::RecordingStarted { .. }
             | Effect::InputLost { .. }
-            | Effect::Drain { .. }
+            | Effect::EndWords { .. }
             | Effect::EndCommits { .. }
             | Effect::Publish(_) => {}
         }

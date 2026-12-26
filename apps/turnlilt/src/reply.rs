@@ -63,7 +63,7 @@ impl Content {
     pub fn new(reply: &Reply, meeting: Panel) -> Self {
         let (icon, context) = match meeting.message {
             Some((icon, message)) => (Some(icon), message),
-            None => (None, reply.context.clone()),
+            None => (None, meeting.hint.unwrap_or_else(|| reply.context.clone())),
         };
         Self {
             context,

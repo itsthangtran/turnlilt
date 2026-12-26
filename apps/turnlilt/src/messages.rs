@@ -41,6 +41,10 @@ pub fn symbols(shortcut: Shortcut) -> String {
         .collect()
 }
 
+/// Only a launch with `--profile` and nothing to record can show this.
+pub const NO_INPUTS: &str =
+    "This profile can’t record. Open Turnlilt with --real-inputs or --sample-meeting.";
+
 #[cfg(test)]
 mod tests {
     use super::*;

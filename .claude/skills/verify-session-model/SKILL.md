@@ -1,6 +1,6 @@
 ---
 name: verify-session-model
-description: Check the TLA+ design model of the Turnlilt session coordinator (Start, Stop, Resume, Folder switch and Switch Meeting). Use before and after changing docs/architecture/session-lifecycle.md, the platform effect rules, UX-04, UX-08, UX-13, UX-19 or UX-20, or formal/, and when planning or reviewing the S02 session coordinator. Checks the documented design, not Rust code.
+description: Check the TLA+ design model of the Turnlilt session coordinator (Start, Stop, Resume, Folder switch and Switch Meeting). Use before and after changing docs/architecture/session-lifecycle.md, the platform effect rules, UX-04, UX-08, UX-13, UX-19 or UX-20, or formal/, and when planning or reviewing changes to the session coordinator. Checks the documented design, not Rust code.
 ---
 
 # verify-session-model
@@ -8,19 +8,19 @@ description: Check the TLA+ design model of the Turnlilt session coordinator (St
 `formal/SessionLifecycle.tla` describes the session coordinator as the documents define it. TLC, the TLA+ checker, tries
 every order of events within small bounds.
 
-**The model is not the Rust code.** The coordinator is in `core/crates/turnlilt-core/src/session/`. Its own tests check
-the same rules, and `core/mutations/README.md` maps them to this model. A pass here means that the documented rules agree
-with each other within the bounds. It is not evidence that any code works. Never cite it as such.
+A pass means that the documented rules agree with each other within the bounds. It is not evidence that any code works. Never
+cite it as such. The [map to the Rust coordinator](../../../core/mutations/README.md) names the code and tests for each action,
+property and fault. A new name here needs a row there.
 
 ## Does your change touch it?
 
-Yes if it changes a rule in the [coverage table](#coverage), a session state, when an input opens or closes, or what lets a
-session start, save or switch. Changes to wording, layout, inference or disclosure content do not.
+Yes if it changes a rule in the [coverage table](#coverage), a session state, when an input opens or closes, when speech may
+end, or what lets a session start, save or switch. Changes to wording, layout, inference or disclosure content do not.
 
 ## Run it
 
 Needs Node 22 and Java 17 or later. The first run downloads `tla2tools.jar` from the TLA+ release v1.7.4 into `.tools/` and
-checks its SHA-256. The whole check takes about two minutes.
+checks its SHA-256. The whole check takes about four minutes.
 
 ```sh
 ak host gate -- node scripts/check-formal.mjs
@@ -34,7 +34,7 @@ The run passes only if all of these hold:
 
 1. The design satisfies every property at each bound in the table below, and every action in the model is taken.
 2. Each fault is rejected for its own property. Some faults break other rules too. The script lists those, and every property
-   that is not listed must still hold.
+   that is not listed must still hold. For the last four properties below, only `--deep` checks that.
 3. Each `Never...` claim is refuted, so the interesting situations are reachable.
 
 If the checksum fails, the script deletes the jar and stops. Review the new file before changing the pin. Never skip the
@@ -51,7 +51,7 @@ check. Do not move the pin to v1.8.0: that project replaces the jar in place whe
 | `NoInheritedGrant` | A session never uses a text grant given to another. | Text leaves the Mac without consent. | `GrantInherited` |
 | `SetupSavedFirst` | The setup is saved before any input is requested. | Audio is captured for a meeting that was never set up. | `InputsBeforeSetup` |
 | `HandleUsedOnce` | Each input is requested and released once. An open past its deadline is only ever closed. | An input leaks or records late. | `LateAnswerAccepted` |
-| `LateOpenNeverRecords` | An input is usable only while its session records or still prepares. | A cancelled start records. | `LateOpenAccepted` |
+| `LateOpenNeverRecords` | An input is usable only while its session records or still prepares. Closing it never waits for speech. | A cancelled start records, or the microphone stays on after Stop. | `LateOpenAccepted`, `CloseWaitsForSpeech` |
 | `RecordingStartsAnswered` | Recording starts once every open is answered or past its deadline, with an input open. | The app shows Recording and hears nothing. | `RecordingBeforeAnswers` |
 | `SwitchNeedsEveryInput` | A switch destination records only if every selected input opened. | The app records with a setup the user did not confirm. | `SwitchStartsPartly` |
 | `StartUsesRemainingInput` | Start and Resume give up only when no input is left. | One bad device loses the meeting. | `StartGivesUpOnOneInput` |
@@ -60,21 +60,27 @@ check. Do not move the pin to v1.8.0: that project replaces the jar in place whe
 | `CutoffIsFrozen` | Stop, a switch or a lost input sets the cutoff at the last accepted frame, and it never moves. | Speech after Stop is kept. | `StopNeverCutsOff`, `SwitchNeverCutsOff` |
 | `StopCancelsPendingStart` | After a user Stop, nothing starts until a new user action. | The app records after the user said stop. | `StopIgnoredWhileSaving` |
 | `RecordingCanSave` | A failed write ends the recording. | The user talks while nothing is saved. | `WriteFailureKeepsRecording` |
-| `GapIsNotIncomplete` | Only a failed write, a drain timeout or the loss of the last open input makes a meeting incomplete. One lost input never does, nor does a late answer from it. | A good note looks damaged and blocks a switch. | `GapMarksIncomplete`, `GapEndsRecording`, `GapSpoilsMeetingAtStop`, `GapSpoilsMeetingAtSwitch`, `CloseTimeoutSpoilsMeeting`, `LateAnswerSpoilsMeeting` |
-| `IncompleteStaysIncomplete` | Once a meeting is marked incomplete, nothing clears the mark. | A meeting that lost its end looks Saved. | `CommitClearsIncomplete` |
+| `GapIsNotIncomplete` | Only a failed write, a drain deadline with uncommitted audio or the loss of the last open input makes a meeting incomplete. One lost input never does, nor does a late answer from it or a missing word. | A good note looks damaged and blocks a switch. | `MissingWordsMarkIncomplete`, `DrainIgnoresSavedAudio`, `GapMarksIncomplete`, `GapEndsRecording`, `GapSpoilsMeetingAtStop`, `GapSpoilsMeetingAtSwitch`, `CloseTimeoutSpoilsMeeting`, `LateAnswerSpoilsMeeting` |
+| `IncompleteStaysIncomplete` | Once a meeting is marked incomplete, nothing clears the mark. | A meeting that lost its end looks Saved. | `CommitClearsIncomplete`, `SpeechClearsIncomplete` |
 | `IndicatorIsHonest` | The core asks for the indicator exactly while it knows of an input that is or may be open. | The user thinks the microphone is off. | `IndicatorOffAtDeadline` |
 | `StoreReportsTruth` | The store reports complete, partial or failed by what it holds, after the inputs settle and a running commit ends. No commit begins after a failure or timeout, and no save is complete after one. | Recovery is promised without data, or a timed-out meeting looks Saved. | `RecoveryPromisedWithoutData`, `CommitAfterDeadline`, `LateCommitCompletesMeeting` |
-| `SavedIsComplete` | Saved appears only when the store holds every accepted frame. | The user trusts an incomplete note. | `PartialShownAsSaved` |
-| `OutcomeMatchesStore` | Recoverable, Failed and Cancelled match the store, including a commit that landed after the drain deadline. | Recoverable data is reported as lost. | `RecoverableDataHidden`, `LateCommitIgnored` |
+| `SpeechRunsWhileRecording` | The speech deadline starts at the cutoffs. | A long meeting loses its words. | `SpeechTimeoutWhileRecording` |
+| `SpeechEndsWithCommits` | After a failed write, or a drain deadline with uncommitted audio, nothing waits for speech. | Stop takes longer for words that cannot be saved. | `SpeechOutlivesCommits` |
+| `SaveWaitsForSpeech` | The final save comes after speech has ended or missed its deadline. | The last words are lost although they were on their way. | `FinalizeBeforeSpeech` |
+| `LateWordsIgnored` | Once speech has ended, the transcript never takes words again. | A saved transcript changes by itself. | `LateWordsAccepted` |
+| `MissingWordsStayMissing` | Once words are missing, no later answer makes the transcript complete. | Missing words look saved. | `LateSpeechEndAccepted` |
+| `SavedIsComplete` | Saved appears only when the store holds every accepted frame and speech was complete. | The user trusts an incomplete note. | `PartialShownAsSaved`, `MissingWordsShownAsSaved` |
+| `ResultsStayApart` | WordsMissing appears only when all audio is saved and only words are missing. | Lost audio looks like a few missing words. | `IncompleteShownAsWordsMissing` |
+| `OutcomeMatchesStore` | Recoverable, Failed and Cancelled match the store, including a commit that landed after the drain deadline. | Recoverable data is reported as lost. | `RecoverableDataHidden`, `LateCommitIgnored`, `MissingWordsShownAsIncomplete` |
 | `FinishedSessionIsFinal` | Nothing that arrives later changes a finished session. | A saved note changes by itself. | `LateCloseSpoilsNote` |
 | `SwitchKeepsItsOrder` | A switch is checked, finishes the meeting, is rechecked and starts. No other switch replaces it. | The app switches to the wrong meeting. | `CompetingSwitchAdmitted` |
 | `CheckOnlyWhileRecording` | A switch is ignored while Preparing, and a capture fault cancels its check. | A switch acts on a meeting that is not recording. | `SwitchWhilePreparing`, `FaultKeepsSwitch` |
 | `BlockedSwitchKeepsRecording` | Only a ready destination, a user Stop or a fault ends a recording. This includes a Folder switch. | A failed switch loses the meeting. | `BlockedSwitchStops`, `StaleCheckAccepted`, `FolderSwitchUnchecked` |
-| `SwitchDroppedForAReason` | After the meeting ended for a switch, the switch is given up only for a documented reason. | The next meeting silently does not start. | `SwitchDroppedAfterSave` |
-| `DestinationWaitsForSave` | A switch opens no input until the previous inputs are closed and the save is complete. | The old meeting is lost or mixed with the new one. | `SwitchBeforeSave`, `SwitchAfterPartialSave` |
+| `SwitchDroppedForAReason` | After the meeting ended for a switch, the switch is given up only for a documented reason. Missing words are none. | The next meeting silently does not start. | `SwitchDroppedAfterSave`, `MissingWordsBlockSwitch` |
+| `DestinationWaitsForSave` | A switch opens no input until the previous inputs are closed and all audio is saved. | The old meeting is lost or mixed with the new one. | `SwitchBeforeSave`, `SwitchAfterPartialSave` |
 | `DestinationRechecked` | A switch starts only a destination that is still valid. | The app records into the wrong place. | `RecheckSkipped` |
 | `PreparingEnds` | Preparing always ends, even if a device never answers. | The app hangs with an input open. | `NoOpenDeadline`, `NoInputHangs` |
-| `StopTerminates` | Stopping always reaches an outcome, even if a device never answers. | Saving never ends. | `NoDrainDeadline`, `StopWaitsForClose` |
+| `StopTerminates` | Stopping always reaches an outcome, even if a device or the speech engine never answers. | Saving never ends. | `NoDrainDeadline`, `NoSpeechDeadline`, `StopWaitsForClose` |
 | `SwitchEnds` | A pending switch starts its destination or is given up. | The switch hangs. | `OpenInputHangsCheck` |
 | `InputsEventuallyClose` | After its session, each input is closed, or reported as possibly open while the OS does not answer. | The microphone stays on without notice. | `LateOpenLeaked` |
 
@@ -95,18 +101,22 @@ draws. The message that an input may still be open is not modeled.
   | `chainQuiet` | 1 | 3 | 0 | The last four |
 
   The last four properties in the table above say that something eventually happens. They are slow to check, so the larger
-  bounds check them without frames. After you change an action, a deadline or one of these properties, also check them there
-  with frames. This takes about two minutes and is not part of CI:
+  bounds check them without frames. The normal check also does not notice a fault that breaks one of them without being
+  listed for it. After you change an action, a deadline, a fault or one of these properties, check both with frames. This
+  takes about 20 minutes and is not part of CI:
 
   ```sh
-  ak host gate -- node scripts/check-formal.mjs --deep
+  ak host gate -- node scripts/check-formal.mjs --deep          # or one part: pair, chain or faults
   ```
-- One action in the model is one indivisible step of the coordinator, store or adapter. S02 must keep these steps atomic or
-  split them in the model.
+- No rule tells one input from another. TLC therefore treats the two as equal where only safety is checked. A rule that
+  names one input must remove `AnyInput`.
+- One action in the model is one indivisible step of the coordinator, store or adapter. The code must keep these steps atomic
+  or split them in the model.
 - The last four properties need fairness: the core takes its next step and handles a result that has arrived, the setup,
-  open, close and drain deadlines or results come, the local destination check answers, a commit that has begun ends, and the
-  store reports an outcome. On a disk that never answers, Saving can therefore last past the drain deadline.
-  The model does not assume that the OS answers an open or confirms a close, that the drain finishes or that the user acts.
+  open, close, drain and speech deadlines or results come, the local destination check answers, a commit that has begun
+  ends, and the store reports an outcome. On a disk that never answers, Saving can therefore last past the drain deadline.
+  The model does not assume that the OS answers an open or confirms a close, that the drain or speech finishes or that the
+  user acts.
   Only the second half of `InputsEventuallyClose` adds that the OS answers. It then requires every input to close.
 - Repeated actions that the design ignores are guards, because they change nothing.
 - These readings fill small gaps in the documents. If the documents settle one differently, change the model:
@@ -115,6 +125,10 @@ draws. The message that an input may still be open is not modeled.
   - A meeting can be Saved while an input may still be open, because Saved describes the committed data.
   - The destination check is blocked while an earlier input may still be open, so the current meeting keeps recording.
   - The core learns that an input opened late only when the answer arrives. Until then the input counts as possibly open.
+
+The model has one speech deadline and not its values. Words that arrive in time change nothing else, so they have no action.
+`SpeechEnds` comes only after the cutoffs: if the engine dies earlier, the code answers then. A gap in the transcript that
+speech reports itself is not modeled, and neither is a commit of words that never ends.
 
 Sleep and Quit have no action of their own. Sleep while recording is `LoseInput` for each input. Quit is `Stop`, and so is sleep
 during a preparation or a pending switch. That the app then exits, or stays idle after waking, is not modeled.
@@ -143,11 +157,12 @@ property changed meaning. Fix either before trusting a pass.
 
 ## Coverage
 
-Confirmed against the documents at commit `69820ec` plus the sentence that an incomplete meeting never becomes complete
-again. Expect only that sentence in this output until the commit moves:
+Confirmed against the documents at commit `ac6b32a` plus the lifecycle rules added together with the speech deadline: the last
+words, the state WordsMissing and the switch that goes on without words. Expect only those in this output until the commit
+moves:
 
 ```sh
-git diff 69820ec -- docs/architecture/session-lifecycle.md docs/architecture/platform-boundary.md docs/lld.md docs/product-design.md
+git diff ac6b32a -- docs/architecture/session-lifecycle.md docs/architecture/platform-boundary.md docs/lld.md docs/product-design.md
 ```
 
 Move this commit forward only after you compare each changed rule with its action.
@@ -164,6 +179,7 @@ Move this commit forward only after you compare each changed rule with its actio
 | `AcceptFrame` | [Audio data path](../../../docs/architecture/platform-boundary.md#audio-data-path) |
 | `LoseInput` | [Start Meeting](../../../docs/architecture/session-lifecycle.md#start-meeting), UX-08 in [Acceptance scenarios](../../../docs/product-design.md#acceptance-scenarios) |
 | `BeginCommit`, `CommitLands`, `Finalize`, `ShowOutcome` | [Stop and finalization](../../../docs/architecture/session-lifecycle.md#stop-and-finalization) |
+| `SpeechEnds`, `SpeechTimeout`, and that `Finalize` waits for them | [Last words](../../../docs/architecture/session-lifecycle.md#last-words) |
 | `DrainTimeout`, `LateCommitFails`, and `CommitLands` after the deadline | [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules), drain deadline |
 | `WriteFails` | [Ordering and failure rules](../../../docs/architecture/session-lifecycle.md#ordering-and-failure-rules), retention off |
 | `Resume`, and when `Start` is ignored | [Continuation](../../../docs/architecture/session-lifecycle.md#continuation), UX-04 |
@@ -187,8 +203,8 @@ node scripts/check-formal.mjs --mutate "Stop:"
 ```
 
 This deletes or inverts each condition and effect in the actions, and removes each member of their state sets, one at a time.
-It prints the edits that no check notices. The full run takes about half an hour and is not part of CI. The second command
-limits it to one action. `INVALID` means that the edit did not parse and proves nothing: fix the script.
+It prints the edits that no check notices. The full run takes hours and is not part of CI. The second command
+limits it to one action, which takes a few minutes. `INVALID` means that the edit did not parse and proves nothing: fix the script.
 
 The run only deletes, inverts or narrows lines that exist. It cannot find a wrong effect that someone adds, such as an action
 that also marks the meeting incomplete. For each variable that a new or changed action sets, ask which property limits that
@@ -207,17 +223,6 @@ a property and a fault for it.
 | `PreflightReady`: without the Recording condition | A check exists only while recording. `CheckOnlyWhileRecording` checks that. |
 | `DropSwitch`: no late reply after a cancelled recheck | The design ignores every late reply. `StaleCheckAccepted` tests one from the first check. A late reply from a recheck is not tested separately. |
 | `StaleCheckReply`: any change (4 edits) | The action only decides when an ignored reply disappears. |
-
-## What S02 must add
-
-When the Rust coordinator exists:
-
-1. Add a column to the coverage table with the Rust function for each action, and the commit at which it was compared.
-2. Compare atomic steps. Where the code releases the coordinator between two effects, split the action.
-3. Test the real coordinator with generated event orders: repeated and competing actions, late and failed opens, lost
-   inputs, timeouts, failed writes and old replies. Assert the properties above after each event.
-4. Turn each fault into a code mutation or planted defect, and show that those tests catch it.
-5. Replace the statement at the top of this file, and list these files under "Does your change touch it?".
 
 ## Source
 
