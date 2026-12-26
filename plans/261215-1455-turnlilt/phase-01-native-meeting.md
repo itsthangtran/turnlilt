@@ -65,7 +65,7 @@ The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers de
 
 ## S01 review
 
-**Status, 2026-12-26: implemented and merged, not accepted.** The panel came with [#11](https://github.com/itsthangtran/turnlilt/pull/11), for the Swift app. [#21](https://github.com/itsthangtran/turnlilt/pull/21) replaced that app with the Rust app. Each passed its verdict before the merge, with the journeys on an unlocked screen: `394d393` (manifest `8654bd7621d367d1`) and `8552d68` (manifest `2096d2f51c6b82f5`). Still open: the owner's device checks, and the 19 faults without an independent run, which also block the M1 exit. Both lists are below. The records that follow name the commit they are about.
+**Status, 2026-12-26: implemented and merged, not accepted.** The panel came with [#11](https://github.com/itsthangtran/turnlilt/pull/11), for the Swift app. [#21](https://github.com/itsthangtran/turnlilt/pull/21) replaced that app with the Rust app. Each passed its verdict before the merge, with the journeys on an unlocked screen: `394d393` (manifest `8654bd7621d367d1`) and `8552d68` (manifest `2096d2f51c6b82f5`). Still open: the owner's device checks, listed below. The records that follow name the commit they are about.
 
 **2026-12-25: author's record, not accepted.** The unlocked journeys now pass, and a fullscreen test call kept the keyboard throughout. The letters in it were synthetic, and the call kept the menu bar visible, which is not the usual setup. With the bar hidden nothing is proven. S01 stays open until the device checks pass and an independent verifier confirms the commit. All replies, meetings and sharing signals were made up. Nothing was recorded or sent.
 
@@ -81,7 +81,7 @@ Runs at the named commits, on macOS 27.3 (26C62), Xcode 27.3 (27C47), Swift 6.4.
 | `verify.sh faults @any-screen` at `4ad2d81` | 30 of 30 caught, each at its named check | `20261225T025444Z-b37ced`, `5814138d3dc5ff77` |
 | Core and Swift tests | 55 and 27 passed | |
 
-**Faults without an independent run.** The `@any-screen` run above was the author's. When PR #14 merged, 24 of its faults had not been seen caught by a separate session. On 2026-12-25 a separate session caught 5 of them at `17be7a1`, each in its own run:
+**Independent run of the faults.** The `@any-screen` run above was the author's. When PR #14 merged, 24 of its faults had not been seen caught by a separate session. On 2026-12-25 a separate session caught all 24 at `17be7a1`, each in its own run and at its named check. This closes the item:
 
 | Fault | Failed check | Run and manifest SHA-256 (first 16) |
 | --- | --- | --- |
@@ -90,8 +90,29 @@ Runs at the named commits, on macOS 27.3 (26C62), Xcode 27.3 (27C47), Swift 6.4.
 | `grows-upward` | `light-corner-stays` | `20261225T085247Z-bceea7`, `6d7989a42ba10d0b` |
 | `always-dark` | `light-background` | `20261225T085414Z-fdb526`, `3d712cd5a2f56dfe` |
 | `ignored-hide` | `hidden` | `20261225T085623Z-cc0e14`, `637e62315e74393b` |
+| `reply-reveals` | `stays-hidden` | `20261225T100408Z-2d872a`, `fcaf6b062d8b7946` |
+| `brief-reveal` | `stays-hidden` | `20261225T111938Z-1fd41f`, `7275503a5099e619` |
+| `unprotected-share` | `hidden-by-sharing` | `20261225T112052Z-c86bd5`, `554844c4988b0ecf` |
+| `show-without-asking` | `show-asks` | `20261225T112605Z-558733`, `dd3b9af852b43990` |
+| `stale-warning` | `stale-warning-closes` | `20261225T112915Z-1cde85`, `7c6d1f9a28924674` |
+| `one-share-ends-all` | `one-share-left-hides` | `20261225T113043Z-2242a9`, `5c25854c5514f605` |
+| `faded-share` | `hidden-at-once` | `20261225T113240Z-efd73a`, `a819689cce2bdc7f` |
+| `saved-stand-in` | `choice-kept` | `20261225T113346Z-f67ac6`, `b111fbfe916652b3` |
+| `ignored-saved-shortcut` | `saved-held` | `20261225T113756Z-371178`, `7ab2eda4d4ece178` |
+| `silent-conflict` | `conflict-shown` | `20261225T115626Z-618843`, `07170ab9b2555270` |
+| `conflict-never-retried` | `conflict-cleared` | `20261225T115948Z-00cd13`, `bf76def1d73fced4` |
+| `no-backup` | `backup-kept` | `20261225T120329Z-5d40ce`, `711ab4bbb583a384` |
+| `revision-starts-over` | `store-updated` | `20261225T123359Z-1bf1cc`, `5d30a692fbb37bba` |
+| `ignored-backup-failure` | `error-shown` | `20261225T125515Z-ebac9f`, `e17e777f32e473a7` |
+| `usable-after-failed-open` | `error-disables-action` | `20261225T131706Z-92898f`, `75d49618927893cf` |
+| `dim-problem` | `error-readable` | `20261225T191509Z-8c7644`, `626879819a2468f5` |
+| `damaged-store-replaced` | `error-shown` | `20261225T191706Z-201152`, `d6bc9084e1e93431` |
+| `shared-profile` | `in-use-shown` | `20261225T192050Z-4fc089`, `71737ddbd291969a` |
+| `ignored-quit` | `01-process-ended` | `20261225T192428Z-bd1341`, `321eae9748d30a82` |
 
-These 19 are open and block the M1 exit: `reply-reveals`, `brief-reveal`, `unprotected-share`, `show-without-asking`, `stale-warning`, `one-share-ends-all`, `faded-share`, `saved-stand-in`, `ignored-saved-shortcut`, `silent-conflict`, `conflict-never-retried`, `no-backup`, `revision-starts-over`, `ignored-backup-failure`, `usable-after-failed-open`, `dim-problem`, `damaged-store-replaced`, `shared-profile`, `ignored-quit`.
+These runs are about the Swift app and prove nothing about the Rust app. For that one, a separate session caught all 80 faults of the current harness, spread over the commits of [#22](https://github.com/itsthangtran/turnlilt/pull/22). The app code on `main` is the same as in the last of them, `9aa5e58`.
+
+**Open question, does not block M1.** In run `20261225T101158Z-46d89a` of the unchanged Swift app at `17be7a1`, the journey `no-surprise-reveal` failed at `01-act-driven`, because the Turnlilt menu read as empty. This happened once and the cause is unknown. On the Rust app at `8552d68` the journey then passed 5 of 5 extra runs on an unlocked screen.
 
 | Finding | Change | Fails without it |
 | --- | --- | --- |

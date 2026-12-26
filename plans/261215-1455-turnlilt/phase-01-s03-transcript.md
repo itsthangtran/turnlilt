@@ -2,7 +2,7 @@
 
 Part of [M1](phase-01-native-meeting.md). S03 must turn both live sources into text on this Mac, revise it while people speak, and settle one final value per segment. This file fixes how the engine is chosen, then records the result and the plan to connect it.
 
-**Status, 2026-12-26: implemented and merged, not accepted.** Live speech and the transcript came with [#22](https://github.com/itsthangtran/turnlilt/pull/22). Still open: the owner's checks with a real recording and on an unlocked screen, and what is under [Unverified](#unverified).
+**Status, 2026-12-26: implemented and merged, not accepted.** Live speech and the transcript came with [#22](https://github.com/itsthangtran/turnlilt/pull/22). The journeys pass on an unlocked screen. Still open: the owner's checks, which are permission prompts, a real recording and how much VoiceOver speaks, and what is under [Unverified](#unverified).
 
 ## Criteria
 
@@ -39,7 +39,7 @@ The language is told to the engine for the three groups with one language, as a 
 
 The first four groups also run with pink noise at 10 dB below the speech, because clean synthetic speech is too easy.
 
-**This is weak evidence.** Synthetic voices are clear, evenly paced and few. They do not hesitate, interrupt or sound like a real accent, and Linh reads English terms by Vietnamese spelling. The result can reject an engine and rank the rest, but the choice stays provisional until consented speakers are tested.
+**This is weak evidence.** Synthetic voices are clear, evenly paced and few. They do not hesitate, interrupt or sound like a real accent, and Linh reads English terms by Vietnamese spelling. The result can reject an engine and rank the rest, but not prove how it does with real people. The choice is [final for M1](#decision), and T6 tests it again with consented speakers.
 
 ### Measures
 
@@ -303,7 +303,9 @@ Behind the lock screen, on the signed app. No journey records a real person or o
 - App tests cover the look of open text, the reading position, long transcripts and the first focus, without a screen.
 - The title of a meeting without a calendar is “Meeting”. The note shows its date and time below. No design gives a name for it.
 
-Still to do on an unlocked screen or with the owner: the text of the note for VoiceOver (`read-the-note`), how much VoiceOver speaks during a meeting, permission prompts, and a real recording.
+On an unlocked screen, a separate session ran all 32 journeys at `9aa5e58` and all passed (run `20261226T074356Z-005fb8`, manifest `e440e2daea121210`). They include `read-the-note`, which reads the text of the note through accessibility.
+
+Still to do with the owner: how much VoiceOver speaks during a meeting, permission prompts, and a real recording.
 
 No test covers two small paths, because both need the real menu bar: the line about silence appearing on time without another change, and the menu telling the core that it closed. Without the second, the engine would stay in memory.
 
