@@ -99,7 +99,7 @@ These 19 are open and block the M1 exit: `reply-reveals`, `brief-reveal`, `unpro
 | The panel faded when sharing began | It leaves without animation | `testSharingHidesWithoutAFade`, fault `faded-share` |
 | Problems in the menu were hard to read | Drawn as ordinary text with the warning icon. Contrast went from 2.7 to 12 in the picture of the menu. | Fault `dim-problem` |
 | Cancel as the default was not checked | Escape did not cancel in the new test, and now does | `testReturnAndEscapeCancelTheWarning`, fault `show-is-default` |
-| Drag, shortcut, Quit and close were not checked | Tests only | Four Swift tests, each seen to fail on a planted change |
+| Drag, shortcut, Quit and close were not checked | Tests only | Rust tests in `apps/turnlilt/tests/panel.rs` and `apps/turnlilt/src/app_tests.rs`, seen to fail on planted changes |
 | No fault for the waiting state on retry | Restored | Fault `retry-looks-idle` |
 | Settings showed a new shortcut for a moment before it was saved, found by the first unlocked run | The controls show, and tell VoiceOver, only the saved value | `testSettingsShowOnlyTheCommittedShortcut`, fault `early-shortcut` |
 | Settings pulled the user out of a fullscreen call when it was open in another Space, and closing it left the keyboard there | It comes to the Space the user is in | Fault `settings-stay-behind` |
@@ -108,7 +108,7 @@ These 19 are open and block the M1 exit: `reply-reveals`, `brief-reveal`, `unpro
 
 Settings hides the app when it closes, so macOS gives the keyboard to the app that the user was in last. The panel and the sharing warning cannot be hidden this way, which `testClosingSettingsHidesTheAppButNeverThePanel` checks. `focus-returns` opens Settings from one app, moves to the call, returns and closes, and the call gets the keyboard. The journey activates Turnlilt itself, because macOS does not bring Settings to the front for an accessibility press. That a real click does so is a device check.
 
-Behind the lock macOS shows the verification app the menu and the size of each window, but not what is in a window. That is why buttons in the panel, reading by VoiceOver, moves, answers to the warning and changes in Settings are in the unlocked group. The Swift tests cover the same code inside the app's process, which is weaker evidence.
+Behind the lock macOS shows the verification app the menu and the size of each window, but not what is in a window. That is why buttons in the panel, reading by VoiceOver, moves, answers to the warning and changes in Settings are in the unlocked group. The app's own tests cover the same code inside the app's process, which is weaker evidence.
 
 **Device checks, not run:**
 

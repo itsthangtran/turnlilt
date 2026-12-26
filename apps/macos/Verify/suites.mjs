@@ -1,15 +1,15 @@
 // The build and tests that the two hosted macOS jobs run. A complete `verify.sh run` repeats them, so
 // that its manifest can stand in for a job that got no runner (scripts/merge-gate.mjs). Nothing here
 // starts a process. verify.mjs does, and passes the output to these functions.
+import fs from 'node:fs';
+import path from 'node:path';
 
-/** What a suite's log is called, the exact command from ci.yml, and how to count its tests. */
-export const SUITES = {
-  build: { log: 'build.log', command: ['apps/macos/scripts/build.sh'] },
-  core: { log: 'core-tests.log', command: ['cargo', 'test', '--locked', '--no-fail-fast', '-p', 'turnlilt-core'], count: countCargo },
-  capture: { log: 'capture-tests.log', command: ['cargo', 'test', '--locked', '--no-fail-fast', '-p', 'turnlilt-capture-macos'], count: countCargo },
-  'capture-lint': { log: 'capture-lint.log', command: ['cargo', 'clippy', '--locked', '-p', 'turnlilt-capture-macos', '--all-targets', '--all-features', '--', '-D', 'warnings'] },
-  swift: { log: 'swift-tests.log', command: ['swift', 'test', '--package-path', 'apps/macos'], count: countSwift, needs: 'build' },
-};
+/**
+ * Each suite's log, the exact command from ci.yml, and its kind. A `test` suite must report how many
+ * tests ran. A `command` only passes or fails. `needs` names the suite whose products it reads. The
+ * merge gate reads the same file.
+ */
+export const SUITES = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'suites.json'), 'utf8'));
 
 /** The variables a run keeps from its caller. Any other could change a compiler, a flag or a test. */
 const KEPT = ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG'];
@@ -32,35 +32,13 @@ function countCargo(output) {
   return { passed, failed, skipped: ignored + filtered };
 }
 
-/** Adds up XCTest and Swift Testing. Both report on every run, also when they have no tests. */
-function countSwift(output) {
-  const count = (pattern) => (output.match(pattern) ?? []).length;
-  const totals = [...output.matchAll(/^Test Suite '(?:All|Selected) tests' (?:passed|failed) at .*\n(.*)$/gm)];
-  const runs = [...output.matchAll(/^\P{L}*Test run with (\d+) tests?\b.* (?:passed|failed) after /gmu)];
-  if (totals.length > 1 || runs.length > 1) return null;
-  if (count(/^Test Suite '(?:All|Selected) tests' started/gm) !== totals.length || count(/^\P{L}*Test run started\./gmu) !== runs.length) return null;
-
-  const total = totals.length ? /^\s*Executed (\d+) tests?, with (?:(\d+) tests? skipped and )?(\d+) failures? /.exec(totals[0][1]) : [0, 0, 0, 0];
-  if (!total) return null;
-  // One test can have several failures, so its own line counts it. Without one, any failure counts.
-  const failures = Number(total[3]);
-  const failed = failures && Math.max(1, count(/^Test Case '.*' failed \(/gm));
-  const testingFailed = count(/^\P{L}*Test (?!run |case |Suite |Case ).* failed after /gmu) || Number(/ failed after $/.test(runs[0]?.[0] ?? ''));
-  const testingSkipped = count(/^\P{L}*(?:Test|Suite) (?!Case |Suite |run ).* skipped(?:[.:]|$)/gmu);
-
-  const skipped = Number(total[2] ?? 0) + testingSkipped;
-  // Like ci.yml: any other word about skipping counts, so a new format is not read as none.
-  const unread = skipped === 0 && output.split('\n').some((line) => /skipped/i.test(line) && !/\b0 tests? skipped/.test(line));
-  const tests = Number(total[1]) + Number(runs[0]?.[1] ?? 0);
-  return { passed: Math.max(0, tests - failed - testingFailed - skipped), failed: failed + testingFailed, skipped: skipped + Number(unread) };
-}
-
 /** The entry for `results` in the manifest. A failed one names the check, as a journey does. */
 export function judge(id, code, output) {
-  const { log, count } = SUITES[id];
-  const counts = count ? count(output) : {};
+  const { kind, log } = SUITES[id];
+  const runsTests = kind !== 'command';
+  const counts = runsTests ? countCargo(output) : {};
   const checks = [
-    ...(count ? [
+    ...(runsTests ? [
       ['summary-readable', counts !== null],
       ['none-failed', counts?.failed === 0],
       ['none-skipped', counts?.skipped === 0],
@@ -88,7 +66,10 @@ export const SUITE_FAULTS = {
   'ignored-capture-test': { suite: 'capture', check: 'none-skipped' },
   'no-capture-tests': { suite: 'capture', check: 'tests-ran' },
   'undocumented-unsafe': { suite: 'capture-lint', check: 'command-succeeded' },
-  'failing-swift-test': { suite: 'swift', check: 'none-failed' },
-  'skipped-swift-test': { suite: 'swift', check: 'none-skipped' },
-  'no-swift-tests': { suite: 'swift', check: 'tests-ran' },
+  'failing-app-test': { suite: 'app', check: 'none-failed' },
+  'ignored-app-test': { suite: 'app', check: 'none-skipped' },
+  'no-app-tests': { suite: 'app', check: 'tests-ran' },
+  'lint-in-app': { suite: 'app-lint', check: 'command-succeeded' },
+  'network-status-in-app': { suite: 'app-gate', check: 'command-succeeded' },
+  'network-call-in-app': { suite: 'app-program', check: 'command-succeeded' },
 };

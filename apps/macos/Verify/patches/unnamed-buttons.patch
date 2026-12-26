@@ -1,12 +1,11 @@
-diff --git a/apps/macos/Sources/Turnlilt/LivePanel.swift b/apps/macos/Sources/Turnlilt/LivePanel.swift
---- a/apps/macos/Sources/Turnlilt/LivePanel.swift
-+++ b/apps/macos/Sources/Turnlilt/LivePanel.swift
-@@ -277,7 +277,7 @@ final class PanelButton: NSButton {
-         cell?.setAccessibilityElement(false)
-         setAccessibilityElement(true)
-         setAccessibilityRole(.button)
--        setAccessibilityLabel(label)
-+        setAccessibilityLabel(title)
-         target = self
-         action = #selector(press)
-     }
+--- a/apps/turnlilt/src/platform/panel/content.rs
++++ b/apps/turnlilt/src/platform/panel/content.rs
+@@ -122,7 +122,7 @@
+         unsafe {
+             let () = msg_send![&*this, setAccessibilityElement: true];
+             let () = msg_send![&*this, setAccessibilityRole: NSAccessibilityButtonRole];
+-            let () = msg_send![&*this, setAccessibilityLabel: &*NSString::from_str(label)];
++            let () = msg_send![&*this, setAccessibilityLabel: &*NSString::from_str(if label.is_empty() { label } else { title })];
+             this.setTarget(Some(&this));
+             this.setAction(Some(sel!(press:)));
+         }

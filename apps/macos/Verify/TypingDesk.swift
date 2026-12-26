@@ -67,6 +67,8 @@ final class TypingDesk {
     }
 
     var hasKeyboard: Bool { NSApp.isActive && window.isKeyWindow && window.firstResponder === field }
+    /// Whether the user still sees the fullscreen Space of the call.
+    var isInFront: Bool { window.isOnActiveSpace }
     var isReady: Bool { entered && hasKeyboard }
 
     /// Goes to the front, as when the user clicks the call.

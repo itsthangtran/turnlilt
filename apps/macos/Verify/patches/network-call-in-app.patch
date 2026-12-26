@@ -1,0 +1,10 @@
+--- a/apps/turnlilt/src/main.rs
++++ b/apps/turnlilt/src/main.rs
+@@ -7,6 +7,7 @@
+     match options.and_then(|options| options.prepare().map(|()| options)) {
+         Ok(options) => {
+             turnlilt_app::app::run(options);
++            drop(std::net::TcpStream::connect("localhost:9"));
+             ExitCode::SUCCESS
+         }
+         Err(message) => {

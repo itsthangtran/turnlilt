@@ -1,11 +1,11 @@
-diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
---- a/apps/macos/Sources/Turnlilt/main.swift
-+++ b/apps/macos/Sources/Turnlilt/main.swift
-@@ -54,6 +54,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
-                 start(root)
-             } catch {
-                 if !opening.isCancelled { menu.set(.profile, StatusMenu.message(for: error)) }
-+                menu.settings.isEnabled = true
-             }
-         }
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -357,7 +357,7 @@
+             shortcut: native.shortcut.shortcut.filter(|_| active),
+             fix_path: refused.map(Fix::path),
+             problem: problem.as_deref(),
+-            settings_enabled: self.state.is_some(),
++            settings_enabled: true,
+         });
+         self.count_down();
      }

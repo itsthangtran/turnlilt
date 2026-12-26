@@ -45,6 +45,8 @@ struct ActionResult: Codable {
     var taken: Bool?
     /// For keyboard: whether the call had it, or had lost it, in time.
     var reached: Bool?
+    /// In the focus step: whether the user is still in the fullscreen Space of the call.
+    var inCall: Bool?
 }
 
 struct StepResult: Codable {
@@ -339,6 +341,7 @@ struct Step: Sendable {
             case "modifiers": try app.chooseSetting(0, title)
             case "key": try app.chooseSetting(1, title)
             case "waitFor": awaited = { $0.menu.contains { $0.title == title } }
+            case "waitForNoPanel": awaited = { $0.panel == nil }
             case "capture":
                 try capture(app.panelID, title)
             case "captureSettings":
@@ -352,6 +355,7 @@ struct Step: Sendable {
             default: throw StepError.environment("unknown action \(action.do)")
             }
             (done.samples, done.settled) = try app.settle(until: awaited)
+            done.inCall = desk.map { desk in onMain { desk.isInFront } }
             result.actions!.append(done)
             // The journey fails here. Going on could end in an environment problem that hides it.
             if done.reached == false { return }

@@ -10,7 +10,7 @@
 //   node scripts/check-mutations.mjs <name>...       check these patches and print their shortest failing steps
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -102,8 +102,9 @@ function run(command, args, options) {
 function copySources() {
   rmSync(COPY, { recursive: true, force: true });
   mkdirSync(COPY, { recursive: true });
-  for (const path of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'core/crates', 'apps/macos/capture']) {
-    cpSync(join(ROOT, path), join(COPY, path), { recursive: true });
+  for (const path of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'core/crates', 'apps/macos/capture', 'apps/turnlilt']) {
+    // Without the built app.
+    cpSync(join(ROOT, path), join(COPY, path), { recursive: true, filter: (file) => basename(file) !== '.build' });
   }
 }
 

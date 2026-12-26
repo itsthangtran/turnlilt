@@ -1,0 +1,80 @@
+//! Every ordinary window of the app. They all show the one `Ui`, so a change made in one is in
+//! the others at the next frame.
+//!
+//! To add a window, add its ID and what it shows here, and open it with [`open`].
+
+use rune::{Chrome, MacWindowOptions, SharedWindowSpec, Tx, WindowHandle, WindowOptions};
+
+use crate::app::Ui;
+use crate::{platform, settings};
+
+/// The ordinary title bar of macOS, above the content.
+const TITLED: Chrome = Chrome {
+    full_size_content: false,
+    ..Chrome::DEFAULT
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowId {
+    Settings,
+}
+
+impl WindowId {
+    /// The native title. Turnlilt Verify finds a window by it.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Settings => "Turnlilt Settings",
+        }
+    }
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Settings => "settings",
+        }
+    }
+
+    /// Exists while the window is open.
+    const fn window(self, ui: &mut Ui) -> &mut Option<WindowHandle> {
+        match self {
+            Self::Settings => &mut ui.settings_window,
+        }
+    }
+
+    fn spec(self) -> SharedWindowSpec<Ui> {
+        let spec = match self {
+            Self::Settings => {
+                SharedWindowSpec::new(self.key(), self.title(), settings::SIZE, settings::view)
+                    .options(WindowOptions::default().resizable(false))
+                    .min_size((settings::SIZE.0, 0.0))
+                    .fit_content_height()
+                    .on_close(|ui, _| closed(ui, Self::Settings))
+            }
+        };
+        // Comes to the Space the user is in. Otherwise it would pull the user out of a fullscreen
+        // call, and closing it would leave the keyboard in another Space.
+        spec.chrome(TITLED).centered().macos_window(
+            MacWindowOptions::default().collection_behavior(platform::MOVE_TO_ACTIVE_SPACE),
+        )
+    }
+}
+
+fn closed(ui: &mut Ui, id: WindowId) {
+    *id.window(ui) = None;
+    platform::give_keyboard_back();
+}
+
+/// Opens the window, or brings the open one to the front.
+pub fn open(ui: &mut Ui, tx: &mut Tx, id: WindowId) {
+    let window = id.window(ui);
+    // Closed without `on_close` when it could not open.
+    if window.as_ref().is_some_and(|window| !window.is_closed()) {
+        // Rune refuses to open it a second time, and does not bring it to the front then.
+        tx.focus_window(id.key());
+    } else {
+        *window = Some(tx.open_shared_window(id.spec()));
+    }
+}
+
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod tests;

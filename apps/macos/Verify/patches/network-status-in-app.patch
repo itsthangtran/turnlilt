@@ -1,0 +1,8 @@
+diff --git a/apps/turnlilt/src/planted.rs b/apps/turnlilt/src/planted.rs
+new file mode 100644
+--- /dev/null
++++ b/apps/turnlilt/src/planted.rs
+@@ -0,0 +1,3 @@
++fn planted(cx: &rune::Cx) {
++    let _ = cx.network_status();
++}

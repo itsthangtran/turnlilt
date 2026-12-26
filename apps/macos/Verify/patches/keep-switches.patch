@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/switch_question.rs
++++ b/apps/turnlilt/src/switch_question.rs
+@@ -60,7 +60,7 @@
+         return;
+     };
+     leaving.window.close();
+-    if confirmed {
++    if confirmed || leaving.from.0 > 0 {
+         ui.switch_meeting(leaving.from, leaving.to, tx);
+     }
+ }

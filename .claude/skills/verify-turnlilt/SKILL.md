@@ -1,6 +1,6 @@
 ---
 name: verify-turnlilt
-description: Prove a Turnlilt Mac app change through the real menu, panel and Settings, on the signed app with a temporary profile, and save evidence. Use before calling a change to apps/macos or core done, for "/verify-turnlilt", "verify the app", "run the journeys", or to check another session's exact commit. A complete run also repeats the core, capture and Swift tests and the build of the hosted macOS jobs.
+description: Prove a Turnlilt Mac app change through the real menu, panel and Settings, on the signed app with a temporary profile, and save evidence. Use before calling a change to apps or core done, for "/verify-turnlilt", "verify the app", "run the journeys", or to check another session's exact commit. A complete run also repeats the core, capture and app tests, the lints and the build of the hosted macOS jobs.
 ---
 
 # verify-turnlilt
@@ -17,13 +17,13 @@ evidence stays in `.evidence/`, which Git ignores.
 
 ```sh
 apps/macos/scripts/verify.sh build               # build and sign both apps
-apps/macos/scripts/verify.sh run                 # build, run the core, capture and Swift tests, then every journey
+apps/macos/scripts/verify.sh run                 # build, run the core, capture and app tests, then every journey
 apps/macos/scripts/verify.sh run launch quit     # build, then run the named journeys
 apps/macos/scripts/verify.sh run @any-screen     # build, then run what works behind the lock
 apps/macos/scripts/verify.sh run @unlocked       # build, then run what needs an unlocked screen
 ```
 
-Without names, `run` repeats the build, the capture lints and the core, capture and Swift tests that `ci.yml` runs in its two macOS jobs, with the same
+Without names, `run` repeats the build, the lints of the app and the capture crate, and the core, capture and app tests that `ci.yml` runs in its two macOS jobs, with the same
 commands. The merge gate can then accept a commit when GitHub had no macOS runner. A failed, skipped, ignored or filtered
 test fails the run, and so do no tests at all and a summary that cannot be read. The journeys then do not start. A run with
 names skips these tests and proves nothing about them.
@@ -96,12 +96,12 @@ To cover a new behavior:
 
 `launch` requires that no window is open.
 
-The commands for the build and tests are in `apps/macos/Verify/suites.mjs`. `ci-commands.txt` next to it is the reviewed
+The commands for the build and tests are in `apps/macos/Verify/suites.json`. `ci-commands.txt` next to it is the reviewed
 copy of every command and environment in the `core` and `macos-app` jobs. A complete run exits 2 when `ci.yml` differs from
 it. Other jobs, comments and action versions do not count. After such a change:
 
-1. Decide whether a complete run must repeat the new command. If so, change `SUITES` or `CI_ENV`, and add a fault to
-   `SUITE_FAULTS` for a new suite.
+1. Decide whether a complete run must repeat the new command. If so, change `suites.json`, or `CI_ENV` in `suites.mjs`, and
+   add a fault to `SUITE_FAULTS` for a new suite. A suite that runs tests has the kind `test`, any other `command`.
 2. Update the copy: `apps/macos/scripts/verify.sh ci-commands > apps/macos/Verify/ci-commands.txt`.
 3. Run `self-test`.
 
@@ -116,14 +116,14 @@ Each run writes `.evidence/<commit>/<run-id>/`:
 - `<journey>/journey.json` has every check, state and stored row.
 - `<journey>/<step>-<name>.png` shows the open menu, the panel, the warning or Settings. A blank capture stops the run with
   exit code 2.
-- `build.log`, `core-tests.log`, `capture-tests.log`, `capture-lint.log` and `swift-tests.log` hold the output of the build and tests. They contain machine paths.
+- `build.log`, `core-tests.log`, `capture-tests.log`, `capture-lint.log`, `app-tests.log` and `app-lint.log` hold the output of the build and tests. They contain machine paths.
 
 In a complete run the manifest also has `results`:
 
 | Entry | Fields |
 | --- | --- |
-| `results.build`, `results.capture-lint` | `outcome`, `log` |
-| `results.core`, `results.capture`, `results.swift` | `outcome`, `passed`, `failed`, `skipped`, `log` |
+| `results.build`, `results.capture-lint`, `results.app-lint` | `outcome`, `log` |
+| `results.core`, `results.capture`, `results.app` | `outcome`, `passed`, `failed`, `skipped`, `log` |
 
 A failed entry has `failedCheck`, and `failedAt` names the suite and check that stopped the run. No other kind of run has
 `results`.
@@ -152,7 +152,7 @@ Only one session can run per user, across all worktrees. A second one exits 2 at
 apps/macos/scripts/verify.sh faults                       # every planted fault
 apps/macos/scripts/verify.sh faults hidden-write-error    # one fault
 apps/macos/scripts/verify.sh faults launch @unlocked      # every fault of a journey or group
-apps/macos/scripts/verify.sh faults build core swift      # every fault of the build and tests
+apps/macos/scripts/verify.sh faults build core app        # every fault of the build and tests
 apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
 

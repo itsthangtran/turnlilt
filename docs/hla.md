@@ -1,10 +1,8 @@
 # High-level architecture
 
-[ADR-012](decisions/README.md#adr-012-replace-the-swift-interface-with-rune) replaces the Swift interface with Rune within M1. Until that app lands, this page describes the Swift one. The ownership rules hold for both.
+The app is macOS-first and written in Rust. [Rune](decisions/README.md#adr-012-replace-the-swift-interface-with-rune) draws the ordinary windows, and an AppKit panel owns the floating recommendation surface. The shared session coordinator owns live state and alone can publish cards. The app renders authorized state and performs OS operations through the [typed platform boundary](architecture/platform-boundary.md). Do not put capture, inference calls or session state in views.
 
-The app is macOS-first: SwiftUI owns the Library and review windows, and an AppKit panel owns the floating recommendation surface. The shared Rust session coordinator owns live state and alone can publish cards. Swift renders authorized state and performs OS operations through the [typed platform boundary](architecture/platform-boundary.md). Do not put capture, inference calls or session state in view models.
-
-The macOS host [opens one root core](architecture/platform-boundary.md#application-lifetime) for the app, not one per window. Swift calls Rust through the bindings. A Rust client can use the same public API directly. The core defines platform operations without importing their implementations. Runtime messages below do not reverse that dependency.
+The macOS host [opens one root core](architecture/platform-boundary.md#application-lifetime) for the app, not one per window. The app calls the public API of the core directly. The core defines platform operations without importing their implementations. Runtime messages below do not reverse that dependency.
 
 ## System context
 
@@ -25,12 +23,10 @@ These are responsibilities inside the app, not separately deployed services. The
 
 ```mermaid
 flowchart TD
-  Native[Mac UI and OS adapters] -->|Commands and observations| Bridge[Typed bindings]
-  Bridge --> Session[Rust session coordinator]
+  Native[Mac UI and OS adapters] -->|Commands and observations| Session[Rust session coordinator]
   Inputs[Native capture] -->|Bounded frames| Pipeline[Rust routing and local ASR coordination]
   Pipeline --> Session
-  Session -->|State and effects| Bridge
-  Bridge --> Native
+  Session -->|State and effects| Native
   Session --> Store[(Local store)]
   Store --> Review[Rust review services]
   Review --> Summary[Local summary job]
@@ -49,7 +45,7 @@ flowchart TD
 
 | Owner | Contract | Failure boundary |
 | --- | --- | --- |
-| Notification, menu and Library | Send intent through the bridge to one Rust resolver for display and admission. The coordinator serializes Start, Resume and [meeting switches](architecture/session-lifecycle.md#switch-meeting). | Calendar denial leaves manual Start available. Browsing never mutates capture. A proposed destination cannot open inputs or inherit authority. |
+| Notification, menu and Library | Send intent to one resolver in the core for display and admission. The coordinator serializes Start, Resume and [meeting switches](architecture/session-lifecycle.md#switch-meeting). | Calendar denial leaves manual Start available. Browsing never mutates capture. A proposed destination cannot open inputs or inherit authority. |
 | Reply presentation | One coordinator decision combines manual Hide and sharing protection. The panel alone renders the current reply. | No second copy of a reply and no permission change on hide or show. Keep recording status and Stop independent. |
 | MeetingNote | The store groups sessions in one Space. Resume and active Folder changes go through the coordinator’s Start boundary. | Filing never changes evidence access. A failed continuation preserves the earlier sessions. |
 | [Project sources](architecture/project-sources.md) | Prepare a read-only map locally and return attributable spans, not instructions. | Missing or slow sources reduce evidence, never block capture. |

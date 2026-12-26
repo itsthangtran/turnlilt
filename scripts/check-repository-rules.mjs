@@ -25,7 +25,12 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 // files, so images are allowed here. Every other rule still applies to them.
 const DESIGN_COPY = /^docs\/design\/(?:canvas|design-system)\//;
 
-const inMacApp = (file) => file.startsWith('apps/macos/Sources/');
+// Everything that is built into an app: the Mac app, its capture adapter, and any Swift that a later
+// speech engine needs. Turnlilt Verify drives the app from outside and is not part of it.
+const inAnApp = (file) => /^apps\/(?!macos\/Verify\/).*\.(?:rs|swift)$/.test(file);
+/** Plants in turn in the app, in the capture adapter and in Swift. */
+const plantInAnApp = (name) => (id) => [`apps/turnlilt/src/${name}-${id}.rs`, `apps/macos/capture/src/${name}-${id}.rs`,
+  `apps/macos/speech/${name}-${id}.swift`][Number(id.match(/\d+$/)) % 3];
 const inOurRust = (file) => /^(?:core|apps)\//.test(file) && file.endsWith('.rs');
 const inAnyFile = () => true;
 const lineAt = (text, index) => text.slice(0, index).split('\n').length;
@@ -86,16 +91,41 @@ const ARTIFACT = new RegExp(`\\.(?:${[
   'log',
 ].join('|')})$|\\.xcresult/`, 'i');
 
+const SETTINGS_PAGE = 'apps/turnlilt/src/platform/settings_page.rs';
+// The self-test plants more files of this name, in folders that no crate builds.
+const isSettingsPage = (file) => file.replace(/^apps\/turnlilt\/plant-\d+\//, 'apps/turnlilt/src/') === SETTINGS_PAGE;
+const SETTINGS_PAGE_ENTRY = 'pub fn open_settings_page(page: Fix) -> bool {';
+const OPENS = /\bopen_url\w*|\bopenURL\w*|\bURLWithString\w*|x-apple\.systempreferences:[^"\s]*/g;
+// Each may appear once.
+const SETTINGS_PAGE_MAY = [
+  'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+  'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  'x-apple.systempreferences:com.apple.Sound-Settings.extension',
+  'x-apple.systempreferences:com.apple.Software-Update-Settings.extension',
+  'URLWithString',
+  'openURL',
+];
+const SETTINGS_PAGE_SAMPLE = `${SETTINGS_PAGE_ENTRY}\n${SETTINGS_PAGE_MAY.join('\n')}\n}\n`;
+
+// The panel's test and probe call AppKit as macOS does.
+const MAY_BE_UNSAFE = /^apps\/(?:turnlilt\/(?:src\/platform(?:\.rs$|\/)|tests\/panel\.rs$|examples\/panel_probe\.rs$)|macos\/capture\/)/;
+
 const RULES = [
   patternRule({
     name: 'no-network-api',
-    instead: 'M1 sends nothing. Do the work locally, or hand the data to the Rust core in process through TurnliltBindings.',
-    applies: inMacApp,
-    plantPath: (id) => `apps/macos/Sources/Plant/network-${id}.swift`,
+    instead: 'M1 sends nothing. Do the work locally, or hand the data to turnlilt-core in process.',
+    applies: inAnApp,
+    plantPath: plantInAnApp('network'),
     patterns: [
       importOf('Network', 'CFNetwork', 'NetworkExtension', 'WebKit', 'MultipeerConnectivity', 'CloudKit'),
+      [/\bobjc2_(?:network|cf_network|network_extension|web_kit|multipeer_connectivity|cloud_kit)\b/g, 'use objc2_network::*;',
+        'objc2_cf_network::x()', 'use objc2_network_extension as n;', 'use objc2_web_kit::A;', 'use objc2_multipeer_connectivity::A;', 'use objc2_cloud_kit::A;'],
+      [/\b(?:reqwest|hyper|ureq|curl|isahc|surf|attohttpc|minreq|quinn|tungstenite)::/g, 'reqwest::blocking::get(a)', 'hyper::Request::new(b)',
+        'ureq::get(a)', 'curl::easy::Easy::new()', 'isahc::get(a)', 'surf::get(a)', 'attohttpc::get(a)', 'minreq::get(a)', 'quinn::Endpoint::client(a)',
+        'tungstenite::connect(a)'],
+      [/\b\w*[wW]ithContentsOfURL\w*/g, 'NSData::dataWithContentsOfURL(&url)', 'NSImage::initWithContentsOfURL(a, &url)'],
       [/\b(?:NS)?URL(?:Session|Connection|Request|Download|Protocol)\w*/g, 'URLSession.shared', 'NSURLConnection()',
-        'URLRequest(url: url)', 'NSURLDownload()', 'class P: URLProtocol {}', 'NSClassFromString("NSURLSession")'],
+        'URLRequest(url: url)', 'NSURLDownload()', 'class P: URLProtocol {}', 'NSClassFromString("NSURLSession")', 'class!(NSURLSession)', 'use objc2_foundation::NSURLSession;'],
       [/\b(?:NW[A-Z]|nw_)\w+/g, 'NWConnection(to: endpoint, using: .tcp)', 'nw_connection_create(e, p)'],
       [/\b(?:CF(?:HTTP|Socket|Host|NetService|StreamCreatePairWith)|(?:NS)?NetService)\w*/g, 'CFHTTPMessageCreateRequest()',
         'CFSocketCreate()', 'CFHostCreateWithName()', 'CFNetServiceCreate()', 'CFStreamCreatePairWithSocketToHost()', 'NetServiceBrowser()'],
@@ -105,18 +135,8 @@ const RULES = [
       [/\b(?:https?|wss?):\/\//gi, 'URL(string: "https://example.com")!.lines', 'AVPlayer(url: URL(string: "http://example.com")!)',
         'let a = "wss://example.com"', 'let a = "ws://example.com"'],
     ],
-    clean: ['import AppKit\nimport NetworkFreeModule\nlet url = URL(fileURLWithPath: path)\nlet data = try Data(contentsOf: url)\n'],
-  }),
-  patternRule({
-    name: 'no-remote-package',
-    instead: 'Use system frameworks, code in this repository or a package with a local path: argument.',
-    applies: (file) => /^apps\/macos\/Package(?:@swift-[\w.-]+)?\.swift$/.test(file),
-    plantPath: (id) => `apps/macos/Package@swift-${id}.swift`,
-    patterns: [
-      [/\burl\s*:/g, '.package(url: "git", from: "1.0.0")', '.package(name: "x", url: address, from: "1.0.0")', '.binaryTarget(name: "x", url: address, checksum: sum)'],
-      [/\.package\s*\(\s*id\s*:/g, '.package(id: "scope.name", from: "1.0.0")'],
-    ],
-    clean: ['.package(path: "../x"), .binaryTarget(name: "x", path: "Generated/x.xcframework"), .product(name: "x", package: "x")\n'],
+    clean: ['import AppKit\nimport NetworkFreeModule\nlet url = URL(fileURLWithPath: path)\nlet data = try Data(contentsOf: url)\n',
+      'use objc2_app_kit::NSApplication;\nlet network = NSURL::fileURLWithPath(&path);\n'],
   }),
   {
     name: 'core-forbids-unsafe',
@@ -126,7 +146,7 @@ const RULES = [
     ].map((lints, i) => ({ path: `core/unsafe-${i}/Cargo.toml`, text: `[package]\nname = "turnlilt-core"\n${lints}`, line: 2 })),
     clean: [
       { path: 'core/safe/Cargo.toml', text: '[package]\nname = "turnlilt-core"\n\n[lints.rust]\nunused = "warn"\nunsafe_code = "forbid"\n' },
-      { path: 'core/other/Cargo.toml', text: '[package]\nname = "turnlilt-bindings"\n' },
+      { path: 'core/other/Cargo.toml', text: '[package]\nname = "turnlilt-app"\n' },
     ],
     // Finds the manifest by package name, so moving the crate does not switch the rule off.
     *find(file) {
@@ -137,18 +157,29 @@ const RULES = [
     },
   },
   patternRule({
+    name: 'app-unsafe-in-platform',
+    instead: 'Call AppKit from apps/turnlilt/src/platform and audio from apps/macos/capture. Give the rest of the app a safe function.',
+    applies: (file) => /^apps\/.*\.rs$/.test(file) && !MAY_BE_UNSAFE.test(file),
+    plantPath: (id) => `apps/turnlilt/src/platform-${id}.rs`,
+    patterns: [
+      [/\bunsafe(?:_code)?\b/g, 'unsafe { call() }', 'unsafe extern "C" {}', '#[unsafe(no_mangle)]', '#![allow(unsafe_code)]', '#[expect(unsafe_code, reason = "x")]'],
+    ],
+    clean: ['use crate::platform;\nplatform::take_windows_off();\n'],
+  }),
+  patternRule({
     name: 'no-server-speech',
     instead: 'Apple may process this audio on a server. Use on-device SpeechAnalyzer or a local model, as chosen in S03.',
-    applies: inMacApp,
-    plantPath: (id) => `apps/macos/Sources/Plant/speech-${id}.swift`,
+    applies: inAnApp,
+    plantPath: plantInAnApp('speech'),
     patterns: [
-      [/\bSFSpeech\w*/g, 'SFSpeechRecognizer(locale: locale)', 'SFSpeechAudioBufferRecognitionRequest()', 'SFSpeechURLRecognitionRequest(url: url)'],
+      [/\bSFSpeech\w*/g, 'SFSpeechRecognizer(locale: locale)', 'SFSpeechAudioBufferRecognitionRequest()', 'SFSpeechURLRecognitionRequest(url: url)',
+        'SFSpeechRecognizer::initWithLocale(a, &locale)', 'use objc2_speech::SFSpeechRecognizer;'],
     ],
     clean: ['import Speech\nlet a = SpeechAnalyzer(modules: [SpeechTranscriber(locale: l), DictationTranscriber(locale: l)])\n'],
   }),
   patternRule({
     name: 'no-core-network',
-    instead: 'M1 sends nothing. Keep the work in process and exchange data with the native app through turnlilt-bindings.',
+    instead: 'M1 sends nothing. Keep the work in process and exchange data with the app through the public API of turnlilt-core.',
     applies: inOurRust,
     plantPath: (id) => `${id.endsWith('-1') ? 'apps/macos' : 'core/crates'}/plant-${id}/build.rs`,
     patterns: [
@@ -158,24 +189,59 @@ const RULES = [
     ],
     clean: ['use std::{io, path::Path};\nlet net = 1;\n'],
   }),
+  {
+    // Rune's own opener, AppKit's, and any address that another app would open.
+    name: 'no-open-url',
+    instead: `Turnlilt opens nothing outside itself except four pages of System Settings, in ${SETTINGS_PAGE}.`,
+    plants: [
+      ...['tx.open_url(link);', 'tx.open_url_then(link, done);', 'workspace.openURL(&url);', 'workspace.openURLs_withApplicationAtURL(a);',
+        'NSURL::URLWithString(&text);', 'let page = "x-apple.systempreferences:x";',
+      ].map((code, i) => ({ path: `apps/turnlilt/src/plant-${i}.rs`, text: `first line\n${code}\n`, line: 2 })),
+      ...['workspace.openURL(&other);', 'let page = "x-apple.systempreferences:other";', 'let page = "https://example.com";',
+        'pub fn open_text(page: &str) {}', 'tx.open_url(link);',
+      ].map((code, i) => ({ path: `apps/turnlilt/plant-${i}/platform/settings_page.rs`, text: `${SETTINGS_PAGE_SAMPLE}${code}\n`, line: SETTINGS_PAGE_SAMPLE.split('\n').length, also: 'no-network-api' })),
+    ],
+    clean: [
+      { path: SETTINGS_PAGE, text: SETTINGS_PAGE_SAMPLE },
+      { path: 'apps/turnlilt/src/clean.rs', text: 'platform::open_settings_page(page);\n' },
+    ],
+    *find(file) {
+      if (!inOurRust(file.path)) return;
+      const left = isSettingsPage(file.path) ? [...SETTINGS_PAGE_MAY] : [];
+      for (const m of file.text.matchAll(OPENS)) {
+        const at = left.indexOf(m[0]);
+        if (at < 0) yield { line: lineAt(file.text, m.index), what: m[0] };
+        else left.splice(at, 1);
+      }
+      if (!isSettingsPage(file.path)) return;
+      for (const m of file.text.matchAll(/\bpub\b[^\n]*|https?:\/\//g)) {
+        if (m[0] !== SETTINGS_PAGE_ENTRY) yield { line: lineAt(file.text, m.index), what: m[0] };
+      }
+    },
+  },
   patternRule({
     name: 'no-second-store',
-    instead: 'Rust owns durable state, including window placement (docs/lld.md). Read and write it through TurnliltCore.',
-    applies: inMacApp,
-    plantPath: (id) => `apps/macos/Sources/Plant/store-${id}.swift`,
+    instead: 'turnlilt-core owns durable state, including window placement (docs/lld.md). Read and write it through Core.',
+    applies: inAnApp,
+    plantPath: plantInAnApp('store'),
     patterns: [
       importOf('SQLite3', 'SQLite', 'CSQLite', 'GRDB', 'FMDB', 'CoreData', 'SwiftData', 'RealmSwift'),
-      [/\bsqlite3_\w+/g, 'sqlite3_open(path, &db)'],
-      [/\b(?:(?:NS)?UserDefaults\b|CFPreferences\w+)/g, 'UserDefaults.standard', 'NSUserDefaults()', 'CFPreferencesSetAppValue(k, v, app)'],
+      [/\b(?:sqlite3_\w+|libsqlite3_sys)/g, 'sqlite3_open(path, &db)', 'use libsqlite3_sys as ffi;'],
+      [/\b(?:rusqlite|sqlx|diesel|sled|redb|heed|rocksdb|objc2_core_data)::/g, 'let c = rusqlite::Connection::open(p);', 'use sqlx::Pool;',
+        'use diesel::prelude::*;', 'sled::open(p)', 'redb::Database::create(p)', 'heed::EnvOpenOptions::new()', 'rocksdb::DB::open_default(p)',
+        'use objc2_core_data::NSManagedObject;'],
+      [/\b(?:(?:NS)?UserDefaults\b|CFPreferences\w+)/g, 'UserDefaults.standard', 'NSUserDefaults()', 'CFPreferencesSetAppValue(k, v, app)',
+        'NSUserDefaults::standardUserDefaults()'],
       [/@(?:AppStorage|SceneStorage)\b/g, '@AppStorage("key") var value = false', '@SceneStorage("key") var value = false'],
       [/\bNSUbiquitousKeyValueStore\b/g, 'NSUbiquitousKeyValueStore.default'],
       [/\bNS(?:Persistent(?:Container|Store)|ManagedObject)\w*/g, 'NSPersistentContainer(name: "x")', 'NSPersistentStoreCoordinator()',
         'NSManagedObjectContext()'],
       // AppKit writes these to UserDefaults.
-      [/\b(?:setFrameAutosaveName|(?:frameA|a)utosaveName)\b/g, 'window.setFrameAutosaveName("panel")', 'window.frameAutosaveName',
-        'item.autosaveName = "status"'],
+      [/\b(?:set(?:Frame)?AutosaveName|(?:frameA|a)utosaveName)\b/g, 'window.setFrameAutosaveName("panel")', 'window.frameAutosaveName',
+        'item.autosaveName = "status"',
+        'window.setFrameAutosaveName(&name);', 'item.setAutosaveName(Some(&name));'],
     ],
-    clean: ['import TurnliltBindings\nlet saved = try core.preferences()\n'],
+    clean: ['let saved = core.state().preferences.clone();\n'],
   }),
   {
     name: 'no-tracked-artifact',
@@ -223,10 +289,9 @@ const RULES = [
     patterns: [
       [/[\w.%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g, sampleEmail('someone', 'mail.com'), sampleEmail('someone', 'example.company.com')],
     ],
-    // Reserved example domains, GitHub noreply and SSH addresses, image scale names such as icon@2x.png
-    // and versioned Swift manifests such as Package@swift-6.0.swift.
+    // Reserved example domains, GitHub noreply and SSH addresses, and image scale names such as icon@2x.png.
     allow: (m) => /@(?:[\w-]+\.)*(?:example(?:\.(?:com|net|org))?|test|invalid)$/i.test(m)
-      || /@users\.noreply\.github\.com$|^(?:git|noreply)@github\.com$|@\dx\.\w+$|^Package@swift-[\w.-]+\.swift$/i.test(m),
+      || /@users\.noreply\.github\.com$|^(?:git|noreply)@github\.com$|@\dx\.\w+$/i.test(m),
     clean: ['a@example.com b@acme.example 1+c@users.noreply.github.com noreply@github.com git@github.com:o/r icon@2x.png uses: a/b@v7.0.1\n'],
   }),
   patternRule({

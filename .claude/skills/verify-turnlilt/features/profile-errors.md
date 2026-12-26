@@ -8,6 +8,8 @@ and Settings cannot be opened. Quit still works.
 - `profile-unusable` proves the message, that Settings is disabled and that the file in the way is unchanged.
 - `profile-unreadable` proves the same for a store that opens but has lost its preferences, and that nothing is written over
   it.
+- `cut-off-meeting` proves that after a crash while recording the menu says once how much was saved, and that it names audio
+  on the disk that no meeting shows.
 - `profile-in-use` proves the message in the second copy and that the first copy still works.
 
 ## How to get to it (user POV)
@@ -25,8 +27,10 @@ Preconditions: the baseline in the [index](README.md).
   menu shows the same message.
 - **Profile in use.** Run `apps/macos/scripts/verify.sh run profile-in-use`. It prints `ok   profile-in-use`. The second
   menu shows “Another copy of Turnlilt is using this profile.”
-- **Faults.** Run `apps/macos/scripts/verify.sh faults profile-unusable profile-unreadable profile-in-use`. Each one is
-  caught.
+- **Crash.** Run `apps/macos/scripts/verify.sh run cut-off-meeting`. It kills the app four seconds into a sample meeting
+  and opens the profile again.
+- **Faults.** Run `apps/macos/scripts/verify.sh faults profile-unusable profile-unreadable profile-in-use cut-off-meeting`.
+  Each one is caught.
 - **Proof.** `profile-unusable/01-inspect-menu.png` and `profile-in-use/02-inspect-menu.png` show the messages.
   `profile-unreadable/02-inspect-menu.png` shows the message for the damaged store.
 
