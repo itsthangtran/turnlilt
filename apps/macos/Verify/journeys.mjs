@@ -37,6 +37,13 @@ const SLOW_WRITE = `CREATE VIEW verify_slow AS WITH RECURSIVE c(n) AS
     (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 20000000) SELECT count(*) AS n FROM c;
   CREATE TRIGGER verify_write BEFORE UPDATE ON preferences BEGIN SELECT n FROM verify_slow; END;`;
 
+// The store refuses every save of a preference until this time, in seconds since 1970. The panel shows
+// only while a meeting records. SQLite then has its journal open, so a read-only folder stops no save.
+// A Mac too slow for the time fails the journey, because the save then succeeds.
+const REFUSED_SECONDS = 45;
+const refuseSaves = (until) => `CREATE TRIGGER verify_refuse BEFORE UPDATE ON preferences
+  WHEN strftime('%s', 'now') + 0 < ${until} BEGIN SELECT RAISE(ABORT, 'refused'); END;`;
+
 // A store as version 1 of the app left it after seven changes. Its one setting is gone since.
 const V1_STORE = `CREATE TABLE preferences (id INTEGER PRIMARY KEY CHECK (id = 1), removed_setting INTEGER NOT NULL,
     revision INTEGER NOT NULL);
@@ -576,7 +583,7 @@ export const JOURNEYS = {
     unlocked: true,
     async run(t) {
       const profile = await plantedStore(t, SLOW_WRITE);
-      const app = t.launch(profile, { sample: true });
+      const app = t.launch(profile); // without a meeting, because SQLite keeps its journal open from the first write on
       const opened = await t.act(app, menu(SETTINGS));
       t.check('store-opened', opened.now.settings?.enabled === true, 'Settings is usable');
       t.setWritable(profile, false); // SQLite cannot create its journal, so the save fails
@@ -598,17 +605,16 @@ export const JOURNEYS = {
     summary: 'A position that cannot be saved shows the error, leaves the panel in place, and is saved by the next move.',
     unlocked: true,
     async run(t) {
-      const profile = t.profile('profile');
-      await t.quit(t.launch(profile));
+      const until = Math.ceil(Date.now() / 1000) + REFUSED_SECONDS;
+      const profile = await plantedStore(t, refuseSaves(until));
       const app = t.launch(profile, { sample: true });
       await t.act(app, menu('Next Reply'));
-      t.setWritable(profile, false);
       const message = 'Couldn’t save the panel position. Move the panel to try again.';
       const failed = await t.act(app, move(-200, 100), waitFor(message));
       t.check('error-shown', titles(failed.now.menu).includes(message), 'the menu shows the save error');
       const target = { x: failed.before.panel.box.x - 200, y: failed.before.panel.box.y + 100 };
       t.check('panel-stays', same(place(failed.now.panel.box), target), 'the panel stays where it was dropped');
-      t.setWritable(profile, true);
+      await t.wait(Math.max(0, until + 1 - Date.now() / 1000));
       const retried = await t.act(app, move(-50, 0));
       t.check('error-cleared', !titles(retried.now.menu).includes(message), 'the error is gone after the next move');
       await t.quit(app);
@@ -650,7 +656,7 @@ export const JOURNEYS = {
         t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
         t.check('back-after-settings', reached(9), 'the call has the keyboard again after Settings');
         t.check('back-to-last-app', reached(17), 'the call gets the keyboard, not the app from which Settings was opened');
-        t.check('one-settings', seen.after[15].settings !== null && seen.after[16].settings === null, 'choosing Settings again uses the window that is open');
+        t.check('one-settings', Boolean(seen.after[15].settings) && !seen.after[16].settings, 'choosing Settings again uses the window that is open');
         t.check('panel-stays', seen.after.slice(5, 18).every((state) => state.panel), 'the panel stays on the screen until Hide');
         t.check('stays-hidden', seen.actions.slice(19).every(hiddenThroughout) && !seen.after[18].panel, 'closing Settings does not bring a hidden panel back');
         t.check('back-while-hidden', reached(22), 'the call has the keyboard again when the panel is hidden');
