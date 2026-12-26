@@ -8,9 +8,15 @@ publish.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"
+# Set only for the loom run in src/audio/interleavings.rs.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 
 [dependencies]
 rusqlite.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# Explores thread interleavings of the audio ring. Never built or linked without --cfg loom.
+[target."cfg(loom)".dev-dependencies]
+loom.workspace = true

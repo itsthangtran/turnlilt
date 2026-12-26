@@ -15,7 +15,7 @@ stateDiagram-v2
   Stopping --> Failed: no recoverable data
 ```
 
-Saving is the user-visible part of Stopping after inputs close or their [close deadline](#ordering-and-failure-rules) passes. Saved requires a complete local commit. An interrupted or incomplete capture with committed data is Recoverable, not a clean save. A crash with no committed data cannot promise recovery. Stop never reopens the same session.
+Saving is the user-visible part of Stopping after inputs close or their [close deadline](#ordering-and-failure-rules) passes. Saved requires a complete local commit. An interrupted or incomplete capture with committed data is Recoverable, not a clean save. Once marked incomplete, a meeting never becomes complete again. A crash with no committed data cannot promise recovery. Stop never reopens the same session.
 
 ## Start Meeting
 

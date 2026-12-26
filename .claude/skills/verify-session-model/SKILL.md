@@ -8,8 +8,9 @@ description: Check the TLA+ design model of the Turnlilt session coordinator (St
 `formal/SessionLifecycle.tla` describes the session coordinator as the documents define it. TLC, the TLA+ checker, tries
 every order of events within small bounds.
 
-**The coordinator does not exist in Rust yet.** A pass means that the documented rules agree with each other within the
-bounds. It is not evidence that any code works. Never cite it as such.
+**The model is not the Rust code.** The coordinator is in `core/crates/turnlilt-core/src/session/`. Its own tests check
+the same rules, and `core/mutations/README.md` maps them to this model. A pass here means that the documented rules agree
+with each other within the bounds. It is not evidence that any code works. Never cite it as such.
 
 ## Does your change touch it?
 
@@ -60,6 +61,7 @@ check. Do not move the pin to v1.8.0: that project replaces the jar in place whe
 | `StopCancelsPendingStart` | After a user Stop, nothing starts until a new user action. | The app records after the user said stop. | `StopIgnoredWhileSaving` |
 | `RecordingCanSave` | A failed write ends the recording. | The user talks while nothing is saved. | `WriteFailureKeepsRecording` |
 | `GapIsNotIncomplete` | Only a failed write, a drain timeout or the loss of the last open input makes a meeting incomplete. One lost input never does, nor does a late answer from it. | A good note looks damaged and blocks a switch. | `GapMarksIncomplete`, `GapEndsRecording`, `GapSpoilsMeetingAtStop`, `GapSpoilsMeetingAtSwitch`, `CloseTimeoutSpoilsMeeting`, `LateAnswerSpoilsMeeting` |
+| `IncompleteStaysIncomplete` | Once a meeting is marked incomplete, nothing clears the mark. | A meeting that lost its end looks Saved. | `CommitClearsIncomplete` |
 | `IndicatorIsHonest` | The core asks for the indicator exactly while it knows of an input that is or may be open. | The user thinks the microphone is off. | `IndicatorOffAtDeadline` |
 | `StoreReportsTruth` | The store reports complete, partial or failed by what it holds, after the inputs settle and a running commit ends. No commit begins after a failure or timeout, and no save is complete after one. | Recovery is promised without data, or a timed-out meeting looks Saved. | `RecoveryPromisedWithoutData`, `CommitAfterDeadline`, `LateCommitCompletesMeeting` |
 | `SavedIsComplete` | Saved appears only when the store holds every accepted frame. | The user trusts an incomplete note. | `PartialShownAsSaved` |
@@ -141,12 +143,11 @@ property changed meaning. Fix either before trusting a pass.
 
 ## Coverage
 
-Confirmed against the documents at commit `d22325a` plus the lifecycle rules added together with the late commit: missing or
-denied inputs at the check, a commit that runs past the drain deadline, sleep and Quit. Expect only those in this output until
-the commit moves, and in `platform-boundary.md` the note about ADR-012, which changes no session rule:
+Confirmed against the documents at commit `69820ec` plus the sentence that an incomplete meeting never becomes complete
+again. Expect only that sentence in this output until the commit moves:
 
 ```sh
-git diff d22325a -- docs/architecture/session-lifecycle.md docs/architecture/platform-boundary.md docs/lld.md docs/product-design.md
+git diff 69820ec -- docs/architecture/session-lifecycle.md docs/architecture/platform-boundary.md docs/lld.md docs/product-design.md
 ```
 
 Move this commit forward only after you compare each changed rule with its action.

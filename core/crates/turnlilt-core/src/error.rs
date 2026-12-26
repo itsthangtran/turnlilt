@@ -7,6 +7,9 @@ pub enum ErrorCode {
     CoreUnavailable,
     StoreUnavailable,
     StoreInUse,
+    /// An interrupted recording cannot be finished, because the store file, its folder or the disk
+    /// accepts no changes. The data is unchanged.
+    StoreNotWritable,
     StoreIncompatible,
     StoreMigrationFailed,
     StoreWriteFailed,
@@ -19,6 +22,7 @@ impl ErrorCode {
             Self::CoreUnavailable => "core.unavailable",
             Self::StoreUnavailable => "store.unavailable",
             Self::StoreInUse => "store.in_use",
+            Self::StoreNotWritable => "store.not_writable",
             Self::StoreIncompatible => "store.incompatible",
             Self::StoreMigrationFailed => "store.migration_failed",
             Self::StoreWriteFailed => "store.write_failed",

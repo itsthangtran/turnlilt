@@ -1,0 +1,15 @@
+Property: BlockedSwitchKeepsRecording
+A Folder switch ends the current meeting whatever its check says.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -784,6 +784,9 @@
+             Some(source) => Err(Blocker::InputMayBeOpen { source }),
+             None => Ok(()),
+         });
++        let folder = switch.destination.kind == SwitchKind::Folder;
++        let checking = matches!(switch.step, SwitchStep::Checking(_));
++        let result = if folder && checking { Ok(()) } else { result };
+         let rechecked = matches!(switch.step, SwitchStep::Rechecking(_));
+         match result {
+             Ok(()) if rechecked => {

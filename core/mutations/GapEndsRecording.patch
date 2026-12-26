@@ -1,0 +1,15 @@
+Property: GapIsNotIncomplete
+Losing one of two inputs ends the recording.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -695,9 +695,6 @@
+                 session: capture.saved.session,
+                 cutoff: Cutoff { source, frames },
+             });
+-            if session.inputs.iter().any(|i| i.handle == Handle::Open) {
+-                return;
+-            }
+             capture.complete = false;
+         }
+         session.end_capture(reason, now, gates, &mut self.out);

@@ -17,16 +17,17 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | Rule | Enforced by |
 | --- | --- |
 | No `unsafe` in any `turnlilt-core` target | `unsafe_code = "forbid"` in its manifest, kept there by `scripts/check-repository-rules.mjs`: `core-forbids-unsafe` |
-| The core depends only on reviewed crates: no bindings, GUI or network. No network crate in `turnlilt-bindings`. | `scripts/check-core-dependencies.mjs` |
+| The core depends only on reviewed crates: no bindings, GUI or network. No network crate in `turnlilt-bindings` or `turnlilt-capture-macos`. | `scripts/check-core-dependencies.mjs` |
 | No network API or `http(s)` or `ws(s)` address in `apps/macos/Sources`. M1 sends nothing. | Same script: `no-network-api` |
 | No remote package in `apps/macos/Package.swift` | Same script: `no-remote-package` |
 | No `SFSpeech*` recognition in `apps/macos/Sources`. Apple may process that audio on a server. | Same script: `no-server-speech` |
-| No `std::net` or `tokio::net` in `core/` Rust files, including build scripts | Same script: `no-core-network` |
+| No `std::net` or `tokio::net` in Rust files of `core/` and `apps/`, including build scripts | Same script: `no-core-network` |
 | No database or preference store in `apps/macos/Sources`. Rust owns durable state. | Same script: `no-second-store` |
 | The four `apps/macos` rules above also hold for the Rune app: no network, no server speech, no remote package other than Rune, no store of its own | Judgment, until the change that adds the app extends the script |
 | Rune stays out of `turnlilt-core`, is pinned to one commit with its network features off, and is not forked | `scripts/check-core-dependencies.mjs` for the core. The rest is judgment until the change that adds the app extends the scripts. |
 | No tracked evidence, recording, database, screenshot or log | Same script: `no-tracked-artifact` |
 | No home path, private email address or signing identity in a tracked file or its name | Same script: `no-home-path`, `no-private-email`, `no-signing-identity` |
+| No value in a workflow with a colon that YAML reads as a key. GitHub would run no job. | Same script: `workflow-scalar`. A complete `verify.sh run` also parses `ci.yml`. |
 | Relative Markdown links and anchors resolve | Same script: `markdown-link` |
 | Copied design files match the artifacts | `scripts/design-snapshot.mjs --check` |
 | Merge only with a verdict for the exact head commit, from a clean, full, passing journey run whose evidence still matches | `scripts/merge-gate.mjs merge`, which reads the `verify/mac-local` status |

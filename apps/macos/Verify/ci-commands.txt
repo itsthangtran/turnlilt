@@ -42,11 +42,21 @@ core:
             echo "| $RUNNER_OS | $RUNNER_ARCH | $(rustc -V) | \`${cmd[*]}\` | $passed | $failed | $skipped | $outcome |"
           } | tee -a "$GITHUB_STEP_SUMMARY" ci-logs/core-summary.md
           [ "$outcome" = pass ]
+        run: node scripts/check-mutations.mjs 2>&1 | tee ci-logs/session-mutations.txt
 macos-app:
         run: |
           rustup toolchain install
           mkdir -p ci-logs
           { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
+        run: |
+          cargo test --locked --no-fail-fast -p turnlilt-capture-macos 2>&1 | tee ci-logs/capture-test.txt
+          if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/capture-test.txt; then
+            echo "::error::Capture tests reported skipped cases"; exit 1
+          fi
+          if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/capture-test.txt; then
+            echo "::error::Capture tests ran no cases"; exit 1
+          fi
+        run: cargo clippy --locked -p turnlilt-capture-macos --all-targets --all-features -- -D warnings
         run: apps/macos/scripts/build.sh 2>&1 | tee ci-logs/macos-build.txt
         run: |
           set +e

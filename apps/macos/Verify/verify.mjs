@@ -112,7 +112,7 @@ async function build(label, command, args, log, extraEnv) {
 async function removeProducts(root, extraEnv) {
   // Without `--release`, Cargo cleans the debug products only.
   for (const profile of [[], ['--release']]) {
-    const { code } = await start('cargo', ['clean', '--locked', ...profile, '-p', 'turnlilt-core', '-p', 'turnlilt-bindings'],
+    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-bindings', 'turnlilt-capture-macos'].flatMap((name) => ['-p', name])],
       { cwd: root, env: { ...process.env, ...extraEnv } }).done;
     throwIfInterrupted();
     if (code !== 0) throw new EnvironmentProblem('cargo clean failed; check Cargo.toml and Cargo.lock');
@@ -638,7 +638,7 @@ const run = (ids) => recorded('run', async (manifest, evidence) => {
   if (manifest.fullSet) manifest.results = results;
   if (manifest.fullSet && passes(results.build)) {
     await checkReady(ids);
-    Object.assign(results, await runSuites(['core', 'swift'], ROOT, evidence));
+    Object.assign(results, await runSuites(['core', 'capture', 'capture-lint', 'swift'], ROOT, evidence));
   }
   const failed = Object.keys(results).find((id) => !passes(results[id]));
   if (failed) {

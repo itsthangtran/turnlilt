@@ -1,0 +1,322 @@
+//! The store thread: performs the store work of the sessions, one job at a time and in order.
+
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use super::recorder::Work;
+use super::{Shared, kept_audio};
+use crate::media::AudioFile;
+use crate::session::{
+    self, Blocker, Cutoff, EndReason, Generation, MeetingSetup, NoteChoice, OperationId,
+    SaveResult, SavedSetup, SessionId,
+};
+use crate::store::{self, CaptureEnd, KeepAudio, Origin, Overflow, Progress, Store, UnixMillis};
+use crate::{CoreError, ErrorCode, lock};
+
+pub(super) enum Job {
+    Prepare {
+        operation: OperationId,
+        generation: Generation,
+        note: NoteChoice,
+        switched: bool,
+        setup: MeetingSetup,
+        at: SystemTime,
+    },
+    Discard {
+        session: SessionId,
+    },
+    Begin {
+        generation: Generation,
+        session: SessionId,
+        opened: Vec<(session::Source, u32)>,
+        at: SystemTime,
+    },
+    Commit {
+        generation: Generation,
+        session: SessionId,
+        parts: Vec<Part>,
+    },
+    EndInput {
+        generation: Generation,
+        session: SessionId,
+        cutoff: Cutoff,
+        session_ns: i64,
+    },
+    /// Makes the user's Stop durable before the rest is committed.
+    Stop {
+        session: SessionId,
+        end: End,
+    },
+    Finalize(Finalize),
+    Expire,
+}
+
+/// How the capture ended.
+pub(super) struct End {
+    pub(super) cutoffs: Vec<Cutoff>,
+    pub(super) at: SystemTime,
+    pub(super) reason: EndReason,
+}
+
+impl End {
+    fn cutoffs(&self) -> Vec<(store::Source, u64)> {
+        let cutoffs = self.cutoffs.iter();
+        cutoffs
+            .map(|cutoff| (cutoff.source.into(), cutoff.frames))
+            .collect()
+    }
+
+    fn stored<'a>(&self, cutoffs: &'a [(store::Source, u64)]) -> CaptureEnd<'a> {
+        CaptureEnd {
+            at: millis(self.at),
+            reason: match self.reason {
+                EndReason::Stopped => store::EndReason::Stopped,
+                EndReason::Switched => store::EndReason::Switched,
+                EndReason::InputsLost => store::EndReason::InputsLost,
+                EndReason::WriteFailed => store::EndReason::SaveFailed,
+                EndReason::Slept => store::EndReason::Slept,
+                EndReason::Quit => store::EndReason::Quit,
+            },
+            cutoffs,
+        }
+    }
+}
+
+pub(super) struct Finalize {
+    pub(super) operation: OperationId,
+    pub(super) session: SessionId,
+    pub(super) complete: bool,
+    pub(super) end: End,
+    /// Gaps after the last committed frames.
+    pub(super) tails: Vec<Part>,
+}
+
+/// What one source accepted since its last commit.
+pub(super) struct Part {
+    pub(super) source: session::Source,
+    /// Frames accepted so far, with this part.
+    pub(super) frame: u64,
+    /// When the last of them ended, on the session clock.
+    pub(super) end_ns: i64,
+    pub(super) overflows: Vec<Overflow>,
+    /// Empty when the session keeps no audio.
+    pub(super) samples: Vec<f32>,
+}
+
+/// What the session thread must know. It tells the coordinator.
+pub(super) enum Done {
+    Prepared {
+        operation: OperationId,
+        generation: Generation,
+        result: Result<(SavedSetup, KeepAudio), Blocker>,
+    },
+    Committed {
+        generation: Generation,
+        parts: Vec<Part>,
+    },
+    WriteFailed {
+        generation: Generation,
+    },
+    Finalized {
+        operation: OperationId,
+        result: SaveResult,
+        length: Duration,
+    },
+}
+
+/// `kept` are the files behind [`super::State::kept_audio`].
+pub(super) fn run(
+    shared: &Arc<Shared>,
+    store: &Mutex<Store>,
+    jobs: &Receiver<Job>,
+    mut kept: Vec<AudioFile>,
+) {
+    // What the running session has saved, in case its last write fails.
+    let mut saved_ns = None;
+    for job in jobs {
+        let done = match job {
+            Job::Prepare {
+                operation,
+                generation,
+                note,
+                switched,
+                setup,
+                at,
+            } => {
+                saved_ns = None;
+                let result = prepare(&mut lock(store), note, switched, &setup, at);
+                Some(Done::Prepared {
+                    operation,
+                    generation,
+                    result,
+                })
+            }
+            Job::Discard { session } => {
+                // An attempt that stays is removed at the next launch.
+                let _ = lock(store).delete_attempt(&session.into());
+                None
+            }
+            Job::Begin {
+                generation,
+                session,
+                opened,
+                at,
+            } => {
+                let opened: Vec<_> = opened
+                    .into_iter()
+                    .map(|(source, rate)| (source.into(), rate))
+                    .collect();
+                let begun = lock(store).begin_recording(&session.into(), &opened, millis(at));
+                failure(generation, begun)
+            }
+            Job::Commit {
+                generation,
+                session,
+                parts,
+            } => {
+                let mut store = lock(store);
+                // Read after any wait for the store, so that nothing begins after the end.
+                if generation.0 <= shared.commits_ended.load(Ordering::Acquire) {
+                    None
+                } else if commit(&mut store, session, &parts).is_ok() {
+                    let ended = parts.iter().filter(|part| part.frame > 0);
+                    saved_ns = saved_ns.max(ended.map(|part| part.end_ns).max());
+                    Some(Done::Committed { generation, parts })
+                } else {
+                    Some(Done::WriteFailed { generation })
+                }
+            }
+            Job::Stop { session, end } => {
+                // Best effort. Finalize stores it too.
+                let _ = lock(store).stop(&session.into(), &end.stored(&end.cutoffs()));
+                None
+            }
+            Job::EndInput {
+                generation,
+                session,
+                cutoff,
+                session_ns,
+            } => {
+                let source = cutoff.source.into();
+                let ended =
+                    lock(store).end_input(&session.into(), source, cutoff.frames, session_ns);
+                failure(generation, ended)
+            }
+            Job::Finalize(finalize) => Some(finish(&mut lock(store), &finalize, saved_ns)),
+            Job::Expire => {
+                let now = millis(shared.platform.wall());
+                let mut store = lock(store);
+                // When even the list cannot be read, what is known stays.
+                if let Ok(expiry) = store.expire_media(now) {
+                    let shown = kept.len();
+                    if expiry.deleted > 0 {
+                        kept.retain(|file| store.has_audio(&file.name));
+                    }
+                    let failed = expiry.failed.len();
+                    if kept.len() != shown || failed != shared.state().undeleted_audio {
+                        shared.change(|state| {
+                            state.kept_audio = kept_audio(&kept);
+                            state.undeleted_audio = failed;
+                        });
+                    }
+                }
+                None
+            }
+        };
+        if let Some(done) = done {
+            let _ = shared.work.send(Work::Done(done));
+        }
+    }
+}
+
+fn failure(generation: Generation, result: Result<(), CoreError>) -> Option<Done> {
+    result.err().map(|_| Done::WriteFailed { generation })
+}
+
+fn prepare(
+    store: &mut Store,
+    note: NoteChoice,
+    switched: bool,
+    setup: &MeetingSetup,
+    at: SystemTime,
+) -> Result<(SavedSetup, KeepAudio), Blocker> {
+    let title = setup.title.as_str();
+    let existing = match note {
+        NoteChoice::New => None,
+        NoteChoice::Existing(note) => Some(note.into()),
+    };
+    let origin = match (&existing, switched) {
+        (None, false) => Origin::Start { title },
+        (None, true) => Origin::SwitchMeeting { title },
+        (Some(note), false) => Origin::Resume { note },
+        (Some(note), true) => Origin::SwitchFolder { note },
+    };
+    let inputs: Vec<_> = session::Source::ALL
+        .into_iter()
+        .filter(|source| setup.inputs.contains(*source))
+        .map(|source| (source.into(), None))
+        .collect();
+    let refused = |error: CoreError| match error.code() {
+        ErrorCode::RequestInvalid if existing.is_some() => Blocker::PlaceMissing,
+        _ => Blocker::SetupNotSaved,
+    };
+    let attempt = store
+        .create_attempt(origin, &inputs, millis(at))
+        .map_err(refused)?;
+    let saved = SavedSetup {
+        session: (&attempt.session).try_into().map_err(refused)?,
+        note: (&attempt.note).try_into().map_err(refused)?,
+    };
+    Ok((saved, attempt.keep_audio))
+}
+
+fn commit(store: &mut Store, session: SessionId, parts: &[Part]) -> Result<(), CoreError> {
+    let progress: Vec<_> = parts
+        .iter()
+        .map(|part| Progress {
+            source: part.source.into(),
+            frame: part.frame,
+            session_ns: part.end_ns,
+            overflows: &part.overflows,
+            samples: &part.samples,
+        })
+        .collect();
+    store.commit_progress(&session.into(), &progress)
+}
+
+/// The store decides the outcome from its own offsets. If it cannot, the next launch finishes the
+/// session from what is committed.
+fn finish(store: &mut Store, job: &Finalize, saved_ns: Option<i64>) -> Done {
+    // The last thing before the end. A gap that cannot be stored must not disappear behind a complete save.
+    let tails = job.tails.is_empty() || commit(store, job.session, &job.tails).is_ok();
+    let cutoffs = job.end.cutoffs();
+    let end = job.end.stored(&cutoffs);
+    let finished = store.finalize(&job.session.into(), &end, !(job.complete && tails));
+    let (result, ns) = match finished {
+        // Audio files that could not be cut back are tried again at the next launch.
+        Ok((finished, _)) => {
+            let result = match finished.outcome {
+                store::Outcome::Saved => SaveResult::Complete,
+                store::Outcome::Recoverable => SaveResult::Partial,
+                store::Outcome::Failed => SaveResult::Nothing,
+            };
+            (result, finished.saved_ns)
+        }
+        Err(_) => match saved_ns {
+            Some(ns) => (SaveResult::Partial, ns),
+            None => (SaveResult::Nothing, 0),
+        },
+    };
+    Done::Finalized {
+        operation: job.operation,
+        result,
+        length: Duration::from_nanos(ns.max(0).cast_unsigned()),
+    }
+}
+
+fn millis(time: SystemTime) -> UnixMillis {
+    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+}

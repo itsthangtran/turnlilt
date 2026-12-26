@@ -3,25 +3,33 @@
 //! A native host opens one [`Core`] per profile and keeps it for the life of the process.
 //! Native clients reach it through `turnlilt-bindings`; this crate never depends on them.
 
+pub mod audio;
 mod error;
+mod media;
 mod placement;
+mod runtime;
+pub mod session;
 mod shortcut;
 mod store;
+mod text;
 mod visibility;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::{self, JoinHandle, ThreadId};
+use std::time::Instant;
 
 pub use error::{CoreError, ErrorCode};
-use placement::Placement;
 pub use placement::{Display, PanelPlacement, Rect, RelativeBounds};
+pub use runtime::{KeptAudio, Platform, Recovered, State};
+use runtime::{NoCapture, Runtime, Shared};
+use session::{Destination, Event, Generation, MeetingSetup, NoteId, OperationId};
 pub use shortcut::Shortcut;
 use store::Store;
-pub use store::{DATABASE_FILE, V1_BACKUP_FILE};
-use visibility::Visibility;
+pub use store::{DATABASE_FILE, KeepAudio, V1_BACKUP_FILE};
+pub use text::UserText;
 pub use visibility::{PanelEvent, PanelState, Presentation};
 
 const MAX_REQUEST_ID_BYTES: usize = 128;
@@ -31,6 +39,8 @@ pub struct Preferences {
     pub placement: PanelPlacement,
     /// `None` when the user turned the shortcut off.
     pub hide_shortcut: Option<Shortcut>,
+    /// Applies to new recordings only.
+    pub keep_audio: KeepAudio,
     /// Increases with every committed change. Clients drop states older than the one shown.
     pub revision: u64,
 }
@@ -40,39 +50,68 @@ pub trait PreferencesObserver: Send + Sync {
     fn preferences_changed(&self, preferences: Preferences);
 }
 
+/// The whole core. A client reads [`Core::state`] when [`Core::on_change`] wakes it.
+///
+/// Dropping it closes every input and finishes the queued store work, for at most a few seconds
+/// when the disk hangs. After [`Core::quit`] wait for [`State::may_exit`] first; then the drop is
+/// quick.
 pub struct Core {
-    store: Mutex<Store>,
-    /// Separate from the store and never held during a write, so that Hide does not wait for the
-    /// disk. Lock the store first when both are needed.
-    panel: Mutex<Panel>,
-    events: Option<Sender<Preferences>>,
+    store: Arc<Mutex<Store>>,
+    /// `None` only while the core is dropped.
+    runtime: Option<Runtime>,
+    events: Sender<Notice>,
     delivery: Arc<Delivery>,
     event_thread: Option<JoinHandle<()>>,
 }
 
-struct Panel {
-    visibility: Visibility,
-    placement: Placement,
+/// What the event thread delivers.
+enum Notice {
+    Preferences(Preferences),
+    /// The state changed. At most one waits.
+    Changed,
+    End,
 }
 
-type Observers = Vec<(u64, Arc<dyn PreferencesObserver>)>;
+#[derive(Clone)]
+enum Observer {
+    Preferences(Arc<dyn PreferencesObserver>),
+    Change(Arc<dyn Fn() + Send + Sync>),
+}
+
+type Observers = Vec<(u64, Observer)>;
 
 #[derive(Default)]
 struct Delivery {
     observers: Mutex<Observers>,
     next_id: AtomicU64,
+    /// A [`Notice::Changed`] waits.
+    changed: AtomicBool,
     /// Held while one event is delivered, so `cancel` can wait for an in-flight callback.
     in_flight: Mutex<()>,
     thread: OnceLock<ThreadId>,
 }
 
 impl Core {
-    /// Opens the profile's store. Fails if another core holds it; never creates a fallback.
+    /// Opens the profile for an app that cannot record. See [`Core::open_with`].
     pub fn open(profile_dir: &Path) -> Result<Self, CoreError> {
-        let store = Store::open(profile_dir)?;
-        let placement = Placement::new(store.preferences()?.placement);
+        Self::open_with(profile_dir, Arc::new(NoCapture(Instant::now())))
+    }
+
+    /// Opens the profile's store and finishes what an earlier run left. Fails if another core holds
+    /// the store; never creates a fallback.
+    pub fn open_with(profile_dir: &Path, platform: Arc<dyn Platform>) -> Result<Self, CoreError> {
+        let store = Arc::new(Mutex::new(Store::open(profile_dir)?));
         let delivery = Arc::new(Delivery::default());
         let (events, receiver) = mpsc::channel();
+        let wake = {
+            let (delivery, events) = (Arc::clone(&delivery), events.clone());
+            move || {
+                if !delivery.changed.swap(true, Ordering::AcqRel) {
+                    let _ = events.send(Notice::Changed);
+                }
+            }
+        };
+        let runtime = Runtime::start(platform, &store, Box::new(wake))?;
         let event_thread = thread::Builder::new()
             .name("turnlilt-events".into())
             .spawn({
@@ -82,19 +121,95 @@ impl Core {
             .map_err(|_| CoreError::new(ErrorCode::CoreUnavailable))?;
         let _ = delivery.thread.set(event_thread.thread().id());
         Ok(Self {
-            store: Mutex::new(store),
-            panel: Mutex::new(Panel {
-                visibility: Visibility::default(),
-                placement,
-            }),
-            events: Some(events),
+            store,
+            runtime: Some(runtime),
+            events,
             delivery,
             event_thread: Some(event_thread),
         })
     }
 
+    /// What to show now. Never waits for the disk or a device.
+    pub fn state(&self) -> Arc<State> {
+        self.shared().state()
+    }
+
+    /// Calls back on the core's event thread after the state changed, with no lock held. Several
+    /// changes may cause one call. Subscribe first and then read the state.
+    pub fn on_change(&self, wake: impl Fn() + Send + Sync + 'static) -> Subscription {
+        self.observe(Observer::Change(Arc::new(wake)))
+    }
+
+    /// The loudest recent microphone sample from 0 to 1, or `None` when the microphone does not
+    /// record. Changes about 20 times a second without a wake, so read it at the display's pace.
+    pub fn microphone_level(&self) -> Option<f32> {
+        self.shared().level()
+    }
+
+    /// Starts a meeting in a new note. Like every action below it never waits, does nothing when
+    /// it does not fit the state, and shows its result in [`Core::state`] when it returns.
+    pub fn start_meeting(&self, setup: MeetingSetup) {
+        self.shared().apply(Event::Start { setup });
+    }
+
+    /// Records again into a finished note.
+    pub fn resume_meeting(&self, note: NoteId, setup: MeetingSetup) {
+        self.shared().apply(Event::Resume { note, setup });
+    }
+
+    /// Stops whatever records, prepares or waits to start. No later audio counts.
+    pub fn stop_meeting(&self) {
+        self.shared().apply(Event::Stop);
+    }
+
+    /// Ends the meeting `from` and starts the destination, as the user confirmed.
+    pub fn switch_meeting(&self, from: Generation, destination: Destination) {
+        self.shared().apply(Event::Switch { from, destination });
+    }
+
+    /// Keeps the current meeting instead of the pending switch.
+    pub fn keep_recording(&self, switch: OperationId) {
+        self.shared().apply(Event::KeepRecording { switch });
+    }
+
+    /// The user has seen the outcome and problem of the state whose `meeting` has this revision, or
+    /// a panel that showed exactly them closed by itself. Pass the revision that was on screen,
+    /// not the newest one, because whatever appeared later stays. A message that waits behind
+    /// [`session::Problem::InputMayBeOpen`] stays too, and that problem goes only when the input
+    /// closes. So the panel can stay for as long as the app runs: always offer Hide.
+    pub fn acknowledge(&self, meeting_revision: u64) {
+        self.shared().apply(Event::Acknowledge {
+            revision: meeting_revision,
+        });
+    }
+
+    /// The system is about to sleep. Ends the recording. Nothing starts on wake.
+    pub fn sleeping(&self) {
+        self.shared().apply(Event::Sleep);
+    }
+
+    /// The system woke, or its clock changed.
+    pub fn woke(&self) {
+        self.shared().woke();
+    }
+
+    /// Stops and admits nothing more. [`State::may_exit`] answers.
+    pub fn quit(&self) {
+        self.shared().apply(Event::Quit);
+    }
+
     pub fn preferences(&self) -> Result<Preferences, CoreError> {
         lock(&self.store).preferences()
+    }
+
+    /// How long new recordings keep their audio. A recording in progress keeps its own setting. On
+    /// failure the stored state is unchanged.
+    pub fn set_keep_audio(
+        &self,
+        request_id: &str,
+        keep_audio: KeepAudio,
+    ) -> Result<Preferences, CoreError> {
+        self.write(request_id, |store| store.set_keep_audio(keep_audio))
     }
 
     /// Persists an explicit shortcut, or turns it off. On failure the stored state is unchanged.
@@ -115,7 +230,7 @@ impl Core {
     /// its position for this run, the stored state is unchanged and the call can be repeated.
     pub fn save_panel_placement(&self, request_id: &str) -> Result<Preferences, CoreError> {
         self.write(request_id, |store| {
-            let placement = lock(&self.panel).placement.saved.clone();
+            let placement = lock(&self.shared().panel).placement.saved.clone();
             store.save_placement(&placement)
         })
     }
@@ -131,31 +246,46 @@ impl Core {
         let mut store = lock(&self.store);
         let (preferences, changed) =
             change(&mut store).map_err(|error| error.with_request(request_id))?;
-        if changed && let Some(events) = &self.events {
+        if changed {
             // Queued under the store lock so events keep commit order; delivered without it.
-            let _ = events.send(preferences.clone());
+            let _ = self.events.send(Notice::Preferences(preferences.clone()));
+            let preferences = preferences.clone();
+            self.shared()
+                .change(|state| state.preferences = preferences);
         }
         Ok(preferences)
     }
 
     /// Applies one observation or user action and returns what may be on screen. Never waits for
-    /// the disk.
+    /// the disk. [`PanelEvent::Hide`] works whenever a panel exists, whatever the meeting does or
+    /// says.
     pub fn panel_event(&self, event: PanelEvent) -> PanelState {
-        lock(&self.panel).visibility.apply(event)
+        self.shared().panel_event(event)
     }
 
     /// Where a panel of this size belongs, visible or not. `None` when no display is usable.
     pub fn panel_frame(&self, displays: &[Display], width: f64, height: f64) -> Option<Rect> {
-        lock(&self.panel).placement.frame(displays, width, height)
+        lock(&self.shared().panel)
+            .placement
+            .frame(displays, width, height)
     }
 
     /// Records that the user moved the panel. Report explicit moves only, never a move by the
     /// system or the app. Returns false when no display can take it.
     pub fn panel_moved(&self, displays: &[Display], frame: Rect) -> bool {
-        lock(&self.panel).placement.moved(displays, frame)
+        lock(&self.shared().panel).placement.moved(displays, frame)
+    }
+
+    fn shared(&self) -> &Shared {
+        let runtime = self.runtime.as_ref();
+        runtime.expect("only taken by drop").shared()
     }
 
     pub fn subscribe(&self, observer: Arc<dyn PreferencesObserver>) -> Subscription {
+        self.observe(Observer::Preferences(observer))
+    }
+
+    fn observe(&self, observer: Observer) -> Subscription {
         let id = self.delivery.next_id.fetch_add(1, Ordering::Relaxed);
         lock(&self.delivery.observers).push((id, observer));
         Subscription {
@@ -168,7 +298,8 @@ impl Core {
 impl Drop for Core {
     /// Delivers queued events, then stops the event thread before the store closes.
     fn drop(&mut self) {
-        drop(self.events.take());
+        drop(self.runtime.take());
+        let _ = self.events.send(Notice::End);
         if let Some(event_thread) = self.event_thread.take()
             && event_thread.thread().id() != thread::current().id()
         {
@@ -211,8 +342,14 @@ impl Drop for Subscription {
     }
 }
 
-fn deliver(delivery: &Delivery, events: Receiver<Preferences>) {
-    for preferences in events {
+fn deliver(delivery: &Delivery, events: Receiver<Notice>) {
+    for notice in events {
+        match notice {
+            // Cleared first, so that a change during the calls wakes the clients again.
+            Notice::Changed => delivery.changed.store(false, Ordering::Release),
+            Notice::End => return,
+            Notice::Preferences(_) => {}
+        }
         let _in_flight = lock(&delivery.in_flight);
         let observers = lock(&delivery.observers).clone();
         for (id, observer) in observers {
@@ -220,7 +357,13 @@ fn deliver(delivery: &Delivery, events: Receiver<Preferences>) {
                 .iter()
                 .any(|(live, _)| *live == id);
             if subscribed {
-                observer.preferences_changed(preferences.clone());
+                match (observer, &notice) {
+                    (Observer::Preferences(observer), Notice::Preferences(preferences)) => {
+                        observer.preferences_changed(preferences.clone());
+                    }
+                    (Observer::Change(wake), Notice::Changed) => wake(),
+                    _ => {}
+                }
             }
         }
     }

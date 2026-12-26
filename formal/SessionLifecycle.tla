@@ -1,9 +1,10 @@
 -------------------------- MODULE SessionLifecycle --------------------------
 (***************************************************************************)
 (* Design model of the session coordinator described in                    *)
-(* docs/architecture/session-lifecycle.md. The coordinator does not exist  *)
-(* in Rust yet. A pass says that the documented rules agree with each      *)
-(* other within the bounds below. It says nothing about code.              *)
+(* docs/architecture/session-lifecycle.md. The Rust coordinator has its    *)
+(* own tests, see core/mutations/README.md. A pass says that the           *)
+(* documented rules agree with each other within the bounds below. It says *)
+(* nothing about code.                                                     *)
 (*                                                                         *)
 (* Run it with `node scripts/check-formal.mjs`. Action by action sources,  *)
 (* bounds and assumptions are in                                           *)
@@ -413,7 +414,8 @@ BeginCommit(s, some) ==
 CommitLands(s) ==
   /\ req[s] # com[s]
   /\ com' = [com EXCEPT ![s] = req[s]]
-  /\ bad' = IF Fault = "LateCommitCompletesMeeting" /\ save[s] = "expired" /\ req[s] = acc[s]
+  /\ bad' = IF \/ Fault = "LateCommitCompletesMeeting" /\ save[s] = "expired" /\ req[s] = acc[s]
+               \/ Fault = "CommitClearsIncomplete" /\ save[s] = "pending"
             THEN [bad EXCEPT ![s] = FALSE] ELSE bad
   /\ UNCHANGED <<idVars, st, setup, dev, acc, cut, req, save, lamp, switchVars, userStop>>
 
@@ -727,6 +729,10 @@ GapIsNotIncomplete ==
                 /\ \E i \in Inputs :
                      /\ dev[s][i] = "open" /\ dev'[s][i] = "closing"
                      /\ \A j \in Inputs \ {i} : dev[s][j] # "open" /\ dev'[s][j] = dev[s][j] ]_vars
+
+\* Once a meeting is marked incomplete, nothing clears the mark.
+IncompleteStaysIncomplete ==
+  [][ \A s \in Sessions : (save[s] # "none" /\ bad[s]) => bad'[s] ]_vars
 
 \* The indicator is on exactly while the core knows of an input that is or may be open.
 IndicatorIsHonest ==

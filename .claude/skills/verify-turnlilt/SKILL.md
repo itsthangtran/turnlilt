@@ -1,6 +1,6 @@
 ---
 name: verify-turnlilt
-description: Prove a Turnlilt Mac app change through the real menu, panel and Settings, on the signed app with a temporary profile, and save evidence. Use before calling a change to apps/macos or core done, for "/verify-turnlilt", "verify the app", "run the journeys", or to check another session's exact commit. A complete run also repeats the core tests, Swift tests and build of the hosted macOS jobs.
+description: Prove a Turnlilt Mac app change through the real menu, panel and Settings, on the signed app with a temporary profile, and save evidence. Use before calling a change to apps/macos or core done, for "/verify-turnlilt", "verify the app", "run the journeys", or to check another session's exact commit. A complete run also repeats the core, capture and Swift tests and the build of the hosted macOS jobs.
 ---
 
 # verify-turnlilt
@@ -17,13 +17,13 @@ evidence stays in `.evidence/`, which Git ignores.
 
 ```sh
 apps/macos/scripts/verify.sh build               # build and sign both apps
-apps/macos/scripts/verify.sh run                 # build, run the core and Swift tests, then every journey
+apps/macos/scripts/verify.sh run                 # build, run the core, capture and Swift tests, then every journey
 apps/macos/scripts/verify.sh run launch quit     # build, then run the named journeys
 apps/macos/scripts/verify.sh run @any-screen     # build, then run what works behind the lock
 apps/macos/scripts/verify.sh run @unlocked       # build, then run what needs an unlocked screen
 ```
 
-Without names, `run` repeats the build, core tests and Swift tests that `ci.yml` runs in its two macOS jobs, with the same
+Without names, `run` repeats the build, the capture lints and the core, capture and Swift tests that `ci.yml` runs in its two macOS jobs, with the same
 commands. The merge gate can then accept a commit when GitHub had no macOS runner. A failed, skipped, ignored or filtered
 test fails the run, and so do no tests at all and a summary that cannot be read. The journeys then do not start. A run with
 names skips these tests and proves nothing about them.
@@ -116,14 +116,14 @@ Each run writes `.evidence/<commit>/<run-id>/`:
 - `<journey>/journey.json` has every check, state and stored row.
 - `<journey>/<step>-<name>.png` shows the open menu, the panel, the warning or Settings. A blank capture stops the run with
   exit code 2.
-- `build.log`, `core-tests.log` and `swift-tests.log` hold the output of the build and tests. They contain machine paths.
+- `build.log`, `core-tests.log`, `capture-tests.log`, `capture-lint.log` and `swift-tests.log` hold the output of the build and tests. They contain machine paths.
 
 In a complete run the manifest also has `results`:
 
 | Entry | Fields |
 | --- | --- |
-| `results.build` | `outcome`, `log` |
-| `results.core`, `results.swift` | `outcome`, `passed`, `failed`, `skipped`, `log` |
+| `results.build`, `results.capture-lint` | `outcome`, `log` |
+| `results.core`, `results.capture`, `results.swift` | `outcome`, `passed`, `failed`, `skipped`, `log` |
 
 A failed entry has `failedCheck`, and `failedAt` names the suite and check that stopped the run. No other kind of run has
 `results`.
