@@ -48,6 +48,7 @@ macos-app:
           rustup toolchain install
           mkdir -p ci-logs
           { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
+        run: node scripts/check-app-dependencies.mjs 2>&1 | tee ci-logs/app-gate.txt
         run: |
           cargo test --locked --no-fail-fast -p turnlilt-capture-macos 2>&1 | tee ci-logs/capture-test.txt
           if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/capture-test.txt; then
@@ -57,16 +58,14 @@ macos-app:
             echo "::error::Capture tests ran no cases"; exit 1
           fi
         run: cargo clippy --locked -p turnlilt-capture-macos --all-targets --all-features -- -D warnings
-        run: apps/macos/scripts/build.sh 2>&1 | tee ci-logs/macos-build.txt
+        run: cargo clippy --locked -p turnlilt-app --all-targets -- -D warnings
+        run: apps/turnlilt/scripts/build.sh 2>&1 | tee ci-logs/app-build.txt
+        run: node scripts/check-app-dependencies.mjs --binary apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt 2>&1 | tee ci-logs/app-program.txt
         run: |
-          set +e
-          swift test --package-path apps/macos 2>&1 | tee ci-logs/swift-test.txt
-          status=${PIPESTATUS[0]}
-          set -e
-          [ "$status" -eq 0 ] || exit "$status"
-          if grep -Ei 'skipped' ci-logs/swift-test.txt | grep -Ev '\b0 tests? skipped' >/dev/null; then
-            echo "::error::Swift tests reported skipped cases"; exit 1
+          cargo test --locked --no-fail-fast -p turnlilt-app 2>&1 | tee ci-logs/app-test.txt
+          if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/app-test.txt; then
+            echo "::error::App tests reported skipped cases"; exit 1
           fi
-          if ! grep -Eq 'Executed [1-9][0-9]* tests?|Test run with [1-9][0-9]* tests?' ci-logs/swift-test.txt; then
-            echo "::error::Swift tests ran no cases"; exit 1
+          if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/app-test.txt; then
+            echo "::error::App tests ran no cases"; exit 1
           fi

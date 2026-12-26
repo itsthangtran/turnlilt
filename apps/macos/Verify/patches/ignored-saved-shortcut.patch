@@ -1,12 +1,11 @@
-diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
---- a/apps/macos/Sources/Turnlilt/main.swift
-+++ b/apps/macos/Sources/Turnlilt/main.swift
-@@ -77,7 +77,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
-     /// Shows the committed preferences and the panel's state in the menu and Settings.
-     private func render() {
-         menu.settings.isEnabled = preferences.state != nil && panel != nil
--        shortcut.register(preferences.state?.hideShortcut)
-+        shortcut.register(Shortcut(key: "H", control: true, alt: false, shift: true, command: true))
-         let conflict = shortcut.status == .unavailable
-             ? shortcut.shortcut.map { "\($0.symbols)\($0.key) is used by macOS or another app. Choose another shortcut in Settings." }
-             : nil
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -316,7 +316,7 @@
+             .preferences()
+             .and_then(|preferences| preferences.hide_shortcut);
+         if let Some(native) = &mut self.native {
+-            native.shortcut.register(saved);
++            native.shortcut.register(Some(Shortcut::DEFAULT));
+             self.shortcut_taken = native.shortcut.status == ShortcutStatus::Unavailable;
+         }
+         self.problems.shortcut_taken = saved.filter(|_| self.shortcut_taken);

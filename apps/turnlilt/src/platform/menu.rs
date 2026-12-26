@@ -1,0 +1,498 @@
+//! The menu bar item and its menu, in AppKit. Rune's tray has no line that is readable but not an
+//! action (ADR-012). Order and words follow
+//! docs/design/design-system/components/Native/README.md.
+#![allow(unsafe_code)] // AppKit targets, actions and views that objc2 cannot check
+
+use std::cell::Cell;
+use std::time::Duration;
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSCellImagePosition, NSEventModifierFlags, NSFont, NSImageView, NSMenu, NSMenuDelegate,
+    NSMenuItem, NSStatusBar, NSStatusItem, NSTextField, NSVariableStatusItemLength, NSView,
+};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use rune::Color;
+use turnlilt_core::{Presentation, Shortcut};
+
+use super::{Timer, following, symbol};
+use crate::app::Command;
+use crate::meeting_text::{Glyph, Menu};
+use crate::sample::SampleAction;
+use crate::theme::Palette;
+
+/// Meeting titles can make a message longer than a menu should be wide.
+const LINE_WIDTH: f64 = 480.0;
+
+struct TargetState {
+    run: Box<dyn Fn(Command)>,
+    /// The state of the meeting that the menu shows.
+    revision: Cell<u64>,
+    /// The menu says that a meeting was saved. Whoever closes the menu has read it.
+    says_saved: Cell<bool>,
+}
+
+define_class!(
+    // SAFETY: NSObject has no rules for subclasses, and this class does not implement Drop.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = TargetState]
+    struct Target;
+
+    // SAFETY: NSObjectProtocol has no rules.
+    unsafe impl NSObjectProtocol for Target {}
+
+    // SAFETY: the methods have the signatures of the protocol.
+    unsafe impl NSMenuDelegate for Target {
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, _menu: &NSMenu) {
+            (self.ivars().run)(Command::MenuOpens);
+        }
+
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, _menu: &NSMenu) {
+            let state = self.ivars();
+            if state.says_saved.get() {
+                (state.run)(Command::Dismiss(state.revision.get()));
+            }
+        }
+    }
+
+    impl Target {
+        #[unsafe(method(choose:))]
+        fn choose(&self, item: &NSMenuItem) {
+            let command = usize::try_from(item.tag()).ok().and_then(|tag| COMMANDS.get(tag));
+            let revision = self.ivars().revision.get();
+            match command {
+                Some((Command::Dismiss(_), _)) => (self.ivars().run)(Command::Dismiss(revision)),
+                Some((command, _)) => (self.ivars().run)(*command),
+                None => {}
+            }
+        }
+    }
+);
+
+/// What an item does, and its title. The item's tag is the index.
+const COMMANDS: [(Command, &str); SAMPLE + 4] = [
+    (Command::Fix, "Fix…"),
+    (Command::Dismiss(0), "Dismiss"),
+    (Command::Start, "Start Meeting"),
+    (Command::Stop, "Stop Meeting"),
+    (Command::AskToSwitch, ""),
+    (Command::KeepRecording, "Keep Recording"),
+    (Command::Hide, "Hide Suggestions"),
+    (Command::Show, "Show Suggestions"),
+    (Command::Settings, "Settings…"),
+    (Command::Sample(SampleAction::NextReply), "Next Reply"),
+    (Command::Sample(SampleAction::StartSharing), "Start Sharing"),
+    (Command::Sample(SampleAction::EndSharing), "End Sharing"),
+    (
+        Command::Sample(SampleAction::SwitchWithoutAsking),
+        "Switch Without Asking",
+    ),
+];
+/// The first command of the menu that stands in for a call.
+const SAMPLE: usize = 9;
+
+/// What the menu shows.
+pub struct MenuState<'a> {
+    pub meeting: &'a Menu,
+    /// The state that `meeting` was made from.
+    pub revision: u64,
+    pub glyph: &'a Glyph,
+    /// The title of the meeting that the user could switch to.
+    pub next: Option<&'a str>,
+    /// Whether anything could record.
+    pub can_capture: bool,
+    /// What an earlier launch left behind.
+    pub earlier: &'a [Option<String>; 3],
+    pub presentation: Presentation,
+    /// The active Hide shortcut.
+    pub shortcut: Option<Shortcut>,
+    /// Where the user finds the setting that macOS did not open.
+    pub fix_path: Option<&'a str>,
+    /// A problem of the app itself. It shows while the meeting has none.
+    pub problem: Option<&'a str>,
+    pub settings_enabled: bool,
+}
+
+/// Lines that say something and do nothing.
+struct Lines {
+    outcome: Retained<NSMenuItem>,
+    problem: Retained<NSMenuItem>,
+    detail: Retained<NSMenuItem>,
+    lost: Retained<NSMenuItem>,
+    notice: Retained<NSMenuItem>,
+    earlier: [Retained<NSMenuItem>; 3],
+}
+
+pub struct StatusItem {
+    item: Retained<NSStatusItem>,
+    menu: Retained<NSMenu>,
+    sample_header: Retained<NSMenuItem>,
+    /// "Recording · 12 min" or "Saving…".
+    header: Retained<NSMenuItem>,
+    lines: Lines,
+    folder: Retained<NSMenuItem>,
+    /// In the order of [`COMMANDS`].
+    commands: [Retained<NSMenuItem>; SAMPLE],
+    sample: Retained<NSMenuItem>,
+    separators: [Retained<NSMenuItem>; 3],
+    /// Menu items and menus do not keep these alive.
+    target: Retained<Target>,
+    main: MainThreadMarker,
+}
+
+impl StatusItem {
+    /// `run` is called on the main thread.
+    pub fn new(main: MainThreadMarker, run: impl Fn(Command) + 'static) -> Self {
+        let target = Target::alloc(main).set_ivars(TargetState {
+            run: Box::new(run),
+            revision: Cell::new(0),
+            says_saved: Cell::new(false),
+        });
+        // SAFETY: NSObject's initializer.
+        let target: Retained<Target> = unsafe { msg_send![super(target), init] };
+        let menu = NSMenu::new(main);
+        menu.setAutoenablesItems(false);
+        let words = |title| {
+            let item = item(main, title, None, "");
+            item.setEnabled(false);
+            item
+        };
+        let this = Self {
+            item: NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength),
+            sample_header: words("Sample Data, Not Recording"),
+            header: words(""),
+            lines: Lines {
+                outcome: words(""),
+                problem: words(""),
+                detail: words(""),
+                lost: words(""),
+                notice: words(""),
+                earlier: std::array::from_fn(|_| words("")),
+            },
+            folder: words("No Folder"),
+            commands: std::array::from_fn(|index| command_item(main, &target, index)),
+            sample: item(main, "Sample Data", None, ""),
+            separators: std::array::from_fn(|_| NSMenuItem::separatorItem(main)),
+            menu,
+            target,
+            main,
+        };
+        let lines = &this.lines;
+        for line in [
+            &lines.outcome,
+            &lines.problem,
+            &lines.detail,
+            &lines.lost,
+            &lines.notice,
+            &lines.earlier[0],
+            &lines.earlier[1],
+            &lines.earlier[2],
+        ] {
+            // SAFETY: a plain setter. The view of a line would make VoiceOver announce an action.
+            unsafe {
+                let () = msg_send![&**line, setAccessibilityEnabled: false];
+            }
+        }
+        // Without a target it goes to the application.
+        let quit = item(main, "Quit Turnlilt", Some(sel!(terminate:)), "q");
+        let [
+            fix,
+            dismiss,
+            start,
+            stop,
+            switch,
+            keep,
+            hide,
+            show,
+            settings,
+        ] = &this.commands;
+        for item in [
+            &this.sample_header,
+            &this.header,
+            &lines.outcome,
+            &lines.problem,
+            &lines.detail,
+            &lines.lost,
+            &lines.notice,
+            &lines.earlier[0],
+            &lines.earlier[1],
+            &lines.earlier[2],
+            fix,
+            dismiss,
+            start,
+            &this.folder,
+            stop,
+            switch,
+            keep,
+            hide,
+            show,
+            &this.separators[0],
+            &this.sample,
+            &this.separators[1],
+            settings,
+            &this.separators[2],
+            &quit,
+        ] {
+            this.menu.addItem(item);
+        }
+        if let Some(button) = this.item.button(main) {
+            button.setTitle(&NSString::from_str("Turnlilt"));
+        }
+        this.render(&MenuState {
+            meeting: &Menu::default(),
+            revision: 0,
+            glyph: &Glyph::default(),
+            next: None,
+            can_capture: false,
+            earlier: &[None, None, None],
+            presentation: Presentation::NoMeeting,
+            shortcut: None,
+            fix_path: None,
+            problem: None,
+            settings_enabled: false,
+        });
+        this.menu
+            .setDelegate(Some(ProtocolObject::from_ref(&*this.target)));
+        this.item.setMenu(Some(&this.menu));
+        this
+    }
+
+    /// Adds the menu that stands in for a call. Never present in an ordinary launch.
+    pub fn add_sample(&self) {
+        let items = NSMenu::new(self.main);
+        items.setAutoenablesItems(false);
+        for index in SAMPLE..COMMANDS.len() {
+            items.addItem(&command_item(self.main, &self.target, index));
+        }
+        self.sample.setSubmenu(Some(&items));
+    }
+
+    /// Opens the menu as a click does, once what runs now has returned. AppKit then runs the menu
+    /// inside the callback of the timer.
+    pub fn open_again(&self) -> Timer {
+        let button = self.item.button(self.main);
+        Timer::after(self.main, Duration::ZERO, move || {
+            if let Some(button) = &button {
+                // SAFETY: a button takes a click without a sender.
+                unsafe { button.performClick(None) };
+            }
+        })
+    }
+
+    pub fn menu(&self) -> &NSMenu {
+        &self.menu
+    }
+
+    pub fn render(&self, state: &MenuState) {
+        let meeting = state.meeting;
+        let target = self.target.ivars();
+        target.revision.set(state.revision);
+        let read_when_closed = meeting.outcome.is_some() && !meeting.offers_dismiss;
+        target.says_saved.set(read_when_closed);
+
+        let in_meeting = state.presentation != Presentation::NoMeeting;
+        let visible = state.presentation == Presentation::Visible;
+        let [
+            fix,
+            dismiss,
+            start,
+            stop,
+            switch,
+            keep,
+            hide,
+            show,
+            settings,
+        ] = &self.commands;
+        let offers_start = meeting.offers_start && state.can_capture;
+        for (item, shown) in [
+            (fix, meeting.fix.is_some()),
+            (dismiss, meeting.offers_dismiss),
+            (start, offers_start),
+            (&self.folder, offers_start),
+            (stop, meeting.offers_stop),
+            (switch, meeting.offers_switch && state.next.is_some()),
+            (keep, meeting.offers_keep_recording),
+            (hide, in_meeting && visible),
+            (show, in_meeting && !visible),
+        ] {
+            item.setHidden(!shown);
+        }
+        let next = state.next.map(|title| format!("Switch to {title}…"));
+        switch.setTitle(&NSString::from_str(&next.unwrap_or_default()));
+        settings.setEnabled(state.settings_enabled);
+        let key = state
+            .shortcut
+            .map(|shortcut| shortcut.key.to_ascii_lowercase().to_string());
+        hide.setKeyEquivalent(&NSString::from_str(&key.unwrap_or_default()));
+        hide.setKeyEquivalentModifierMask(
+            state.shortcut.map_or(NSEventModifierFlags::empty(), flags),
+        );
+
+        let header = meeting.header.as_deref();
+        self.header.setHidden(header.is_none());
+        self.header
+            .setTitle(&NSString::from_str(header.unwrap_or_default()));
+        let warning = Some(("exclamationmark.triangle", WARNING));
+        let ending = if meeting.outcome_failed {
+            ("xmark.octagon", ERROR)
+        } else if meeting.offers_dismiss {
+            ("exclamationmark.triangle", WARNING)
+        } else {
+            ("checkmark.circle", ACCENT)
+        };
+        // One problem at a time, and the meeting comes first.
+        let app_problem = state.problem.filter(|_| meeting.problem.is_none());
+        let notice = state.fix_path.or(app_problem);
+        let lines = &self.lines;
+        self.say(&lines.outcome, meeting.outcome.as_deref(), Some(ending));
+        self.say(&lines.problem, meeting.problem.as_deref(), warning);
+        self.say(&lines.detail, meeting.detail, None);
+        self.say(&lines.lost, meeting.lost, warning);
+        self.say(&lines.notice, notice, warning);
+        for (line, words) in lines.earlier.iter().zip(state.earlier) {
+            self.say(line, words.as_deref(), warning);
+        }
+
+        let sample = self.sample.hasSubmenu();
+        self.sample.setHidden(!sample);
+        self.separators[1].setHidden(!sample);
+        self.sample_header
+            .setHidden(!sample || !(in_meeting || meeting.offers_stop));
+        // Between what belongs to the meeting and the rest of the menu.
+        let of_meeting = [
+            header.is_some(),
+            meeting.outcome.is_some(),
+            meeting.problem.is_some(),
+            meeting.lost.is_some(),
+            offers_start,
+            meeting.offers_stop,
+            in_meeting,
+            state.earlier.iter().any(Option::is_some),
+        ];
+        self.separators[0].setHidden(!of_meeting.contains(&true));
+
+        let Some(button) = self.item.button(self.main) else {
+            return;
+        };
+        let glyph = state.glyph;
+        let image = glyph
+            .symbol
+            .and_then(|name| symbol(name, NSFont::systemFontSize()));
+        button.setImagePosition(if image.is_some() {
+            NSCellImagePosition::ImageTrailing
+        } else {
+            NSCellImagePosition::NoImage
+        });
+        button.setImage(image.as_deref());
+        // SAFETY: a plain setter.
+        unsafe {
+            let () = msg_send![&*button, setAccessibilityLabel: &*NSString::from_str(&glyph.label)];
+        }
+    }
+
+    fn say(&self, item: &NSMenuItem, message: Option<&str>, sign: Option<Sign>) {
+        item.setHidden(message.is_none());
+        let title = NSString::from_str(message.unwrap_or_default());
+        if item.title() == title {
+            return;
+        }
+        item.setTitle(&title);
+        let line = message.map(|message| line(self.main, message, sign));
+        item.setView(line.as_deref());
+    }
+}
+
+type Sign = (&'static str, fn(&Palette) -> Color);
+const WARNING: fn(&Palette) -> Color = |palette| palette.warning;
+const ERROR: fn(&Palette) -> Color = |palette| palette.error;
+const ACCENT: fn(&Palette) -> Color = |palette| palette.accent;
+
+impl Drop for StatusItem {
+    fn drop(&mut self) {
+        self.menu.setDelegate(None);
+        NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
+    }
+}
+
+fn flags(shortcut: Shortcut) -> NSEventModifierFlags {
+    let mut flags = NSEventModifierFlags::empty();
+    flags.set(NSEventModifierFlags::Control, shortcut.control);
+    flags.set(NSEventModifierFlags::Option, shortcut.alt);
+    flags.set(NSEventModifierFlags::Shift, shortcut.shift);
+    flags.set(NSEventModifierFlags::Command, shortcut.command);
+    flags
+}
+
+fn command_item(main: MainThreadMarker, target: &Target, index: usize) -> Retained<NSMenuItem> {
+    let item = item(main, COMMANDS[index].1, Some(sel!(choose:)), "");
+    item.setTag(index as isize);
+    // SAFETY: the target implements the action and lives as long as the item is in the menu.
+    unsafe { item.setTarget(Some(target)) };
+    item
+}
+
+fn item(
+    main: MainThreadMarker,
+    title: &str,
+    action: Option<Sel>,
+    key: &str,
+) -> Retained<NSMenuItem> {
+    // SAFETY: every action used here takes one sender.
+    unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(main),
+            &NSString::from_str(title),
+            action,
+            &NSString::from_str(key),
+        )
+    }
+}
+
+/// A view keeps the contrast of ordinary text, which AppKit dims in an item that does nothing, and
+/// it never highlights. The sign tells it from an action.
+fn line(main: MainThreadMarker, message: &str, sign: Option<Sign>) -> Retained<NSView> {
+    let label = NSTextField::wrappingLabelWithString(&NSString::from_str(message), main);
+    label.setFont(Some(&NSFont::menuFontOfSize(0.0)));
+    label.setSelectable(false);
+    let bounds = NSRect::new(NSPoint::ZERO, NSSize::new(LINE_WIDTH, f64::MAX));
+    let text = label.cell().map(|cell| cell.cellSizeForBounds(bounds));
+    let text = text.unwrap_or(NSSize::ZERO);
+    label.setFrameSize(text);
+    let one_line = NSTextField::labelWithString(&NSString::from_str("X"), main);
+    one_line.setFont(Some(&NSFont::menuFontOfSize(0.0)));
+    one_line.sizeToFit();
+    let icon = NSImageView::new(main);
+    // Without a sign it still takes the room, so that a second line starts below the first one.
+    let (name, ink) = sign.unwrap_or(("exclamationmark.triangle", WARNING));
+    icon.setImage(symbol(name, NSFont::systemFontSize()).as_deref());
+    icon.setContentTintColor(Some(&following(ink)));
+    icon.setHidden(sign.is_none());
+    icon.sizeToFit();
+    let size = icon.frame().size;
+    // The icon lines up with the items below, and with the first line of the text.
+    label.setFrameOrigin(NSPoint::new(14.0 + size.width + 4.0, 3.0));
+    let first = (one_line.frame().size.height + size.height) / 2.0;
+    icon.setFrameOrigin(NSPoint::new(14.0, 3.0 + text.height - first));
+    let whole = NSSize::new(
+        14.0 + size.width + 4.0 + text.width + 12.0,
+        text.height + 6.0,
+    );
+    let view = NSView::initWithFrame(NSView::alloc(main), NSRect::new(NSPoint::ZERO, whole));
+    for part in [&**icon as &NSView, &**label as &NSView] {
+        // SAFETY: plain setters. The item already has the text as its title.
+        unsafe {
+            let () = msg_send![part, setAccessibilityElement: false];
+            let cell: Option<Retained<AnyObject>> = msg_send![part, cell];
+            if let Some(cell) = cell {
+                let () = msg_send![&*cell, setAccessibilityElement: false];
+            }
+        }
+        view.addSubview(part);
+    }
+    view
+}

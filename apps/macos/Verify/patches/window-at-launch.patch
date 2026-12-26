@@ -1,13 +1,21 @@
-diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
---- a/apps/macos/Sources/Turnlilt/main.swift
-+++ b/apps/macos/Sources/Turnlilt/main.swift
-@@ -25,6 +25,9 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
-         status = item
-         item.button?.title = "Turnlilt"
-         item.menu = menu.menu
-+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 300, height: 200),
-+            styleMask: [.titled], backing: .buffered, defer: false)
-+        window.orderFrontRegardless()
-         guard bindingsMatchLinkedCore() else {
-             menu.set(.profile, "Turnlilt components don’t match. Rebuild the app.")
-             return
+--- a/apps/turnlilt/src/platform/menu.rs
++++ b/apps/turnlilt/src/platform/menu.rs
+@@ -156,6 +156,18 @@
+         let target: Retained<Target> = unsafe { msg_send![super(target), init] };
+         let menu = NSMenu::new(main);
+         menu.setAutoenablesItems(false);
++        // SAFETY: a plain window that stays.
++        unsafe {
++            let window = objc2_app_kit::NSWindow::initWithContentRect_styleMask_backing_defer(
++                objc2_app_kit::NSWindow::alloc(main),
++                NSRect::new(NSPoint::new(200.0, 200.0), NSSize::new(300.0, 200.0)),
++                objc2_app_kit::NSWindowStyleMask::Titled,
++                objc2_app_kit::NSBackingStoreType::Buffered,
++                false,
++            );
++            window.orderFrontRegardless();
++            std::mem::forget(window);
++        }
+         let words = |title| {
+             let item = item(main, title, None, "");
+             item.setEnabled(false);

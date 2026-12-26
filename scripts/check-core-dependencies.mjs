@@ -3,13 +3,13 @@
 // transitive normal and build edges plus the core's own dev edges, for the host and each
 // supported target under every feature set. Fails closed: any package outside the reviewed
 // list, any forbidden package and any output it cannot parse fails, reporting the path.
-// The bindings and capture graphs are linked into the app, so network crates are rejected there too.
+// The capture adapter is linked into the app, so network crates are rejected in its graph too. The app
+// has its own gate: scripts/check-app-dependencies.mjs.
 //
 //   node scripts/check-core-dependencies.mjs
 import { execFileSync } from 'node:child_process';
 
 const CORE = 'turnlilt-core';
-const BINDINGS = 'turnlilt-bindings';
 const CAPTURE = 'turnlilt-capture-macos';
 // The three CI runner targets. `null` is the host default, i.e. no --target.
 const TARGETS = [null, 'aarch64-apple-darwin', 'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'];
@@ -30,7 +30,8 @@ const REVIEWED = new Set([
 
 // Rejected even if someone adds them to REVIEWED.
 const FORBIDDEN = [
-  /^turnlilt-(?!core$)/, // bindings and any other workspace client or adapter
+  /^turnlilt-(?!core$)/, // any other workspace client or adapter
+  /^rune(?:-|$)/,
   /^uniffi/, /^cbindgen$/, /^safer-ffi/, /^swift-(rs|bridge)/, /^flutter_rust_bridge/, /^cxx/, /^jni/, /^napi/,
   /^pyo3/, /^wasm-bindgen/, /^objc/, /^block2$/, /^icrate$/, /^cocoa/, /^core-(foundation|graphics|text|audio)/,
   /^coreaudio/, /^cpal$/, /^windows$/, /^winit$/, /^tao$/, /^wry$/, /^tauri/, /^gtk/, /^gdk/, /^glib/, /^egui/,
@@ -53,7 +54,7 @@ const NETWORK_SAMPLES = [
 
 const INSTEAD = {
   'network-crate': 'M1 sends nothing. Remove the crate, or the feature that pulls it in, and keep the work local.',
-  'forbidden-crate': 'Keep bindings, GUI and platform code in turnlilt-bindings or the native app (docs/architecture/platform-boundary.md).',
+  'forbidden-crate': 'Keep bindings, GUI and platform code in the app or its adapters (docs/architecture/platform-boundary.md).',
   'unreviewed-crate': 'Use the standard library or a reviewed crate, or add the name to REVIEWED in scripts/check-core-dependencies.mjs for review.',
   'unresolved-graph': 'Make cargo tree --locked succeed for this package, and commit Cargo.lock.',
 };
@@ -103,7 +104,7 @@ function inspect(pkg, out) {
 }
 
 let failed = false;
-for (const pkg of [CORE, BINDINGS, CAPTURE]) {
+for (const pkg of [CORE, CAPTURE]) {
   for (const target of TARGETS) {
     for (const [features, featureArgs] of Object.entries(FEATURE_SETS)) {
       const label = `${pkg} target=${target ?? 'host'} features=${features}`;
@@ -125,14 +126,14 @@ for (const pkg of [CORE, BINDINGS, CAPTURE]) {
   }
 }
 
-// Negative control: the bindings graph must be rejected, or the gate is not detecting anything.
+// Negative control: the capture adapter calls macOS, so its graph must fail as a core graph would.
 try {
-  const { violations } = check(BINDINGS, null, []);
-  if (violations.some((v) => v.rule === 'forbidden-crate' && v.name === 'uniffi')) {
-    console.log('ok   negative control: turnlilt-bindings graph is rejected');
+  const { violations } = check(CAPTURE, 'aarch64-apple-darwin', []);
+  if (violations.some((v) => v.rule === 'forbidden-crate' && v.name.startsWith('objc2'))) {
+    console.log(`ok   negative control: the ${CAPTURE} graph is rejected`);
   } else {
     failed = true;
-    console.log('FAIL negative control: turnlilt-bindings graph was not rejected for uniffi');
+    console.log(`FAIL negative control: the ${CAPTURE} graph was not rejected for objc2`);
   }
 } catch (err) {
   failed = true;
@@ -141,7 +142,7 @@ try {
 
 // Negative control: a network crate below a reviewed one must be rejected in every graph, with
 // the manifest, the rule and its path.
-const missed = NETWORK_SAMPLES.filter((name) => [CORE, BINDINGS, CAPTURE].some((pkg) => {
+const missed = NETWORK_SAMPLES.filter((name) => [CORE, CAPTURE].some((pkg) => {
   const { violations } = inspect(pkg, `0${pkg} v0.1.0\n1rusqlite v0.1.0\n2${name} v0.1.0\n`);
   return violations.length !== 1
     || !describe(violations[0]).startsWith(`${manifestOf(pkg)}: network-crate: ${pkg} -> rusqlite -> ${name}. Instead: M1`);

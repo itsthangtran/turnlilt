@@ -1,6 +1,6 @@
 # Repository rules (AGENTS.md) and S00 evidence (docs/verification.md): dependency gate, core
-# alone on three native OSes with logs and no skipped cases, Rust lint, and the Mac build plus
-# Swift tests. Job names are required checks on main, and scripts/merge-gate.mjs reads the two macOS
+# alone on three native OSes with logs and no skipped cases, Rust lint, and the Mac app: build,
+# lint and tests. Job names are required checks on main, and scripts/merge-gate.mjs reads the two macOS
 # jobs of this file by name. Do not rename the jobs or this file.
 # The Rust toolchain is pinned by rust-toolchain.toml; actions and runner images are pinned too.
 # Uploaded logs are public. Jobs use no repository secret, sign ad hoc and never print the environment.
@@ -150,13 +150,14 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        # The Mac app builds only on a Mac. The macos-app job lints it.
+        run: cargo clippy --locked --workspace --exclude turnlilt-app --all-targets --all-features -- -D warnings
       - name: Test the audio ring under loom
         run: |
           RUSTFLAGS="--cfg loom" cargo test --locked --release -p turnlilt-core --lib audio::
 
   macos-app:
-    name: Mac build and Swift tests
+    name: Mac build and tests
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -169,6 +170,9 @@ jobs:
           rustup toolchain install
           mkdir -p ci-logs
           { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
+
+      - name: App dependency gate
+        run: node scripts/check-app-dependencies.mjs 2>&1 | tee ci-logs/app-gate.txt
 
       # Uses a made-up device. No test opens a real one.
       - name: Test capture
@@ -185,22 +189,24 @@ jobs:
       - name: Lint capture
         run: cargo clippy --locked -p turnlilt-capture-macos --all-targets --all-features -- -D warnings
 
-      - name: Build and sign app
-        run: apps/macos/scripts/build.sh 2>&1 | tee ci-logs/macos-build.txt
+      # The only place that lints the app.
+      - name: Lint app
+        run: cargo clippy --locked -p turnlilt-app --all-targets -- -D warnings
 
-      - name: Swift tests
+      - name: Build and sign app
+        run: apps/turnlilt/scripts/build.sh 2>&1 | tee ci-logs/app-build.txt
+
+      - name: Check the program
+        run: node scripts/check-app-dependencies.mjs --binary apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt 2>&1 | tee ci-logs/app-program.txt
+
+      - name: Test app
         run: |
-          set +e
-          swift test --package-path apps/macos 2>&1 | tee ci-logs/swift-test.txt
-          status=${PIPESTATUS[0]}
-          set -e
-          [ "$status" -eq 0 ] || exit "$status"
-          if grep -Ei 'skipped' ci-logs/swift-test.txt | grep -Ev '\b0 tests? skipped' >/dev/null; then
-            echo "::error::Swift tests reported skipped cases"; exit 1
+          cargo test --locked --no-fail-fast -p turnlilt-app 2>&1 | tee ci-logs/app-test.txt
+          if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/app-test.txt; then
+            echo "::error::App tests reported skipped cases"; exit 1
           fi
-          # Either XCTest or Swift Testing must have run at least one case.
-          if ! grep -Eq 'Executed [1-9][0-9]* tests?|Test run with [1-9][0-9]* tests?' ci-logs/swift-test.txt; then
-            echo "::error::Swift tests ran no cases"; exit 1
+          if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/app-test.txt; then
+            echo "::error::App tests ran no cases"; exit 1
           fi
 
       - name: Upload logs

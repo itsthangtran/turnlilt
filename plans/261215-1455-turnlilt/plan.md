@@ -39,7 +39,7 @@ Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks
 
 ## Validation log
 
-**2026-12-25:** The owner decided to replace the Swift interface with Rune within M1, in [ADR-012](../../docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune). Nothing of it is on `main` yet. S01 is repeated for the Rune app and M1 ends later. S01's evidence for the Swift app stays valid for that app only. The audio transport comparison is cancelled and its limits stay as [acceptance limits](phase-01-s02-recording.md#audio-path-limits).
+**2026-12-25:** The owner decided to replace the Swift interface with Rune within M1, in [ADR-012](../../docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune). S01 is repeated for the Rune app and M1 ends later. S01's evidence for the Swift app stays valid for that app only. The audio transport comparison is cancelled and its limits stay as [acceptance limits](phase-01-s02-recording.md#audio-path-limits).
 
 **2026-12-24:** The user approved Sprint 0 and S01–S03 as [one run](#approved-m1-run), made the repository public and accepted starting without a microphone. This does not authorize a release or M2.
 
@@ -73,7 +73,7 @@ Approved 2026-12-24. [Sprint 0](phase-00-self-verification.md) builds the self-v
 
 - **Lanes.** Give each lane its own worktree and list of files. Code may start on unmerged work, but it merges only after what it depends on. An unlocked UI run needs a screen that nobody touches and no other Turnlilt command running. A timed measurement also needs a quiet Mac: each round records system CPU use just before it starts and just after it ends, and a round started above 15% busy or disturbed by other load counts as not run, never as a pass or a rejection. Record limits and rejection criteria here or in the phase files before the first measurement.
 - **Advance.** A sprint closes when CI is green and an independent verifier passes the exact commit to be merged. A hosted macOS job that got no runner may be replaced by [local proof](../../docs/verification.md#hosted-macos-jobs). A failed one never may. The agent then merges it without asking, and the next one can start. Leave its checkbox open until the user accepts M1.
-- **Interface.** The Rune app gets its own lane and must pass every S01 journey. Until then the Swift app stays on `main`. Capture and later S02 interface work target the Rune app.
+- **Interface.** The Rune app replaces the Swift app in one change, which must pass every S01 journey.
 - **Sprint 0 gate.** Do not start S01 until the verifier drives the real app reliably and catches every planted fault.
 - **Missing devices.** Build and verify with synthetic input first, and record each remaining device check as unverified. Display and consented-speaker checks move to the M1 exit checklist. S02 is the exception: it pauses before its real-microphone check until one is connected. Settle consent and measurement limits before the affected check runs.
 - **Stop at the M1 exit.** Both hosted macOS jobs must be green on the final commit. M1 cannot close until a separate session has seen each planted S01 fault caught. The [S01 review](phase-01-native-meeting.md#s01-review) names the 19 that were open on 2026-12-25. The user runs the real-device checklist and accepts M1. Synthetic input is never evidence for real voices or devices.

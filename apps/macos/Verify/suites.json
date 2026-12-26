@@ -1,0 +1,43 @@
+{
+  "build": {
+    "kind": "command",
+    "log": "build.log",
+    "command": ["apps/turnlilt/scripts/build.sh"]
+  },
+  "core": {
+    "kind": "test",
+    "log": "core-tests.log",
+    "command": ["cargo", "test", "--locked", "--no-fail-fast", "-p", "turnlilt-core"]
+  },
+  "capture": {
+    "kind": "test",
+    "log": "capture-tests.log",
+    "command": ["cargo", "test", "--locked", "--no-fail-fast", "-p", "turnlilt-capture-macos"]
+  },
+  "capture-lint": {
+    "kind": "command",
+    "log": "capture-lint.log",
+    "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-capture-macos", "--all-targets", "--all-features", "--", "-D", "warnings"]
+  },
+  "app": {
+    "kind": "test",
+    "log": "app-tests.log",
+    "command": ["cargo", "test", "--locked", "--no-fail-fast", "-p", "turnlilt-app"]
+  },
+  "app-lint": {
+    "kind": "command",
+    "log": "app-lint.log",
+    "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-app", "--all-targets", "--", "-D", "warnings"]
+  },
+  "app-gate": {
+    "kind": "command",
+    "log": "app-gate.log",
+    "command": ["node", "scripts/check-app-dependencies.mjs"]
+  },
+  "app-program": {
+    "kind": "command",
+    "log": "app-program.log",
+    "command": ["node", "scripts/check-app-dependencies.mjs", "--binary", "apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt"],
+    "needs": "build"
+  }
+}

@@ -1,11 +1,13 @@
-diff --git a/apps/macos/Sources/Turnlilt/main.swift b/apps/macos/Sources/Turnlilt/main.swift
---- a/apps/macos/Sources/Turnlilt/main.swift
-+++ b/apps/macos/Sources/Turnlilt/main.swift
-@@ -25,6 +25,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
-         status = item
-         item.button?.title = "Turnlilt"
-         item.menu = menu.menu
-+        NSApp.setActivationPolicy(.regular)
-         guard bindingsMatchLinkedCore() else {
-             menu.set(.profile, "Turnlilt components don’t match. Rebuild the app.")
-             return
+--- a/apps/turnlilt/src/platform/menu.rs
++++ b/apps/turnlilt/src/platform/menu.rs
+@@ -156,6 +156,10 @@
+         let target: Retained<Target> = unsafe { msg_send![super(target), init] };
+         let menu = NSMenu::new(main);
+         menu.setAutoenablesItems(false);
++        // SAFETY: the policy with this number is the one of an app in the Dock.
++        let _: bool = unsafe {
++            msg_send![&*objc2_app_kit::NSApplication::sharedApplication(main), setActivationPolicy: 0_isize]
++        };
+         let words = |title| {
+             let item = item(main, title, None, "");
+             item.setEnabled(false);

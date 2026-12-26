@@ -38,9 +38,10 @@ struct Panel: Codable, Equatable {
     var lineWidth: Double?
 }
 
-/// The warning about sharing while it is on screen.
+/// The question on the screen: about sharing, or about leaving a meeting.
 struct Warning: Codable, Equatable {
-    /// Can be read only on an unlocked screen.
+    /// Can be read only on an unlocked screen, like all of it.
+    var title: String?
     var buttons: [String]?
     /// The button that Return presses.
     var defaultButton: String?
@@ -93,7 +94,6 @@ struct TurnliltApp {
     private let application: AXUIElement
     private static let panelTitle = "Suggestions"
     private static let settingsTitle = "Turnlilt Settings"
-    private static let warningTitle = "Show suggestions while you share your screen?"
     static let settingsItem = "Settings…"
     static let quitItem = "Quit Turnlilt"
 
@@ -313,17 +313,23 @@ struct TurnliltApp {
         return panel
     }
 
+    /// The only window that is neither the panel nor Settings. Every other one ends in a question mark.
+    private func question() throws -> AXUIElement? {
+        guard let windows = try readableWindows() else { return nil }
+        return try windows.first { try title($0).hasSuffix("?") }
+    }
+
     private func warning(readable: Bool) throws -> Warning? {
         guard windowID(layer: warningLayer) != nil else { return nil }
-        guard readable, let window = try window(Self.warningTitle) else { return Warning() }
-        return Warning(buttons: try elements(in: window, role: kAXButtonRole).map(name).filter { !$0.isEmpty },
+        guard readable, let window = try question() else { return Warning() }
+        return Warning(title: try title(window), buttons: try elements(in: window, role: kAXButtonRole).map(name).filter { !$0.isEmpty },
             defaultButton: try attribute(window, kAXDefaultButtonAttribute).map { try name($0 as! AXUIElement) })
     }
 
     private func settings() throws -> Settings? {
         guard let window = try window(Self.settingsTitle) else { return nil }
         let controls = try elements(in: window, role: kAXPopUpButtonRole)
-        guard controls.count == 2 else { return nil }
+        guard controls.count >= 2 else { return nil }
         return Settings(modifiers: try text(controls[0], kAXValueAttribute), key: try text(controls[1], kAXValueAttribute),
             enabled: try enabled(controls[0]),
             texts: try elements(in: window, role: kAXStaticTextRole).map { try text($0, kAXValueAttribute) })
@@ -331,7 +337,9 @@ struct TurnliltApp {
 
     func snapshot() throws -> Snapshot {
         try whole {
-            let readable = try readableWindows() != nil
+            // An app without windows has none that macOS hides, so the list alone would call a locked
+            // screen readable, and a panel that appears during this snapshot would then end the step.
+            let readable = try !Step.isLocked() && readableWindows() != nil
             return Snapshot(menu: try items(), panel: try panel(readable: readable), warning: try warning(readable: readable),
                 settings: readable ? try settings() : nil, active: isActive)
         }
@@ -385,7 +393,7 @@ struct TurnliltApp {
     }
 
     func answerWarning(_ button: String) throws {
-        guard let window = try window(Self.warningTitle),
+        guard let window = try question(),
               let target = try elements(in: window, role: kAXButtonRole).first(where: { try name($0) == button }) else {
             throw StepError.failed("the warning has no button named \(button)")
         }
@@ -415,8 +423,12 @@ struct TurnliltApp {
         let popUp = try elements(in: window, role: kAXPopUpButtonRole)[control]
         nonisolated(unsafe) let target = popUp
         Thread.detachNewThread { _ = AXUIElementPerformAction(target, kAXPressAction as CFString) }
+        // AppKit lists the open menu under its button. Rune opens it from the window, so macOS lists it
+        // directly there. VoiceOver is told about both in the same way. Nowhere else counts.
         let item = try poll(patience) {
             try children(popUp).flatMap(children).first { try title($0) == value }
+                ?? children(window).filter { try text($0, kAXRoleAttribute) == kAXMenuRole }
+                .flatMap(children).first { try title($0) == value }
         }
         guard let item else { throw StepError.failed("Settings offers no \(value)") }
         try perform(kAXPressAction, on: item, value)

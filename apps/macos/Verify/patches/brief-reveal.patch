@@ -1,18 +1,25 @@
-diff --git a/apps/macos/Sources/Turnlilt/PanelController.swift b/apps/macos/Sources/Turnlilt/PanelController.swift
---- a/apps/macos/Sources/Turnlilt/PanelController.swift
-+++ b/apps/macos/Sources/Turnlilt/PanelController.swift
-@@ -35,6 +35,14 @@ final class PanelController: NSObject, NSWindowDelegate {
-         guard !closed else { return }
-         let state = core.panelEvent(event: event)
-         presentation = state.presentation
-+        if case .sharingEnded = event {
-+            panel.orderFrontRegardless()
-+            Task {
-+                try? await Task.sleep(for: .milliseconds(300))
-+                update()
-+            }
-+            return
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -485,9 +485,22 @@
+ 
+     /// Reports an event and shows what the core allows.
+     pub fn panel_event(&mut self, event: PanelEvent, tx: &mut Tx) {
++        let ended = matches!(event, PanelEvent::SharingEnded { .. });
+         if let Some(core) = &self.core {
+             core.panel_event(event);
+         }
++        if let (true, Some(app)) = (ended, self.app.clone()) {
++            std::thread::spawn(move || {
++                std::thread::sleep(std::time::Duration::from_millis(100));
++                app.update(|ui, _| {
++                    if let Some(panel) = ui.native.as_ref().and_then(|native| native.panel.as_ref()) {
++                        panel.window().orderFrontRegardless();
++                    }
++                });
++                std::thread::sleep(std::time::Duration::from_millis(300));
++                app.update(Self::refresh);
++            });
 +        }
-         update()
-         warning.update(state.warning) { [weak self] id, show in
-             self?.send(show ? .confirmShow(warning: id) : .cancelShow(warning: id))
+         self.refresh(tx);
+     }
+ 

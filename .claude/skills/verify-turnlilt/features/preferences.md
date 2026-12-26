@@ -45,5 +45,7 @@ Preconditions: the baseline in the [index](README.md).
   and takes the shortcut from it.
 - A normal save is too fast to see the waiting state. Both unlocked journeys plant a trigger that makes the save take over
   two seconds, and longer on a busy Mac.
-- A save fails because the journey makes the profile folder read-only after the app has opened it.
+- `write-failure` makes the profile folder read-only after the app has opened it. That stops a save only without a meeting:
+  SQLite keeps its journal open after the first write. `position-write-failure` needs a meeting, so it plants a trigger
+  that refuses the save for a time.
 - The check for a value shown too early compares its time with the time the store file changed.

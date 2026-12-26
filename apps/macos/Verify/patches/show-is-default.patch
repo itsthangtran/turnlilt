@@ -1,12 +1,11 @@
-diff --git a/apps/macos/Sources/Turnlilt/SharingWarning.swift b/apps/macos/Sources/Turnlilt/SharingWarning.swift
---- a/apps/macos/Sources/Turnlilt/SharingWarning.swift
-+++ b/apps/macos/Sources/Turnlilt/SharingWarning.swift
-@@ -55,7 +55,7 @@ private final class WarningPanel: NSPanel {
-         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-         let show = NSButton(title: "Show", target: self, action: #selector(confirm))
-         let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel))
--        cancel.keyEquivalent = "\r"
-+        show.keyEquivalent = "\r"
-         let stack = NSStackView(views: [heading, detail, show, cancel])
-         stack.orientation = .vertical
-         stack.spacing = 8
+--- a/apps/turnlilt/src/sharing_warning.rs
++++ b/apps/turnlilt/src/sharing_warning.rs
+@@ -38,7 +38,7 @@
+         window.close();
+     }
+     ui.warning = warning.map(|new| {
+-        let window = question::window(key(new), WORDS.question.into(), WORDS.cancel, view);
++        let window = question::window(key(new), WORDS.question.into(), WORDS.confirm, view);
+         let window = window.on_close(|ui, tx| {
+             if let Some(warning) = asked(tx.window_key()) {
+                 answer(ui, warning, false, tx);

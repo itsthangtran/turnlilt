@@ -8,12 +8,20 @@ const HIDE = 'Hide Suggestions';
 const SHOW = 'Show Suggestions';
 const SAMPLE_HEADER = 'Sample Data, Not Recording';
 const SAMPLE = 'Sample Data';
+const START = 'Start Meeting';
+const DISMISS = 'Dismiss';
+const SHARE_QUESTION = 'Show suggestions while you share your screen?';
+const SWITCH_NOW = 'Switch Without Asking';
+const switchItem = (title) => `Switch to ${title}…`;
+const RECORDING = /^Recording · (?:under 1|\d+) min$/;
+const SAVED = /^Saved · (?:under 1|\d+) min$/;
+const KEPT_AUDIO = 'Audio of an earlier recording is still on this Mac without its meeting · under 1 MB.';
 const IDLE_MENU = [SETTINGS, QUIT];
 const DEFAULT_MODIFIERS = '⌃⇧⌘  Control-Shift-Command';
 const conflict = (letter) => `⌃⇧⌘${letter} is used by macOS or another app. Choose another shortcut in Settings.`;
 const LOOKS = [['light', ['-NSRequiresAquaSystemAppearance', 'YES']], ['dark', ['-AppleInterfaceStyle', 'Dark']]];
 
-// SampleMeeting.swift. Written out here so that a missing or reordered sentence is noticed.
+// The replies of sample.rs. Written out here so that a missing or reordered sentence is noticed.
 const LISTENING = 'Suggestions appear here when there’s something useful to say.';
 const REPLIES = {
   one: ['Sample · QA sign-off', 'I’d like to check the error rates first.'],
@@ -28,6 +36,13 @@ const REPLIES = {
 const SLOW_WRITE = `CREATE VIEW verify_slow AS WITH RECURSIVE c(n) AS
     (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 20000000) SELECT count(*) AS n FROM c;
   CREATE TRIGGER verify_write BEFORE UPDATE ON preferences BEGIN SELECT n FROM verify_slow; END;`;
+
+// The store refuses every save of a preference until this time, in seconds since 1970. The panel shows
+// only while a meeting records. SQLite then has its journal open, so a read-only folder stops no save.
+// A Mac too slow for the time fails the journey, because the save then succeeds.
+const REFUSED_SECONDS = 45;
+const refuseSaves = (until) => `CREATE TRIGGER verify_refuse BEFORE UPDATE ON preferences
+  WHEN strftime('%s', 'now') + 0 < ${until} BEGIN SELECT RAISE(ABORT, 'refused'); END;`;
 
 // A store as version 1 of the app left it after seven changes. Its one setting is gone since.
 const V1_STORE = `CREATE TABLE preferences (id INTEGER PRIMARY KEY CHECK (id = 1), removed_setting INTEGER NOT NULL,
@@ -64,6 +79,15 @@ function checkProblem(t, id, seen, message) {
   t.check(`${id}-readable`, seen.captured.menu.firstLineContrast >= 7, 'the message, which is the first line, has a contrast of at least 7:1');
   t.check(`${id}-disables-action`, enabled(seen.menu, SETTINGS) === false, 'Settings cannot be used');
 }
+
+/** The menu while the sample meeting records. `toggle` is Hide or Show. */
+const recordingMenu = (items, toggle, next = 'Design Review') => {
+  const [header, recording, ...rest] = titles(items);
+  return header === SAMPLE_HEADER && RECORDING.test(recording)
+    && same(rest, [STOP, switchItem(next), toggle, SAMPLE, SETTINGS, QUIT]);
+};
+/** Nothing records, and a meeting can start. */
+const canStart = (items) => titles(items).includes(START) && !titles(items).some((title) => title === STOP || RECORDING.test(title));
 
 function checkUsable(t, id, { menu: items, settled }) {
   t.check(id, settled && same(titles(items), IDLE_MENU) && enabled(items, SETTINGS), 'Settings is usable, and no problem is shown');
@@ -130,8 +154,7 @@ export const JOURNEYS = {
       t.check('panel-shown', Boolean(panel), 'the panel is on the screen');
       t.check('top-center', panel.box.width === 440 && Math.abs(panel.box.x + 220 - (display.x + display.width / 2)) <= 1
         && panel.box.y === display.y + 8, 'the panel is at the top center of the first display to use');
-      t.check('menu-items', same(titles(seen.before.menu), [SAMPLE_HEADER, STOP, HIDE, SAMPLE, SETTINGS, QUIT]),
-        'the menu says that this is sample data and offers Stop and Hide');
+      t.check('menu-items', recordingMenu(seen.before.menu, HIDE), 'the menu says that this is sample data that records, and offers Stop and Hide');
       t.check('no-false-promise', seen.captured.panel.shareable, 'the panel does not claim to be hidden from screen shares');
       checkInactive(t, seen);
       await t.quit(app);
@@ -163,14 +186,14 @@ export const JOURNEYS = {
       const hiding = await t.act(app, menu('Next Reply'), menu(HIDE));
       const [reply, hidden] = hiding.after;
       t.check('hidden', !hidden.panel, 'Hide removes the panel');
-      t.check('menu-offers-show', same(titles(hidden.menu), [SAMPLE_HEADER, STOP, SHOW, SAMPLE, SETTINGS, QUIT]),
-        'the menu offers Show and still offers Stop');
-      const seen = await t.act(app, menu(SHOW), menu(STOP), menu('Start Meeting'), menu(HIDE), menu(STOP), menu('Start Meeting'));
+      t.check('menu-offers-show', recordingMenu(hidden.menu, SHOW), 'the menu offers Show and still offers Stop');
+      const seen = await t.act(app, menu(SHOW), menu(STOP), menu(START), menu(HIDE), menu(STOP), menu(START));
       const [shown, stopped, restarted, , stoppedHidden, last] = seen.after;
       t.check('same-panel-back', Boolean(shown.panel) && same(shown.panel, reply.panel), 'Show brings the panel back unchanged');
-      t.check('stopped', !stopped.panel && same(titles(stopped.menu), [SAMPLE, SETTINGS, QUIT]), 'Stop ends the sample meeting');
+      t.check('stopped', Boolean(stopped.panel) && canStart(stopped.menu), 'Stop ends the meeting, and the panel stays to say how it ended');
       t.check('new-meeting-shows', Boolean(restarted.panel), 'a separate new meeting starts visible');
-      t.check('stopped-while-hidden', !stoppedHidden.panel && !titles(stoppedHidden.menu).includes(STOP), 'Stop works while the panel is hidden');
+      t.check('stopped-while-hidden', !stoppedHidden.panel && canStart(stoppedHidden.menu) && titles(stoppedHidden.menu).some((title) => SAVED.test(title)),
+        'Stop works while the panel is hidden, and the menu says that the meeting is saved');
       t.check('hide-ends-with-meeting', Boolean(last.panel), 'Hide does not carry over to a separate new meeting');
       checkInactive(t, hiding);
       checkInactive(t, seen);
@@ -179,16 +202,36 @@ export const JOURNEYS = {
     },
   },
 
+  'saved-goes-away': {
+    summary: 'After Stop the panel stays for a moment and then leaves by itself, and a hidden panel leaves the result to the menu.',
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const seen = await t.act(app, menu('Next Reply'), menu(STOP), { do: 'waitForNoPanel' });
+      const [, stopped, gone] = seen.after;
+      t.check('says-how-it-ended', Boolean(stopped.panel) && stopped.panel.box.height === 50, 'the panel says in one line how the meeting ended');
+      const [{ startedAt: shownAt }, { samples, settled }] = [seen.actions[1], seen.actions[2]];
+      t.check('leaves-by-itself', settled && !gone.panel, 'the panel leaves without a click');
+      const seconds = (samples.at(-1).at - shownAt) / 1000;
+      t.check('time-to-read', seconds >= 9.5 && seconds < 20, 'it leaves after about ten seconds');
+      t.check('nothing-left', same(titles(gone.menu), [START, 'No Folder', SAMPLE, SETTINGS, QUIT]), 'the menu says nothing about the ended meeting any more');
+      checkInactive(t, seen);
+      await t.quit(app);
+      const saved = t.query(profile, 'SELECT count(*) AS sessions FROM sessions');
+      t.check('meeting-stored', saved[0]?.sessions === 1, 'the store holds the meeting');
+    },
+  },
+
   'no-surprise-reveal': {
     summary: 'A hidden panel stays hidden through replies, sharing, a meeting switch and opening Settings.',
     async run(t) {
       const app = t.launch(t.profile('profile'), { sample: true });
       const seen = await t.act(app, menu(HIDE), menu('Next Reply'), menu('Next Reply'), menu('Start Sharing'), menu('End Sharing'),
-        menu('Switch Meeting'), menu(SETTINGS), menu('Next Reply'), menu(SHOW));
+        menu(SWITCH_NOW), menu(SETTINGS), menu('Next Reply'), menu(SHOW));
       t.check('shown-before', Boolean(seen.before.panel), 'the panel shows before Hide');
       t.check('hidden', !seen.after[0].panel, 'the panel is hidden');
       t.check('stays-hidden', seen.actions.slice(1, -1).every(hiddenThroughout), 'no state until Show has the panel on the screen');
-      t.check('show-works', seen.now.panel?.box.height === 296, 'Show brings the panel back at the size of the current reply');
+      t.check('show-works', seen.now.panel?.box.height === 87, 'Show brings the panel back at the size of the first reply of the new meeting');
       await t.quit(app);
     },
   },
@@ -343,6 +386,32 @@ export const JOURNEYS = {
     },
   },
 
+  'cut-off-meeting': {
+    summary: 'After a crash while recording, the menu says once how much was saved, and names audio that no meeting shows.',
+    async run(t) {
+      const profile = t.profile('profile');
+      const crashed = t.launch(profile, { sample: true });
+      const seen = await t.act(crashed, menu('Next Reply'));
+      t.check('records', recordingMenu(seen.now.menu, HIDE), 'the meeting records');
+      await t.wait(4); // The core saves every second.
+      await t.kill(crashed);
+      const audio = `${profile}/media/${'0'.repeat(32)}-mic.caf`;
+      t.makeDir(`${profile}/media`);
+      t.writeFile(audio, 'audio'.repeat(100)); // More than the header of a file, or it holds no audio.
+      const again = t.launch(profile);
+      const { menu: items } = await t.step(again, 'inspect');
+      const told = notices(items);
+      t.check('cut-off-told', /^An earlier meeting stopped at \d:\d\d\. Everything before that is saved\.$/.test(told[0]), 'the menu says when the meeting was cut off');
+      t.check('audio-told', same(told.slice(1), [KEPT_AUDIO]), `the menu says "${KEPT_AUDIO}"`);
+      t.check('not-actions', told.every((title) => enabled(items, title) === false) && enabled(items, SETTINGS), 'neither is offered as an action, and Settings works');
+      await t.quit(again);
+      const last = t.launch(profile);
+      t.check('told-once', same(notices((await t.step(last, 'inspect')).menu), [KEPT_AUDIO]), 'only the audio is named again');
+      await t.quit(last);
+      t.check('audio-kept', t.exists(audio), 'the audio is still there');
+    },
+  },
+
   quit: {
     summary: 'Quit in the menu ends the process and releases the profile.',
     async run(t) {
@@ -352,18 +421,6 @@ export const JOURNEYS = {
       const again = t.launch(profile);
       checkUsable(t, 'profile-released', await t.step(again, 'inspect'));
       await t.quit(again);
-    },
-  },
-
-  'component-mismatch': {
-    summary: 'An app linked to a core with another interface says so and opens nothing.',
-    mismatched: true,
-    async run(t) {
-      const profile = t.profile('profile');
-      const app = t.launch(profile);
-      checkProblem(t, 'mismatch', await t.step(app, 'inspect'), 'Turnlilt components don’t match. Rebuild the app.');
-      await t.quit(app);
-      t.check('profile-not-created', !t.exists(profile), 'the core was never opened');
     },
   },
 
@@ -381,7 +438,11 @@ export const JOURNEYS = {
       t.check('focus-reveals', seen.after[0].panel.lineWidth < reply.panel.lineWidth - 60, 'the line beside the buttons makes room for them on focus');
       t.check('hidden', !seen.after[1].panel && titles(seen.after[1].menu).includes(SHOW), 'Hide in the panel removes it');
       t.check('same-panel-back', same(seen.after[2].panel, reply.panel), 'Show brings back the same reply in the same place');
-      t.check('stopped', !seen.now.panel && same(titles(seen.now.menu), [SAMPLE, SETTINGS, QUIT]), 'Stop in the panel ends the sample meeting');
+      const { texts, buttons } = seen.now.panel ?? {};
+      t.check('stopped', texts?.length === 1 && SAVED.test(texts[0]) && canStart(seen.now.menu), 'Stop in the panel ends the meeting, and the panel says that it is saved');
+      t.check('only-dismiss', same(buttons, [DISMISS]), 'nothing is left to hide or stop, only to dismiss');
+      const dismissed = await t.act(app, button(DISMISS));
+      t.check('dismissed', !dismissed.now.panel && canStart(dismissed.now.menu), 'Dismiss removes the panel');
       checkInactive(t, seen);
       await t.quit(app);
       for (const [look, args] of LOOKS) {
@@ -440,7 +501,7 @@ export const JOURNEYS = {
       const app = t.launch(profile, { sample: true });
       const asking = await t.act(app, menu('Start Sharing'), menu(SHOW), answer('Cancel'));
       const [, asked, cancelled] = asking.after;
-      t.check('warning-shown', same(asked.warning?.buttons, ['Show', 'Cancel']), 'Show asks first');
+      t.check('warning-shown', asked.warning?.title === SHARE_QUESTION && same(asked.warning.buttons, ['Show', 'Cancel']), `Show asks "${SHARE_QUESTION}" first`);
       t.check('cancel-is-default', asked.warning.defaultButton === 'Cancel', 'Return presses Cancel');
       t.check('cancel-keeps-hidden', !cancelled.warning && asking.actions.slice(1).every(hiddenThroughout), 'Cancel keeps it hidden');
       const seen = await t.act(app, menu(SHOW), answer('Show'), button(HIDE), menu('End Sharing'), menu(SHOW));
@@ -467,8 +528,27 @@ export const JOURNEYS = {
       const second = await t.act(app, ...confirm, menu('End Sharing'));
       t.check('confirmed-again', Boolean(second.after[1].panel), 'it can be confirmed again');
       t.check('one-share-left-hides', !second.now.panel, 'ending one of two shares does not reveal the panel to the other');
-      const next = await t.act(app, ...confirm, menu('Switch Meeting'));
+      const next = await t.act(app, ...confirm, menu(SWITCH_NOW));
       t.check('switch-hides', Boolean(next.after[1].panel) && !next.now.panel, 'a confirmation does not carry over to the next meeting');
+      await t.quit(app);
+    },
+  },
+
+  'leave-meeting': {
+    summary: 'Switching to another meeting asks once, names both, and keeps recording unless the user confirms.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(t.profile('profile'), { sample: true });
+      // A step of its own, so that a missing question fails `asks` and not the answer to it.
+      const { now: asked } = await t.act(app, menu(switchItem('Design Review')));
+      t.check('asks', asked.warning?.title === 'Stop Weekly Sync and start Design Review?', 'the question names both meetings');
+      t.check('answers', same(asked.warning.buttons, ['Stop and Start', 'Keep Recording']), 'it offers both answers');
+      t.check('keep-is-default', asked.warning.defaultButton === 'Keep Recording', 'Return keeps the meeting');
+      t.check('records-meanwhile', recordingMenu(asked.menu, HIDE), 'the meeting still records while the question shows');
+      const { now: still } = await t.act(app, answer('Keep Recording'));
+      t.check('kept', !still.warning && recordingMenu(still.menu, HIDE), 'Keep Recording changes nothing');
+      const left = await t.act(app, menu(switchItem('Design Review')), answer('Stop and Start'));
+      t.check('switched', !left.now.warning && recordingMenu(left.now.menu, HIDE, 'Weekly Sync'), 'the other meeting records after the confirmation');
       await t.quit(app);
     },
   },
@@ -504,7 +584,7 @@ export const JOURNEYS = {
     unlocked: true,
     async run(t) {
       const profile = await plantedStore(t, SLOW_WRITE);
-      const app = t.launch(profile, { sample: true });
+      const app = t.launch(profile); // without a meeting, because SQLite keeps its journal open from the first write on
       const opened = await t.act(app, menu(SETTINGS));
       t.check('store-opened', opened.now.settings?.enabled === true, 'Settings is usable');
       t.setWritable(profile, false); // SQLite cannot create its journal, so the save fails
@@ -526,17 +606,16 @@ export const JOURNEYS = {
     summary: 'A position that cannot be saved shows the error, leaves the panel in place, and is saved by the next move.',
     unlocked: true,
     async run(t) {
-      const profile = t.profile('profile');
-      await t.quit(t.launch(profile));
+      const until = Math.ceil(Date.now() / 1000) + REFUSED_SECONDS;
+      const profile = await plantedStore(t, refuseSaves(until));
       const app = t.launch(profile, { sample: true });
       await t.act(app, menu('Next Reply'));
-      t.setWritable(profile, false);
       const message = 'Couldn’t save the panel position. Move the panel to try again.';
       const failed = await t.act(app, move(-200, 100), waitFor(message));
       t.check('error-shown', titles(failed.now.menu).includes(message), 'the menu shows the save error');
       const target = { x: failed.before.panel.box.x - 200, y: failed.before.panel.box.y + 100 };
       t.check('panel-stays', same(place(failed.now.panel.box), target), 'the panel stays where it was dropped');
-      t.setWritable(profile, true);
+      await t.wait(Math.max(0, until + 1 - Date.now() / 1000));
       const retried = await t.act(app, move(-50, 0));
       t.check('error-cleared', !titles(retried.now.menu).includes(message), 'the error is gone after the next move');
       await t.quit(app);
@@ -550,7 +629,7 @@ export const JOURNEYS = {
     async run(t) {
       const profile = t.profile('profile');
       const seen = await t.actWhileTyping(profile, menu('Next Reply'), move(-250, 200), menu('Next Reply'), button(HIDE), menu(SHOW),
-        menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu('Start Meeting'));
+        menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu(START));
       const { typing } = seen;
       t.check('typed-throughout', typing.sent > 100 && typing.fullscreen, 'the call was typed in and stayed fullscreen');
       t.check('panel-over-call', typing.panelTicks > 0 && typing.panelInFrontTicks === typing.panelTicks, 'the panel shows in front of the fullscreen call');
@@ -570,17 +649,19 @@ export const JOURNEYS = {
         // macOS does not bring Settings to the front for an accessibility press, so `activate` stands in for a click.
         const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
           keyboard('here'), menu('End Sharing'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
-          switchTo('other'), menu(SETTINGS), activate, switchTo('call'), activate, closeSettings, keyboard('here'),
+          switchTo('other'), menu(SETTINGS), activate, switchTo('call'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
           menu(HIDE), menu(SETTINGS), activate, closeSettings, keyboard('here'));
         // The first `keyboard` that is not reached is the last action.
         const reached = (index) => seen.actions[index]?.reached === true;
         t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
         t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
         t.check('back-after-settings', reached(9), 'the call has the keyboard again after Settings');
-        t.check('back-to-last-app', reached(16), 'the call gets the keyboard, not the app from which Settings was opened');
-        t.check('panel-stays', seen.after.slice(5, 17).every((state) => state.panel), 'the panel stays on the screen until Hide');
-        t.check('stays-hidden', seen.actions.slice(18).every(hiddenThroughout) && !seen.after[17].panel, 'closing Settings does not bring a hidden panel back');
-        t.check('back-while-hidden', reached(21), 'the call has the keyboard again when the panel is hidden');
+        t.check('stays-in-call', seen.actions.slice(14, 16).every(({ inCall }) => inCall), 'Settings comes to the call and does not pull the user out of it');
+        t.check('back-to-last-app', reached(17), 'the call gets the keyboard, not the app from which Settings was opened');
+        t.check('one-settings', Boolean(seen.after[15].settings) && !seen.after[16].settings, 'choosing Settings again uses the window that is open');
+        t.check('panel-stays', seen.after.slice(5, 18).every((state) => state.panel), 'the panel stays on the screen until Hide');
+        t.check('stays-hidden', seen.actions.slice(19).every(hiddenThroughout) && !seen.after[18].panel, 'closing Settings does not bring a hidden panel back');
+        t.check('back-while-hidden', reached(22), 'the call has the keyboard again when the panel is hidden');
         await t.quit(seen.app);
       });
     },
@@ -607,6 +688,8 @@ export const FAULTS = {
   'grows-upward': { journey: 'panel-grows', check: 'light-corner-stays' },
   'always-dark': { journey: 'panel-grows', check: 'light-background' },
   'ignored-hide': { journey: 'hide-and-show', check: 'hidden' },
+  'saved-stays': { journey: 'saved-goes-away', check: 'leaves-by-itself' },
+  'saved-too-short': { journey: 'saved-goes-away', check: 'time-to-read' },
   'reply-reveals': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
   'brief-reveal': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
   'unprotected-share': { journey: 'sharing-hides', check: 'hidden-by-sharing' },
@@ -625,13 +708,15 @@ export const FAULTS = {
   'dim-problem': { journey: 'profile-unusable', check: 'error-readable' },
   'damaged-store-replaced': { journey: 'profile-unreadable', check: 'error-shown' },
   'shared-profile': { journey: 'profile-in-use', check: 'in-use-shown' },
+  'silent-cut-off': { journey: 'cut-off-meeting', check: 'cut-off-told' },
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
-  'accepts-mismatched-core': { journey: 'component-mismatch', check: 'mismatch-shown' },
   'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
   'unread-sentence': { journey: 'readable-samples', check: 'light-three-complete' },
   'position-not-saved': { journey: 'drag-and-relaunch', check: 'position-saved' },
   'cancel-shows': { journey: 'sharing-warning', check: 'cancel-keeps-hidden' },
   'lasting-confirmation': { journey: 'second-share', check: 'second-share-hides' },
+  'switch-without-asking': { journey: 'leave-meeting', check: 'asks' },
+  'keep-switches': { journey: 'leave-meeting', check: 'kept' },
   'early-shortcut': { journey: 'shortcut-change', check: 'old-until-saved' },
   'shortcut-not-saved': { journey: 'shortcut-change', check: 'store-saved' },
   'hidden-write-error': { journey: 'write-failure', check: 'error-shown' },
@@ -644,6 +729,6 @@ export const FAULTS = {
   'setting-reveals': { journey: 'shortcut-change', check: 'stays-hidden' },
   'panel-hides-with-settings': { journey: 'focus-returns', check: 'panel-stays' },
   'settings-keep-keyboard': { journey: 'focus-returns', check: 'back-after-settings' },
-  'settings-stay-behind': { journey: 'focus-returns', check: 'back-to-last-app' },
+  'settings-stay-behind': { journey: 'focus-returns', check: 'stays-in-call' },
   'closing-reveals': { journey: 'focus-returns', check: 'stays-hidden' },
 };

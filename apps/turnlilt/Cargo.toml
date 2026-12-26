@@ -1,0 +1,126 @@
+[package]
+name = "turnlilt-app"
+description = "The Turnlilt Mac app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "turnlilt_app"
+
+[[bin]]
+name = "Turnlilt"
+path = "src/main.rs"
+
+# AppKit works only on the main thread, which the usual test harness does not give.
+[[test]]
+name = "panel"
+harness = false
+
+# Only the modules in src/platform allow it, each with a reason.
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+turnlilt-core.workspace = true
+# No default features: they bring media, web, image codecs and developer tools. Fonts come from the system.
+rune = { workspace = true, features = [
+    "aat",
+    "accessibility",
+    "desktop-shell",
+    "metal-backend",
+    "text-edit",
+    "text-full",
+    "text-selection",
+    "uber-shaders",
+    "virtual-list",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+turnlilt-capture-macos = { path = "../macos/capture" }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColor"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CALayer",
+    "CAMediaTiming",
+    "CAMediaTimingFunction",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+# Only the classes in use. All of them together would also link CloudKit.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSAccessibility",
+    "NSAccessibilityConstants",
+    "NSActionCell",
+    "NSAnimation",
+    "NSAnimationContext",
+    "NSAppearance",
+    "NSApplication",
+    "NSAttributedString",
+    "NSButton",
+    "NSButtonCell",
+    "NSCell",
+    "NSColor",
+    "NSColorList",
+    "NSControl",
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSGraphics",
+    "NSImage",
+    "NSImageView",
+    "NSLayoutConstraint",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPanel",
+    "NSParagraphStyle",
+    "NSResponder",
+    "NSScreen",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSText",
+    "NSTextField",
+    "NSTrackingArea",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSAttributedString",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSDistributedNotificationCenter",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSObjCRuntime",
+    "NSOperation",
+    "NSRunLoop",
+    "NSString",
+    "NSTimer",
+    "NSURL",
+    "NSValue",
+    "block2",
+    "objc2-core-foundation",
+] }
+
+[dev-dependencies]
+rune = { workspace = true, features = ["tooling"] }
+tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc = "0.2"

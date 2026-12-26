@@ -25,12 +25,13 @@ process.env = cleanEnv(process.env);
 const VERIFY = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE = path.dirname(VERIFY);
 const ROOT = path.resolve(PACKAGE, '../..');
-const TURNLILT = path.join(PACKAGE, '.build/Turnlilt.app');
+const APP = 'apps/turnlilt';
+const TURNLILT = path.join(ROOT, APP, '.build/Turnlilt.app');
 const DRIVER = path.join(PACKAGE, '.build/Turnlilt Verify.app');
 const STAMP = path.join(PACKAGE, '.build/verify-build.json');
 const DRIVER_SOURCES = ['TurnliltApp.swift', 'TurnliltVerify.swift', 'TypingDesk.swift'].map((file) => path.join(VERIFY, file));
 // Everything that decides what the two apps do.
-const INPUTS = ['apps/macos', 'core', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
+const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
 
 const ALL_FAULTS = { ...SUITE_FAULTS, ...FAULTS };
 
@@ -112,7 +113,7 @@ async function build(label, command, args, log, extraEnv) {
 async function removeProducts(root, extraEnv) {
   // Without `--release`, Cargo cleans the debug products only.
   for (const profile of [[], ['--release']]) {
-    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-bindings', 'turnlilt-capture-macos'].flatMap((name) => ['-p', name])],
+    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-app'].flatMap((name) => ['-p', name])],
       { cwd: root, env: { ...process.env, ...extraEnv } }).done;
     throwIfInterrupted();
     if (code !== 0) throw new EnvironmentProblem('cargo clean failed; check Cargo.toml and Cargo.lock');
@@ -121,12 +122,12 @@ async function removeProducts(root, extraEnv) {
 
 /** Runs one suite in `root` and returns its entry for `results`. */
 async function runSuite(id, root, evidence, extraEnv) {
-  const { command: [name, ...args], log } = SUITES[id];
+  const { command, log } = SUITES[id];
+  const [name, ...args] = command;
   const file = path.join(evidence, log);
   const startedAt = Date.now();
-  // The Swift tests use the core that the build before them has just made.
-  if (id !== 'swift') await removeProducts(root, extraEnv);
-  if (id === 'build') fs.rmSync(path.join(root, 'apps/macos/.build'), { recursive: true, force: true });
+  await removeProducts(root, extraEnv);
+  if (id === 'build') fs.rmSync(path.join(root, APP, '.build'), { recursive: true, force: true });
   const code = await logged(name.includes('/') ? path.join(root, name) : name, args, file, { ...CI_ENV, ...extraEnv }, root);
   const result = judge(id, code, fs.readFileSync(file, 'utf8'));
   const counts = result.passed === undefined ? ''
@@ -170,8 +171,8 @@ async function buildApps(identity, evidence) {
   return result;
 }
 
-/** Makes a disposable copy of the source with patches applied. Returns it and the environment to build it in. */
-function copySource(patches, identity) {
+/** Makes a disposable copy of the source with the patch applied. Returns it and the environment to build it in. */
+function copySource(patch, identity) {
   const copy = path.join(SESSION, 'source');
   fs.rmSync(copy, { recursive: true, force: true });
   for (const file of sourceFiles()) {
@@ -181,13 +182,11 @@ function copySource(patches, identity) {
     // Written, not copied: Cargo compares times, so an old time would reuse the last patched core.
     fs.writeFileSync(to, fs.readFileSync(from), { mode: fs.statSync(from).mode });
   }
-  for (const patch of patches) {
-    if (capture('/usr/bin/git', ['apply', path.join(VERIFY, 'patches', `${patch}.patch`)], { cwd: copy }) === null) {
-      throw new EnvironmentProblem(`${patch}.patch no longer applies; update it to match the source`);
-    }
+  if (capture('/usr/bin/git', ['apply', path.join(VERIFY, 'patches', `${patch}.patch`)], { cwd: copy }) === null) {
+    throw new EnvironmentProblem(`${patch}.patch no longer applies; update it to match the source`);
   }
   // The cache is for third-party crates. Turnlilt's own crates are newer each time and rebuild.
-  // SwiftPM leaves lock files in the temporary directory, so that goes with the session too.
+  // The tests leave files in the temporary directory if they are stopped, so that goes with the session too.
   const tmp = path.join(SESSION, 'tmp');
   fs.mkdirSync(tmp, { recursive: true });
   return {
@@ -197,13 +196,13 @@ function copySource(patches, identity) {
 }
 
 /** Builds a patched copy of the source and returns its app. */
-async function buildPatched(name, patches, identity, log) {
-  const { copy, buildEnv } = copySource(patches, identity);
+async function buildPatched(name, identity, log) {
+  const { copy, buildEnv } = copySource(name, identity);
   await removeProducts(copy, buildEnv);
-  await build(name, path.join(copy, 'apps/macos/scripts/build.sh'), [], log, buildEnv);
+  await build(name, path.join(copy, APP, 'scripts/build.sh'), [], log, buildEnv);
   const app = path.join(SESSION, 'apps', name, 'Turnlilt.app');
   fs.mkdirSync(path.dirname(app), { recursive: true });
-  fs.renameSync(path.join(copy, 'apps/macos/.build/Turnlilt.app'), app);
+  fs.renameSync(path.join(copy, APP, '.build/Turnlilt.app'), app);
   return app;
 }
 
@@ -353,7 +352,7 @@ class Journey {
   #acted(result) {
     const states = ({ samples }) => samples.map(({ state }) => state);
     this.check(`${String(this.steps).padStart(2, '0')}-settled`,
-      result.settled && result.actions.every(({ settled, action }) => settled || action.do === 'waitFor'),
+      result.settled && result.actions.every(({ settled, action }) => settled || /^waitFor/.test(action.do)),
       'Turnlilt settles after every action');
     const after = result.actions.map((action) => states(action).at(-1));
     return { display: result.display, captured: result.captured, before: result.before, actions: result.actions, after, now: after.at(-1),
@@ -379,6 +378,17 @@ class Journey {
       await step;
       removeDir(dir);
     }
+  }
+
+  async wait(seconds) {
+    await sleep(seconds * 1000);
+    throwIfInterrupted();
+  }
+
+  /** Ends the process at once, as a crash does. */
+  async kill(app) {
+    app.kill('SIGKILL');
+    await app.done;
   }
 
   /** Quits from the menu. A crash, a signal or a hang is a failure. */
@@ -607,14 +617,11 @@ async function checkReady(ids) {
 }
 
 /** Runs `ids` against the built apps and records each result in the manifest. */
-async function runJourneys(ids, manifest, evidence, identity) {
+async function runJourneys(ids, manifest, evidence) {
   await checkReady(ids);
-  const log = path.join(evidence, SUITES.build.log);
-  const mismatched = ids.some((id) => JOURNEYS[id].mismatched)
-    && await buildPatched('mismatched-core', ['mismatched-core'], identity, log);
   manifest.journeys = [];
   for (const id of ids) {
-    const result = await runJourney(id, JOURNEYS[id].mismatched ? mismatched : TURNLILT, path.join(evidence, id));
+    const result = await runJourney(id, TURNLILT, path.join(evidence, id));
     manifest.journeys.push(result);
     console.log(result.outcome === 'pass'
       ? `ok   ${id} ${seconds(result.durationMs)}`
@@ -638,21 +645,20 @@ const run = (ids) => recorded('run', async (manifest, evidence) => {
   if (manifest.fullSet) manifest.results = results;
   if (manifest.fullSet && passes(results.build)) {
     await checkReady(ids);
-    Object.assign(results, await runSuites(['core', 'capture', 'capture-lint', 'swift'], ROOT, evidence));
+    Object.assign(results, await runSuites(Object.keys(SUITES).filter((id) => id !== 'build'), ROOT, evidence));
   }
   const failed = Object.keys(results).find((id) => !passes(results[id]));
   if (failed) {
     manifest.failedAt = `${failed}: ${results[failed].failedCheck}`;
     return false;
   }
-  return runJourneys(ids, manifest, evidence, identity);
+  return runJourneys(ids, manifest, evidence);
 });
 
 /** Runs the fault's journey against an app with the fault. Returns the check that failed, or null. */
 async function failJourney(id, identity, evidence) {
   const { journey } = FAULTS[id];
-  const patches = JOURNEYS[journey].mismatched ? ['mismatched-core', id] : [id];
-  const app = await buildPatched(id, patches, identity, path.join(evidence, SUITES.build.log));
+  const app = await buildPatched(id, identity, path.join(evidence, SUITES.build.log));
   return (await runJourney(journey, app, path.join(evidence, id))).failedCheck ?? null;
 }
 
@@ -673,14 +679,14 @@ async function buildUnpatched(suite, copy, evidence, buildEnv) {
   }
 }
 
-/** Runs the fault's suite in a copy with the fault. What the suite needs must still pass. */
+/** Runs the fault's suite in a copy with the fault. Returns the check that failed, or null. */
 async function failSuite(id, identity, evidence) {
   const { suite, patch = id, stale } = SUITE_FAULTS[id];
-  const { needs } = SUITES[suite];
-  const { copy, buildEnv } = copySource([patch], identity);
+  const { copy, buildEnv } = copySource(patch, identity);
   if (stale) await buildUnpatched(suite, copy, path.join(evidence, id, 'unpatched'), buildEnv);
+  const { needs } = SUITES[suite];
   const results = await runSuites(needs ? [needs, suite] : [suite], copy, path.join(evidence, id), buildEnv);
-  if (!results[suite]) throw new EnvironmentProblem(`${id}.patch also breaks the ${needs}`);
+  if (!results[suite]) throw new EnvironmentProblem(`${needs} failed with ${patch}.patch, so ${suite} has nothing to check`);
   return results[suite].failedCheck ?? null;
 }
 
@@ -695,7 +701,7 @@ const faults = (ids) => recorded('faults', async (manifest, evidence) => {
   const journeys = targets('journey', JOURNEYS);
   if (!passes(await buildApps(identity, evidence))) return false;
   if (!Object.values(await runSuites(suites, ROOT, evidence)).every(passes)) return false;
-  if (journeys.length && !await runJourneys(journeys, manifest, evidence, identity)) return false;
+  if (journeys.length && !await runJourneys(journeys, manifest, evidence)) return false;
   manifest.faults = [];
   for (const id of ids) {
     const { journey, suite, check } = ALL_FAULTS[id];

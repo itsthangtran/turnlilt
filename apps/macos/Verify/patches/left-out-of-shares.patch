@@ -1,11 +1,10 @@
-diff --git a/apps/macos/Sources/Turnlilt/LivePanel.swift b/apps/macos/Sources/Turnlilt/LivePanel.swift
---- a/apps/macos/Sources/Turnlilt/LivePanel.swift
-+++ b/apps/macos/Sources/Turnlilt/LivePanel.swift
-@@ -25,6 +25,7 @@ final class LivePanel: NSPanel {
-             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-         title = "Suggestions"
-         level = .floating
-+        sharingType = .none
-         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-         hidesOnDeactivate = false
-         canHide = false // Settings hides the app when it closes
+--- a/apps/turnlilt/src/platform/panel.rs
++++ b/apps/turnlilt/src/platform/panel.rs
+@@ -342,6 +342,7 @@
+     window.setBackgroundColor(Some(&NSColor::clearColor()));
+     window.setOpaque(false);
+     window.setHasShadow(true);
++    window.setSharingType(objc2_app_kit::NSWindowSharingType::None);
+     window.setContentView(Some(view));
+     window
+ }

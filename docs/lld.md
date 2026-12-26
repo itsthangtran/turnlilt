@@ -1,6 +1,6 @@
 # Low-level design
 
-**Status:** Design contract. Names describe platform-neutral contracts in the Rust core, not native APIs. The [bindings](architecture/platform-boundary.md#state-and-effects) translate commands, queries, events and platform results without owning state. Use the [HLA](hla.md) for ownership and the [milestones](../plans/261215-1455-turnlilt/plan.md) for implementation order.
+**Status:** Design contract. Names describe platform-neutral contracts in the Rust core, not native APIs. The [platform boundary](architecture/platform-boundary.md#state-and-effects) carries commands, queries, events and platform results. Use the [HLA](hla.md) for ownership and the [milestones](../plans/261215-1455-turnlilt/plan.md) for implementation order.
 
 The [session coordinator](architecture/session-lifecycle.md) owns capture transitions. [Project sources](architecture/project-sources.md) owns evidence selection by scope and revision. [Disclosure](architecture/disclosure.md) controls every external send.
 

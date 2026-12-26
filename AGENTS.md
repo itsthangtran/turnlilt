@@ -8,23 +8,23 @@
 - The author of a change never verifies it. A separate session checks the exact commit before merge.
 - Use the [verification guide](docs/verification.md) before closing an item. Report missing device or provider evidence as unverified, never as a pass.
 - Read the UI design from the [design snapshot](docs/design/README.md). Where it departs from the product documents, follow the documents until the user settles the difference. Refresh the copied files only with the `design-snapshot` skill.
-- The interface moves from Swift to [Rune](docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune) within M1. On `main` the app is still Swift, and it stays until the Rune app passes every S01 journey.
+- The app is Rust. [Rune](docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune) draws its windows. The live panel and the menu are AppKit in `apps/turnlilt/src/platform`, which with `apps/macos/capture` is the only place for `unsafe`.
 
 ## What enforces each rule
 
-CI runs each check below on every pull request. Each script also runs locally with `node`. Errors from the two `check-*` scripts name the file, the rule and the supported alternative. The rules script never prints a private value it detects. Judgment means no check covers the rule, so the author and the verifier must.
+CI runs each check below on every pull request. Each script also runs locally with `node`. Errors from the `check-core-dependencies` and `check-repository-rules` scripts name the file, the rule and the supported alternative. The rules script never prints a private value it detects. Judgment means no check covers the rule, so the author and the verifier must.
 
 | Rule | Enforced by |
 | --- | --- |
 | No `unsafe` in any `turnlilt-core` target | `unsafe_code = "forbid"` in its manifest, kept there by `scripts/check-repository-rules.mjs`: `core-forbids-unsafe` |
-| The core depends only on reviewed crates: no bindings, GUI or network. No network crate in `turnlilt-bindings` or `turnlilt-capture-macos`. | `scripts/check-core-dependencies.mjs` |
-| No network API or `http(s)` or `ws(s)` address in `apps/macos/Sources`. M1 sends nothing. | Same script: `no-network-api` |
-| No remote package in `apps/macos/Package.swift` | Same script: `no-remote-package` |
-| No `SFSpeech*` recognition in `apps/macos/Sources`. Apple may process that audio on a server. | Same script: `no-server-speech` |
+| `unsafe` in `apps/` only in `apps/turnlilt/src/platform`, `apps/macos/capture`, and the test and probe of the panel | `scripts/check-repository-rules.mjs`: `app-unsafe-in-platform`. `unsafe_code = "deny"` in the manifest of the app, and each exception names its reason. |
+| The core depends only on reviewed crates: no bindings, GUI or network. Rune is not one of them. No network crate in `turnlilt-capture-macos`. | `scripts/check-core-dependencies.mjs` |
+| The app depends only on reviewed crates with reviewed licenses. Rune comes from one pinned commit, with its network, web and media features off. The finished program links no network framework, imports no network function beyond the 12 of Rune’s monitor, and accepts macOS 14.0. | `scripts/check-app-dependencies.mjs`. That Rune is not forked is judgment. |
+| No network API or crate, and no `http(s)` or `ws(s)` address, in Rust and Swift files of `apps/`, except Turnlilt Verify. M1 sends nothing. | `scripts/check-repository-rules.mjs`: `no-network-api` |
+| No `SFSpeech*` recognition in the same files. Apple may process that audio on a server. | Same script: `no-server-speech` |
 | No `std::net` or `tokio::net` in Rust files of `core/` and `apps/`, including build scripts | Same script: `no-core-network` |
-| No database or preference store in `apps/macos/Sources`. Rust owns durable state. | Same script: `no-second-store` |
-| The four `apps/macos` rules above also hold for the Rune app: no network, no server speech, no remote package other than Rune, no store of its own | Judgment, until the change that adds the app extends the script |
-| Rune stays out of `turnlilt-core`, is pinned to one commit with its network features off, and is not forked | `scripts/check-core-dependencies.mjs` for the core. The rest is judgment until the change that adds the app extends the scripts. |
+| No database or preference store in the same files. The core owns durable state. | Same script: `no-second-store` |
+| The app opens nothing outside itself except four pages of System Settings | Same script: `no-open-url` |
 | No tracked evidence, recording, database, screenshot or log | Same script: `no-tracked-artifact` |
 | No home path, private email address or signing identity in a tracked file or its name | Same script: `no-home-path`, `no-private-email`, `no-signing-identity` |
 | No value in a workflow with a colon that YAML reads as a key. GitHub would run no job. | Same script: `workflow-scalar`. A complete `verify.sh run` also parses `ci.yml`. |

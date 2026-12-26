@@ -1,8 +1,8 @@
 # Suggestions panel
 
 One floating panel shows the current reply above every app, without taking the keyboard. An ordinary launch has no panel,
-because there are no meetings yet. The argument `--sample-meeting` with a separate `--profile` shows made-up replies and
-made-up sharing signals, and the menu says so.
+because an ordinary launch cannot record yet. The argument `--sample-meeting` with a separate `--profile` records a meeting
+with made-up sound through the real core, and shows made-up replies and sharing signals. The menu says so.
 
 ## Sub-features
 
@@ -13,6 +13,7 @@ Any screen:
 - `panel-grows` proves the designed height for replies of one and three sentences, that the top left corner stays and that
   the panel is light and dark when it should be.
 - `hide-and-show` proves Hide, Show and Stop in the menu, and that Hide ends with the meeting.
+- `saved-goes-away` proves that the panel says that the meeting was saved for 10 seconds, and then leaves by itself.
 - `no-surprise-reveal` proves that a panel the user hid stays off the screen through replies, sharing, a meeting switch and
   opening Settings.
 - `sharing-hides` proves that sharing hides the panel without a fade, Show only asks, a warning that no longer applies closes, and the
@@ -27,12 +28,15 @@ Unlocked screen:
 - `drag-and-relaunch` proves that a moved panel stays, is saved, comes back after a relaunch and never ends up off the
   screen.
 - `sharing-warning` proves that Cancel is the default, and Cancel, Show and that Hide outranks a confirmation.
+- `leave-meeting` proves that a switch asks first, that Keep Recording is the default and changes nothing, and
+  that the other meeting records after the confirmation.
 - `second-share` proves that a confirmation ends with its share or meeting.
 - `position-write-failure` proves the message for a position that cannot be saved, and that the next move saves it.
 - `focus` proves that a fullscreen call stays active and keeps the keyboard while Turnlilt starts and its panel changes,
   moves, hides, shows and stops.
 - `focus-returns` proves that the call gets the keyboard back when the warning or Settings closes, also when Settings was
-  opened from another app, that the panel stays, and that a panel the user hid stays hidden when Settings closes.
+  opened from another app, that the panel stays, and that a panel the user hid stays hidden when Settings closes. Settings that is
+  already open comes to the call and does not pull the user out of it.
 
 ## How to get to it (user POV)
 
@@ -49,7 +53,7 @@ Preconditions: the baseline in the [index](README.md).
 - **Unlocked screen.** Run `apps/macos/scripts/verify.sh run @unlocked` and leave the Mac alone until it ends. The `focus`
   journeys fill the screen for a few seconds.
 - **Faults.** Run `apps/macos/scripts/verify.sh faults first-placement panel-grows hide-and-show no-surprise-reveal` and
-  `apps/macos/scripts/verify.sh faults sharing-hides display-gone`. A journey name stands for all of its faults.
+  `apps/macos/scripts/verify.sh faults sharing-hides display-gone saved-goes-away`. A journey name stands for all of its faults.
 - **Proof.** No check reads the drawn text, so look at the pictures for cut or overlapping words. `panel-controls` has
   Hide and Stop in Light and Dark. `panel-grows` has pictures of every reply in Light and Dark. `sharing-hides` has one of the warning.
 
@@ -67,7 +71,7 @@ Preconditions: the baseline in the [index](README.md).
   macOS lists no menu item while the bar is hidden. Usually it is hidden, and that case is a device check.
 - `focus` sends letters to whichever window of the call has the keyboard. They are not real key presses, which need a
   permission that Turnlilt Verify does not have.
-- Return and Escape in the warning are pressed in a Swift test only.
+- Return and Escape in the warning are pressed in an app test only.
 - A move is made through the Accessibility API, not with a mouse. A press is not a mouse click.
 - Not covered: a real screen share, unplugging a display, a camera display, VoiceOver itself, Full Keyboard Access, and
   Increase Contrast, Reduce Motion and Reduce Transparency switched on in the system.

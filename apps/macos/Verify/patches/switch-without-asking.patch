@@ -1,0 +1,13 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -464,7 +464,9 @@
+             Command::Dismiss(revision) => self.meeting(tx, |core| core.acknowledge(revision)),
+             Command::AskToSwitch => {
+                 let to = self.next_meeting();
+-                switch_question::ask(self, to, tx);
++                if let Some((from, _)) = self.recording() {
++                    self.switch_meeting(from, to, tx);
++                }
+             }
+             Command::KeepRecording => {
+                 let state = self.state.as_ref();

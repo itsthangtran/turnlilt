@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/countdown.rs
++++ b/apps/turnlilt/src/countdown.rs
+@@ -2,7 +2,7 @@
+ 
+ use std::time::{Duration, Instant};
+ 
+-const LENGTH: Duration = Duration::from_secs(10);
++const LENGTH: Duration = Duration::from_secs(100_000);
+ 
+ /// Counts only while it runs. `Instant` stands still while the Mac sleeps.
+ #[derive(Debug, Default)]
