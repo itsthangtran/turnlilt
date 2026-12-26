@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use super::history::{History, InputSeen, SessionSeen};
-use super::host::{self, Device, Host, RowState, Timer};
+use super::host::{self, Device, Host, RowState, Timer, Words};
 use super::messages;
 use super::properties::{Change, SAFETY, Violation, may_accept};
+use crate::audio::EndCause;
 use crate::session::*;
 
 /// One thing that happens. A step that is not possible at that moment does nothing, so that any
@@ -38,6 +39,9 @@ pub enum Step {
     Opens(Source, bool),
     Closes(Source),
     Ends(Source),
+    /// The check reports, or the open input is silent or not any more.
+    Access(Source, Access),
+    Silent(Source, bool),
     DeviceReplies(Source),
     Frame(Source),
     CommitBegins(Inputs),
@@ -45,6 +49,7 @@ pub enum Step {
     /// The store performs its next job, or fails to.
     StoreRuns(bool),
     StoreReplies,
+    SpeechEnds(Words),
 
     /// The newest deadline of this kind passes.
     Deadline(Timer),
@@ -90,6 +95,8 @@ pub struct World {
     pub history: History,
     replies: Vec<Event>,
     clock: Duration,
+    /// Speech has always caught up, so it ends in the moment of the cutoff.
+    pub caught_up: bool,
     pub reached: BTreeMap<&'static str, u64>,
     /// Checks only this property. The mutation script uses it.
     only: Option<&'static str>,
@@ -117,6 +124,7 @@ impl World {
             host: Host::default(),
             replies: Vec::new(),
             clock: Duration::ZERO,
+            caught_up: false,
             reached: BTreeMap::new(),
             only,
             violation: None,
@@ -193,6 +201,9 @@ impl World {
         self.require("EveryChangeIsPublished", same, || {
             format!("the state differs from the last published one after {event:?}")
         });
+        if self.caught_up && effects.iter().any(|e| matches!(e, Effect::Drain { .. })) {
+            self.step(Step::SpeechEnds(Words::All));
+        }
         effects
     }
 
@@ -295,6 +306,25 @@ impl World {
             Step::Opens(source, opened) => self.host.open_ends(source, opened),
             Step::Closes(source) => self.host.close_ends(source),
             Step::Ends(source) => self.host.input_ends(source),
+            Step::Access(source, access) => {
+                let generation = self.state().generation;
+                self.send(Event::Access {
+                    generation,
+                    source,
+                    access,
+                });
+                true
+            }
+            Step::Silent(source, silent) => {
+                let generation = self.state().generation;
+                let since = silent.then_some(SystemTime::UNIX_EPOCH);
+                self.send(Event::Silent {
+                    generation,
+                    source,
+                    since,
+                });
+                true
+            }
             Step::DeviceReplies(source) => {
                 let replies = self.host.device_replies.get_mut(&source);
                 let Some(event) = replies.and_then(|replies| replies.pop_front()) else {
@@ -336,6 +366,13 @@ impl World {
                 };
                 self.reply(event)
             }
+            Step::SpeechEnds(words) => {
+                let Some(generation) = self.host.speech.pop_front() else {
+                    return false;
+                };
+                self.host.hear_words(generation, words);
+                self.reply(Event::SpeechEnded { generation })
+            }
 
             Step::Deadline(kind) => {
                 let newest = self
@@ -358,8 +395,23 @@ impl World {
                     Generation(generation.0.saturating_sub(1)),
                     Generation(generation.0 + 1),
                 ] {
-                    self.send(Event::InputEnded { generation, source });
+                    self.send(Event::InputEnded {
+                        generation,
+                        source,
+                        cause: EndCause::Stopped,
+                    });
+                    self.send(Event::Access {
+                        generation,
+                        source,
+                        access: Access::Unknown,
+                    });
+                    self.send(Event::Silent {
+                        generation,
+                        source,
+                        since: Some(SystemTime::UNIX_EPOCH),
+                    });
                     self.send(Event::WriteFailed { generation });
+                    self.send(Event::SpeechEnded { generation });
                     self.send(Event::Committed {
                         generation,
                         source,
@@ -370,9 +422,12 @@ impl World {
             }
             Step::UnknownOperation => {
                 let operation = OperationId(u64::MAX);
-                let opened = true;
-                self.send(Event::OpenAnswered { operation, opened });
-                self.send(Event::Closed { operation });
+                let result = Ok(());
+                self.send(Event::OpenAnswered { operation, result });
+                self.send(Event::Closed {
+                    operation,
+                    overloads: 7,
+                });
                 self.send(Event::Deadline { operation });
                 let result = Ok(());
                 self.send(Event::DestinationChecked { operation, result });
@@ -436,6 +491,7 @@ impl World {
                     }
                 }
                 moved |= self.step(Step::CommitBegins(Inputs::Both));
+                moved |= self.step(Step::SpeechEnds(Words::All));
             }
             if store == Store::Works {
                 moved |= self.step(Step::CommitEnds(true));

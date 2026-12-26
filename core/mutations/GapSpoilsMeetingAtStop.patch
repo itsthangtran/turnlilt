@@ -3,13 +3,13 @@ An earlier gap makes the meeting incomplete at Stop.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -303,6 +303,9 @@
+@@ -330,6 +330,9 @@
          let Some(capture) = &mut self.capture else {
              return;
          };
 +        if reason == EndReason::Stopped && self.inputs.iter().any(|i| i.gap.is_some()) {
 +            capture.complete = false;
 +        }
-         let drain = out.operation();
+         let (drain, speech) = (out.operation(), out.operation());
          capture.end = Some(CaptureEnd {
              at: now,

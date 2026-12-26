@@ -6,12 +6,15 @@
 pub mod audio;
 mod error;
 mod media;
+pub mod notes;
 mod placement;
 mod runtime;
 pub mod session;
 mod shortcut;
+pub mod speech;
 mod store;
 mod text;
+pub mod transcript;
 mod visibility;
 
 use std::path::Path;
@@ -162,6 +165,18 @@ impl Core {
         self.shared().apply(Event::Stop);
     }
 
+    /// The app offers a meeting to the user. The speech engine loads early, so that the first words
+    /// come soon. Pair it with [`Core::offer_ended`].
+    pub fn meeting_offered(&self) {
+        self.shared().offered(true);
+    }
+
+    /// The offer is gone, accepted or not. A minute later the engine gives its memory back, if no
+    /// other offer or meeting came.
+    pub fn offer_ended(&self) {
+        self.shared().offered(false);
+    }
+
     /// Ends the meeting `from` and starts the destination, as the user confirmed.
     pub fn switch_meeting(&self, from: Generation, destination: Destination) {
         self.shared().apply(Event::Switch { from, destination });
@@ -233,6 +248,16 @@ impl Core {
             let placement = lock(&self.shared().panel).placement.saved.clone();
             store.save_placement(&placement)
         })
+    }
+
+    /// Every note, newest first. Reads the disk, so call it off the main thread.
+    pub fn notes(&self) -> Result<Vec<notes::NoteSummary>, CoreError> {
+        lock(&self.store).notes()
+    }
+
+    /// One note with the words of its sessions. Reads the disk, so call it off the main thread.
+    pub fn note(&self, id: &notes::NoteId) -> Result<notes::Note, CoreError> {
+        lock(&self.store).note(id)
     }
 
     fn write(

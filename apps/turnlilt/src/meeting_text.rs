@@ -4,12 +4,70 @@
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
+use turnlilt_core::audio::{EndCause, InputProblem};
 use turnlilt_core::session::{
-    Blocker, InputState, MeetingState, Outcome, OutcomeKind, Phase, Problem, Source,
+    Access, Blocker, InputCause, InputState, KeptAudio as Audio, MeetingState, MissingAudio,
+    Outcome, OutcomeKind, Phase, Problem, Source,
 };
-use turnlilt_core::{KeptAudio, Recovered, State};
+use turnlilt_core::speech::SpeechState;
+use turnlilt_core::{KeepAudio, KeptAudio, Recovered, State};
 
 use crate::controls::Icon;
+use crate::note::{Clock, epoch_ms};
+
+/// Everything that is always at hand: the menu bar item, its menu and the panel.
+#[derive(Debug, Default)]
+pub struct Shown {
+    pub menu: Menu,
+    pub glyph: Glyph,
+    pub panel: Panel,
+}
+
+/// `keeps_audio` tells whether the running meeting keeps its audio.
+pub fn shown(
+    state: &State,
+    keeps_audio: bool,
+    panel_visible: bool,
+    clock: &Clock,
+    now: SystemTime,
+) -> Shown {
+    if state.broken {
+        return broken(state.meeting.indicator);
+    }
+    let meeting = &state.meeting;
+    let mut shown = Shown {
+        menu: menu(meeting, panel_visible, now),
+        glyph: glyph(meeting),
+        panel: panel(meeting),
+    };
+    shown.menu.silence = silence(meeting, clock, now);
+    shown.panel.hint.clone_from(&shown.menu.silence);
+    if shown.menu.offers_start {
+        shown.menu.keeps = keeps(state.preferences.keep_audio);
+    }
+    let Some(speech) = speech(state, keeps_audio) else {
+        return shown;
+    };
+    if meeting.phase == Phase::Recording {
+        let words = speech.words.clone();
+        if speech.is_warning {
+            let message = shown.panel.message.take();
+            shown.panel.message = Some(match message {
+                Some((sign, message)) => (sign, format!("{message} {words}")),
+                None => (Icon::Warning, words),
+            });
+            shown.panel.microphone = false;
+            if shown.glyph.symbol == Some("record.circle") {
+                shown.glyph.symbol = Some("exclamationmark.circle");
+                shown.glyph.label += " without a transcript";
+            }
+        } else {
+            shown.panel.hint = Some(words);
+        }
+    }
+    shown.menu.speech = Some(speech);
+    shown
+}
 
 /// The page of System Settings that can remove a blocker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +160,8 @@ pub fn glyph(state: &MeetingState) -> Glyph {
             }
         };
     }
-    let attention = match (&state.problem, state.outcome.as_ref().map(|it| it.kind)) {
+    let outcome = state.outcome.as_ref().filter(|it| !is_complete(it));
+    let attention = match (&state.problem, outcome.map(|it| it.kind)) {
         (
             Some(Problem::NotStarted {
                 blocker: Blocker::Unsupported { .. },
@@ -111,6 +170,9 @@ pub fn glyph(state: &MeetingState) -> Glyph {
         ) => "recording needs macOS 14.2 or later".to_owned(),
         (Some(Problem::NotStarted { blocker }), _) => spoken(reason(*blocker)),
         (Some(Problem::NextNotStarted { .. }), _) => "the next meeting did not start".to_owned(),
+        (_, Some(OutcomeKind::Saved)) => "part of a meeting wasn’t recorded".to_owned(),
+        (_, Some(OutcomeKind::WordsMissing)) => "some words of a meeting are missing".to_owned(),
+        (_, Some(OutcomeKind::NothingTranscribed)) => "nothing from a meeting was kept".to_owned(),
         (_, Some(OutcomeKind::Incomplete)) => "a meeting stopped early".to_owned(),
         (_, Some(OutcomeKind::NotSaved)) => "a meeting couldn’t be saved".to_owned(),
         _ => return glyph(None, ""),
@@ -138,6 +200,12 @@ pub struct Menu {
     pub fix: Option<Fix>,
     /// An input that this recording lost, when `problem` is about something else.
     pub lost: Option<&'static str>,
+    /// From [`silence`].
+    pub silence: Option<String>,
+    /// From [`speech`]. Below Start, or while a meeting records.
+    pub speech: Option<Speech>,
+    /// That the audio of the next meeting is kept. Below Start.
+    pub keeps: Option<String>,
     /// How the last meeting ended. Only while the panel does not show it.
     pub outcome: Option<String>,
     pub outcome_failed: bool,
@@ -191,7 +259,7 @@ pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu 
             (*blocker != Blocker::PreviousNotSaved).then(|| reason(*blocker)),
             Some(*blocker),
         ),
-        None => (None, None, None),
+        None => (None, waiting(state).map(|(_, why)| why), None),
     };
     let next_failed = matches!(state.problem, Some(Problem::NextNotStarted { .. }));
     let outcome = state
@@ -206,7 +274,10 @@ pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu 
                 | Problem::SwitchBlocked { .. }
         )
     );
-    let fix = blocker.and_then(Fix::of);
+    let fix = match waiting(state) {
+        Some((source, _)) => Fix::of(Blocker::PermissionDenied { source }),
+        None => blocker.and_then(Fix::of),
+    };
     let records = state.phase == Phase::Recording;
     Menu {
         header,
@@ -214,22 +285,26 @@ pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu 
         detail,
         fix,
         lost: also_lost(state),
+        silence: None,
+        speech: None,
+        keeps: None,
         outcome: outcome.map(ending),
         outcome_failed: outcome.is_some_and(|it| it.kind == OutcomeKind::NotSaved),
         offers_start: state.can_start && fix.is_none(),
         offers_stop: matches!(state.phase, Phase::Preparing | Phase::Recording),
         offers_switch: records && state.switch.is_none(),
         offers_keep_recording: records && state.switch.is_some(),
-        // Saved goes away by itself.
-        offers_dismiss: is_action || outcome.is_some_and(|it| it.kind != OutcomeKind::Saved),
+        // A complete meeting goes away by itself.
+        offers_dismiss: is_action || outcome.is_some_and(|it| !is_complete(it)),
     }
 }
 
 // Panel
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Controls {
     /// Hide and Stop, on hover and focus.
+    #[default]
     Meeting,
     /// Hide, on hover and focus. There is nothing left to stop.
     Saving,
@@ -238,10 +313,12 @@ pub enum Controls {
 }
 
 /// What the panel shows about the recording.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Panel {
     /// Replaces the heading of the reply. Never cut off.
     pub message: Option<(Icon, String)>,
+    /// Takes the place of the heading too, but gives way to a message.
+    pub hint: Option<String>,
     /// Whether the reply may still show.
     pub keeps_reply: bool,
     pub controls: Controls,
@@ -285,10 +362,11 @@ pub fn panel(state: &MeetingState) -> Panel {
         }
         _ if state.phase == Phase::Stopping => Some((Icon::Busy, "Saving…".to_owned())),
         _ if records => None,
+        _ if let Some((_, why)) = waiting(state) => Some((Icon::Busy, why.to_owned())),
         _ => state
             .outcome
             .as_ref()
-            .map(|outcome| (outcome_icon(outcome.kind), ending(outcome))),
+            .map(|outcome| (outcome_icon(outcome), ending(outcome))),
     };
     let message = match (message, also_lost(state)) {
         (Some((icon, message)), Some(lost)) => Some((icon, format!("{message} {lost}"))),
@@ -298,6 +376,7 @@ pub fn panel(state: &MeetingState) -> Panel {
     let plain = message.is_none();
     Panel {
         message,
+        hint: None,
         keeps_reply: records || plain,
         controls: match state.phase {
             Phase::Preparing | Phase::Recording => Controls::Meeting,
@@ -313,11 +392,55 @@ pub fn panel(state: &MeetingState) -> Panel {
     }
 }
 
-pub const fn outcome_icon(kind: OutcomeKind) -> Icon {
-    match kind {
-        OutcomeKind::Saved => Icon::Done,
-        OutcomeKind::Incomplete => Icon::Warning,
+/// What to do once the core broke. Nothing else in its state matters then.
+pub const BROKEN: (&str, &str) = (
+    "Turnlilt can’t record any more.",
+    "Quit and open it again. It then recovers what was saved.",
+);
+
+/// `may_hear` tells whether an input is or may be open.
+fn broken(may_hear: bool) -> Shown {
+    let (problem, advice) = BROKEN;
+    let menu = Menu {
+        problem: Some(problem.to_owned()),
+        detail: Some(advice),
+        ..Menu::default()
+    };
+    let (symbol, label) = if may_hear {
+        (
+            "exclamationmark.circle",
+            "Turnlilt can’t record any more, an input may still be on",
+        )
+    } else {
+        ("exclamationmark.triangle", "Turnlilt can’t record any more")
+    };
+    let glyph = Glyph {
+        symbol: Some(symbol),
+        label: label.to_owned(),
+    };
+    let panel = Panel {
+        message: Some((Icon::Error, format!("{problem} {advice}"))),
+        hint: None,
+        keeps_reply: false,
+        // There is nothing to stop, and dismissing would repair nothing.
+        controls: Controls::Saving,
+        microphone: false,
+    };
+    Shown { menu, glyph, panel }
+}
+
+/// Whether all of the meeting was recorded and saved, so that the user need not learn anything.
+pub fn is_complete(outcome: &Outcome) -> bool {
+    outcome.kind == OutcomeKind::Saved
+        && not_recorded(&outcome.missing).is_none()
+        && audio_lost(outcome.audio, &outcome.missing).is_none()
+}
+
+pub fn outcome_icon(outcome: &Outcome) -> Icon {
+    match outcome.kind {
+        OutcomeKind::Saved if is_complete(outcome) => Icon::Done,
         OutcomeKind::NotSaved => Icon::Error,
+        _ => Icon::Warning,
     }
 }
 
@@ -364,17 +487,68 @@ pub const fn may_be_open(source: Source) -> &'static str {
     }
 }
 
+/// Why a running meeting has no sound from this input. Names a cause only when macOS told it.
 pub fn missing(source: Source, state: &MeetingState) -> &'static str {
-    let never_opened = state
-        .inputs
-        .iter()
-        .any(|input| input.source == source && input.state == InputState::Missing);
-    match (source, never_opened) {
-        (Source::Microphone, true) => "The microphone didn’t open.",
-        (Source::Microphone, false) => "Microphone disconnected.",
-        (Source::SystemAudio, true) => "System audio didn’t open.",
-        (Source::SystemAudio, false) => "System audio stopped.",
+    let input = state.inputs.iter().find(|input| input.source == source);
+    let never_opened = input.is_some_and(|input| input.state == InputState::Missing);
+    let (microphone, system) = match input.and_then(|input| input.cause) {
+        Some(InputCause::NotOpened(InputProblem::Denied)) => {
+            ("Microphone access is off.", "System audio access is off.")
+        }
+        Some(InputCause::NotOpened(InputProblem::NotConnected)) => (
+            "No microphone is connected.",
+            "System audio isn’t available.",
+        ),
+        Some(InputCause::Ended(EndCause::AccessLost { .. })) => (
+            "Microphone access was turned off.",
+            "System audio access was turned off.",
+        ),
+        Some(InputCause::Ended(EndCause::DeviceGone)) => {
+            ("Microphone disconnected.", "System audio stopped.")
+        }
+        _ if never_opened => ("The microphone didn’t open.", "System audio didn’t open."),
+        _ => ("The microphone stopped.", "System audio stopped."),
+    };
+    match source {
+        Source::Microphone => microphone,
+        Source::SystemAudio => system,
     }
+}
+
+/// A meeting that does not start yet, because an input gives nothing. macOS does not tell whether it
+/// is asking the user or access is off.
+pub fn waiting(state: &MeetingState) -> Option<(Source, &'static str)> {
+    let mut inputs = state.inputs.iter();
+    let input = inputs.find(|input| input.access == Some(Access::Needed))?;
+    let why = match input.source {
+        Source::Microphone => {
+            "Turnlilt can’t hear the microphone yet. Allow access if macOS asks, or turn it on in System Settings."
+        }
+        Source::SystemAudio => {
+            "Turnlilt can’t hear this Mac yet. Allow access if macOS asks, or turn it on in System Settings."
+        }
+    };
+    (state.phase == Phase::Preparing).then_some((input.source, why))
+}
+
+/// A Mac that plays nothing for less than this is not worth a word.
+const SILENCE: Duration = Duration::from_secs(60);
+
+/// How long until [`silence`] says something. `None` when it already does, or never will.
+pub fn until_silence(state: &MeetingState, now: SystemTime) -> Option<Duration> {
+    let since = state.silent_since?;
+    let quiet = now.duration_since(since).unwrap_or_default();
+    SILENCE.checked_sub(quiet).filter(|left| !left.is_zero())
+}
+
+/// "No sound from this Mac since 14:05". Not a problem: a Mac that plays nothing looks the same.
+pub fn silence(state: &MeetingState, clock: &Clock, now: SystemTime) -> Option<String> {
+    let since = state
+        .silent_since
+        .filter(|_| state.phase == Phase::Recording)?;
+    let quiet = now.duration_since(since).ok()?;
+    let since = clock.time(epoch_ms(since));
+    (quiet >= SILENCE).then(|| format!("No sound from this Mac since {since}"))
 }
 
 /// The core names one problem at a time. A gap in the recording must show beside any other.
@@ -403,39 +577,186 @@ fn next_not_started(title: &str, after: Option<&Outcome>) -> String {
     let next = format!("{} did not start.", short(title));
     let Some(outcome) = after else { return next };
     let previous = short(outcome.title.as_str());
-    match outcome.kind {
-        OutcomeKind::Saved => format!("{previous} is saved. {next}"),
+    let previous = match outcome.kind {
+        OutcomeKind::Saved => format!("{previous} is saved."),
+        OutcomeKind::WordsMissing => {
+            let audio = audio(outcome.audio);
+            format!("{previous} is saved. {WORDS_MISSING} {audio}")
+        }
+        OutcomeKind::NothingTranscribed => {
+            format!("Nothing from {previous} was kept. {NOTHING_KEPT}")
+        }
         OutcomeKind::Incomplete => {
             let at = clock(outcome.length);
-            format!("{previous} stopped at {at}. Everything before that is saved. {next}")
+            format!("{previous} stopped at {at}. Everything before that is saved.")
         }
-        OutcomeKind::NotSaved => format!("{previous} couldn’t be saved. {next}"),
+        OutcomeKind::NotSaved => format!("{previous} couldn’t be saved."),
+    };
+    format!("{} {next}", with_missing(previous, outcome))
+}
+
+/// At the end, in the middle or everywhere. The note shows where.
+pub const WORDS_MISSING: &str = "Some words are missing.";
+
+/// Why nothing of a meeting is left. It names no cause, because the meeting may have been silent.
+pub const NOTHING_KEPT: &str = "There is no transcript, and Keep Audio was off.";
+
+/// What the inputs did not record, or nothing if that is less than a second for each.
+pub fn not_recorded(missing: &[MissingAudio]) -> Option<String> {
+    let sentence = |it: &MissingAudio| {
+        let (whole, part) = match it.source {
+            Source::Microphone => ("Your voice wasn’t recorded.", "Your voice is"),
+            Source::SystemAudio => ("Others weren’t recorded.", "Others are"),
+        };
+        if it.whole {
+            return whole.to_owned();
+        }
+        format!("{part} missing for {}.", length(it.length))
+    };
+    let told = missing
+        .iter()
+        .filter(|it| it.whole || it.length >= Duration::from_secs(1));
+    let sentences: Vec<_> = told.map(sentence).collect();
+    (!sentences.is_empty()).then(|| sentences.join(" "))
+}
+
+/// Adds what the inputs did not record, if anything of the meeting is left.
+fn with_missing(sentence: String, outcome: &Outcome) -> String {
+    let is_left = !matches!(
+        outcome.kind,
+        OutcomeKind::NotSaved | OutcomeKind::NothingTranscribed
+    );
+    // Words that are missing always say what became of the audio.
+    let lost = audio_lost(outcome.audio, &outcome.missing)
+        .filter(|_| outcome.kind != OutcomeKind::WordsMissing)
+        .map(str::to_owned);
+    let more = not_recorded(&outcome.missing).into_iter().chain(lost);
+    more.filter(|_| is_left).fold(sentence, |sentence, more| {
+        let stop = if sentence.ends_with('.') { "" } else { "." };
+        format!("{sentence}{stop} {more}")
+    })
+}
+
+/// What the user must know about the transcript, before a meeting or while it runs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Speech {
+    pub words: String,
+    /// Without it nothing is wrong, and it passes by itself.
+    pub is_warning: bool,
+}
+
+impl fmt::Debug for Speech {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Speech")
+            .field("is_warning", &self.is_warning)
+            .finish_non_exhaustive()
     }
+}
+
+/// `keeps_audio` tells whether the running meeting keeps its audio.
+pub fn speech(state: &State, keeps_audio: bool) -> Option<Speech> {
+    let records = state.meeting.phase == Phase::Recording;
+    if !records && !state.meeting.can_start {
+        return None;
+    }
+    let words = match state.speech {
+        SpeechState::Ready => return None,
+        SpeechState::Loading => "Getting the transcript ready…",
+        SpeechState::NotWorking if records && keeps_audio => {
+            "There is no transcript right now. Recording continues."
+        }
+        SpeechState::NotWorking if records => {
+            "There is no transcript right now. Recording continues. What is said now won’t be kept, because Keep Audio is off."
+        }
+        SpeechState::NotWorking if state.preferences.keep_audio == KeepAudio::Off => {
+            "Turnlilt can’t transcribe on this Mac right now. Nothing of a meeting would be kept, because Keep Audio is off."
+        }
+        SpeechState::NotWorking => "Turnlilt can’t transcribe on this Mac right now.",
+    };
+    Some(Speech {
+        words: words.to_owned(),
+        is_warning: state.speech == SpeechState::NotWorking,
+    })
+}
+
+/// What stays on this Mac besides the note, before a meeting starts.
+fn keeps(keep_audio: KeepAudio) -> Option<String> {
+    let until = match keep_audio {
+        KeepAudio::Off => return None,
+        KeepAudio::Days7 => "for 7 days",
+        KeepAudio::Days30 => "for 30 days",
+        KeepAudio::Days90 => "for 90 days",
+        KeepAudio::UntilDeleted => "until you delete it",
+    };
+    Some(format!("The audio will be kept {until}."))
+}
+
+pub const fn audio(audio: Audio) -> &'static str {
+    match audio {
+        Audio::Kept => "The audio was kept.",
+        Audio::Partly {
+            missing: Source::Microphone,
+        } => "Only the audio of others was kept.",
+        Audio::Partly {
+            missing: Source::SystemAudio,
+        } => "Only the audio of your voice was kept.",
+        Audio::NotKept => "The audio wasn’t kept.",
+        Audio::Unavailable => "The audio can’t be found.",
+        Audio::Deleted => "The audio was deleted.",
+    }
+}
+
+/// What became of audio that should be there. Nothing for a source that was never recorded, because
+/// [`not_recorded`] already says that.
+pub fn audio_lost(kept: Audio, missing: &[MissingAudio]) -> Option<&'static str> {
+    let is_lost = match kept {
+        Audio::Partly { missing: source } => {
+            !missing.iter().any(|it| it.source == source && it.whole)
+        }
+        Audio::Unavailable => true,
+        Audio::Kept | Audio::NotKept | Audio::Deleted => false,
+    };
+    is_lost.then(|| audio(kept))
 }
 
 /// How a meeting ended.
 pub fn ending(outcome: &Outcome) -> String {
-    match outcome.kind {
+    let ending = match outcome.kind {
         OutcomeKind::Saved => format!("Saved · {}", length(outcome.length)),
+        OutcomeKind::WordsMissing => {
+            let (length, audio) = (length(outcome.length), audio(outcome.audio));
+            format!("Saved · {length}. {WORDS_MISSING} {audio}")
+        }
+        OutcomeKind::NothingTranscribed => {
+            format!("Nothing from this meeting was kept. {NOTHING_KEPT}")
+        }
         OutcomeKind::Incomplete => {
             let at = clock(outcome.length);
             format!("Stopped at {at}. Everything before that is saved.")
         }
         OutcomeKind::NotSaved => "This meeting couldn’t be saved.".to_owned(),
-    }
+    };
+    with_missing(ending, outcome)
 }
 
-/// What an earlier launch left behind: a meeting that was cut off, audio that no meeting shows, and
-/// audio that is past its time. Only tells, and waits until no meeting runs.
-pub fn earlier(state: &State) -> [Option<String>; 3] {
+/// The number of lines from [`earlier`].
+pub const EARLIER: usize = 4;
+
+/// What an earlier launch left behind: a meeting that was cut off, audio that no meeting shows,
+/// audio that is past its time, and files that this launch could not check. Only tells, and waits
+/// until no meeting runs.
+pub fn earlier(state: &State) -> [Option<String>; EARLIER] {
     if state.meeting.phase != Phase::Idle {
-        return [None, None, None];
+        return Default::default();
     }
     let undeleted = "Audio past its time couldn’t be deleted yet. Turnlilt tries again every hour.";
+    let unchecked =
+        "Some audio files couldn’t be checked. Turnlilt tries again the next time it opens.";
     [
         cut_off(&state.recovered),
         kept_audio(&state.kept_audio),
         (state.undeleted_audio > 0).then(|| undeleted.to_owned()),
+        (state.media_problems > 0).then(|| unchecked.to_owned()),
     ]
 }
 
@@ -461,19 +782,22 @@ fn cut_off(meetings: &[Recovered]) -> Option<String> {
 
 fn kept_audio(recordings: &[KeptAudio]) -> Option<String> {
     let size = size(recordings.iter().map(|it| it.bytes).sum());
-    match recordings.len() {
+    kept_without_meeting(recordings.len()).map(|kept| format!("{kept} · {size}."))
+}
+
+/// Without its full stop, because the menu adds the size.
+pub fn kept_without_meeting(recordings: usize) -> Option<String> {
+    match recordings {
         0 => None,
-        1 => Some(format!(
-            "Audio of an earlier recording is still on this Mac without its meeting · {size}."
-        )),
+        1 => Some("Audio of an earlier recording is still on this Mac without its meeting".into()),
         count => Some(format!(
-            "Audio of {count} earlier recordings is still on this Mac without their meetings · {size}."
+            "Audio of {count} earlier recordings is still on this Mac without their meetings"
         )),
     }
 }
 
 /// As Finder counts: 1 MB is a million bytes.
-fn size(bytes: u64) -> String {
+pub fn size(bytes: u64) -> String {
     match bytes / 1_000_000 {
         0 => "under 1 MB".to_owned(),
         megabytes @ 1..1000 => format!("{megabytes} MB"),

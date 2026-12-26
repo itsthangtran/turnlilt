@@ -1,0 +1,14 @@
+Property: LateWordsIgnored
+Words that come after their deadline make the transcript complete.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -966,7 +966,7 @@
+         {
+             if end.speech.take_if(|speech| *speech == operation).is_some() {
+                 let generation = session.generation;
+-                self.out.push(Effect::EndWords { generation });
++                let _ = generation;
+             }
+             if end.drain == operation {
+                 end.drain_deadline_passed = true;

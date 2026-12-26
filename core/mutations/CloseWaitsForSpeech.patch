@@ -1,0 +1,16 @@
+Property: LateOpenNeverRecords
+The microphone stays open after Stop until speech has ended.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -325,7 +325,9 @@
+         for input in &mut self.inputs {
+             input.cut_off(gates);
+         }
+-        self.close_open_inputs(out);
++        if !self.commits() {
++            self.close_open_inputs(out);
++        }
+         let cutoffs = self.cutoffs();
+         let Some(capture) = &mut self.capture else {
+             return;

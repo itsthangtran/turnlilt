@@ -2,6 +2,8 @@ use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use crate::UserText;
+use crate::audio::{EndCause, InputAccess, InputProblem};
+use crate::speech::SPEECH_DEADLINE;
 
 /// How long a permission check, with its prompts, and the first save may take together. Then the
 /// attempt ends as blocked.
@@ -12,6 +14,9 @@ pub const OPEN_DEADLINE: Duration = Duration::from_secs(5);
 pub const CLOSE_DEADLINE: Duration = Duration::from_secs(2);
 /// How long accepted frames may take to commit after the cutoff. Then the save is incomplete.
 pub const DRAIN_DEADLINE: Duration = Duration::from_secs(5);
+/// How long a switch waits for the last words. A later start would lose the first words of the next
+/// meeting, which nobody can get back.
+pub const SWITCH_SPEECH_DEADLINE: Duration = DRAIN_DEADLINE;
 /// How long the local check of a switch destination may take. Then the switch is blocked.
 pub const SWITCH_CHECK_DEADLINE: Duration = Duration::from_secs(2);
 
@@ -122,6 +127,17 @@ pub enum Blocker {
     PreviousNotSaved,
 }
 
+impl Blocker {
+    pub(crate) fn new(problem: InputProblem, source: Source) -> Self {
+        match problem {
+            InputProblem::Denied => Self::PermissionDenied { source },
+            InputProblem::NotConnected => Self::NotConnected { source },
+            InputProblem::Unsupported => Self::Unsupported { source },
+            InputProblem::Failed => Self::DidNotOpen { source },
+        }
+    }
+}
+
 /// What the store allocated for a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavedSetup {
@@ -132,8 +148,14 @@ pub struct SavedSetup {
 /// What the store really holds after [`Effect::Finalize`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SaveResult {
-    /// Every accepted frame. Only possible when `Finalize` said `complete`.
+    /// Every accepted frame and its words. Only possible when `Finalize` said `complete`.
     Complete,
+    /// Every accepted frame, but the transcript lacks its end or a second or more of one source.
+    /// Only possible when `Finalize` said `complete`.
+    WordsMissing,
+    /// Every accepted frame was heard, but no text and no audio is there to keep. Only possible when
+    /// `Finalize` said `complete`.
+    NothingTranscribed,
     /// A committed part.
     Partial,
     /// Nothing that can be recovered.
@@ -183,16 +205,34 @@ pub enum Event {
     /// Answers [`Effect::OpenInput`], also after its deadline.
     OpenAnswered {
         operation: OperationId,
-        opened: bool,
+        result: Result<(), InputProblem>,
     },
     /// Answers [`Effect::CloseInput`], also after its deadline. The input is released and no
     /// callback runs.
-    Closed { operation: OperationId },
+    Closed {
+        operation: OperationId,
+        /// How often the system reported that a callback came too late.
+        overloads: u32,
+    },
+    /// What the running check of an input found out about its access. A passed check still needs its
+    /// [`Event::InputsChecked`].
+    Access {
+        generation: Generation,
+        source: Source,
+        access: Access,
+    },
+    /// Since when the sound of this Mac has been exactly zero. `None` when there is sound again.
+    Silent {
+        generation: Generation,
+        source: Source,
+        since: Option<SystemTime>,
+    },
     /// An input ended by itself. Send it after the `OpenAnswered` of the same input. The input
     /// still needs its `CloseInput`. Silence is not an end.
     InputEnded {
         generation: Generation,
         source: Source,
+        cause: EndCause,
     },
     /// The store holds every accepted frame of this source before the offset `through`.
     Committed {
@@ -200,13 +240,19 @@ pub enum Event {
         source: Source,
         through: u64,
     },
+    /// No more words will come. Counts only after [`Effect::Drain`]. Without speech recognition, send
+    /// it at once.
+    SpeechEnded { generation: Generation },
     /// A store write of this session failed. Nothing more of it will be committed.
     WriteFailed { generation: Generation },
-    /// Answers [`Effect::Finalize`]. `length` is how much of the meeting is saved.
+    /// Answers [`Effect::Finalize`]. `length` is how much of the meeting is saved, `audio`
+    /// what is left of its recording, and `missing` is what its inputs did not record.
     Finalized {
         operation: OperationId,
         result: SaveResult,
         length: Duration,
+        audio: KeptAudio,
+        missing: Vec<MissingAudio>,
     },
     /// Answers [`Effect::CheckDestination`].
     DestinationChecked {
@@ -236,11 +282,46 @@ pub enum EndReason {
     Quit,
 }
 
+impl EndReason {
+    /// How long the save waits for the last words.
+    pub const fn speech_deadline(self) -> Duration {
+        match self {
+            Self::Switched => SWITCH_SPEECH_DEADLINE,
+            _ => SPEECH_DEADLINE,
+        }
+    }
+}
+
 /// The offset after the last frame that a source accepted. Zero for one that never recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cutoff {
     pub source: Source,
     pub frames: u64,
+}
+
+/// How much audio of one source is missing within the recording, because frames were lost, the
+/// input ended early or it never opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingAudio {
+    pub source: Source,
+    pub length: Duration,
+    /// There is nothing at all of this source.
+    pub whole: bool,
+}
+
+/// What is left of the recording itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeptAudio {
+    /// The file of every source with committed audio is there.
+    Kept,
+    /// The file of one source is there. That of the other one is missing, too short or deleted.
+    Partly { missing: Source },
+    /// Nothing was stored: Keep Audio was off, or there is no committed audio.
+    NotKept,
+    /// It should be there, but the file is missing or too short.
+    Unavailable,
+    /// It expired or was deleted.
+    Deleted,
 }
 
 /// Work for the runtime, performed once each and in the order given.
@@ -302,8 +383,9 @@ pub enum Effect {
         session: SessionId,
         cutoff: Cutoff,
     },
-    /// Pump and store: the gates are closed. Commit what was accepted now, without waiting for the
-    /// next interval, and report it with [`Event::Committed`].
+    /// Pump, store and speech: the gates are closed. Commit what was accepted now, without waiting
+    /// for the next interval, and report it with [`Event::Committed`]. Let speech finish up to the
+    /// cutoffs and report [`Event::SpeechEnded`].
     Drain {
         generation: Generation,
         session: SessionId,
@@ -314,10 +396,12 @@ pub enum Effect {
     /// Pump and store: begin no further commit for this session, after a failed write or the drain
     /// deadline. One that is already running may still land.
     EndCommits { generation: Generation },
+    /// Speech: the wait is over. What was said so far counts, and nothing after it.
+    EndWords { generation: Generation },
     /// Store: after a running commit ends, finish the session in one transaction that reads its own
-    /// offsets, so that a commit that landed after the drain deadline counts. `complete` is false when frames may be missing or the
-    /// capture ended early. Report [`SaveResult::Complete`] only if it is true and every cutoff is
-    /// reached. Commit nothing for this session afterwards.
+    /// offsets, so that a commit that landed after the drain deadline counts. `complete` is false
+    /// when frames may be missing or the capture ended early. Words are complete when the
+    /// stored ones reach every cutoff. Commit nothing for this session afterwards.
     Finalize {
         operation: OperationId,
         generation: Generation,
@@ -334,8 +418,8 @@ pub enum Effect {
     Publish(Box<MeetingState>),
     /// App: exit now. Sent once after Quit, when both of these hold:
     /// - Each input that answered its open is closed or past its close deadline.
-    /// - The save has finished or its drain deadline has passed. The next launch recovers an
-    ///   unfinished save.
+    /// - The save has finished, or its drain deadline and the wait for speech are over. The next
+    ///   launch recovers an unfinished save.
     ///
     /// An open without an answer does not delay it, and an input that did not confirm its close may
     /// still be on. The system releases both when the process ends, so the app must exit now.
@@ -388,10 +472,44 @@ pub enum InputState {
     MayBeOpen,
 }
 
+/// Whether an input may be used, as far as its check could tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Access {
+    /// The check hears nothing. The system may be asking the user, or access is off, and it does not
+    /// say which. The check goes on.
+    Needed,
+    Works,
+    /// The check could not test it. If the recording stays silent, access may be off.
+    Unknown,
+}
+
+impl From<InputAccess> for Access {
+    fn from(access: InputAccess) -> Self {
+        match access {
+            InputAccess::Works => Self::Works,
+            InputAccess::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// Why an input is missing or lost, as the system told it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InputCause {
+    NotOpened(InputProblem),
+    Ended(EndCause),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InputStatus {
     pub source: Source,
     pub state: InputState,
+    /// `None` while nothing is wrong, after a sleep and for an input that did not answer.
+    pub cause: Option<InputCause>,
+    /// `None` until its check says something.
+    pub access: Option<Access>,
+    /// How often this Mac was too busy for a callback. Known once the input closed. Lost audio is a
+    /// gap in any case.
+    pub overloads: u32,
 }
 
 /// The first thing the user should know about. One at a time: an input that may be open, until
@@ -414,6 +532,11 @@ pub enum Problem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OutcomeKind {
     Saved,
+    /// All audio was recorded and saved, but some words are missing: the end, or a second or more of
+    /// one source. Not the same as saved: tell the user, and whether the audio was kept.
+    WordsMissing,
+    /// All audio was heard, but there is no text and the audio is not kept, so nothing remains.
+    NothingTranscribed,
     /// Recording ended early or the end is missing. Everything up to `length` is saved.
     Incomplete,
     NotSaved,
@@ -428,6 +551,12 @@ pub struct Outcome {
     pub title: UserText,
     pub kind: OutcomeKind,
     pub length: Duration,
+    /// What is left of the recording. It stays for the time that the user chose.
+    pub audio: KeptAudio,
+    /// What an input did not record, also when the meeting is saved. The user must learn it.
+    pub missing: Vec<MissingAudio>,
+    /// The selected inputs when the meeting was saved.
+    pub inputs: Vec<InputStatus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -467,6 +596,9 @@ pub struct MeetingState {
     pub indicator: bool,
     /// False while anything prepares, records, stops, switches or may be open, and at quit.
     pub can_start: bool,
+    /// Since when an open input for the sound of this Mac has given only zeros. Not a failure: a Mac
+    /// that plays nothing looks the same. Show it after a minute.
+    pub silent_since: Option<SystemTime>,
     pub problem: Option<Problem>,
     pub outcome: Option<Outcome>,
     pub switch: Option<PendingSwitch>,

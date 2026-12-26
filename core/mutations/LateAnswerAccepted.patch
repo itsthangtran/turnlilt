@@ -3,9 +3,9 @@ An input that opened after its deadline is used.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -638,7 +638,7 @@
-         if !opened {
+@@ -700,7 +700,7 @@
              input.handle = Handle::Failed;
+             input.cause = Some(InputCause::NotOpened(problem));
              input.gap = Some(InputState::Missing);
 -        } else if input.handle == waiting[0] && preparing == Some(input.generation) {
 +        } else if preparing == Some(input.generation) {

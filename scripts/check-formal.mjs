@@ -9,8 +9,8 @@
 //   node scripts/check-formal.mjs --trace <name>   print the shortest trace for a fault or a Never... claim
 //   node scripts/check-formal.mjs --mutate [text]  delete or invert each condition and effect in the actions, one at a
 //                                                  time, and list the edits that no check notices. Slow; not in CI.
-//   node scripts/check-formal.mjs --deep           check the "eventually" properties with frames at the larger bounds.
-//                                                  Takes about two minutes; not in CI.
+//   node scripts/check-formal.mjs --deep [part]    check the "eventually" properties with frames: `pair` and `chain` for
+//                                                  the design at that bound, `faults` for each fault. Slow; not in CI.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -27,12 +27,13 @@ const MODULE = 'SessionLifecycle';
 const SOURCE = readFileSync(join(ROOT, 'formal', `${MODULE}.tla`), 'utf8');
 
 const INVARIANTS = ['TypeOK', 'OneCapture', 'FreshIdentity', 'NoInheritedGrant', 'LateOpenNeverRecords',
-  'StopCancelsPendingStart', 'RecordingCanSave', 'IndicatorIsHonest', 'SavedIsComplete', 'OutcomeMatchesStore',
-  'CheckOnlyWhileRecording', 'DestinationWaitsForSave'];
+  'StopCancelsPendingStart', 'RecordingCanSave', 'IndicatorIsHonest', 'SpeechRunsWhileRecording', 'SpeechEndsWithCommits',
+  'SavedIsComplete', 'ResultsStayApart', 'OutcomeMatchesStore', 'CheckOnlyWhileRecording', 'DestinationWaitsForSave'];
 const TEMPORAL = ['StartWaitsForCurrent', 'NewSessionNeedsClosedInputs', 'SetupSavedFirst', 'HandleUsedOnce',
   'RecordingStartsAnswered', 'SwitchNeedsEveryInput', 'StartUsesRemainingInput', 'LifecycleFollowsDiagram',
   'NoFrameAfterCutoff', 'CutoffIsFrozen', 'GapIsNotIncomplete', 'IncompleteStaysIncomplete', 'StoreReportsTruth',
-  'FinishedSessionIsFinal', 'SwitchKeepsItsOrder', 'BlockedSwitchKeepsRecording', 'SwitchDroppedForAReason', 'DestinationRechecked',
+  'SaveWaitsForSpeech', 'LateWordsIgnored', 'MissingWordsStayMissing', 'FinishedSessionIsFinal', 'SwitchKeepsItsOrder',
+  'BlockedSwitchKeepsRecording', 'SwitchDroppedForAReason', 'DestinationRechecked',
   'PreparingEnds', 'StopTerminates', 'SwitchEnds', 'InputsEventuallyClose'];
 const PROPERTIES = [...INVARIANTS, ...TEMPORAL];
 const LIVENESS = ['PreparingEnds', 'StopTerminates', 'SwitchEnds', 'InputsEventuallyClose'];
@@ -72,14 +73,27 @@ const FAULTS = {
   FrameAfterCutoff: ['NoFrameAfterCutoff', 'CutoffIsFrozen'],
   StopNeverCutsOff: ['CutoffIsFrozen'],
   SwitchNeverCutsOff: ['CutoffIsFrozen'],
-  WriteFailureKeepsRecording: ['RecordingCanSave'],
+  WriteFailureKeepsRecording: ['RecordingCanSave', 'SpeechRunsWhileRecording'],
   RecoveryPromisedWithoutData: ['StoreReportsTruth', 'OutcomeMatchesStore'],
   CommitAfterDeadline: ['StoreReportsTruth'],
   LateCommitCompletesMeeting: ['StoreReportsTruth', 'IncompleteStaysIncomplete'],
   CommitClearsIncomplete: ['IncompleteStaysIncomplete'],
   LateCommitIgnored: ['OutcomeMatchesStore', 'StoreReportsTruth', 'FinishedSessionIsFinal'],
+  SpeechTimeoutWhileRecording: ['SpeechRunsWhileRecording'],
+  SpeechOutlivesCommits: ['SpeechEndsWithCommits'],
+  FinalizeBeforeSpeech: ['SaveWaitsForSpeech'],
+  LateWordsAccepted: ['LateWordsIgnored'],
+  LateSpeechEndAccepted: ['MissingWordsStayMissing'],
+  SpeechClearsIncomplete: ['IncompleteStaysIncomplete'],
+  MissingWordsMarkIncomplete: ['GapIsNotIncomplete'],
+  DrainIgnoresSavedAudio: ['GapIsNotIncomplete'],
+  MissingWordsShownAsSaved: ['SavedIsComplete'],
+  MissingWordsShownAsIncomplete: ['OutcomeMatchesStore'],
+  IncompleteShownAsWordsMissing: ['ResultsStayApart'],
+  MissingWordsBlockSwitch: ['SwitchDroppedForAReason'],
+  CloseWaitsForSpeech: ['LateOpenNeverRecords', 'GapIsNotIncomplete'],
   RecoverableDataHidden: ['OutcomeMatchesStore'],
-  LateCloseSpoilsNote: ['FinishedSessionIsFinal', 'GapIsNotIncomplete'],
+  LateCloseSpoilsNote: ['FinishedSessionIsFinal', 'GapIsNotIncomplete', 'ResultsStayApart'],
   CompetingSwitchAdmitted: ['SwitchKeepsItsOrder'],
   SwitchDroppedAfterSave: ['SwitchDroppedForAReason'],
   SwitchBeforeSave: ['DestinationWaitsForSave', 'NewSessionNeedsClosedInputs'],
@@ -109,6 +123,7 @@ const FAULTS = {
   NoInputHangs: ['PreparingEnds'],
   OpenInputHangsCheck: ['SwitchEnds'],
   NoDrainDeadline: ['StopTerminates', 'SwitchEnds'],
+  NoSpeechDeadline: ['StopTerminates', 'SwitchEnds'],
   StopWaitsForClose: ['StopTerminates', 'SwitchEnds'],
   LateOpenLeaked: ['InputsEventuallyClose', 'PreparingEnds'],
 };
@@ -182,17 +197,21 @@ async function tlc({ bounds, fault = 'none', invariants = [], temporal = [], wor
   writeFileSync(join(dir, `${MODULE}.cfg`), [
     'SPECIFICATION Spec',
     'CONSTANTS',
-    `  Inputs = {${bounds.inputs.map((i) => `"${i}"`).join(', ')}}`,
+    `  Inputs = {${bounds.inputs.join(', ')}}`,
     `  MaxSessions = ${bounds.sessions}`,
     `  MaxFrames = ${bounds.frames}`,
     `  Fault = "${fault}"`,
     ...invariants.map((p) => `INVARIANT ${p}`),
     ...temporal.map((p) => `PROPERTY ${p}`),
+    // Halves the states with two inputs. TLC allows it for safety only.
+    ...(bounds.inputs.length > 1 && !temporal.some((p) => LIVENESS.includes(p)) ? ['SYMMETRY AnyInput'] : []),
     // A run ends when the session bound is used up. That is not a deadlock of the design.
     'CHECK_DEADLOCK FALSE',
     '',
   ].join('\n'));
-  const args = ['-XX:+UseParallelGC', `-Djava.io.tmpdir=${dir}`, '-cp', JAR, 'tlc2.TLC', '-workers', workers,
+  // A short run ends before Java's full optimization pays off. Without it the run needs about half the CPU time.
+  const jvm = workers === '1' ? ['-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1'] : ['-XX:+UseParallelGC'];
+  const args = [...jvm, `-Djava.io.tmpdir=${dir}`, '-cp', JAR, 'tlc2.TLC', '-workers', workers,
     '-metadir', join(dir, 'states'), '-lncheck', 'final', ...(coverage ? ['-coverage', '1'] : []), MODULE];
   const started = Date.now();
   let out = '';
@@ -254,10 +273,14 @@ const only = (names) => ({
 });
 const claimRun = ({ name, temporal }, source) => (
   tlc({ bounds: BOUNDS.pair, [temporal ? 'temporal' : 'invariants']: [name], source }));
-function faultRun(fault, names, source) {
-  const bounds = FAULT_BOUNDS[fault] ?? 'small';
-  return tlc({ bounds: BOUNDS[bounds], fault, ...only(names), workers: bounds === 'pairQuiet' ? 'auto' : '1', source });
+/** Leaves out the frames where they only slow down a liveness property. A stuck drain needs one. */
+function faultRun(fault, names, source, quiet = fault !== 'NoDrainDeadline' && names.every((p) => LIVENESS.includes(p))) {
+  const name = FAULT_BOUNDS[fault] ?? 'small';
+  const bounds = quiet ? { ...BOUNDS[name], frames: 0 } : BOUNDS[name];
+  return tlc({ bounds, fault, ...only(names), workers: name === 'pairQuiet' ? 'auto' : '1', source });
 }
+/** The properties that a fault must leave intact. */
+const intact = (fault, names) => names.filter((p) => !FAULTS[fault].includes(p));
 
 /** Actions that a run with coverage never took. Lines read "<Action line ...>: distinct:generated".
  *  A run of over a minute also prints interim reports, so only the last line of each action counts. */
@@ -306,12 +329,16 @@ async function trace(name) {
 
 const header = () => row('', 'model', 'result', 'distinct', 'generated', 'time');
 
-async function checkDeep() {
+const DEEP = ['pair', 'chain', 'faults'];
+async function checkDeep(part) {
   header();
-  for (const name of ['pair', 'chain']) {
+  for (const name of ['pair', 'chain'].filter((n) => !part || n === part)) {
     const run = await tlc({ bounds: BOUNDS[name], ...only(LIVENESS), workers: 'auto' });
     report(notClean(run), `design, ${name}, with frames`, `${LIVENESS.length} properties hold`, run);
   }
+  if (part && part !== 'faults') return;
+  await pooled(Object.keys(FAULTS), async (fault) => [fault, await faultRun(fault, intact(fault, LIVENESS), SOURCE, false)])
+    .then((all) => all.forEach(([fault, run]) => report(notClean(run), fault, 'other liveness holds', run)));
 }
 
 async function checkAll() {
@@ -329,11 +356,12 @@ async function checkAll() {
     report(problem, `design, ${name}`, result, run);
   }
 
-  console.log('\nFaults: rejected for each named property, all other properties still hold');
+  console.log('\nFaults: rejected for each named property, all other safety properties still hold');
   await pooled(Object.entries(FAULTS), async ([fault, broken]) => ({
     fault,
     rejected: await pooled(broken, async (property) => [property, await faultRun(fault, [property])], 1),
-    others: await faultRun(fault, PROPERTIES.filter((p) => !broken.includes(p))),
+    // Only --deep checks the other liveness properties. They would double the time of this check.
+    others: await faultRun(fault, intact(fault, SAFETY)),
   })).then((all) => all.forEach(({ fault, rejected, others }) => {
     for (const [property, run] of rejected) report(notRejected(run, property), fault, property, run);
     const spill = notClean(others);
@@ -350,7 +378,7 @@ async function checkAll() {
 
 const EFFECT_CALLS = {
   CloseOpenInputs: 'UNCHANGED dev', FreezeOffsets: 'UNCHANGED cut', DropSwitch: 'UNCHANGED switchVars',
-  SwitchAnswered: 'UNCHANGED switchVars', EndCapture: 'UNCHANGED <<st, bad, cut, switchVars>>',
+  SwitchAnswered: 'UNCHANGED switchVars', EndSpeech: 'UNCHANGED speech', EndCapture: 'UNCHANGED <<st, bad, cut, switchVars>>',
 };
 
 /** Every single edit of a condition, effect or state set in the actions and their helpers. */
@@ -378,8 +406,8 @@ function mutants() {
         add(i, i + 1, [line.slice(0, set.index) + rest + line.slice(set.index + set[0].length)], `${set[0]} -> without ${member}`);
       }
     }
-    // IF conditions, unless only a fault makes them true.
-    const branch = /\bIF (?!Fault =|\/\\)(.+?)(?= THEN |$)/.exec(line);
+    // IF conditions, unless only a fault makes them true. A condition that is a list is edited item by item below.
+    const branch = /\bIF (?!Fault =|\/\\|\\\/)(.+?)(?= THEN |$)/.exec(line);
     if (branch) {
       for (const value of ['TRUE', 'FALSE']) {
         const at = branch.index + 3;
@@ -387,7 +415,7 @@ function mutants() {
       }
     }
     // List items: "/\ item" or "\/ item", with every more deeply indented line below.
-    const lead = /^(\s*(?:\w+ == |IF |THEN |ELSE )?)((?:(?:\/\\|\\\/) )+)/.exec(line);
+    const lead = /^(\s*(?:\w+ == |(?:ELSE )?IF |THEN |ELSE )?)((?:(?:\/\\|\\\/) )+)/.exec(line);
     for (let at = lead?.[1].length ?? 0; lead && at < lead[0].length; at += 3) {
       let to = i + 1;
       while (to < end && lines[to].trim() && lines[to].search(/\S/) > at) to += 1;
@@ -402,7 +430,7 @@ function mutants() {
         swap(call ?? `UNCHANGED ${effect[1]}`, 'no effect');
         const flip = { TRUE: 'FALSE', FALSE: 'TRUE' };
         if (effect && /= (TRUE|FALSE)\]?$/.test(short)) swap(short.replace(/(TRUE|FALSE)(\]?)$/, (_, v, b) => flip[v] + b), 'flipped');
-      } else if (!/\w'|\b(Begin|DropSwitch|EndCapture|UNCHANGED)\b/.test(text)) {
+      } else if (!/\w'|\b(Begin|DropSwitch|EndCapture|EndSpeech|CloseAfterSpeech|UNCHANGED)\b/.test(text)) {
         swap(line.slice(at, at + 2) === '/\\' ? 'TRUE' : 'FALSE', 'deleted');
         // Nested lists depend on their column, so keep the text where it was.
         swap(text.includes('\n') ? `~(\n${' '.repeat(at + 3)}${text})` : `~(${text})`, 'inverted');
@@ -416,20 +444,25 @@ function mutants() {
 
 /** How the checks notice an edited module, or null. Cheap runs come first. */
 async function noticed(source, usualIdle) {
-  for (const { name, properties } of DESIGN) {
-    const run = await tlc({ bounds: BOUNDS[name], ...only(properties), coverage: true, source });
-    const problem = notClean(run);
-    if (problem?.startsWith('TLC exit')) return `INVALID EDIT, ${problem}`;
-    if (problem) return `${name}: ${problem}`;
-    const idle = idleActions(run).idle.filter((a) => !usualIdle[name].includes(a));
-    if (idle.length) return `${name}: never takes ${idle.join(', ')}`;
-  }
+  const byDesign = async (part) => {
+    for (const { name, properties } of part) {
+      const run = await tlc({ bounds: BOUNDS[name], ...only(properties), workers: '2', coverage: true, source });
+      const problem = notClean(run);
+      if (problem?.startsWith('TLC exit')) return `INVALID EDIT, ${problem}`;
+      if (problem) return `${name}: ${problem}`;
+      const idle = idleActions(run).idle.filter((a) => !usualIdle[name].includes(a));
+      if (idle.length) return `${name}: never takes ${idle.join(', ')}`;
+    }
+    return null;
+  };
+  const atSmall = await byDesign(DESIGN.slice(0, 2));
+  if (atSmall) return atSmall;
   const claims = await pooled(CLAIMS, async (claim) => [claim.name, notRejected(await claimRun(claim, source), claim.name)]);
   const lost = claims.find(([, problem]) => problem);
   if (lost) return `claim ${lost[0]} holds`;
   const faults = await pooled(Object.entries(FAULTS), async ([f, [p]]) => [f, notRejected(await faultRun(f, [p], source), p)]);
   const blind = faults.find(([, problem]) => problem);
-  return blind ? `fault ${blind[0]}: ${blind[1]}` : null;
+  return blind ? `fault ${blind[0]}: ${blind[1]}` : byDesign(DESIGN.slice(2));
 }
 
 async function mutate(filter = '') {
@@ -449,16 +482,16 @@ async function mutate(filter = '') {
 
 try {
   const [flag, name, ...rest] = process.argv.slice(2);
-  const valid = flag === undefined || (flag === '--trace' && name) || flag === '--mutate' || (flag === '--deep' && !name);
+  const valid = flag === undefined || (flag === '--trace' && name) || flag === '--mutate' || (flag === '--deep' && (!name || DEEP.includes(name)));
   if (!valid || rest.length) {
-    throw new Error('usage: node scripts/check-formal.mjs [--trace <fault or Never... claim> | --mutate [text] | --deep]');
+    throw new Error('usage: node scripts/check-formal.mjs [--trace <fault or Never... claim> | --mutate [text] | --deep [pair | chain | faults]]');
   }
   checkTables();
   checkJava();
   await ensureJar();
   if (flag === '--trace') await trace(name);
   else if (flag === '--mutate') await mutate(name);
-  else if (flag === '--deep') await checkDeep();
+  else if (flag === '--deep') await checkDeep(name);
   else await checkAll();
 } catch (err) {
   failed = true;

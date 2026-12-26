@@ -1,8 +1,8 @@
 # Suggestions panel
 
-One floating panel shows the current reply above every app, without taking the keyboard. An ordinary launch has no panel,
-because an ordinary launch cannot record yet. The argument `--sample-meeting` with a separate `--profile` records a meeting
-with made-up sound through the real core, and shows made-up replies and sharing signals. The menu says so.
+One floating panel shows the current reply above every app, without taking the keyboard. An ordinary launch has no panel
+until a meeting starts. The argument `--sample-meeting` with a separate `--profile` records a meeting
+with made-up sound and words through the real core, and shows made-up replies and sharing signals. The menu says so.
 
 ## Sub-features
 

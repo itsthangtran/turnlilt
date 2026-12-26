@@ -48,6 +48,12 @@ pub const SAFETY: &[Rule] = &[
     ("StopCancelsPendingStart", stop_cancels_pending_start),
     ("RecordingCanSave", recording_can_save),
     ("GapIsNotIncomplete", gap_is_not_incomplete),
+    ("SpeechRunsWhileRecording", speech_runs_while_recording),
+    ("SpeechEndsWithCommits", speech_ends_with_commits),
+    ("SaveWaitsForSpeech", save_waits_for_speech),
+    ("LateWordsIgnored", late_words_ignored),
+    ("MissingWordsStayMissing", missing_words_stay_missing),
+    ("ResultsStayApart", results_stay_apart),
     ("IndicatorIsHonest", indicator_is_honest),
     ("StoreReportsTruth", store_reports_truth),
     ("IncompleteStaysIncomplete", incomplete_stays_incomplete),
@@ -583,9 +589,17 @@ fn indicator_is_honest(c: &Change) -> bool {
         .map(|(source, input)| InputStatus {
             source: *source,
             state: input.shown(),
+            cause: input.cause,
+            access: input.access,
+            overloads: input.overloads,
         })
         .collect();
-    state.indicator == c.after.any_input(InputSeen::held) && state.inputs == expected
+    let active = c.after.newest().filter(|_| state.phase != Phase::Idle);
+    let mut open = active.into_iter().flat_map(|session| &session.inputs);
+    let silent = open.find_map(|(_, input)| input.silent_since.filter(|_| input.usable()));
+    state.indicator == c.after.any_input(InputSeen::held)
+        && state.inputs == expected
+        && state.silent_since == silent
 }
 
 // Saving
@@ -648,11 +662,18 @@ fn saved_is_complete(c: &Change) -> bool {
         let gate = c.host.gates.gates.get(&(outcome.generation, source));
         gate.map_or(0, |gate| gate.accepted) == row.committed.get(&source).copied().unwrap_or(0)
     };
-    implies(
-        outcome.kind == OutcomeKind::Saved,
-        row.state == RowState::Finished(SaveResult::Complete)
-            && Source::ALL.into_iter().all(every_frame),
-    )
+    let result = match outcome.kind {
+        OutcomeKind::Saved => SaveResult::Complete,
+        OutcomeKind::WordsMissing => SaveResult::WordsMissing,
+        OutcomeKind::NothingTranscribed => SaveResult::NothingTranscribed,
+        OutcomeKind::Incomplete | OutcomeKind::NotSaved => return true,
+    };
+    row.state == RowState::Finished(result) && Source::ALL.into_iter().all(every_frame)
+}
+
+/// The meeting before a switch is saved well enough to begin the next one.
+fn audio_is_saved(result: SaveResult) -> bool {
+    !matches!(result, SaveResult::Partial | SaveResult::Nothing)
 }
 
 fn outcome_matches_store(c: &Change) -> bool {
@@ -663,9 +684,12 @@ fn outcome_matches_store(c: &Change) -> bool {
         row.is_some_and(|row| {
             row.saved == outcome.saved
                 && row.length == outcome.length
+                && row.missing == outcome.missing
                 && match outcome.kind {
                     // SavedIsComplete checks this one.
-                    OutcomeKind::Saved => true,
+                    OutcomeKind::Saved
+                    | OutcomeKind::WordsMissing
+                    | OutcomeKind::NothingTranscribed => true,
                     OutcomeKind::Incomplete => row.state == RowState::Finished(SaveResult::Partial),
                     OutcomeKind::NotSaved => row.state == RowState::Finished(SaveResult::Nothing),
                 }
@@ -689,6 +713,83 @@ fn outcome_matches_store(c: &Change) -> bool {
     matches && appears && replaced && stays
 }
 
+// Speech
+
+fn ends_words(c: &Change, session: &SessionSeen) -> usize {
+    c.count(|effect| {
+        matches!(effect, Effect::EndWords { generation } if *generation == session.generation)
+    })
+}
+
+/// The wait for the last words begins at the cutoffs.
+fn speech_runs_while_recording(c: &Change) -> bool {
+    c.each(|session| implies(session.capture_ended.is_none(), ends_words(c, session) == 0))
+}
+
+/// Once no commit can begin, no word can be saved and nothing waits for speech.
+fn speech_ends_with_commits(c: &Change) -> bool {
+    c.each(|session| {
+        let ended = session.capture_ended.is_some() && session.expired();
+        implies(
+            ended && !session.any(InputSeen::in_use),
+            session.finalize.is_some(),
+        )
+    })
+}
+
+fn save_waits_for_speech(c: &Change) -> bool {
+    c.effects.iter().all(|effect| {
+        let Effect::Finalize { generation, .. } = effect else {
+            return true;
+        };
+        c.after_of(*generation)
+            .is_some_and(|session| session.expired() || session.words_decided())
+    })
+}
+
+/// The runtime is told once, when the deadline passes, to take no more words.
+fn late_words_ignored(c: &Change) -> bool {
+    c.each(|session| {
+        let before = c.before_of(session.generation);
+        let now = session.words_late && !before.is_some_and(|session| session.words_late);
+        let told = ends_words(c, session);
+        told <= 1 && implies(now, told == 1)
+    })
+}
+
+/// No answer after the deadline makes the transcript complete.
+fn missing_words_stay_missing(c: &Change) -> bool {
+    c.each(|session| {
+        let shown = c.after.state.outcome.as_ref();
+        let shown = shown.filter(|outcome| outcome.generation == session.generation);
+        implies(
+            session.words_late,
+            session.finalized != Some(SaveResult::Complete)
+                && shown.is_none_or(|outcome| outcome.kind != OutcomeKind::Saved),
+        )
+    })
+}
+
+/// Missing words are never the name for missing audio.
+fn results_stay_apart(c: &Change) -> bool {
+    let shown = c.after.state.outcome.as_ref();
+    shown.is_none_or(|outcome| {
+        let words_only = matches!(
+            outcome.kind,
+            OutcomeKind::WordsMissing | OutcomeKind::NothingTranscribed
+        );
+        let before = c.before.state.outcome.as_ref();
+        let appears = before.is_none_or(|before| before.generation != outcome.generation);
+        let session = c.after_of(outcome.generation);
+        implies(
+            words_only,
+            session.is_some_and(|session| {
+                !session.expired() && !session.lost_last && implies(appears, session.drained())
+            }),
+        )
+    })
+}
+
 /// The last input was lost, a write failed or the drain took too long. Nothing makes up for it.
 fn incomplete_stays_incomplete(c: &Change) -> bool {
     c.each(|session| {
@@ -697,14 +798,20 @@ fn incomplete_stays_incomplete(c: &Change) -> bool {
             matches!(effect, Effect::Finalize { generation: of, complete: true, .. }
                 if *of == generation)
         };
-        let shown_saved = c.after.state.outcome.as_ref().is_some_and(|outcome| {
-            outcome.generation == generation && outcome.kind == OutcomeKind::Saved
-        });
+        let shown = c.after.state.outcome.as_ref();
+        let shown = shown.filter(|outcome| outcome.generation == generation);
+        let never = |result, kind| {
+            session.finalized != Some(result) && shown.is_none_or(|outcome| outcome.kind != kind)
+        };
         implies(
             session.lost_last || session.expired(),
             c.count(told_complete) == 0
-                && session.finalized != Some(SaveResult::Complete)
-                && !shown_saved,
+                && never(SaveResult::Complete, OutcomeKind::Saved)
+                && never(SaveResult::WordsMissing, OutcomeKind::WordsMissing)
+                && never(
+                    SaveResult::NothingTranscribed,
+                    OutcomeKind::NothingTranscribed,
+                ),
         )
     })
 }
@@ -797,7 +904,7 @@ fn switch_dropped_for_a_reason(c: &Change) -> bool {
             let incomplete = |session: &SessionSeen| {
                 session
                     .finalized
-                    .is_some_and(|result| result != SaveResult::Complete)
+                    .is_some_and(|result| !audio_is_saved(result))
             };
             c.after.newest().is_some_and(incomplete) || c.before.input_in_doubt()
         }
@@ -813,11 +920,11 @@ fn switch_dropped_for_a_reason(c: &Change) -> bool {
 }
 
 fn destination_waits_for_save(c: &Change) -> bool {
-    let complete = RowState::Finished(SaveResult::Complete);
     let saved = |previous: &SessionSeen| {
+        let result = previous.finalized.filter(|result| audio_is_saved(*result));
+        let state = result.map(RowState::Finished);
         let mut rows = c.host.rows.iter();
-        previous.finalized == Some(SaveResult::Complete)
-            && rows.any(|row| row.generation == previous.generation && row.state == complete)
+        rows.any(|row| row.generation == previous.generation && Some(row.state) == state)
     };
     let previous_of = |generation: Generation| {
         let mut earlier = c.after.sessions.iter().rev();
@@ -864,6 +971,8 @@ fn requests_have_deadlines(c: &Change) -> bool {
     const OPEN: Duration = Duration::from_secs(5);
     const CLOSE: Duration = Duration::from_secs(2);
     const DRAIN: Duration = Duration::from_secs(5);
+    const SPEECH: Duration = Duration::from_secs(10);
+    const SPEECH_AT_SWITCH: Duration = Duration::from_secs(5);
     const SWITCH_CHECK: Duration = Duration::from_secs(2);
     let deadline = |wanted: OperationId, limit| {
         c.count(|effect| {
@@ -878,15 +987,24 @@ fn requests_have_deadlines(c: &Change) -> bool {
         Effect::CheckDestination { operation, .. } => deadline(*operation, SWITCH_CHECK),
         _ => true,
     });
-    let drains = c.effects.iter().filter_map(|effect| match effect {
-        Effect::SetDeadline { operation, after } => {
-            let timer = c.host.timers.iter().find(|(id, _)| id == operation)?;
-            (timer.1 == Timer::Drain).then_some(*after)
-        }
-        _ => None,
-    });
-    let ended = c.moved(Phase::Recording, Phase::Stopping).is_some();
-    bounded && drains.eq(ended.then_some(DRAIN))
+    let set = |wanted: Timer| {
+        c.effects.iter().filter_map(move |effect| match effect {
+            Effect::SetDeadline { operation, after } => {
+                let timer = c.host.timers.iter().find(|(id, _)| id == operation)?;
+                (timer.1 == wanted).then_some(*after)
+            }
+            _ => None,
+        })
+    };
+    let ended = c.moved(Phase::Recording, Phase::Stopping);
+    // After a failed write, nothing can take the words.
+    let speech = ended
+        .filter(|session| !session.write_failed)
+        .map(|session| match session.capture_ended {
+            Some((_, EndReason::Switched)) => SPEECH_AT_SWITCH,
+            _ => SPEECH,
+        });
+    bounded && set(Timer::Drain).eq(ended.map(|_| DRAIN)) && set(Timer::Speech).eq(speech)
 }
 
 fn every_change_is_published(c: &Change) -> bool {
@@ -1016,7 +1134,9 @@ fn quit_waits_for_save(c: &Change) -> bool {
     if c.after.ready_to_quit == c.before.ready_to_quit {
         return true;
     }
-    let overdue = c.after.newest().is_some_and(|session| session.drain_over);
+    let overdue = c.after.newest().is_some_and(|session| {
+        session.drain_over && (session.expired() || session.words_decided())
+    });
     c.after.ready_to_quit == 1
         && c.after.quit
         && !c.after.any_input(InputSeen::in_use)

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { deflateSync } from 'node:zlib';
 
-import { FAULTS, JOURNEYS } from './journeys.mjs';
+import { FAULTS, JOURNEYS, opensMicrophone } from './journeys.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
 import { ciChange, hiddenChange } from './checkout.mjs';
@@ -42,6 +42,14 @@ function testPatches(report) {
   }
 }
 
+/** Start Meeting in an ordinary launch would record whoever is near the Mac. */
+function testMicrophone(report) {
+  const start = { do: 'menu', title: 'Start Meeting' };
+  report('Start in an ordinary launch is refused', opensMicrophone(false, [{ do: 'activate' }, start]));
+  report('Start in the sample meeting is allowed', !opensMicrophone(true, [start]));
+  report('other items of an ordinary launch are allowed', !opensMicrophone(false, [{ do: 'menu', title: 'Open Note' }]));
+}
+
 function testCounts(report) {
   const cargo = (counts, tests = 3) => `running ${tests} tests\ntest result: ok. ${counts}; finished in 0.00s\n`;
   const clean = cargo('3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out');
@@ -56,6 +64,11 @@ function testCounts(report) {
     ['core suites without tests', 'core', cargo('0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out', 0), ['tests-ran', 0, 0, 0]],
     ['a core command that fails after its tests', 'core', clean, ['command-succeeded', 3, 0, 0], 101],
     ['an ignored capture test', 'capture', cargo('2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'), ['none-skipped', 2, 0, 1]],
+    ['the one ring test', 'ring-memory', cargo('1 passed; 0 failed; 0 ignored; 0 measured; 70 filtered out', 1), [undefined, 1, 0, 0]],
+    ['a ring test that nothing matches', 'ring-memory', cargo('0 passed; 0 failed; 0 ignored; 0 measured; 71 filtered out', 0), ['tests-ran', 0, 0, 0]],
+    ['an ignored ring test', 'ring-memory', cargo('0 passed; 0 failed; 1 ignored; 0 measured; 70 filtered out', 1), ['none-skipped', 0, 0, 1]],
+    ['a second ring test', 'ring-memory', cargo('2 passed; 0 failed; 0 ignored; 0 measured; 69 filtered out', 2), ['summary-readable']],
+    ['an ignored speech test', 'speech', cargo('2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out'), ['none-skipped', 2, 0, 1]],
     ['a failed app test', 'app', clean + cargo('2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out'), ['none-failed', 5, 1, 0]],
     ['an app suite that prints no summary', 'app', `${clean}the live panel: ok\nrunning 1 test\n`, ['summary-readable']],
     ['a failed build', 'build', 'error', ['command-succeeded'], 1],
@@ -78,11 +91,14 @@ function testCiCommands(report, root) {
     ['another core command', true, ['-p turnlilt-core)', '--workspace)']],
     ['another argument where the core command runs', true, ['"${cmd[@]}" 2>&1', '"${cmd[@]}" --all-features 2>&1']],
     ['another capture command', true, ['-p turnlilt-capture-macos 2>&1', '-p turnlilt-capture-macos --lib 2>&1']],
+    ['another ring command', true, ['--exact acceptance::the_ring_is_in_memory_before_the_first_callback', '--exact acceptance::another']],
     ['another app lint command', true, ['-p turnlilt-app --all-targets', '-p turnlilt-app']],
-    ['another check of the program', true, ['--binary apps/turnlilt', '--binary apps/other']],
+    ['another check of the program', true, ['--bundle apps/turnlilt', '--bundle apps/other']],
     ['another lint command', true, ['-p turnlilt-capture-macos --all-targets', '-p turnlilt-capture-macos']],
     ['another app test command', true, ['-p turnlilt-app 2>&1 | tee ci-logs/app-test', '-p turnlilt-app --lib 2>&1 | tee ci-logs/app-test']],
     ['another build command', true, ['build.sh 2>&1', 'build.sh --release 2>&1']],
+    ['another speech command', true, ['-p turnlilt-speech 2>&1', '-p turnlilt-speech --lib 2>&1']],
+    ['another speech lint command', true, ['-p turnlilt-speech --all-targets', '-p turnlilt-speech']],
     ['another value in the environment', true, ['CARGO_INCREMENTAL: "0"', 'CARGO_INCREMENTAL: "1"']],
     ['a new variable in the environment', true, ['env:\n', 'env:\n  RUSTFLAGS: -Dwarnings\n']],
     ['another shell', true, ['shell: bash', 'shell: sh']],
@@ -259,6 +275,7 @@ export async function selfTest(turnlilt, root) {
     report(`${id} has a planted fault`, Object.values(SUITE_FAULTS).some(({ suite }) => suite === id));
   }
   testPatches(report);
+  testMicrophone(report);
   testCounts(report);
   testCiCommands(report, root);
   testEnvironment(report);

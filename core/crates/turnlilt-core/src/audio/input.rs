@@ -10,9 +10,14 @@ use super::{Consumer, Gate};
 /// and in order, from its own thread. A device that never answers causes no event, so the caller
 /// sets the deadlines. Dropping the input closes the device.
 pub trait CaptureInput: Send {
-    /// Looks for the device and its permission, and asks the user if nobody has yet. Opens
+    /// Looks for the device and its permission, and asks the user if nobody has yet. Records
     /// nothing. Pins the device that a later `open` uses. Answers [`InputEvent::Checked`].
     fn check(&mut self);
+
+    /// Like `check`, but for a switch, while another meeting still records. Plays, taps and opens
+    /// nothing, so it answers [`InputAccess::Unknown`] where only a test could tell. No `open` may
+    /// follow.
+    fn look(&mut self);
 
     /// Answers [`InputEvent::Opened`] or [`InputEvent::NotOpened`]. Fails unless a check passed.
     fn open(&mut self);
@@ -25,8 +30,13 @@ pub trait CaptureInput: Send {
 pub type Report = Box<dyn FnMut(InputEvent) + Send>;
 
 pub enum InputEvent {
-    Checked(Result<(), InputProblem>),
-    /// The device calls back. Its frames count once the gate is open.
+    /// The check of system audio hears nothing although it should: macOS may be asking the user, or
+    /// access may be off, and macOS does not say which. The check goes on and passes as soon as
+    /// access works. Sent at most once, and never for a microphone, whose question blocks the check.
+    NeedsAccess,
+    Checked(Result<InputAccess, InputProblem>),
+    /// The device has started. Its first batch may take seconds, and frames count once the gate is
+    /// open. If no batch comes, the input ends with [`EndCause::NoCallbacks`].
     Opened {
         /// Frames per second.
         rate: u32,
@@ -35,6 +45,13 @@ pub enum InputEvent {
     },
     /// Nothing is running.
     NotOpened(InputProblem),
+    /// Since when the sound of the Mac has been exactly zero, on the clock of `Batch::host_time`.
+    /// Sent once this has lasted five seconds, and with `None` at the first sound after that. Only
+    /// for system audio. It never means a failure: a Mac that plays nothing and one that withholds
+    /// its sound look the same.
+    Silent {
+        since: Option<u64>,
+    },
     /// No more frames will count. The input still has to be closed.
     Ended(EndCause),
     /// The device is released and no callback runs. Not sent while either is unknown.
@@ -47,16 +64,27 @@ pub enum InputEvent {
 impl fmt::Debug for InputEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NeedsAccess => write!(f, "NeedsAccess"),
             Self::Checked(result) => write!(f, "Checked({result:?})"),
             Self::Opened { rate, .. } => write!(f, "Opened({rate})"),
             Self::NotOpened(problem) => write!(f, "NotOpened({problem:?})"),
+            Self::Silent { since } => write!(f, "Silent({since:?})"),
             Self::Ended(cause) => write!(f, "Ended({cause:?})"),
             Self::Closed { overloads } => write!(f, "Closed({overloads})"),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a check that passed knows about access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InputAccess {
+    Works,
+    /// The check could not test it, for example because the sound output did not start. A recording
+    /// may start. If it stays [silent](InputEvent::Silent), access may be off.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InputProblem {
     /// The user or an administrator does not allow it.
     Denied,
@@ -68,7 +96,7 @@ pub enum InputProblem {
 }
 
 /// Why an input ended by itself. Silence is never a reason.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EndCause {
     DeviceGone,
     /// The system stopped the device.
@@ -82,4 +110,11 @@ pub enum EndCause {
     NoCallbacks,
     /// The device counts its frames from an earlier number again, so they no longer fit.
     FramesRestarted,
+    /// The user withdrew the permission for the microphone. It gives zeros since then. System audio
+    /// has no such signal and reports [`InputEvent::Silent`] instead.
+    AccessLost {
+        /// The last moment at which it was allowed, on the clock of `Batch::host_time`. The zeros
+        /// after it may have replaced sound.
+        since: u64,
+    },
 }

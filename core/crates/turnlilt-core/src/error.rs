@@ -7,8 +7,8 @@ pub enum ErrorCode {
     CoreUnavailable,
     StoreUnavailable,
     StoreInUse,
-    /// An interrupted recording cannot be finished, because the store file, its folder or the disk
-    /// accepts no changes. The data is unchanged.
+    /// Opening needs a repair, such as finishing an interrupted recording, but the store file, its
+    /// folder or the disk accepts no changes. The data is unchanged.
     StoreNotWritable,
     StoreIncompatible,
     StoreMigrationFailed,

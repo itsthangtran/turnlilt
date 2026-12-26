@@ -14,10 +14,25 @@
     "log": "capture-tests.log",
     "command": ["cargo", "test", "--locked", "--no-fail-fast", "-p", "turnlilt-capture-macos"]
   },
+  "ring-memory": {
+    "kind": "test",
+    "log": "ring-memory-test.log",
+    "command": ["cargo", "test", "--locked", "--release", "-p", "turnlilt-capture-macos", "--lib", "--", "--exact", "acceptance::the_ring_is_in_memory_before_the_first_callback"]
+  },
   "capture-lint": {
     "kind": "command",
     "log": "capture-lint.log",
     "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-capture-macos", "--all-targets", "--all-features", "--", "-D", "warnings"]
+  },
+  "speech": {
+    "kind": "test",
+    "log": "speech-tests.log",
+    "command": ["cargo", "test", "--locked", "--no-fail-fast", "-p", "turnlilt-speech"]
+  },
+  "speech-lint": {
+    "kind": "command",
+    "log": "speech-lint.log",
+    "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-speech", "--all-targets", "--all-features", "--", "-D", "warnings"]
   },
   "app": {
     "kind": "test",
@@ -37,7 +52,7 @@
   "app-program": {
     "kind": "command",
     "log": "app-program.log",
-    "command": ["node", "scripts/check-app-dependencies.mjs", "--binary", "apps/turnlilt/.build/Turnlilt.app/Contents/MacOS/Turnlilt"],
+    "command": ["node", "scripts/check-app-dependencies.mjs", "--bundle", "apps/turnlilt/.build/Turnlilt.app"],
     "needs": "build"
   }
 }

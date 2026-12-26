@@ -8,8 +8,9 @@ use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::slice;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use objc2_core_audio::{
     AudioObjectID, AudioObjectPropertyAddress, kAudioDeviceProcessorOverload,
@@ -30,17 +31,22 @@ struct Slot {
     token: AtomicU64,
     /// Callbacks and listeners inside this slot.
     inside: AtomicU32,
-    producer: UnsafeCell<Option<Producer>>,
+    /// `None` for an input that only listens for sound.
+    recording: UnsafeCell<Option<Recording>>,
     /// When the last usable batch came. One that has no data or time does not count.
     last_callback: AtomicU64,
     /// The frame after the last batch, and how many batches in a row began before it.
     next_frame: AtomicU64,
     behind: AtomicU32,
+    /// Whether a usable batch has come from the present device. For an input that records nothing,
+    /// any callback counts.
+    delivers: AtomicBool,
+    last_sound: AtomicU64,
     signals: AtomicU32,
     overloads: AtomicU32,
 }
 
-/// SAFETY: `producer` is reached only by the one callback thread of an input while `token` names
+/// SAFETY: `recording` is reached only by the one callback thread of an input while `token` names
 /// it, or under `TABLE` once `token` is 0 and nothing is inside. The rest is atomic.
 unsafe impl Sync for Slot {}
 
@@ -49,6 +55,7 @@ impl Slot {
     /// that begin before its end mean that the device has started to count again.
     fn follow(&self, frames: u64, offset: u64) {
         self.last_callback.store(clock::now(), Ordering::Relaxed);
+        self.delivers.store(true, Ordering::Relaxed);
         if offset >= self.next_frame.load(Ordering::Relaxed) {
             self.next_frame
                 .store(offset.saturating_add(frames), Ordering::Relaxed);
@@ -64,14 +71,50 @@ static INPUTS: [Slot; SLOTS] = [const {
     Slot {
         token: AtomicU64::new(0),
         inside: AtomicU32::new(0),
-        producer: UnsafeCell::new(None),
+        recording: UnsafeCell::new(None),
         last_callback: AtomicU64::new(0),
         next_frame: AtomicU64::new(0),
         behind: AtomicU32::new(0),
+        delivers: AtomicBool::new(false),
+        last_sound: AtomicU64::new(0),
         signals: AtomicU32::new(0),
         overloads: AtomicU32::new(0),
     }
 }; SLOTS];
+
+/// Writes one input into its ring, also across a rebuilt device, whose frame numbers start anew.
+struct Recording {
+    producer: Producer,
+    rate: u32,
+    /// What turns the device's frame number into the recording's.
+    shift: i64,
+    /// The first frame after the last batch, and when it was due.
+    end: Option<(u64, u64)>,
+    /// The next batch is the first of a rebuilt device.
+    rebuilt: bool,
+}
+
+impl Recording {
+    /// The recording's number for the first frame of a batch, or `None` if it would be negative.
+    fn offset(&mut self, frame: i64, frames: u64, host_time: u64) -> Option<u64> {
+        let rate = u128::from(self.rate);
+        if std::mem::take(&mut self.rebuilt)
+            && let Some((end, due)) = self.end
+        {
+            let missing = u128::from(host_time.saturating_sub(due)) * rate / 1_000_000_000;
+            let next = u128::from(end) + missing;
+            self.shift = i64::try_from(next).ok()?.checked_sub(frame)?;
+        }
+        let offset = u64::try_from(frame.checked_add(self.shift)?).ok()?;
+        let length = u128::from(frames) * 1_000_000_000 / rate;
+        let end = offset.checked_add(frames)?;
+        // Numbers that restarted do not move the end back. A rebuilt device goes on after it.
+        if self.end.is_none_or(|(last, _)| end > last) {
+            self.end = Some((end, host_time.saturating_add(length as u64)));
+        }
+        Some(offset)
+    }
+}
 
 /// Held to register and release, never by a callback. Counts the registrations.
 static TABLE: Mutex<u64> = Mutex::new(0);
@@ -109,7 +152,7 @@ fn free(slot: &Slot, _table: &MutexGuard<'_, u64>) -> bool {
     }
     // SAFETY: nothing is inside, and whatever enters now finds token 0 and leaves. `_table` proves
     // that no other thread registers or frees.
-    drop(unsafe { (*slot.producer.get()).take() });
+    drop(unsafe { (*slot.recording.get()).take() });
     true
 }
 
@@ -122,29 +165,76 @@ pub(crate) mod signal {
     pub(crate) const FRAMES_RESTARTED: u32 = 16;
 }
 
+fn next_token(table: &mut MutexGuard<'_, u64>, index: usize) -> u64 {
+    **table += 1;
+    **table * SLOTS as u64 + index as u64
+}
+
 /// An input that callbacks can reach through its token.
 pub(crate) struct Registration {
     token: u64,
 }
 
 impl Registration {
-    /// `None` when too many inputs still wait for a last callback.
-    pub(crate) fn new(producer: Producer) -> Option<Self> {
+    /// `None` when too many inputs still wait for a last callback. `rate` is that of the ring.
+    pub(crate) fn new(producer: Producer, rate: u32) -> Option<Self> {
+        Self::register(Some(Recording {
+            producer,
+            rate,
+            shift: 0,
+            end: None,
+            rebuilt: false,
+        }))
+    }
+
+    /// An input that records nothing and only notices sound.
+    pub(crate) fn listener() -> Option<Self> {
+        Self::register(None)
+    }
+
+    fn register(recording: Option<Recording>) -> Option<Self> {
         let mut table = table();
         let index = INPUTS.iter().position(|slot| free(slot, &table))?;
         let slot = &INPUTS[index];
         // Fetches the time base now, so that the callback only reads it.
-        slot.last_callback.store(clock::now(), Ordering::Relaxed);
+        let now = clock::now();
+        slot.last_callback.store(now, Ordering::Relaxed);
+        // An input that records nothing only asks whether it has heard anything at all.
+        let sound = if recording.is_some() { now } else { 0 };
+        slot.last_sound.store(sound, Ordering::Relaxed);
+        // Any first batch then fits, which also clears `behind`.
         slot.next_frame.store(0, Ordering::Relaxed);
-        slot.behind.store(0, Ordering::Relaxed);
+        slot.delivers.store(false, Ordering::Relaxed);
         slot.signals.store(0, Ordering::Relaxed);
         slot.overloads.store(0, Ordering::Relaxed);
-        *table += 1;
-        let token = *table * SLOTS as u64 + index as u64;
-        // SAFETY: the slot is free, so nothing uses the producer before the token is stored.
-        unsafe { *slot.producer.get() = Some(producer) };
+        let token = next_token(&mut table, index);
+        // SAFETY: the slot is free, so nothing uses the recording before the token is stored.
+        unsafe { *slot.recording.get() = recording };
         slot.token.store(token, Ordering::SeqCst);
         Some(Self { token })
+    }
+
+    /// Goes on with the same ring under a new token, for a rebuilt device. False while a callback
+    /// of the old one is still inside. Then call it again.
+    pub(crate) fn renew(&mut self) -> bool {
+        let mut table = table();
+        let slot = slot(self.token);
+        // Nobody else knows the new token yet. It also keeps other inputs from taking the slot.
+        self.token = next_token(&mut table, self.token as usize % SLOTS);
+        slot.token.store(self.token, Ordering::SeqCst);
+        if slot.inside.load(Ordering::SeqCst) != 0 {
+            return false;
+        }
+        // SAFETY: nothing is inside, and no callback has the new token yet.
+        if let Some(recording) = unsafe { &mut *slot.recording.get() } {
+            recording.rebuilt = true;
+        }
+        // Any first batch then fits, which also clears `behind`.
+        slot.next_frame.store(0, Ordering::Relaxed);
+        slot.delivers.store(false, Ordering::Relaxed);
+        slot.signals.store(0, Ordering::Relaxed);
+        slot.last_callback.store(clock::now(), Ordering::Relaxed);
+        true
     }
 
     /// The client data for Core Audio.
@@ -163,6 +253,22 @@ impl Registration {
     /// When the last usable batch came, or when the device started.
     pub(crate) fn last_callback(&self) -> u64 {
         slot(self.token).last_callback.load(Ordering::Relaxed)
+    }
+
+    /// When the last buffer with anything but zeros came, or when the input was registered.
+    pub(crate) fn last_sound(&self) -> u64 {
+        slot(self.token).last_sound.load(Ordering::Relaxed)
+    }
+
+    /// Whether a usable batch has come since the device was registered or rebuilt.
+    pub(crate) fn delivers(&self) -> bool {
+        slot(self.token).delivers.load(Ordering::Relaxed)
+    }
+
+    /// Since when the input has heard only zeros, once that is longer than a pause between sounds.
+    pub(crate) fn silent_since(&self, now: u64) -> Option<u64> {
+        let sound = self.last_sound();
+        (now.saturating_sub(sound) > SILENT_AFTER.as_nanos() as u64).then_some(sound)
     }
 
     /// Returns the signals since the last call.
@@ -248,14 +354,33 @@ pub(crate) unsafe extern "C-unwind" fn io_proc(
                 slice::from_raw_parts(first.cast::<AudioBuffer>(), count),
             )
         };
-        // SAFETY: this is the only callback of a current token, so nothing else has the producer.
-        let producer = unsafe { &mut *slot.producer.get() };
-        if let Some(producer) = producer {
-            // SAFETY: the caller promises that the buffers hold what they say.
-            unsafe { push(slot, producer, buffers, time) };
+        // SAFETY: this is the only callback of a current token, so nothing else has the recording.
+        let recording = unsafe { &mut *slot.recording.get() };
+        // SAFETY: the caller promises that the buffers hold what they say.
+        if unsafe { has_sound(buffers) } {
+            slot.last_sound.store(clock::now(), Ordering::Relaxed);
+        }
+        if let Some(recording) = recording {
+            // SAFETY: as above.
+            unsafe { push(slot, recording, buffers, time) };
+        } else {
+            slot.delivers.store(true, Ordering::Relaxed);
         }
     });
     0
+}
+
+/// Whether any sample is not zero. Stops at the first one, so sound costs less than silence.
+///
+/// # Safety
+///
+/// See `push`.
+unsafe fn has_sound(buffers: &[AudioBuffer]) -> bool {
+    buffers.iter().any(|buffer| {
+        // SAFETY: passed on from the caller.
+        let samples = unsafe { samples(buffer) }.unwrap_or_default();
+        samples.iter().any(|sample| *sample != 0.0)
+    })
 }
 
 /// Pushes one mono batch: the mean of one or two channels, otherwise channel 0. A buffer that
@@ -266,7 +391,7 @@ pub(crate) unsafe extern "C-unwind" fn io_proc(
 /// Each buffer with data holds `mDataByteSize` readable bytes.
 unsafe fn push(
     slot: &Slot,
-    producer: &mut Producer,
+    recording: &mut Recording,
     buffers: &[AudioBuffer],
     time: &AudioTimeStamp,
 ) -> Push {
@@ -282,7 +407,11 @@ unsafe fn push(
         return Push::Refused;
     }
     let frames = first.mDataByteSize as usize / (stride * size_of::<f32>());
-    let offset = time.mSampleTime as u64;
+    let host_time = clock::nanoseconds(time.mHostTime);
+    let Some(offset) = recording.offset(time.mSampleTime as i64, frames as u64, host_time) else {
+        return Push::Refused;
+    };
+    let producer = &mut recording.producer;
     // SAFETY: passed on from the caller.
     let Some(left) = (unsafe { samples(first) }) else {
         return producer.drop_batch(frames as u64, offset);
@@ -291,7 +420,6 @@ unsafe fn push(
         return Push::Refused;
     }
     slot.follow(frames as u64, offset);
-    let host_time = clock::nanoseconds(time.mHostTime);
     // By whole frames and without an index, because a panic here would end the app.
     let whole = left.chunks_exact(stride);
     match buffers {
@@ -331,6 +459,59 @@ unsafe fn samples(buffer: &AudioBuffer) -> Option<&[f32]> {
     usable.then(|| unsafe {
         slice::from_raw_parts(data, buffer.mDataByteSize as usize / size_of::<f32>())
     })
+}
+
+/// Zeros for a shorter time are not worth an event.
+const SILENT_AFTER: Duration = Duration::from_secs(5);
+
+/// How loud the signal of [`play_signal`] is, as the bits of an `f32`. Far below what anyone can hear.
+pub(crate) static SIGNAL_LEVEL: AtomicU32 = AtomicU32::new(1e-4_f32.to_bits());
+
+/// An `AudioDeviceIOProc` that plays a square wave, about 1 kHz at 48 kHz. It needs no state, because
+/// the device's frame number says where in the wave it is. Its client data is the
+/// [`Registration::client`] that learns of the callback.
+///
+/// # Safety
+///
+/// `output` and `output_time` are valid for the call, and each buffer with data has room for as many
+/// bytes of `f32` samples as it says.
+pub(crate) unsafe extern "C-unwind" fn play_signal(
+    _device: AudioObjectID,
+    _now: NonNull<AudioTimeStamp>,
+    _input: NonNull<AudioBufferList>,
+    _input_time: NonNull<AudioTimeStamp>,
+    output: NonNull<AudioBufferList>,
+    output_time: NonNull<AudioTimeStamp>,
+    client: *mut c_void,
+) -> i32 {
+    // SAFETY: valid for the call. The list ends with as many buffers as its count says.
+    let (first, buffers) = unsafe {
+        let buffers = &raw mut (*output.as_ptr()).mBuffers;
+        let count = (*output.as_ptr()).mNumberBuffers as usize;
+        (
+            output_time.as_ref().mSampleTime.max(0.0) as usize,
+            slice::from_raw_parts_mut(buffers.cast::<AudioBuffer>(), count),
+        )
+    };
+    let level = f32::from_bits(SIGNAL_LEVEL.load(Ordering::Relaxed));
+    for buffer in buffers {
+        let data = buffer.mData.cast::<f32>();
+        if data.is_null() || !data.is_aligned() {
+            continue;
+        }
+        let length = buffer.mDataByteSize as usize / size_of::<f32>();
+        // SAFETY: the caller promises the room.
+        let samples = unsafe { slice::from_raw_parts_mut(data, length) };
+        let channels = (buffer.mNumberChannels as usize).max(1);
+        for (frame, samples) in samples.chunks_mut(channels).enumerate() {
+            let is_high = (first + frame) / 24 % 2 == 0;
+            samples.fill(if is_high { level } else { -level });
+        }
+    }
+    enter(client as usize as u64, |slot| {
+        slot.delivers.store(true, Ordering::Relaxed);
+    });
+    0
 }
 
 /// An `AudioObjectPropertyListenerProc`. Core Audio may call it on a device's real-time thread, so

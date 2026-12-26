@@ -9,8 +9,11 @@
 
 mod recorder;
 mod saver;
+mod words;
 
 use std::collections::BTreeMap;
+use std::mem;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -24,7 +27,9 @@ use crate::session::{
     Coordinator, DRAIN_DEADLINE, Effect, Event, Gates, Generation, MeetingState, OutcomeKind,
     Phase, Source,
 };
+use crate::speech::{Speech, SpeechState};
 use crate::store::Store;
+use crate::transcript::TranscriptView;
 use crate::visibility::Visibility;
 use crate::{CoreError, ErrorCode, PanelEvent, PanelState, Preferences, lock};
 use recorder::{Recorder, Work};
@@ -38,6 +43,11 @@ pub trait Platform: Send + Sync {
     fn input(&self, source: Source, report: Report) -> Box<dyn CaptureInput>;
     /// The present in nanoseconds, on the clock of [`Batch::host_time`](crate::audio::Batch).
     fn now(&self) -> u64;
+    /// Turns speech into text. Asked for once, when the core opens. `None` when the engine or its
+    /// model is missing.
+    fn speech(&self) -> Option<Arc<dyn Speech>> {
+        None
+    }
     /// The time of day.
     fn wall(&self) -> SystemTime {
         SystemTime::now()
@@ -63,6 +73,10 @@ impl CaptureInput for Unsupported {
     fn check(&mut self) {
         (self.0)(InputEvent::Checked(Err(InputProblem::Unsupported)));
     }
+    fn look(&mut self) {
+        self.check();
+    }
+
     fn open(&mut self) {}
     fn close(&mut self) {}
 }
@@ -74,6 +88,12 @@ pub struct State {
     pub revision: u64,
     pub preferences: Preferences,
     pub meeting: MeetingState,
+    /// What was said in `meeting` so far, from its first recorded moment until its outcome shows.
+    /// Every final in it is stored by then, unless a write failed.
+    pub transcript: Option<Arc<TranscriptView>>,
+    /// If it does not work, say so before a meeting starts: it may get no transcript, and without
+    /// Keep Audio nothing of it remains.
+    pub speech: SpeechState,
     pub panel: PanelState,
     /// Meetings that an earlier run left unfinished and this launch repaired.
     pub recovered: Vec<Recovered>,
@@ -83,13 +103,19 @@ pub struct State {
     pub kept_audio: Vec<KeptAudio>,
     /// Kept audio that is past its time and could not be deleted yet. Tried again every hour.
     pub undeleted_audio: usize,
+    /// Entries in the media folder that this launch could not read, delete or recognize. The next
+    /// launch tries again.
+    pub media_problems: usize,
+    /// The core broke. Nothing records any more, and only a new launch can record again. It recovers
+    /// what was saved. Every input was told to close. One may still be on while the indicator is.
+    pub broken: bool,
     /// After [`crate::Core::quit`]: drop the core and end the process.
     pub may_exit: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recovered {
-    /// Never [`OutcomeKind::Saved`].
+    /// Never [`OutcomeKind::Saved`] or [`OutcomeKind::WordsMissing`].
     pub kind: OutcomeKind,
     /// Everything up to here is saved.
     pub length: Duration,
@@ -129,6 +155,7 @@ pub(crate) struct Panel {
 /// Shared by the core, its threads and the reports of its inputs.
 pub(crate) struct Shared {
     platform: Arc<dyn Platform>,
+    speech: Option<Arc<dyn Speech>>,
     machine: Mutex<Machine>,
     pub(crate) panel: Mutex<Panel>,
     state: Mutex<Arc<State>>,
@@ -147,6 +174,10 @@ const NO_LEVEL: f32 = -1.0;
 struct Machine {
     coordinator: Coordinator,
     gates: RingGates,
+    /// Quit was asked for.
+    quits: bool,
+    /// The coordinator is not used any more.
+    broken: bool,
 }
 
 struct RingGates {
@@ -178,7 +209,16 @@ impl Shared {
     /// state shows the result and every gate that had to close is closed.
     pub(crate) fn apply(&self, event: Event) {
         let mut machine = lock(&self.machine);
-        let Machine { coordinator, gates } = &mut *machine;
+        machine.quits |= event == Event::Quit;
+        if machine.broken {
+            if machine.quits {
+                self.change(|state| state.may_exit = true);
+            }
+            return;
+        }
+        let Machine {
+            coordinator, gates, ..
+        } = &mut *machine;
         let effects = coordinator.apply(event, self.platform.wall(), gates);
         let (mut meeting, mut panel, mut may_exit) = (None, None, false);
         // Queued under the lock, so that their order matches the order of the states.
@@ -206,6 +246,9 @@ impl Shared {
             self.change(|state| {
                 if let Some(meeting) = meeting {
                     state.meeting = *meeting;
+                    if !state.records() {
+                        state.transcript = None;
+                    }
                 }
                 if let Some(panel) = panel {
                     state.show_panel(panel);
@@ -213,6 +256,33 @@ impl Shared {
                 state.may_exit |= may_exit;
             });
         }
+    }
+
+    /// One of the threads broke. Says so, because nothing else would.
+    /// The panel stays as it is, so that the user can read it.
+    fn broke(&self, may_be_open: bool) {
+        let mut machine = lock(&self.machine);
+        machine.broken = true;
+        for gate in mem::take(&mut machine.gates.gates).into_values() {
+            gate.close();
+        }
+        self.set_level(NO_LEVEL);
+        let may_exit = machine.quits;
+        self.change(|state| {
+            let meeting = &mut state.meeting;
+            meeting.revision += 1;
+            meeting.phase = Phase::Idle;
+            meeting.meeting = None;
+            meeting.inputs = Vec::new();
+            meeting.indicator = may_be_open;
+            meeting.can_start = false;
+            meeting.silent_since = None;
+            meeting.problem = None;
+            meeting.switch = None;
+            state.transcript = None;
+            state.broken = true;
+            state.may_exit |= may_exit;
+        });
     }
 
     pub(crate) fn panel_event(&self, event: PanelEvent) -> PanelState {
@@ -247,6 +317,11 @@ impl Shared {
         self.level.store(level.to_bits(), Ordering::Relaxed);
     }
 
+    /// A meeting is offered to the user, or not any more.
+    pub(crate) fn offered(&self, offered: bool) {
+        let _ = self.work.send(Work::Offered(offered));
+    }
+
     /// Checks timers and due audio again, because the clocks may have moved.
     pub(crate) fn woke(&self) {
         let _ = self.work.send(Work::Woke);
@@ -254,6 +329,10 @@ impl Shared {
 }
 
 impl State {
+    fn records(&self) -> bool {
+        matches!(self.meeting.phase, Phase::Recording | Phase::Stopping)
+    }
+
     /// A session event can wait for the state while a newer panel event is already in it.
     fn show_panel(&mut self, panel: PanelState) {
         if panel.revision > self.panel.revision {
@@ -290,14 +369,22 @@ impl Runtime {
             placement: Placement::new(preferences.placement.clone()),
         };
         let coordinator = Coordinator::new();
+        let speech = platform.speech();
         let state = State {
             revision: 0,
             preferences,
             meeting: coordinator.state().clone(),
+            transcript: None,
+            speech: match speech {
+                Some(_) => SpeechState::Loading,
+                None => SpeechState::NotWorking,
+            },
             panel: panel.visibility.state(),
             recovered: recovered.collect(),
             kept_audio: kept_audio(&recovery.unlisted),
             undeleted_audio: 0,
+            media_problems: recovery.media_problems.len(),
+            broken: false,
             may_exit: false,
         };
         let (work, received) = mpsc::channel();
@@ -309,8 +396,11 @@ impl Runtime {
                     began: (Generation(0), 0),
                     platform: Arc::clone(&platform),
                 },
+                quits: false,
+                broken: false,
             }),
             platform,
+            speech,
             panel: Mutex::new(panel),
             state: Mutex::new(Arc::new(state)),
             work,
@@ -324,12 +414,23 @@ impl Runtime {
             let (shared, store) = (Arc::clone(&shared), Arc::clone(store));
             move || {
                 let _running = running;
-                saver::run(&shared, &store, &queue, recovery.unlisted);
+                let run = || saver::run(&shared, &store, &queue, recovery.unlisted);
+                if catch_unwind(AssertUnwindSafe(run)).is_err() {
+                    let _ = shared.work.send(Work::StoreBroke);
+                }
             }
         })?;
         let recorder = spawn("turnlilt-session", {
             let shared = Arc::clone(&shared);
-            move || Recorder::new(shared, jobs).run(&received)
+            move || {
+                let mut recorder = Recorder::new(Arc::clone(&shared), jobs);
+                let run = || recorder.run(&received);
+                if !catch_unwind(AssertUnwindSafe(run)).unwrap_or(false) {
+                    let open = recorder.give_up();
+                    shared.broke(!open.is_empty());
+                    recorder::wait_for_closed(&shared, open, &received);
+                }
+            }
         })?;
         Ok(Self {
             shared,

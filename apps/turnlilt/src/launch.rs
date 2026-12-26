@@ -6,17 +6,33 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub const SAMPLE_ARGUMENT: &str = "--sample-meeting";
+/// Without it only the user's own profile can record.
+pub const REAL_ARGUMENT: &str = "--real-inputs";
 
 const NOT_SEPARATE: &str = "--sample-meeting needs --profile with a separate directory";
+
+/// What a meeting would record. Every launch says it, and nothing falls back to `Real`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sound {
+    /// The microphone and the sound of this Mac.
+    Real,
+    /// The sample meeting, with made-up sound, words, replies and sharing signals.
+    MadeUp,
+    /// No meeting can start.
+    None,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchOptions {
     pub profile: PathBuf,
-    /// Shows made-up replies and sharing signals. Never records.
-    pub sample_meeting: bool,
+    pub sound: Sound,
 }
 
 impl LaunchOptions {
+    pub fn is_sample(&self) -> bool {
+        self.sound == Sound::MadeUp
+    }
+
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
         let own = own_profile().ok_or("the home directory is unknown")?;
         Self::parse_with(arguments, own)
@@ -28,7 +44,7 @@ impl LaunchOptions {
     ) -> Result<Self, String> {
         let mut arguments = arguments.into_iter();
         let mut profile = None;
-        let mut sample_meeting = false;
+        let (mut sample_meeting, mut real_inputs) = (false, false);
         while let Some(argument) = arguments.next() {
             if argument == "--profile" {
                 let path = arguments.next().map(PathBuf::from);
@@ -38,6 +54,10 @@ impl LaunchOptions {
                 );
             } else if argument == SAMPLE_ARGUMENT {
                 sample_meeting = true;
+            } else if argument == REAL_ARGUMENT {
+                real_inputs = true;
+            } else if argument.to_string_lossy().starts_with("--") {
+                return Err("unknown option".into());
             } // macOS adds arguments of its own, such as -AppleInterfaceStyle.
         }
         // Most Mac volumes ignore case. Refusing a name that differs only by case is safe on the
@@ -49,9 +69,17 @@ impl LaunchOptions {
         {
             return Err(NOT_SEPARATE.into());
         }
+        let sound = match (sample_meeting, real_inputs) {
+            (true, true) => return Err("choose --sample-meeting or --real-inputs".into()),
+            (true, false) => Sound::MadeUp,
+            (false, true) => Sound::Real,
+            (false, false) if profile.is_some() => Sound::None,
+            // The user opened the app.
+            (false, false) => Sound::Real,
+        };
         Ok(Self {
             profile: profile.unwrap_or(own),
-            sample_meeting,
+            sound,
         })
     }
 
@@ -59,7 +87,7 @@ impl LaunchOptions {
     /// can lead to one folder.
     pub fn prepare(&self) -> Result<(), String> {
         match own_profile() {
-            Some(own) if self.sample_meeting => prepare_sample(&self.profile, &own),
+            Some(own) if self.is_sample() => prepare_sample(&self.profile, &own),
             _ => Ok(()),
         }
     }
@@ -109,15 +137,9 @@ mod tests {
     fn a_sample_needs_its_own_profile() {
         let ordinary = parse(&[]).unwrap();
         assert_eq!(ordinary.profile, Path::new("/own"));
-        assert!(!ordinary.sample_meeting);
         assert_eq!(
             parse(&["--profile", "/a"]).unwrap().profile,
             Path::new("/a")
-        );
-        assert!(
-            parse(&["--profile", "/a", SAMPLE_ARGUMENT])
-                .unwrap()
-                .sample_meeting
         );
         for refused in [
             &["--profile"][..],
@@ -127,6 +149,25 @@ mod tests {
             &[SAMPLE_ARGUMENT, "--profile", "/OWN/"],
         ] {
             assert!(parse(refused).is_err(), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn another_profile_records_only_when_told_to() {
+        let sound = |arguments: &[&str]| parse(arguments).map(|options| options.sound);
+        assert_eq!(sound(&[]), Ok(Sound::Real), "the user opened the app");
+        assert_eq!(sound(&["-NSDocument", "YES"]), Ok(Sound::Real));
+        assert_eq!(sound(&["--profile", "/a"]), Ok(Sound::None));
+        let sample = ["--profile", "/a", SAMPLE_ARGUMENT];
+        assert_eq!(sound(&sample), Ok(Sound::MadeUp));
+        assert_eq!(sound(&["--profile", "/a", REAL_ARGUMENT]), Ok(Sound::Real));
+        for refused in [
+            &["--profile", "/a", SAMPLE_ARGUMENT, REAL_ARGUMENT][..],
+            &["--profile", "/a", "--sample-meetin"],
+            &["--sample-meetin"],
+            &["--profil", "/a"],
+        ] {
+            assert!(sound(refused).is_err(), "{refused:?}");
         }
     }
 

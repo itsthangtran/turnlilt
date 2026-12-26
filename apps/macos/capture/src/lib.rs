@@ -5,7 +5,8 @@
 //! The callback writes into the core's ring and does nothing else.
 //!
 //! `unsafe` is confined to three modules: `callback` for the pointers that Core Audio hands to a
-//! callback, `system` for the calls into Core Audio and AVFoundation, and `clock` for Mach time.
+//! callback, `system` for the calls into Core Audio and AVFoundation, and `clock` for Mach time. The
+//! tool for a session with real devices adds one call in `session::live`, and the app has none of it.
 #![cfg(target_os = "macos")]
 
 #[cfg(test)]
@@ -14,6 +15,8 @@ mod callback;
 mod clock;
 mod device;
 mod input;
+#[cfg(any(test, feature = "device-session"))]
+pub mod session;
 mod synthetic;
 mod system;
 
@@ -25,16 +28,18 @@ pub use turnlilt_core::audio::Report;
 
 /// The default input device at the time of the check. It never follows a later change.
 pub fn microphone(report: Report) -> Box<dyn CaptureInput> {
-    let device = device::Device::new(system::System, device::Kind::Microphone);
+    let device = device::Device::new(system::System::default(), device::Kind::Microphone);
     Box::new(input::Input::start(device, report))
 }
 
 /// Everything the Mac plays, without Turnlilt itself. Needs macOS 14.2.
 ///
-/// macOS does not tell whether the user allows this. A check passes without knowing, and a denied
-/// input delivers only zeros.
+/// macOS does not tell whether the user allows this, and a denied tap delivers only zeros. So the
+/// check plays a signal that nobody else can hear and passes once Turnlilt has heard it. If the
+/// output does not play, the check passes without knowing. A recording never tests anything: it only
+/// says how long the Mac has been silent.
 pub fn system_audio(report: Report) -> Box<dyn CaptureInput> {
-    let device = device::Device::new(system::System, device::Kind::SystemAudio);
+    let device = device::Device::new(system::System::default(), device::Kind::SystemAudio);
     Box::new(input::Input::start(device, report))
 }
 

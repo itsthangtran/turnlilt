@@ -11,4 +11,4 @@ A close may take twenty seconds before the user is warned.
 +pub const CLOSE_DEADLINE: Duration = Duration::from_secs(20);
  /// How long accepted frames may take to commit after the cutoff. Then the save is incomplete.
  pub const DRAIN_DEADLINE: Duration = Duration::from_secs(5);
- /// How long the local check of a switch destination may take. Then the switch is blocked.
+ /// How long a switch waits for the last words. A later start would lose the first words of the next

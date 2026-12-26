@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/note_window.rs
++++ b/apps/turnlilt/src/note_window.rs
+@@ -199,7 +199,7 @@
+ 
+     /// Whether the window has anything to show.
+     pub fn has_note(&self) -> bool {
+-        self.records() || self.live.is_some() || self.stored.is_some() || self.unreadable
++        self.records() || self.live.is_some() || self.unreadable
+     }
+ 
+     /// `keeps_audio` tells whether the running meeting keeps its audio.

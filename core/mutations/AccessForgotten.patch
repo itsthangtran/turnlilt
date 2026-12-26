@@ -1,0 +1,14 @@
+Property: IndicatorIsHonest
+Nobody learns that a check waits for access.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -492,7 +492,7 @@
+                 access,
+             } => {
+                 if let Some(input) = self.input_of(generation, source) {
+-                    input.access = Some(access);
++                    let _ = (input, access);
+                 }
+             }
+             Event::Silent {

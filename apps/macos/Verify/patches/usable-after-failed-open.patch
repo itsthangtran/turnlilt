@@ -8,4 +8,4 @@
 +            settings_enabled: true,
          });
          self.count_down();
-     }
+         self.wait_for_silence();

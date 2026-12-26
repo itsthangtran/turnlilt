@@ -9,7 +9,7 @@ use std::env;
 use std::ops::Range;
 use std::thread;
 
-use super::host::{Device, Timer};
+use super::host::{Device, Timer, Words};
 use super::properties::{LIVENESS, SAFETY, Violation};
 use super::reachability::SITUATIONS;
 use super::world::{Devices, Ending, Step, Store, World};
@@ -110,6 +110,9 @@ fn possible(world: &World, random: &mut Random) -> Vec<(usize, Step)> {
     if !host.input_checks.is_empty() {
         steps.push((30, Step::InputsChecked(true)));
         steps.push((2, Step::InputsChecked(false)));
+        for access in [Access::Needed, Access::Works, Access::Unknown] {
+            steps.push((2, Step::Access(Source::SystemAudio, access)));
+        }
     }
     if !host.destination_checks.is_empty() {
         steps.push((20, Step::DestinationChecked(true)));
@@ -126,6 +129,8 @@ fn possible(world: &World, random: &mut Random) -> Vec<(usize, Step)> {
         }
         if has(|device| device == Device::Open) {
             steps.push((2, Step::Ends(source)));
+            steps.push((2, Step::Silent(source, true)));
+            steps.push((1, Step::Silent(source, false)));
         }
         if has(|device| matches!(device, Device::Open | Device::Closing(_))) {
             steps.push((6, Step::Frame(source)));
@@ -150,6 +155,11 @@ fn possible(world: &World, random: &mut Random) -> Vec<(usize, Step)> {
     if !host.store_replies.is_empty() {
         steps.push((25, Step::StoreReplies));
     }
+    if !host.speech.is_empty() {
+        steps.push((10, Step::SpeechEnds(Words::All)));
+        steps.push((3, Step::SpeechEnds(Words::Part)));
+        steps.push((3, Step::SpeechEnds(Words::None)));
+    }
     if !host.timers.is_empty() {
         steps.push((1, Step::OldestDeadline));
         for (weight, timer) in [
@@ -159,6 +169,7 @@ fn possible(world: &World, random: &mut Random) -> Vec<(usize, Step)> {
             (3, Timer::Close(Source::Microphone)),
             (3, Timer::Close(Source::SystemAudio)),
             (3, Timer::Drain),
+            (3, Timer::Speech),
             (1, Timer::Switch),
         ] {
             if host.timers.iter().any(|(_, pending)| *pending == timer) {

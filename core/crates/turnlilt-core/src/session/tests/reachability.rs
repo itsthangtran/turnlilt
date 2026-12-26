@@ -42,14 +42,26 @@ pub const SITUATIONS: &[&str] = &[
     "NeverRecheckBlocked",
     "NeverSwitchDroppedAfterBadSave",
     "NeverSwitchDroppedForOpenInput",
+    "NeverWordsMissing",
+    "NeverIncompleteAndWordsMissing",
+    "NeverOnlySpeechIsAwaited",
+    "NeverRecordingAfterSwitchWithoutWords",
     // Situations of the code that the model leaves out.
+    "NeverNothingTranscribed",
+    "NeverWordsAfterDrainDeadline",
     "NeverSetupSavedAfterStop",
     "NeverSleepWhileRecording",
     "NeverSleepWhileSwitching",
     "NeverQuitWhileRecording",
     "NeverQuitBeforeSaveFinishes",
     "NeverRepeatedReply",
+    "NeverAccessNeeded",
+    "NeverSoundAfterSilence",
 ];
+
+fn audio_saved(result: SaveResult) -> bool {
+    !matches!(result, SaveResult::Partial | SaveResult::Nothing)
+}
 
 pub fn count(c: &Change, reached: &mut BTreeMap<&'static str, u64>) {
     let mut seen = |name: &'static str, happened: bool| {
@@ -65,7 +77,7 @@ pub fn count(c: &Change, reached: &mut BTreeMap<&'static str, u64>) {
     let older = &c.after.sessions[..c.after.sessions.len() - 1];
     let previous_saved = older
         .last()
-        .is_some_and(|s| s.finalized == Some(SaveResult::Complete));
+        .is_some_and(|s| s.finalized.is_some_and(audio_saved));
     let begins = before.phase == Phase::Preparing && after.phase == Phase::Recording;
     let recording = after.phase == Phase::Recording;
     let ends = before.phase != Phase::Idle && after.phase == Phase::Idle;
@@ -93,7 +105,7 @@ pub fn count(c: &Change, reached: &mut BTreeMap<&'static str, u64>) {
     seen("NeverStartBlockedBySetup", ends && session.blocked());
     if let Event::OpenAnswered {
         operation,
-        opened: false,
+        result: Err(_),
     } = c.event
     {
         let answered = |s: &SessionSeen, late: bool| {
@@ -217,8 +229,46 @@ pub fn count(c: &Change, reached: &mut BTreeMap<&'static str, u64>) {
         was == Some(SwitchPhase::Rechecking) && dropped && same_session && checked,
     );
     let finished = was == Some(SwitchPhase::Finishing) && dropped && ends;
-    seen("NeverSwitchDroppedAfterBadSave", finished && !saved);
-    seen("NeverSwitchDroppedForOpenInput", finished && saved);
+    let kept = session.finalized.is_some_and(audio_saved);
+    seen("NeverSwitchDroppedAfterBadSave", finished && !kept);
+    seen("NeverSwitchDroppedForOpenInput", finished && kept);
+
+    let words_missing = Some(SaveResult::WordsMissing);
+    seen("NeverWordsMissing", result == words_missing);
+    seen(
+        "NeverNothingTranscribed",
+        result == Some(SaveResult::NothingTranscribed),
+    );
+    let previous = older.last().and_then(|s| s.finalized);
+    seen(
+        "NeverRecordingAfterSwitchWithoutWords",
+        begins
+            && session.origin == Origin::Switch(SwitchKind::Meeting)
+            && previous == words_missing,
+    );
+    seen(
+        "NeverIncompleteAndWordsMissing",
+        result == Some(SaveResult::Partial) && !session.speech_ended,
+    );
+    let needed = |i: &InputSeen| i.access == Some(Access::Needed);
+    seen("NeverAccessNeeded", recording && session.any(needed));
+    seen(
+        "NeverSoundAfterSilence",
+        recording && before.silent_since.is_some() && after.silent_since.is_none(),
+    );
+    let settled = !session.any(InputSeen::in_use);
+    seen(
+        "NeverOnlySpeechIsAwaited",
+        after.phase == Phase::Stopping
+            && session.finalize.is_none()
+            && session.drained()
+            && settled
+            && !session.words_decided(),
+    );
+    seen(
+        "NeverWordsAfterDrainDeadline",
+        saved && session.drain_over && session.speech_ended,
+    );
 
     let late_setup = matches!(c.event, Event::Prepared { result: Ok(_), .. });
     let discards = c

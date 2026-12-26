@@ -11,6 +11,11 @@ const CUT: &str = "Quarterly planning with the w…";
 const MIC: Source = Source::Microphone;
 const SYSTEM: Source = Source::SystemAudio;
 
+const UTC: Clock = Clock {
+    offset: Some(0),
+    twelve_hours: false,
+};
+
 fn now() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(10_000)
 }
@@ -24,6 +29,7 @@ fn nothing() -> MeetingState {
         inputs: Vec::new(),
         indicator: false,
         can_start: true,
+        silent_since: None,
         problem: None,
         outcome: None,
         switch: None,
@@ -34,6 +40,9 @@ fn recording_for(seconds: u64) -> MeetingState {
     let open = |source| InputStatus {
         source,
         state: InputState::Open,
+        cause: None,
+        access: None,
+        overloads: 0,
     };
     MeetingState {
         generation: Generation(1),
@@ -68,6 +77,9 @@ fn outcome(kind: OutcomeKind, seconds: u64) -> Outcome {
         title: "Weekly Sync".into(),
         kind,
         length: Duration::from_secs(seconds),
+        audio: Audio::NotKept,
+        missing: Vec::new(),
+        inputs: Vec::new(),
     }
 }
 
@@ -90,6 +102,29 @@ fn never_opened(source: Source) -> MeetingState {
     let mut state = during(Problem::InputMissing { source });
     let mut inputs = state.inputs.iter_mut();
     inputs.find(|it| it.source == source).unwrap().state = InputState::Missing;
+    state
+}
+
+/// Lost for a reason that macOS told.
+fn lost(source: Source, cause: InputCause) -> MeetingState {
+    let mut state = never_opened(source);
+    let mut inputs = state.inputs.iter_mut();
+    let input = inputs.find(|it| it.source == source).unwrap();
+    input.cause = Some(cause);
+    if let InputCause::Ended(_) = cause {
+        input.state = InputState::Lost;
+    }
+    state
+}
+
+/// Before the start, while this input gives nothing.
+fn preparing(source: Source) -> MeetingState {
+    let mut state = recording_for(0);
+    state.phase = Phase::Preparing;
+    state.indicator = false;
+    let mut inputs = state.inputs.iter_mut();
+    let input = inputs.find(|it| it.source == source).unwrap();
+    input.access = Some(Access::Needed);
     state
 }
 
@@ -117,11 +152,302 @@ fn next_failed(title: &str, blocker: Blocker, after: OutcomeKind, seconds: u64) 
     }
 }
 
+fn part(source: Source, seconds: u64) -> MissingAudio {
+    MissingAudio {
+        source,
+        length: Duration::from_secs(seconds),
+        whole: false,
+    }
+}
+
+fn whole(source: Source) -> MissingAudio {
+    MissingAudio {
+        whole: true,
+        ..part(source, 0)
+    }
+}
+
+/// Ended after 42 minutes without all of the audio.
+fn lacking(kind: OutcomeKind, missing: Vec<MissingAudio>) -> MeetingState {
+    let mut state = ended(kind, 2520);
+    state.outcome.as_mut().unwrap().missing = missing;
+    state
+}
+
+#[test]
+fn less_than_a_second_is_not_worth_a_message() {
+    let mut short = part(MIC, 0);
+    short.length = Duration::from_millis(999);
+    let state = lacking(OutcomeKind::Saved, vec![short]);
+    let outcome = state.outcome.as_ref().unwrap();
+    assert!(is_complete(outcome));
+    assert_eq!(ending(outcome), "Saved · 42 min");
+    assert_eq!(outcome_icon(outcome), Icon::Done);
+}
+
+#[test]
+fn a_lost_input_names_its_cause_only_when_macos_told_it() {
+    use InputCause::{Ended, NotOpened};
+    let access_lost = Ended(EndCause::AccessLost { since: 7 });
+    for (source, cause, words) in [
+        (
+            MIC,
+            NotOpened(InputProblem::Denied),
+            "Microphone access is off.",
+        ),
+        (
+            SYSTEM,
+            NotOpened(InputProblem::Denied),
+            "System audio access is off.",
+        ),
+        (
+            MIC,
+            NotOpened(InputProblem::NotConnected),
+            "No microphone is connected.",
+        ),
+        (
+            MIC,
+            NotOpened(InputProblem::Failed),
+            "The microphone didn’t open.",
+        ),
+        (MIC, access_lost, "Microphone access was turned off."),
+        (MIC, Ended(EndCause::DeviceGone), "Microphone disconnected."),
+        (MIC, Ended(EndCause::NoCallbacks), "The microphone stopped."),
+        (SYSTEM, Ended(EndCause::DeviceGone), "System audio stopped."),
+    ] {
+        assert_eq!(missing(source, &lost(source, cause)), words, "{cause:?}");
+    }
+    let state = during(Problem::InputMissing { source: MIC });
+    assert_eq!(missing(MIC, &state), "The microphone stopped.");
+}
+
+#[test]
+fn a_start_that_waits_for_access_leads_to_the_right_page() {
+    let mic = "Turnlilt can’t hear the microphone yet. Allow access if macOS asks, or turn it on \
+               in System Settings.";
+    let system = "Turnlilt can’t hear this Mac yet. Allow access if macOS asks, or turn it on in \
+                  System Settings.";
+    for (source, words, fix) in [
+        (MIC, mic, Fix::MicrophoneAccess),
+        (SYSTEM, system, Fix::SystemAudioAccess),
+    ] {
+        let state = preparing(source);
+        let menu = menu(&state, true, now());
+        assert_eq!((menu.problem.as_deref(), menu.detail), (None, Some(words)));
+        assert_eq!(menu.fix, Some(fix));
+        assert!(menu.offers_stop && !menu.offers_dismiss);
+        let shown = panel(&state);
+        assert_eq!(shown.message, Some((Icon::Busy, words.to_owned())));
+        assert_eq!(shown.controls, Controls::Meeting);
+        assert_eq!(glyph(&state), Glyph::default(), "nothing is open");
+    }
+    let mut works = preparing(SYSTEM);
+    works.inputs[1].access = Some(Access::Works);
+    assert_eq!(waiting(&works), None);
+    let mut records = preparing(SYSTEM);
+    records.phase = Phase::Recording;
+    assert_eq!(waiting(&records), None);
+}
+
+#[test]
+fn silence_is_told_after_a_minute_and_is_no_problem() {
+    let clock = Clock {
+        offset: Some(0),
+        twelve_hours: false,
+    };
+    let quiet_for = |ms| MeetingState {
+        silent_since: Some(now() - Duration::from_millis(ms)),
+        ..recording_for(600)
+    };
+    let told = |state: &MeetingState| silence(state, &clock, now());
+    let left = |state: &MeetingState| until_silence(state, now());
+    let short = quiet_for(59_999);
+    assert_eq!(told(&short), None);
+    assert_eq!(left(&short), Some(Duration::from_millis(1)));
+    let long = quiet_for(60_000);
+    let words = "No sound from this Mac since 2:45";
+    assert_eq!(told(&long).as_deref(), Some(words));
+    assert_eq!(left(&long), None);
+    let twelve = Clock {
+        twelve_hours: true,
+        ..clock
+    };
+    let afternoon = silence(&long, &twelve, now()).unwrap();
+    assert!(afternoon.ends_with("2:45 AM"));
+    assert_eq!(told(&recording_for(600)), None);
+    let calm = recording_for(600);
+    assert_eq!(glyph(&long), glyph(&calm));
+    assert_eq!(menu(&long, true, now()), menu(&calm, true, now()));
+
+    let reply = Reply::new("Rollout plan", &[&["Start at 10%."]]);
+    let content = |state: &MeetingState| {
+        let mut shown = panel(state);
+        shown.hint = told(state);
+        Content::new(&reply, shown)
+    };
+    let quiet = content(&long);
+    assert_eq!((quiet.icon, quiet.context.as_str()), (None, words));
+    assert_eq!(quiet.spoken(), "Start at 10%.", "nothing interrupts a call");
+    let mut lost_too = lost(MIC, InputCause::Ended(EndCause::DeviceGone));
+    lost_too.silent_since = long.silent_since;
+    let warning = content(&lost_too);
+    assert_eq!(warning.icon, Some(Icon::Warning));
+    assert!(warning.context.starts_with("Microphone disconnected."));
+}
+
+#[test]
+fn a_broken_core_keeps_the_sign_of_an_open_input() {
+    let mut state = core_state(recording_for(60));
+    state.broken = true;
+    let symbol = |state: &State| shown(state, true, true, &UTC, now()).glyph.symbol;
+    assert_eq!(symbol(&state), Some("exclamationmark.circle"));
+    state.meeting.indicator = false;
+    assert_eq!(symbol(&state), Some("exclamationmark.triangle"));
+}
+
+#[test]
+fn a_broken_core_offers_only_quit() {
+    let Shown { menu, glyph, panel } = broken(false);
+    assert_eq!(
+        menu,
+        Menu {
+            problem: Some("Turnlilt can’t record any more.".into()),
+            detail: Some("Quit and open it again. It then recovers what was saved."),
+            ..Menu::default()
+        }
+    );
+    assert_eq!(glyph.symbol, Some("exclamationmark.triangle"));
+    assert!(!panel.keeps_reply && !panel.microphone);
+    assert_eq!(panel.controls, Controls::Saving);
+    let (sign, words) = panel.message.unwrap();
+    assert_eq!(sign, Icon::Error);
+    assert!(words.starts_with("Turnlilt can’t record any more. Quit"));
+}
+
+#[test]
+fn a_saved_meeting_with_missing_audio_waits_for_the_user() {
+    let state = lacking(OutcomeKind::Saved, vec![part(SYSTEM, 60)]);
+    assert!(!is_complete(state.outcome.as_ref().unwrap()));
+    assert!(menu(&state, false, now()).offers_dismiss);
+}
+
+#[test]
+fn before_a_start_the_menu_says_what_would_be_kept() {
+    let mut state = core_state(nothing());
+    let mut menu = |speech, can_start, keep_audio| {
+        state.speech = speech;
+        state.meeting.can_start = can_start;
+        state.preferences.keep_audio = keep_audio;
+        let menu = shown(&state, false, true, &UTC, now()).menu;
+        (menu.speech.map(|it| (it.words, it.is_warning)), menu.keeps)
+    };
+    let cannot = "Turnlilt can’t transcribe on this Mac right now.";
+    let nothing = " Nothing of a meeting would be kept, because Keep Audio is off.";
+    let kept = Some("The audio will be kept for 7 days.".to_owned());
+    use SpeechState::{Loading, NotWorking, Ready};
+    let loads = Some(("Getting the transcript ready…".to_owned(), false));
+    assert_eq!(menu(Ready, true, KeepAudio::Off), (None, None));
+    assert_eq!(menu(Loading, true, KeepAudio::Off), (loads, None));
+    assert_eq!(menu(NotWorking, false, KeepAudio::Off).0, None);
+    assert_eq!(
+        menu(NotWorking, true, KeepAudio::Days7),
+        (Some((cannot.to_owned(), true)), kept)
+    );
+    assert_eq!(
+        menu(NotWorking, true, KeepAudio::Off),
+        (Some((format!("{cannot}{nothing}"), true)), None)
+    );
+}
+
+#[test]
+fn a_meeting_without_a_transcript_says_so_everywhere_and_goes_on() {
+    let running = |meeting, speech| {
+        let mut state = core_state(meeting);
+        state.speech = speech;
+        state
+    };
+    let show = |state: &State, keeps| shown(state, keeps, true, &UTC, now());
+    let words = "There is no transcript right now. Recording continues.";
+
+    let fails = running(recording_for(600), SpeechState::NotWorking);
+    let kept = show(&fails, true);
+    assert_eq!(
+        kept.panel.message,
+        Some((Icon::Warning, words.to_owned())),
+        "the setting may have changed since the start, so it does not count"
+    );
+    assert!(kept.panel.keeps_reply);
+    assert_eq!(kept.menu.speech.unwrap().words, words);
+    assert_eq!(kept.glyph.symbol, Some("exclamationmark.circle"));
+    assert_eq!(kept.glyph.label, "Turnlilt, recording without a transcript");
+    let lost = show(&fails, false).panel.message.unwrap().1;
+    let end = " What is said now won’t be kept, because Keep Audio is off.";
+    assert_eq!(lost, format!("{words}{end}"));
+
+    let gone = lost_input(MIC);
+    let both = show(&running(gone, SpeechState::NotWorking), true);
+    let message = both.panel.message.unwrap().1;
+    assert!(message.starts_with("Microphone disconnected."));
+    assert!(message.ends_with(words));
+
+    let loads = show(&running(recording_for(5), SpeechState::Loading), true);
+    assert_eq!(loads.panel.message, None);
+    assert_eq!(
+        loads.panel.hint.as_deref(),
+        Some("Getting the transcript ready…")
+    );
+    assert_eq!(loads.glyph.symbol, Some("record.circle"));
+    let saving = show(&running(stopping(), SpeechState::NotWorking), true);
+    assert_eq!(saving.menu.speech, None);
+}
+
+#[test]
+fn audio_that_should_be_there_is_missed() {
+    let mut saved = outcome(OutcomeKind::Saved, 2520);
+    for (audio, more) in [
+        (Audio::Kept, ""),
+        (Audio::NotKept, ""),
+        (Audio::Deleted, ""),
+        (
+            Audio::Partly { missing: MIC },
+            ". Only the audio of others was kept.",
+        ),
+        (
+            Audio::Partly { missing: SYSTEM },
+            ". Only the audio of your voice was kept.",
+        ),
+        (Audio::Unavailable, ". The audio can’t be found."),
+    ] {
+        saved.audio = audio;
+        assert_eq!(is_complete(&saved), more.is_empty());
+        let words = ending(&saved);
+        assert_eq!(words, format!("Saved · 42 min{more}"));
+    }
+    saved.audio = Audio::Partly { missing: MIC };
+    saved.missing = vec![whole(MIC)];
+    let words = ending(&saved);
+    assert_eq!(words, "Saved · 42 min. Your voice wasn’t recorded.");
+}
+
+fn lost_input(source: Source) -> MeetingState {
+    lost(source, InputCause::Ended(EndCause::DeviceGone))
+}
+
+fn core_state(meeting: MeetingState) -> State {
+    let profile = tempfile::tempdir().unwrap();
+    let core = turnlilt_core::Core::open(profile.path()).unwrap();
+    let mut state = State::clone(&core.state());
+    state.meeting = meeting;
+    state
+}
+
 /// Every message that replaces the heading of the panel.
 fn messages() -> Vec<(MeetingState, Icon, String)> {
-    use OutcomeKind::{Incomplete, NotSaved, Saved};
+    use OutcomeKind::{Incomplete, NotSaved, NothingTranscribed, Saved, WordsMissing};
+    let mut audio_kept = ended(WordsMissing, 1862);
+    audio_kept.outcome.as_mut().unwrap().audio = Audio::Kept;
     let may_be = |source| during(Problem::InputMayBeOpen { source });
-    let lost = |source| during(Problem::InputMissing { source });
+    let gone = |source| lost(source, InputCause::Ended(EndCause::DeviceGone));
     let mut long_title = switch_blocked_by(Blocker::PlaceMissing);
     long_title.meeting.as_mut().unwrap().title = LONG.into();
     let ended_but_open = MeetingState {
@@ -135,6 +461,43 @@ fn messages() -> Vec<(MeetingState, Icon, String)> {
         (stopping(), Icon::Busy, "Saving…"),
         (ended(Saved, 2520), Icon::Done, "Saved · 42 min"),
         (ended(Saved, 20), Icon::Done, "Saved · under 1 min"),
+        (
+            audio_kept,
+            warning,
+            "Saved · 31 min. Some words are missing. The audio was kept.",
+        ),
+        (
+            ended(WordsMissing, 1862),
+            warning,
+            "Saved · 31 min. Some words are missing. The audio wasn’t kept.",
+        ),
+        (
+            ended(NothingTranscribed, 1862),
+            warning,
+            "Nothing from this meeting was kept. There is no transcript, and Keep Audio was off.",
+        ),
+        (
+            lacking(Saved, vec![part(MIC, 750)]),
+            warning,
+            "Saved · 42 min. Your voice is missing for 12 min.",
+        ),
+        (
+            lacking(Incomplete, vec![part(MIC, 1), whole(SYSTEM)]),
+            warning,
+            "Stopped at 42:00. Everything before that is saved. Your voice is missing for \
+             under 1 min. Others weren’t recorded.",
+        ),
+        (
+            lacking(WordsMissing, vec![whole(MIC), part(SYSTEM, 60)]),
+            warning,
+            "Saved · 42 min. Some words are missing. The audio wasn’t kept. Your voice wasn’t \
+             recorded. Others are missing for 1 min.",
+        ),
+        (
+            lacking(NotSaved, vec![whole(MIC)]),
+            Icon::Error,
+            "This meeting couldn’t be saved.",
+        ),
         (
             ended(Incomplete, 1862),
             warning,
@@ -151,7 +514,7 @@ fn messages() -> Vec<(MeetingState, Icon, String)> {
             "This meeting couldn’t be saved.",
         ),
         (
-            lost(MIC),
+            gone(MIC),
             warning,
             "Microphone disconnected. Others are still being recorded.",
         ),
@@ -161,7 +524,7 @@ fn messages() -> Vec<(MeetingState, Icon, String)> {
             "The microphone didn’t open. Others are still being recorded.",
         ),
         (
-            lost(SYSTEM),
+            gone(SYSTEM),
             warning,
             "System audio stopped. Your microphone is still being recorded.",
         ),
@@ -348,7 +711,7 @@ fn the_menu_bar_item_speaks_its_state() {
         (
             during(Problem::InputMissing { source: MIC }),
             trouble,
-            "Turnlilt, recording, microphone disconnected",
+            "Turnlilt, recording, the microphone stopped",
         ),
         (
             during(Problem::InputMayBeOpen { source: MIC }),
@@ -379,6 +742,21 @@ fn the_menu_bar_item_speaks_its_state() {
             next_failed("Design Review", denied, OutcomeKind::Saved, 60),
             triangle,
             "Turnlilt, the next meeting did not start",
+        ),
+        (
+            lacking(OutcomeKind::Saved, vec![part(MIC, 60)]),
+            triangle,
+            "Turnlilt, part of a meeting wasn’t recorded",
+        ),
+        (
+            ended(OutcomeKind::NothingTranscribed, 60),
+            triangle,
+            "Turnlilt, nothing from a meeting was kept",
+        ),
+        (
+            ended(OutcomeKind::WordsMissing, 60),
+            triangle,
+            "Turnlilt, some words of a meeting are missing",
         ),
         (
             ended(OutcomeKind::Incomplete, 60),
@@ -438,7 +816,7 @@ fn the_menu_follows_the_meeting() {
     };
     assert_eq!(menu(&stopping(), true, now()), saving);
     let missing = menu(&during(Problem::InputMissing { source: MIC }), true, now());
-    assert_eq!(missing.problem.as_deref(), Some("Microphone disconnected."));
+    assert_eq!(missing.problem.as_deref(), Some("The microphone stopped."));
     assert!(
         !missing.offers_dismiss,
         "it stays true until the meeting ends"
@@ -462,6 +840,12 @@ fn the_menu_follows_the_meeting() {
 fn a_hidden_panel_leaves_the_outcome_to_the_menu() {
     for (kind, words, dismiss, failed) in [
         (OutcomeKind::Saved, "Saved · 31 min", false, false),
+        (
+            OutcomeKind::WordsMissing,
+            "Saved · 31 min. Some words are missing. The audio wasn’t kept.",
+            true,
+            false,
+        ),
         (
             OutcomeKind::Incomplete,
             "Stopped at 31:02. Everything before that is saved.",
@@ -496,6 +880,28 @@ fn a_hidden_panel_leaves_the_outcome_to_the_menu() {
     assert_eq!(next.outcome, None, "the problem already says how it ended");
     let words = "Weekly Sync is saved. Design Review did not start.";
     assert_eq!(next.problem.as_deref(), Some(words));
+    let next = next_failed(
+        "Design Review",
+        Blocker::SetupNotSaved,
+        OutcomeKind::WordsMissing,
+        2520,
+    );
+    let words = "Weekly Sync is saved. Some words are missing. The audio wasn’t kept. \
+                 Design Review did not start.";
+    assert_eq!(menu(&next, false, now()).problem.as_deref(), Some(words));
+    let mut next = next_failed(
+        "Design Review",
+        Blocker::SetupNotSaved,
+        OutcomeKind::Saved,
+        2520,
+    );
+    next.outcome.as_mut().unwrap().missing = vec![whole(SYSTEM)];
+    let words = "Weekly Sync is saved. Others weren’t recorded. Design Review did not start.";
+    assert_eq!(menu(&next, false, now()).problem.as_deref(), Some(words));
+    next.outcome.as_mut().unwrap().kind = OutcomeKind::NothingTranscribed;
+    let words = "Nothing from Weekly Sync was kept. There is no transcript, and Keep Audio was \
+                 off. Design Review did not start.";
+    assert_eq!(menu(&next, false, now()).problem.as_deref(), Some(words));
 }
 
 #[test]
@@ -628,13 +1034,14 @@ fn what_an_earlier_launch_left_is_told_until_a_meeting_runs() {
 
     let mut ui = crate::testing::saved_ui();
     let state = crate::testing::state(&mut ui);
-    assert_eq!(earlier(state), [None, None, None]);
+    assert_eq!(earlier(state), <[_; EARLIER]>::default());
     state.recovered = vec![one];
     state.kept_audio = vec![kept(1)];
     state.undeleted_audio = 1;
+    state.media_problems = 1;
     assert!(earlier(state).iter().all(Option::is_some));
     state.meeting = recording_for(60);
-    assert_eq!(earlier(state), [None, None, None]);
+    assert_eq!(earlier(state), <[_; EARLIER]>::default());
 }
 
 #[test]

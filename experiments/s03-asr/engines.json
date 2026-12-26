@@ -1,0 +1,104 @@
+{
+  "runtime": {
+    "repo": "https://github.com/handy-computer/transcribe.cpp",
+    "tag": "v0.6.0",
+    "commit": "fcdf11ce393741db1bf7a84c9d3b6d74c6684866"
+  },
+  "vad": {
+    "repo": "handy-computer/silero-vad-v6.2-gguf",
+    "revision": "a9b2d61c20ae4ddf3644edb34969e8185a485448",
+    "file": "silero-vad-v6.2-F32.gguf",
+    "bytes": 1241056,
+    "sha256": "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6"
+  },
+  "engines": {
+    "apple": {
+      "kind": "apple",
+      "modules": {
+        "en": "speech",
+        "en-in": "speech",
+        "vi": "dictation",
+        "mixed": "dictation"
+      }
+    },
+    "apple-dictation": {
+      "kind": "apple",
+      "modules": {
+        "en": "dictation",
+        "en-in": "dictation",
+        "vi": "dictation",
+        "mixed": "dictation"
+      }
+    },
+    "nemotron": {
+      "kind": "stream",
+      "languages": {
+        "en": "en-US",
+        "en-in": "en-US",
+        "vi": "vi-VN",
+        "mixed": "auto"
+      },
+      "repo": "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf",
+      "revision": "53ce288f69326b415aeef030cfcb02a08a8096dd",
+      "file": "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
+      "bytes": 751094240,
+      "sha256": "b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c"
+    },
+    "qwen-1.7b": {
+      "kind": "window",
+      "languages": {
+        "en": "en",
+        "en-in": "en",
+        "vi": "vi",
+        "mixed": "auto"
+      },
+      "repo": "handy-computer/Qwen3-ASR-1.7B-gguf",
+      "revision": "0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f",
+      "file": "Qwen3-ASR-1.7B-Q8_0.gguf",
+      "bytes": 2185030624,
+      "sha256": "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7"
+    },
+    "qwen-0.6b": {
+      "kind": "window",
+      "languages": {
+        "en": "en",
+        "en-in": "en",
+        "vi": "vi",
+        "mixed": "auto"
+      },
+      "repo": "handy-computer/Qwen3-ASR-0.6B-gguf",
+      "revision": "7e7c69a577fa2725dfedbe34b5e999336e30a19b",
+      "file": "Qwen3-ASR-0.6B-Q8_0.gguf",
+      "bytes": 850423456,
+      "sha256": "f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8"
+    },
+    "cohere-nano": {
+      "kind": "window",
+      "languages": {
+        "en": "en",
+        "en-in": "en",
+        "vi": "vi",
+        "mixed": "auto"
+      },
+      "repo": "handy-computer/cohere-transcribe-2.0-nano-gguf",
+      "revision": "e964315c3683c5c767418452ccce0819f455ac11",
+      "file": "cohere-transcribe-2.0-nano-Q8_0.gguf",
+      "bytes": 527797280,
+      "sha256": "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"
+    },
+    "whisper-turbo": {
+      "kind": "window",
+      "languages": {
+        "en": "en",
+        "en-in": "en",
+        "vi": "vi",
+        "mixed": "auto"
+      },
+      "repo": "handy-computer/whisper-large-v3-turbo-gguf",
+      "revision": "18ada752005f5fddef499256f9a458d0b37a203a",
+      "file": "whisper-large-v3-turbo-Q8_0.gguf",
+      "bytes": 886381728,
+      "sha256": "257aa7ec9121c22c167d5e2c49e3e76b4ba0e6e27ebc13074eba0a80f8190220"
+    }
+  }
+}

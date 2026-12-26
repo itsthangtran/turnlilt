@@ -1,0 +1,18 @@
+{
+  "voice": {
+    "repo": "handy-computer/silero-vad-v6.2-gguf",
+    "revision": "a9b2d61c20ae4ddf3644edb34969e8185a485448",
+    "file": "silero-vad-v6.2-F32.gguf",
+    "bytes": 1241056,
+    "sha256": "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
+    "license": "MIT"
+  },
+  "speech": {
+    "repo": "handy-computer/cohere-transcribe-2.0-nano-gguf",
+    "revision": "e964315c3683c5c767418452ccce0819f455ac11",
+    "file": "cohere-transcribe-2.0-nano-Q8_0.gguf",
+    "bytes": 527797280,
+    "sha256": "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+    "license": "Apache-2.0"
+  }
+}

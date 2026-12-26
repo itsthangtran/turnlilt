@@ -5,11 +5,12 @@
 //!   cargo test --release -p turnlilt-capture-macos --features measurement --lib -- --nocapture --exact \
 //!     acceptance::acceptance
 //!
-//! The short round and the callback tests also run under Address Sanitizer, which replaces the heap
-//! that one test counts:
+//! The short round and the callback tests also run under Address Sanitizer. It replaces the heap that
+//! one test counts, and it makes page faults all the time, which another one counts:
 //!
 //!   RUSTC_BOOTSTRAP=1 RUSTFLAGS=-Zsanitizer=address cargo test --release \
-//!     --target aarch64-apple-darwin -p turnlilt-capture-macos --lib -- --skip never_uses_the_heap
+//!     --target aarch64-apple-darwin -p turnlilt-capture-macos --lib -- --skip never_uses_the_heap \
+//!     --skip the_ring_is_in_memory
 //!
 //! A round counts only if the Mac was at most 15% busy just before and just after it, and other
 //! processes used at most 15% on average during it.
@@ -95,7 +96,7 @@ impl Source {
     fn start(id: usize, frames: u64, pace: Pace) -> Self {
         let (producer, consumer, gate) = audio_port(RATE).unwrap();
         gate.open();
-        let input = Arc::new(Registration::new(producer).expect("a free slot"));
+        let input = Arc::new(Registration::new(producer, RATE).expect("a free slot"));
         let progress = Arc::new(Progress::default());
         let thread = thread::spawn({
             let (input, progress) = (Arc::clone(&input), Arc::clone(&progress));
@@ -156,11 +157,13 @@ impl Source {
         let cutoff = self.gate.close();
         let took = start.elapsed();
         let begun = self.progress.begun.load(Ordering::SeqCst);
-        while self.done() < begun + 2 {
+        let thread = self.thread.take().unwrap();
+        // A thread that failed ends without more callbacks, and `join` reports it.
+        while self.done() < begun + 2 && !thread.is_finished() {
             thread::yield_now();
         }
         self.progress.finish.store(true, Ordering::SeqCst);
-        let durations = self.thread.take().unwrap().join().unwrap();
+        let durations = thread.join().unwrap();
         self.drain();
         assert_eq!(self.consumer.finished(), Some(cutoff));
         assert_eq!(self.gate.close(), cutoff, "the cutoff is frozen");
@@ -199,7 +202,8 @@ fn call_back(
     progress: &Progress,
 ) -> Vec<Duration> {
     let period = Duration::from_nanos(frames * 1_000_000_000 / u64::from(RATE));
-    clock::make_realtime(period);
+    let is_realtime = clock::make_realtime(period);
+    assert!(is_realtime || matches!(pace, Pace::Fast(_)));
     let mut samples = vec![0.0; frames as usize];
     let mut durations = Vec::with_capacity(if matches!(pace, Pace::Real) {
         100_000
@@ -231,7 +235,7 @@ fn call_back(
         progress.begun.store(index + 1, Ordering::SeqCst);
         let (took, calls) = heap::calls(|| {
             let before = clock::host_time();
-            deliver(input, &mut samples, offset, offset);
+            deliver(input.client(), &mut samples, offset, offset);
             clock::nanoseconds(clock::host_time() - before)
         });
         progress.heap_calls.fetch_add(calls, Ordering::Relaxed);
@@ -438,12 +442,18 @@ fn busy_now() -> f64 {
     busy_since(before)
 }
 
-/// The share of all processors that this process used since it started, times the wall time.
-fn own_seconds() -> f64 {
+/// What this process has used since it started.
+fn usage() -> libc::rusage {
     // SAFETY: plain numbers, for which zero is a valid value, filled by the call below.
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     // SAFETY: the pointer is valid for the call.
     unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut usage) };
+    usage
+}
+
+/// The share of all processors that this process used since it started, times the wall time.
+fn own_seconds() -> f64 {
+    let usage = usage();
     let seconds = |time: libc::timeval| time.tv_sec as f64 + f64::from(time.tv_usec) / 1e6;
     seconds(usage.ru_utime) + seconds(usage.ru_stime)
 }
@@ -499,6 +509,47 @@ fn the_checks_hold_in_a_short_round() {
     println!();
     assert!(round.passed);
     assert_eq!(round.heap_calls, 0);
+}
+
+/// Otherwise the callback waits for the kernel to supply each page of the ring, for the first ten
+/// seconds. An optimized build turns memory that starts as zeros into pages that do not exist yet,
+/// so only such a build can fail this, and a debug build leaves it out. Not `#[ignore]`, because a
+/// complete check accepts no ignored test. A pass counts only from a run of this test on its own, as
+/// in the CI: among other tests a ring may get memory that they used and released, with its pages.
+#[cfg(not(debug_assertions))]
+#[test]
+fn the_ring_is_in_memory_before_the_first_callback() {
+    // Kept, because released memory may come back with its pages.
+    let mut ports = Vec::new();
+    // So small that a full ring uses all records and all samples.
+    let mut samples = [0.5; 64];
+    // Other tests add page faults of their own, but not at the same place in every ring. So the
+    // lowest count of all rings tells, for each 64 batches, whose samples are one page of 16 KB.
+    let mut lowest = [i64::MAX; RING as usize / 64 / 64];
+    for _ in 0..8 {
+        let (producer, consumer, gate) = audio_port(RATE).unwrap();
+        gate.open();
+        let input = Registration::new(producer, RATE).expect("a free slot");
+        for (lowest, page) in lowest.iter_mut().zip(0..) {
+            let before = page_faults();
+            for batch in page * 64..(page + 1) * 64 {
+                deliver(input.client(), &mut samples, batch * 64, 0);
+            }
+            *lowest = (page_faults() - before).min(*lowest);
+        }
+        assert_eq!(gate.close().accepted, lowest.len() as u64 * 64 * 64);
+        input.release_fully();
+        ports.push(consumer);
+    }
+    let faults: i64 = lowest.iter().sum();
+    // Without memory of their own the samples take 117 pages, and the records about 22.
+    assert!(faults < 10, "{faults} page faults");
+}
+
+#[cfg(not(debug_assertions))]
+fn page_faults() -> i64 {
+    let usage = usage();
+    usage.ru_minflt + usage.ru_majflt
 }
 
 /// Behind a feature and not `#[ignore]`, because a complete check accepts no ignored test.

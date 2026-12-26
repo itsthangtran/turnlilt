@@ -9,6 +9,7 @@ const SHOW = 'Show Suggestions';
 const SAMPLE_HEADER = 'Sample Data, Not Recording';
 const SAMPLE = 'Sample Data';
 const START = 'Start Meeting';
+const NOTE = 'Open Note';
 const DISMISS = 'Dismiss';
 const SHARE_QUESTION = 'Show suggestions while you share your screen?';
 const SWITCH_NOW = 'Switch Without Asking';
@@ -16,7 +17,16 @@ const switchItem = (title) => `Switch to ${title}…`;
 const RECORDING = /^Recording · (?:under 1|\d+) min$/;
 const SAVED = /^Saved · (?:under 1|\d+) min$/;
 const KEPT_AUDIO = 'Audio of an earlier recording is still on this Mac without its meeting · under 1 MB.';
-const IDLE_MENU = [SETTINGS, QUIT];
+const FOLDER = 'No Folder';
+const LOADING = 'Getting the transcript ready…';
+const IDLE_MENU = [START, FOLDER, SETTINGS, QUIT];
+const NO_TRANSCRIPT = 'There is no transcript right now. Recording continues. What is said now won’t be kept, because Keep Audio is off.';
+const WORDS_MISSING = /^Saved · (?:under 1|\d+) min\. Some words are missing\. The audio wasn’t kept\.$/;
+// What sample_speech.rs says first, and who says it. The second sentence is whole after six seconds.
+const TALK = [
+  { source: 'system', text: 'Good morning. Shall we start with the budget?' },
+  { source: 'mic', text: 'Yes. Nguyễn Thị Phương Thảo sent the numbers yesterday.' },
+];
 const DEFAULT_MODIFIERS = '⌃⇧⌘  Control-Shift-Command';
 const conflict = (letter) => `⌃⇧⌘${letter} is used by macOS or another app. Choose another shortcut in Settings.`;
 const LOOKS = [['light', ['-NSRequiresAquaSystemAppearance', 'YES']], ['dark', ['-AppleInterfaceStyle', 'Dark']]];
@@ -67,8 +77,11 @@ const keyboard = (title) => ({ do: 'keyboard', title });
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const titles = (items) => items.map((item) => item.title);
 const enabled = (items, title) => items.find((item) => item.title === title)?.enabled;
+/** The titles without the line that goes away once the engine is loaded. */
+const steady = (items) => titles(items).filter((title) => title !== LOADING);
 /** Everything an idle menu shows besides its actions. */
-const notices = (items) => titles(items).filter((title) => !IDLE_MENU.includes(title));
+const notices = (items) => steady(items).filter((title) => ![...IDLE_MENU, NOTE].includes(title));
+const segments = (t, profile) => t.query(profile, 'SELECT source, text FROM segments ORDER BY start_ns, id');
 const inside = (outer, box) => box.x >= outer.x && box.y >= outer.y
   && box.x + box.width <= outer.x + outer.width && box.y + box.height <= outer.y + outer.height;
 const place = ({ x, y }) => ({ x, y });
@@ -84,13 +97,13 @@ function checkProblem(t, id, seen, message) {
 const recordingMenu = (items, toggle, next = 'Design Review') => {
   const [header, recording, ...rest] = titles(items);
   return header === SAMPLE_HEADER && RECORDING.test(recording)
-    && same(rest, [STOP, switchItem(next), toggle, SAMPLE, SETTINGS, QUIT]);
+    && same(rest, [STOP, switchItem(next), toggle, NOTE, SAMPLE, SETTINGS, QUIT]);
 };
 /** Nothing records, and a meeting can start. */
 const canStart = (items) => titles(items).includes(START) && !titles(items).some((title) => title === STOP || RECORDING.test(title));
 
 function checkUsable(t, id, { menu: items, settled }) {
-  t.check(id, settled && same(titles(items), IDLE_MENU) && enabled(items, SETTINGS), 'Settings is usable, and no problem is shown');
+  t.check(id, settled && same(steady(items), IDLE_MENU) && enabled(items, SETTINGS), 'Start and Settings are usable, and no problem is shown');
 }
 
 /** Only the expected windows exist. Counts them too, so a window without a title is not missed. */
@@ -127,15 +140,18 @@ function checkChange(t, prefix, profile, { samples }) {
   t.check(`${prefix}new-after-save`, last.enabled && last.key === 'J' && last.modifiers === DEFAULT_MODIFIERS, 'the new shortcut shows and is usable');
 }
 
+/** Whether the actions would open the real microphone. Only the sample meeting has made-up sound. */
+export const opensMicrophone = (sample, actions) => !sample && actions.some(({ title }) => title === START);
+
 export const JOURNEYS = {
   launch: {
-    summary: 'A new profile opens with an idle menu: no panel, meeting, Stop, window or Dock icon.',
+    summary: 'A new profile opens with an idle menu that can start a meeting: no panel, recording, Stop, window or Dock icon.',
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile);
       const seen = await t.step(app, 'inspect');
       t.check('status-item', seen.statusTitle === 'Turnlilt', 'the menu bar shows Turnlilt');
-      t.check('menu-items', same(titles(seen.menu), IDLE_MENU), 'the menu has Settings and Quit, and nothing else');
+      t.check('menu-items', same(steady(seen.menu), IDLE_MENU), 'the menu has Start, its Folder, Settings and Quit, and nothing else');
       checkUsable(t, 'usable', seen);
       t.check('no-dock-icon', seen.dockIcon === false, 'Turnlilt has no Dock icon');
       checkWindows(t, seen, []);
@@ -214,7 +230,7 @@ export const JOURNEYS = {
       t.check('leaves-by-itself', settled && !gone.panel, 'the panel leaves without a click');
       const seconds = (samples.at(-1).at - shownAt) / 1000;
       t.check('time-to-read', seconds >= 9.5 && seconds < 20, 'it leaves after about ten seconds');
-      t.check('nothing-left', same(titles(gone.menu), [START, 'No Folder', SAMPLE, SETTINGS, QUIT]), 'the menu says nothing about the ended meeting any more');
+      t.check('nothing-left', same(steady(gone.menu), [START, FOLDER, NOTE, SAMPLE, SETTINGS, QUIT]), 'the menu only offers the note of the ended meeting');
       checkInactive(t, seen);
       await t.quit(app);
       const saved = t.query(profile, 'SELECT count(*) AS sessions FROM sessions');
@@ -402,13 +418,82 @@ export const JOURNEYS = {
       const { menu: items } = await t.step(again, 'inspect');
       const told = notices(items);
       t.check('cut-off-told', /^An earlier meeting stopped at \d:\d\d\. Everything before that is saved\.$/.test(told[0]), 'the menu says when the meeting was cut off');
+      t.check('note-offered', enabled(items, NOTE) === true, 'the menu offers the note of that meeting');
       t.check('audio-told', same(told.slice(1), [KEPT_AUDIO]), `the menu says "${KEPT_AUDIO}"`);
       t.check('not-actions', told.every((title) => enabled(items, title) === false) && enabled(items, SETTINGS), 'neither is offered as an action, and Settings works');
       await t.quit(again);
       const last = t.launch(profile);
       t.check('told-once', same(notices((await t.step(last, 'inspect')).menu), [KEPT_AUDIO]), 'only the audio is named again');
       await t.quit(last);
+      t.check('words-kept', segments(t, profile)[0]?.text === TALK[0].text, 'the store holds what was said before the crash');
       t.check('audio-kept', t.exists(audio), 'the audio is still there');
+    },
+  },
+
+  'speech-ready': {
+    summary: 'The engine and the model in the app start before a meeting, and end with the app.',
+    async run(t) {
+      const app = t.launch(t.profile('profile'));
+      await t.step(app, 'inspect'); // opening the menu loads the engine
+      let items;
+      for (let tries = 0; tries < 20; tries += 1) {
+        ({ before: { menu: items } } = await t.act(app));
+        if (!titles(items).includes(LOADING)) break;
+        await t.wait(2);
+      }
+      t.check('engine-works', same(titles(items), IDLE_MENU), 'the transcript is ready, and nothing says that it cannot work');
+      t.check('own-process', t.engines(app).length === 1, 'the engine runs in one process of its own');
+      const engine = t.engines(app);
+      await t.quit(app);
+      await t.wait(2);
+      t.check('engine-ended', !t.anyRuns(engine), 'the engine ends with the app');
+    },
+  },
+
+  'transcript-kept': {
+    summary: 'The words of a meeting are saved, and its note opens during the meeting and after a restart.',
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      await t.act(app, menu(HIDE), menu(NOTE));
+      const during = await t.step(app, 'inspect');
+      t.check('opens-during', during.windows.length === 1 && during.windows[0].layer === 0, 'the note is the only window, and an ordinary one');
+      await t.wait(7);
+      const seen = await t.act(app, menu(STOP));
+      t.check('saved', titles(seen.now.menu).some((title) => SAVED.test(title)), 'the menu says that the meeting is saved and names nothing that is missing');
+      await t.quit(app);
+      t.check('words-stored', same(segments(t, profile).slice(0, 2), TALK), 'the store holds the words of both sides in order');
+      const again = t.launch(profile);
+      const later = await t.step(again, 'inspect');
+      t.check('offered-later', same(steady(later.menu), [START, FOLDER, NOTE, SETTINGS, QUIT]), 'after a restart the menu offers the note');
+      await t.act(again, menu(NOTE));
+      const open = await t.step(again, 'inspect');
+      t.check('opens-later', open.windows.length === 1 && open.windows[0].layer === 0, 'the note opens after a restart');
+      await t.quit(again);
+    },
+  },
+
+  'transcript-gap': {
+    summary: 'When the engine fails during a meeting, the menu says so until it works again, and the end names the missing words.',
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const broken = await t.act(app, menu(HIDE), menu('Break Transcript'), waitFor(NO_TRANSCRIPT));
+      const { menu: items } = broken.now;
+      t.check('outage-told', titles(items).includes(NO_TRANSCRIPT) && enabled(items, NO_TRANSCRIPT) === false, `the menu says "${NO_TRANSCRIPT}"`);
+      t.check('still-records', titles(items).includes(STOP) && titles(items).some((title) => RECORDING.test(title)), 'the meeting goes on');
+      await t.wait(3);
+      await t.act(app, menu('Repair Transcript'));
+      await t.wait(2);
+      const repaired = await t.act(app);
+      t.check('repair-seen', recordingMenu(repaired.before.menu, SHOW), 'the message is gone once the engine works');
+      const ended = await t.act(app, menu(STOP));
+      t.check('end-names-loss', titles(ended.now.menu).some((title) => WORDS_MISSING.test(title)), 'the end says that words are missing and that no audio was kept');
+      const dismissed = await t.act(app, menu(DISMISS));
+      t.check('dismissed', !titles(dismissed.now.menu).some((title) => WORDS_MISSING.test(title)), 'Dismiss removes the message');
+      await t.quit(app);
+      const gaps = t.query(profile, 'SELECT count(DISTINCT source) AS sources, count(*) AS gaps FROM transcript_gaps');
+      t.check('gaps-stored', same(gaps, [{ sources: 2, gaps: 2 }]), 'the note keeps one gap for each side');
     },
   },
 
@@ -426,6 +511,30 @@ export const JOURNEYS = {
 
   // Everything below needs an unlocked screen: behind the lock macOS hides what is in a window from
   // Turnlilt Verify, and no app can have the keyboard.
+
+  'read-the-note': {
+    summary: 'The note shows who said what while it is said, never starts on Stop, and reads the same after a restart.',
+    unlocked: true,
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      await t.wait(7);
+      const live = await t.act(app, menu(NOTE), activate, { do: 'captureNote', title: 'live' });
+      const { note } = live.now;
+      const shows = (texts) => TALK.every(({ text }) => texts.includes(text));
+      t.check('speakers', ['You', 'Others'].every((name) => note?.texts.includes(name)), 'the note names both sides');
+      t.check('words', shows(note.texts), 'the note shows what was said');
+      t.check('offers-stop', note.buttons.includes(STOP), 'the note offers Stop');
+      t.check('stop-not-focused', note.focused !== STOP, 'no key can stop the meeting before the user moves to Stop');
+      await t.act(app, menu(STOP));
+      await t.quit(app);
+      const again = t.launch(profile);
+      const later = await t.act(again, menu(NOTE), { do: 'captureNote', title: 'later' });
+      t.check('same-words', shows(later.now.note?.texts ?? []), 'the note shows the same words after a restart');
+      t.check('no-stop', !later.now.note.buttons.includes(STOP), 'nothing is left to stop');
+      await t.quit(again);
+    },
+  },
 
   'panel-controls': {
     summary: 'VoiceOver finds Hide and Stop in the panel, focus reveals them, and both work.',
@@ -709,6 +818,11 @@ export const FAULTS = {
   'damaged-store-replaced': { journey: 'profile-unreadable', check: 'error-shown' },
   'shared-profile': { journey: 'profile-in-use', check: 'in-use-shown' },
   'silent-cut-off': { journey: 'cut-off-meeting', check: 'cut-off-told' },
+  'missing-model': { journey: 'speech-ready', check: 'engine-works' },
+  'note-only-now': { journey: 'transcript-kept', check: 'offered-later' },
+  'unspoken-outage': { journey: 'transcript-gap', check: 'outage-told' },
+  'unspoken-loss': { journey: 'transcript-gap', check: 'end-names-loss' },
+  'unnamed-speakers': { journey: 'read-the-note', check: 'speakers' },
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
   'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
   'unread-sentence': { journey: 'readable-samples', check: 'light-three-complete' },

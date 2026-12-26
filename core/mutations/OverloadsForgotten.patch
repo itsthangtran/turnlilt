@@ -1,0 +1,14 @@
+Property: IndicatorIsHonest
+The overload count of an input that closed is lost.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -483,7 +483,7 @@
+                 let waiting = [Handle::Closing(operation), Handle::Unconfirmed(operation)];
+                 if let Some(input) = self.input(waiting) {
+                     input.handle = Handle::Closed;
+-                    input.overloads = overloads;
++                    let _ = overloads;
+                 }
+             }
+             Event::Access {

@@ -3,10 +3,10 @@ The app never quits when an input does not answer.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -942,7 +942,7 @@
-         };
+@@ -1056,7 +1056,7 @@
          let end = session.capture.as_ref().and_then(|c| c.end.as_ref());
-         let saved = session.stage == Stage::Ended || end.is_some_and(|e| e.drain_deadline_passed);
+         let overdue = end.is_some_and(|e| e.drain_deadline_passed) && !session.awaits_words();
+         let saved = session.stage == Stage::Ended || overdue;
 -        saved && !self.inputs().any(|input| input.handle.in_use())
 +        saved && self.inputs().all(|input| input.handle.resolved())
      }

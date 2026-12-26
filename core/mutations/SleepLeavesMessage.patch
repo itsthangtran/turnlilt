@@ -3,12 +3,12 @@ Sleep during a switch check reports that the next meeting did not start.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -424,8 +424,6 @@
+@@ -449,8 +449,6 @@
              }
              Event::Acknowledge { revision } => self.acknowledge(revision),
              Event::Sleep => {
 -                // Cancelled as by Stop, not dropped because the meeting ended by a fault.
 -                self.switch = None;
                  for source in Source::ALL {
-                     self.lose_input(self.last_generation, source, EndReason::Slept, now, gates);
-                 }
+                     self.lose_input(
+                         self.last_generation,

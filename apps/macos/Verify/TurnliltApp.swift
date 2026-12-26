@@ -55,6 +55,14 @@ struct Settings: Codable, Equatable {
     var texts: [String]
 }
 
+struct Note: Codable, Equatable {
+    /// Every text that VoiceOver reads, in order.
+    var texts: [String]
+    var buttons: [String]
+    /// The name of what has the keyboard focus in Turnlilt.
+    var focused: String?
+}
+
 struct Snapshot: Codable, Equatable {
     /// The menu items that show, without separators. Items of the sample menu are left out.
     var menu: [Item]
@@ -62,6 +70,8 @@ struct Snapshot: Codable, Equatable {
     var warning: Warning?
     /// Nil also while the screen is locked.
     var settings: Settings?
+    /// Nil also while the screen is locked.
+    var note: Note?
     /// Whether Turnlilt is the active app.
     var active: Bool
 }
@@ -94,6 +104,7 @@ struct TurnliltApp {
     private let application: AXUIElement
     private static let panelTitle = "Suggestions"
     private static let settingsTitle = "Turnlilt Settings"
+    private static let noteTitle = "Meeting Note"
     static let settingsItem = "Settings…"
     static let quitItem = "Quit Turnlilt"
 
@@ -335,13 +346,21 @@ struct TurnliltApp {
             texts: try elements(in: window, role: kAXStaticTextRole).map { try text($0, kAXValueAttribute) })
     }
 
+    private func note() throws -> Note? {
+        guard let window = try window(Self.noteTitle) else { return nil }
+        let focused = try attribute(application, kAXFocusedUIElementAttribute)
+        return Note(texts: try elements(in: window, role: kAXStaticTextRole).map { try text($0, kAXValueAttribute) },
+            buttons: try elements(in: window, role: kAXButtonRole).map(name),
+            focused: try focused.map { try name($0 as! AXUIElement) }) // The attribute's only type is an element.
+    }
+
     func snapshot() throws -> Snapshot {
         try whole {
             // An app without windows has none that macOS hides, so the list alone would call a locked
             // screen readable, and a panel that appears during this snapshot would then end the step.
             let readable = try !Step.isLocked() && readableWindows() != nil
             return Snapshot(menu: try items(), panel: try panel(readable: readable), warning: try warning(readable: readable),
-                settings: readable ? try settings() : nil, active: isActive)
+                settings: readable ? try settings() : nil, note: readable ? try note() : nil, active: isActive)
         }
     }
 

@@ -1,0 +1,12 @@
+diff --git a/core/crates/turnlilt-core/src/audio/mod.rs b/core/crates/turnlilt-core/src/audio/mod.rs
+--- a/core/crates/turnlilt-core/src/audio/mod.rs
++++ b/core/crates/turnlilt-core/src/audio/mod.rs
+@@ -58,7 +58,7 @@
+     let shared = Arc::new(Shared {
+         word: AtomicU64::new(0),
+         tails: [GapSlot::new(), GapSlot::new()],
+-        samples: (0..frames).map(|_| AtomicU32::new(u32::MAX)).collect(),
++        samples: (0..frames).map(|_| AtomicU32::new(0)).collect(),
+         records: (0..records).map(|_| Record::new()).collect(),
+         read_frames: AtomicU64::new(0),
+         read_records: AtomicU64::new(0),

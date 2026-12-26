@@ -1,0 +1,14 @@
+Property: ResultsStayApart
+Missing audio is shown as missing words.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -833,7 +833,7 @@
+                 SaveResult::Complete => OutcomeKind::Saved,
+                 SaveResult::WordsMissing => OutcomeKind::WordsMissing,
+                 SaveResult::NothingTranscribed => OutcomeKind::NothingTranscribed,
+-                SaveResult::Partial => OutcomeKind::Incomplete,
++                SaveResult::Partial => OutcomeKind::WordsMissing,
+                 SaveResult::Nothing => OutcomeKind::NotSaved,
+             },
+             length,

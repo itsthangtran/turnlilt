@@ -21,7 +21,7 @@ export const CI_ENV = { CARGO_TERM_COLOR: 'never', CARGO_INCREMENTAL: '0', RUST_
 const sum = (numbers) => numbers.reduce((total, number) => total + Number(number), 0);
 
 /** Null when the output has a summary that cannot be read, or lacks one for tests that started. */
-function countCargo(output) {
+function readCargo(output) {
   const started = [...output.matchAll(/^running (\d+) tests?$/gm)];
   const summaries = output.match(/^test result:.*$/gm) ?? [];
   const read = summaries.map((line) =>
@@ -29,14 +29,29 @@ function countCargo(output) {
   if (read.includes(null) || read.length !== started.length) return null;
   const [passed, failed, ignored, measured, filtered] = [1, 2, 3, 4, 5].map((field) => sum(read.map((match) => match[field])));
   if (passed + failed + ignored + measured !== sum(started.map((match) => match[1]))) return null;
-  return { passed, failed, skipped: ignored + filtered };
+  return { passed, failed, ignored, filtered };
+}
+
+function countCargo(output) {
+  const read = readCargo(output);
+  return read && { passed: read.passed, failed: read.failed, skipped: read.ignored + read.filtered };
+}
+
+/** The suites whose command names one test. All others are left out on purpose, and a second one is a mistake. */
+const ONE_TEST = ['ring-memory'];
+
+function countOne(output) {
+  const read = readCargo(output);
+  if (!read || read.passed + read.failed + read.ignored > 1) return null;
+  return { passed: read.passed, failed: read.failed, skipped: read.ignored };
 }
 
 /** The entry for `results` in the manifest. A failed one names the check, as a journey does. */
 export function judge(id, code, output) {
   const { kind, log } = SUITES[id];
   const runsTests = kind !== 'command';
-  const counts = runsTests ? countCargo(output) : {};
+  const count = ONE_TEST.includes(id) ? countOne : countCargo;
+  const counts = runsTests ? count(output) : {};
   const checks = [
     ...(runsTests ? [
       ['summary-readable', counts !== null],
@@ -65,11 +80,17 @@ export const SUITE_FAULTS = {
   'failing-capture-test': { suite: 'capture', check: 'none-failed' },
   'ignored-capture-test': { suite: 'capture', check: 'none-skipped' },
   'no-capture-tests': { suite: 'capture', check: 'tests-ran' },
+  'zeroed-ring': { suite: 'ring-memory', check: 'none-failed' },
   'undocumented-unsafe': { suite: 'capture-lint', check: 'command-succeeded' },
+  'failing-speech-test': { suite: 'speech', check: 'none-failed' },
+  'ignored-speech-test': { suite: 'speech', check: 'none-skipped' },
+  'no-speech-tests': { suite: 'speech', check: 'tests-ran' },
+  'speech-lint-warning': { suite: 'speech-lint', check: 'command-succeeded' },
   'failing-app-test': { suite: 'app', check: 'none-failed' },
   'ignored-app-test': { suite: 'app', check: 'none-skipped' },
   'no-app-tests': { suite: 'app', check: 'tests-ran' },
   'lint-in-app': { suite: 'app-lint', check: 'command-succeeded' },
+  'real-inputs-by-default': { suite: 'app', check: 'none-failed' },
   'network-status-in-app': { suite: 'app-gate', check: 'command-succeeded' },
   'network-call-in-app': { suite: 'app-program', check: 'command-succeeded' },
 };

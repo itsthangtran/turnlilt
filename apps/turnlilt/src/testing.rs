@@ -3,10 +3,10 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rune::tooling::HeadlessStepperConfig;
-use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
+use rune::{App, AppSpec, Cx, El, ElementInfo, Env, HourCycle, Runtime};
 use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::audio::CaptureInput;
 use turnlilt_core::session::{Phase, Source};
@@ -14,8 +14,11 @@ use turnlilt_core::{Core, Platform, State};
 
 use crate::app::{Ui, quits};
 use crate::capture::{OpenCore, open_core};
-use crate::launch::LaunchOptions;
+use crate::controls::load_serif;
+use crate::launch::{LaunchOptions, Sound};
+use crate::note_samples::START;
 use crate::sample;
+use crate::sample_speech::Outage;
 
 pub type View = fn(&Ui, &mut Cx<Ui>) -> El;
 
@@ -49,7 +52,7 @@ pub const LOOKS: [Look; 4] = [
 pub fn ui(profile: &Path) -> Ui {
     Ui::new(LaunchOptions {
         profile: profile.to_owned(),
-        sample_meeting: false,
+        sound: Sound::None,
     })
 }
 
@@ -71,22 +74,32 @@ pub fn saved_ui() -> Ui {
 pub fn recording_core(profile: &Path) -> OpenCore {
     let options = LaunchOptions {
         profile: profile.to_owned(),
-        sample_meeting: true,
+        sound: Sound::MadeUp,
     };
-    record(open_core(&options).unwrap())
+    record(open_core(&options, Outage::default()).unwrap())
 }
 
 fn record(core: OpenCore) -> OpenCore {
+    core.start_meeting(sample::destination(None).setup);
+    until(&core, |state| state.meeting.phase == Phase::Recording);
+    core
+}
+
+/// Waits for a state of the core.
+pub fn until(core: &Core, reached: impl Fn(&State) -> bool) -> Arc<State> {
     let (changed, changes) = mpsc::channel();
-    let subscription = core.on_change(move || {
+    let _subscription = core.on_change(move || {
         let _ = changed.send(());
     });
-    core.start_meeting(sample::destination(None).setup);
-    while core.state().meeting.phase != Phase::Recording {
-        changes.recv_timeout(Duration::from_secs(10)).unwrap();
+    let late = Instant::now() + Duration::from_secs(20); // the levels change all the time
+    loop {
+        let state = core.state();
+        if reached(&state) {
+            return state;
+        }
+        let left = late.saturating_duration_since(Instant::now());
+        changes.recv_timeout(left).expect("the state in time");
     }
-    drop(subscription);
-    core
 }
 
 /// Answers for the two inputs of the first meeting only.
@@ -96,6 +109,8 @@ struct FirstMeeting(AtomicUsize);
 struct NeverAnswers;
 
 impl CaptureInput for NeverAnswers {
+    fn look(&mut self) {}
+
     fn check(&mut self) {}
     fn open(&mut self) {}
     fn close(&mut self) {}
@@ -126,7 +141,7 @@ pub fn app_with_a_slow_switch(profile: &Path) -> Runtime<Ui> {
     app(record(core.unwrap().into()))
 }
 
-fn app(core: OpenCore) -> Runtime<Ui> {
+pub fn app(core: OpenCore) -> Runtime<Ui> {
     let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| rune::el());
     let mut app = quits(App::new(spec)).headless_runtime((100.0, 100.0), Env::default());
     app.state.core = Some(core);
@@ -147,6 +162,8 @@ pub fn settle(window: &mut Runtime<Ui>) {
 pub fn window(ui: Ui, view: View, size: (f32, f32), look: Look) -> Runtime<Ui> {
     let mut window = Runtime::new(ui, view, size, Env::new(look.dark, 2.0));
     window.set_system_increased_contrast(look.contrast);
+    window.set_system_hour_cycle(HourCycle::H24); // whatever this Mac uses
+    window.update(|_, tx| load_serif(tx));
     settle(&mut window);
     window
 }
@@ -197,10 +214,11 @@ pub fn picture(name: &str, view: View, size: (f32, f32), make: fn() -> Ui) {
                 ..HeadlessStepperConfig::default()
             })
             .unwrap();
-        let wall = Duration::from_millis(1_797_243_120_000);
+        let wall = Duration::from_millis(START.unsigned_abs() + 12 * 60_000);
         let runtime = stepper.runtime_mut();
         runtime.set_wall_time(UNIX_EPOCH + wall);
         runtime.set_system_increased_contrast(look.contrast);
+        runtime.update(|_, tx| load_serif(tx));
         let mut frame = stepper.step_and_read_rgba().unwrap();
         for _ in 0..40 {
             frame = stepper.step_and_read_rgba().unwrap();

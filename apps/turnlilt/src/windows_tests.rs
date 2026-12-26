@@ -1,17 +1,142 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use rune::{Key, KeyEvent, Runtime};
-use turnlilt_core::session::Phase;
-use turnlilt_core::{PanelEvent, Presentation};
+use turnlilt_capture_macos::{Report, Script};
+use turnlilt_core::audio::CaptureInput;
+use turnlilt_core::session::{Cutoff, Generation, Phase, Source};
+use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechSink};
+use turnlilt_core::{Core, PanelEvent, Platform, Presentation};
 
 use super::*;
-use crate::testing::{focused, recording_app};
+use crate::capture::OpenCore;
+use crate::note::{Content, SpeechState};
+use crate::testing::{app, focused, recording_app, until};
 use crate::{sample, switch_question};
+
+/// Hears one sentence from the microphone. Its end comes only after Stop.
+#[derive(Default)]
+struct OneSentence(Mutex<Option<SpeechSink>>, Mutex<bool>);
+
+impl OneSentence {
+    fn say(&self, event: SpeechEvent) {
+        self.0.lock().unwrap().as_ref().unwrap()(event);
+    }
+
+    fn revise(&self, revision: u32, end_frame: u64, text: &str, is_final: bool) {
+        self.say(SpeechEvent::Revised {
+            source: Source::Microphone,
+            segment: 1,
+            revision,
+            end_frame,
+            text: text.into(),
+            language: None,
+            is_final,
+        });
+    }
+}
+
+impl Speech for OneSentence {
+    fn prepare(&self, answer: SpeechAnswer) {
+        answer(true);
+    }
+
+    fn release(&self) {}
+    fn begin(&self, _: Generation, _: &[(Source, u32)], _: Option<&str>, sink: SpeechSink) {
+        *self.0.lock().unwrap() = Some(sink);
+    }
+
+    fn feed(&self, _: Generation, source: Source, frame: u64, _: bool, samples: &[f32]) {
+        let mut begun = self.1.lock().unwrap();
+        if source == Source::Microphone && !*begun {
+            *begun = true;
+            self.say(SpeechEvent::Opened {
+                source,
+                segment: 1,
+                start_frame: frame,
+            });
+            self.revise(1, frame + samples.len() as u64, "Good", false);
+        }
+    }
+
+    fn end_input(&self, _: Generation, _: Cutoff) {}
+
+    fn stop(&self, _: Generation, cutoffs: &[Cutoff], _: Duration) {
+        for cutoff in cutoffs {
+            if cutoff.source == Source::Microphone {
+                self.revise(2, cutoff.frames, "Good morning.", true);
+            }
+            self.say(SpeechEvent::Heard {
+                source: cutoff.source,
+                through_frame: cutoff.frames,
+            });
+        }
+        self.say(SpeechEvent::Ended { complete: true });
+    }
+}
+
+struct Talking(Arc<OneSentence>);
+
+impl Platform for Talking {
+    fn input(&self, _: Source, report: Report) -> Box<dyn CaptureInput> {
+        let script = Script {
+            tone: Some(440.0),
+            ..Script::default()
+        };
+        turnlilt_capture_macos::synthetic(script, report)
+    }
+
+    fn now(&self) -> u64 {
+        turnlilt_capture_macos::now()
+    }
+
+    fn speech(&self) -> Option<Arc<dyn Speech>> {
+        Some(Arc::clone(&self.0) as Arc<dyn Speech>)
+    }
+}
+
+#[test]
+fn live_words_reach_the_note_and_keep_their_row_when_it_is_saved() {
+    let profile = tempfile::tempdir().unwrap();
+    let platform = Arc::new(Talking(Arc::default()));
+    let opened = OpenCore::from(Core::open_with(profile.path(), platform).unwrap());
+    let core = opened.share();
+    let mut app = app(opened);
+    let speech = |app: &Runtime<Ui>| {
+        let row = app.state.note.rows().last().unwrap().clone();
+        let Content::Speech { text, state } = row.content else {
+            panic!("no speech");
+        };
+        (row.key, text.as_str().to_owned(), state)
+    };
+
+    core.start_meeting(sample::destination(None).setup);
+    until(&core, |state| {
+        let words = state.transcript.as_ref();
+        words.is_some_and(|words| !words.segments.is_empty())
+    });
+    app.update(|ui, tx| ui.refresh(tx));
+    let (key, text, state) = speech(&app);
+    assert_eq!((text.as_str(), state), ("Good", SpeechState::Open));
+
+    core.stop_meeting();
+    let ended = until(&core, |state| state.meeting.outcome.is_some());
+    let note = ended.meeting.outcome.as_ref().unwrap().saved.note;
+    app.update(|ui, tx| {
+        ui.refresh(tx);
+        ui.note.opened(core.note(&note).map(Some));
+    });
+    let saved = (key, "Good morning.".to_owned(), SpeechState::Settled);
+    assert_eq!(speech(&app), saved);
+}
 
 #[test]
 fn space_and_return_in_a_new_window_change_nothing() {
     type Open = fn(&mut Ui, &mut Tx);
     // What opens the window, and what then has the keyboard.
-    let windows: [(Open, &str); 3] = [
+    let windows: [(Open, &str); 4] = [
         (|ui, tx| open(ui, tx, WindowId::Settings), "modifiers"),
+        (|ui, tx| open(ui, tx, WindowId::Note), "transcript"),
         (|ui, tx| ui.panel_event(PanelEvent::Show, tx), "cancel"),
         (
             |ui, tx| switch_question::ask(ui, sample::destination(None), tx),

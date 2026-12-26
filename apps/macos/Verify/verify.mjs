@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { ciChange, hiddenChange, macCommands } from './checkout.mjs';
-import { FAULTS, GROUPS, JOURNEYS } from './journeys.mjs';
+import { FAULTS, GROUPS, JOURNEYS, opensMicrophone } from './journeys.mjs';
 import {
   EnvironmentProblem, Interrupted, LOCK, SESSION, appsInside, capture, handleSignals, must, processes, removeDir,
   removeSession, start, throwIfInterrupted,
@@ -31,7 +31,8 @@ const DRIVER = path.join(PACKAGE, '.build/Turnlilt Verify.app');
 const STAMP = path.join(PACKAGE, '.build/verify-build.json');
 const DRIVER_SOURCES = ['TurnliltApp.swift', 'TurnliltVerify.swift', 'TypingDesk.swift'].map((file) => path.join(VERIFY, file));
 // Everything that decides what the two apps do.
-const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
+// The scripts are those that a build or a suite runs.
+const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'scripts/check-app-dependencies.mjs', 'scripts/fetch-speech-model.mjs', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
 
 const ALL_FAULTS = { ...SUITE_FAULTS, ...FAULTS };
 
@@ -113,7 +114,7 @@ async function build(label, command, args, log, extraEnv) {
 async function removeProducts(root, extraEnv) {
   // Without `--release`, Cargo cleans the debug products only.
   for (const profile of [[], ['--release']]) {
-    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-app'].flatMap((name) => ['-p', name])],
+    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-speech', 'turnlilt-capture-macos', 'turnlilt-app'].flatMap((name) => ['-p', name])],
       { cwd: root, env: { ...process.env, ...extraEnv } }).done;
     throwIfInterrupted();
     if (code !== 0) throw new EnvironmentProblem('cargo clean failed; check Cargo.toml and Cargo.lock');
@@ -182,6 +183,8 @@ function copySource(patch, identity) {
     // Written, not copied: Cargo compares times, so an old time would reuse the last patched core.
     fs.writeFileSync(to, fs.readFileSync(from), { mode: fs.statSync(from).mode });
   }
+  // The speech model, which Git ignores. The build checks its hash and copies it.
+  fs.symlinkSync(path.join(ROOT, '.tools'), path.join(copy, '.tools'));
   if (capture('/usr/bin/git', ['apply', path.join(VERIFY, 'patches', `${patch}.patch`)], { cwd: copy }) === null) {
     throw new EnvironmentProblem(`${patch}.patch no longer applies; update it to match the source`);
   }
@@ -303,6 +306,9 @@ class Journey {
   writeFile(file, text) { fs.writeFileSync(file, text); }
   setWritable(dir, writable) { fs.chmodSync(dir, writable ? 0o755 : 0o555); }
   runningApps() { return appsInside(this.dir); }
+  /** The processes of the speech engine that this app started. */
+  engines(app) { return processes().filter(({ ppid, command }) => ppid === app.pid && command.includes('/Contents/Helpers/')); }
+  anyRuns(engines) { return processes().some(({ id }) => engines.some((engine) => engine.id === id)); }
   /** When the store file last changed, in milliseconds since 1970. */
   savedAt(profile) { return fs.statSync(path.join(profile, STORE)).mtimeMs; }
 
@@ -315,6 +321,7 @@ class Journey {
   launch(profile, { sample = false, args = [] } = {}) {
     const child = start(executable(this.app), ['--profile', profile, ...(sample ? ['--sample-meeting'] : []), ...args]);
     if (!child.pid) throw new EnvironmentProblem('Turnlilt could not be started');
+    child.sample = sample;
     this.apps.push(child);
     return child;
   }
@@ -335,7 +342,10 @@ class Journey {
    * Runs actions and requires each one to settle. `after` has the state after each action, `now`
    * the last of them, and `seen` every state in between, so that a brief one is not missed.
    */
-  async act(app, ...actions) { return this.#acted(await this.#step('act', { pid: app.pid, actions })); }
+  async act(app, ...actions) {
+    if (opensMicrophone(app.sample, actions)) throw new Error('a journey may start only the sample meeting');
+    return this.#acted(await this.#step('act', { pid: app.pid, actions }));
+  }
 
   /** Launches Turnlilt while Turnlilt Verify types in a fullscreen window, then runs actions. */
   async actWhileTyping(profile, ...actions) {

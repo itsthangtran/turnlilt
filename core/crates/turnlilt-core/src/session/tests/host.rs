@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
+use crate::audio::{EndCause, InputProblem};
 use crate::session::*;
 
 pub type InputKey = (Generation, Source);
@@ -68,7 +69,19 @@ pub struct Row {
     pub length: Duration,
     pub committed: BTreeMap<Source, u64>,
     pub write_failed: bool,
+    /// Sources with a gap, as the final save reports them.
+    pub missing: Vec<MissingAudio>,
     commits_ended: bool,
+    /// Whether all words were there when speech ended or the final save was asked for.
+    words: Option<Words>,
+}
+
+/// How much of the speech became text by the end.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Words {
+    All,
+    Part,
+    None,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,6 +90,7 @@ pub enum Timer {
     Open(Source),
     Close(Source),
     Drain,
+    Speech,
     Switch,
 }
 
@@ -94,6 +108,8 @@ pub struct Host {
     jobs: VecDeque<Effect>,
     commit: Option<(Generation, Vec<(Source, u64)>)>,
     pub store_replies: VecDeque<Event>,
+    /// Sessions whose last words are still to come.
+    pub speech: VecDeque<Generation>,
     /// Commits that landed after `EndCommits` as the only data of their session.
     pub only_late_commit: bool,
     /// A commit failed after the coordinator had given up on commits.
@@ -139,19 +155,54 @@ impl Host {
                 }
                 Effect::Prepare { .. }
                 | Effect::Discard { .. }
-                | Effect::RecordingStarted { .. }
-                | Effect::Finalize { .. } => self.jobs.push_back(effect.clone()),
+                | Effect::RecordingStarted { .. } => {
+                    if let Effect::RecordingStarted {
+                        generation,
+                        missing,
+                        ..
+                    } = effect
+                    {
+                        for source in missing {
+                            self.lacks(*generation, *source, true);
+                        }
+                    }
+                    self.jobs.push_back(effect.clone());
+                }
+                Effect::Finalize { generation, .. } => {
+                    self.hear_words(*generation, Words::Part);
+                    self.jobs.push_back(effect.clone());
+                }
                 Effect::EndCommits { generation } => {
                     if let Some(row) = self.row(*generation) {
                         row.commits_ended = true;
                     }
                 }
-                Effect::InputLost { .. }
-                | Effect::Drain { .. }
-                | Effect::Panel(_)
-                | Effect::Publish(_)
-                | Effect::ReadyToQuit => {}
+                Effect::Drain { generation, .. } => self.speech.push_back(*generation),
+                Effect::EndWords { generation } => self.hear_words(*generation, Words::Part),
+                Effect::InputLost {
+                    generation, cutoff, ..
+                } => self.lacks(*generation, cutoff.source, cutoff.frames == 0),
+                Effect::Panel(_) | Effect::Publish(_) | Effect::ReadyToQuit => {}
             }
+        }
+    }
+
+    fn lacks(&mut self, generation: Generation, source: Source, whole: bool) {
+        let length = Duration::from_secs(1);
+        let missing = MissingAudio {
+            source,
+            length,
+            whole,
+        };
+        if let Some(row) = self.row(generation) {
+            row.missing.push(missing);
+        }
+    }
+
+    /// Only the first answer counts.
+    pub fn hear_words(&mut self, generation: Generation, words: Words) {
+        if let Some(row) = self.row(generation) {
+            row.words.get_or_insert(words);
         }
     }
 
@@ -185,7 +236,12 @@ impl Host {
         let Some(Device::Opening(operation)) = self.devices.insert(key, after) else {
             return false;
         };
-        self.device_reply(source, Event::OpenAnswered { operation, opened });
+        let result = if opened {
+            Ok(())
+        } else {
+            Err(InputProblem::Failed)
+        };
+        self.device_reply(source, Event::OpenAnswered { operation, result });
         true
     }
 
@@ -196,7 +252,14 @@ impl Host {
         let Some(Device::Closing(operation)) = self.devices.insert(key, Device::Off) else {
             return false;
         };
-        self.device_reply(source, Event::Closed { operation });
+        let overloads = 1;
+        self.device_reply(
+            source,
+            Event::Closed {
+                operation,
+                overloads,
+            },
+        );
         true
     }
 
@@ -205,7 +268,15 @@ impl Host {
         let Some((generation, _)) = self.device(source, |device| device == Device::Open) else {
             return false;
         };
-        self.device_reply(source, Event::InputEnded { generation, source });
+        let cause = EndCause::DeviceGone;
+        self.device_reply(
+            source,
+            Event::InputEnded {
+                generation,
+                source,
+                cause,
+            },
+        );
         true
     }
 
@@ -332,7 +403,11 @@ impl Host {
                 let committed = |source| row.committed.get(&source).copied().unwrap_or(0);
                 let all = cutoffs.iter().all(|c| committed(c.source) == c.frames);
                 let result = if complete && all && works && !row.write_failed {
-                    SaveResult::Complete
+                    match row.words {
+                        Some(Words::All) => SaveResult::Complete,
+                        Some(Words::None) => SaveResult::NothingTranscribed,
+                        _ => SaveResult::WordsMissing,
+                    }
                 } else if row.committed.values().any(|frames| *frames > 0) {
                     SaveResult::Partial
                 } else {
@@ -342,10 +417,13 @@ impl Host {
                 let length =
                     Duration::from_secs(row.committed.values().copied().max().unwrap_or(0));
                 row.length = length;
+                let missing = row.missing.clone();
                 self.store_replies.push_back(Event::Finalized {
                     operation,
                     result,
                     length,
+                    audio: KeptAudio::NotKept,
+                    missing,
                 });
             }
             _ => {}
@@ -383,7 +461,9 @@ impl Host {
             length: Duration::ZERO,
             committed: BTreeMap::new(),
             write_failed: false,
+            missing: Vec::new(),
             commits_ended: false,
+            words: None,
         });
         Ok(saved)
     }
@@ -406,5 +486,18 @@ fn timer(operation: OperationId, effects: &[Effect]) -> Timer {
         } if *id == operation => Some(Timer::Close(*source)),
         _ => None,
     });
-    kind.unwrap_or(Timer::Drain)
+    let drains = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Drain { .. }));
+    let mut own = effects.iter().filter_map(|effect| match effect {
+        Effect::SetDeadline { operation, .. } => Some(*operation),
+        _ => None,
+    });
+    // The end of a capture sets the drain deadline and then the one for speech.
+    let last = own.next_back() == Some(operation);
+    kind.unwrap_or(if drains && last {
+        Timer::Speech
+    } else {
+        Timer::Drain
+    })
 }

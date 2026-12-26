@@ -3,10 +3,10 @@ An input that opens after Stop is kept open.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -624,11 +624,6 @@
+@@ -709,11 +709,6 @@
      }
  
-     fn open_answered(&mut self, operation: OperationId, opened: bool) {
+     fn open_answered(&mut self, operation: OperationId, result: Result<(), InputProblem>) {
 -        let preparing = self
 -            .session
 -            .as_ref()
@@ -15,9 +15,9 @@ An input that opens after Stop is kept open.
          let waiting = [Handle::Opening(operation), Handle::Unanswered(operation)];
          let inputs = self.session.iter_mut().flat_map(|s| &mut s.inputs);
          let mut inputs = inputs.chain(&mut self.earlier);
-@@ -638,7 +633,7 @@
-         if !opened {
+@@ -724,7 +719,7 @@
              input.handle = Handle::Failed;
+             input.cause = Some(InputCause::NotOpened(problem));
              input.gap = Some(InputState::Missing);
 -        } else if input.handle == waiting[0] && preparing == Some(input.generation) {
 +        } else if input.handle == waiting[0] {

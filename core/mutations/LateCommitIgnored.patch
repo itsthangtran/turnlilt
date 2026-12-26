@@ -3,7 +3,7 @@ A commit that landed after the drain deadline does not count in the outcome.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -447,6 +447,7 @@
+@@ -518,6 +518,7 @@
                  through,
              } => {
                  if let Some(session) = self.current(generation)
@@ -11,10 +11,10 @@ A commit that landed after the drain deadline does not count in the outcome.
                      && let Some(input) = session.inputs.iter_mut().find(|i| i.source == source)
                  {
                      input.committed = input.committed.max(through);
-@@ -736,6 +737,9 @@
-             title: session.details.title.clone(),
-             kind: match result {
+@@ -833,6 +834,9 @@
                  SaveResult::Complete => OutcomeKind::Saved,
+                 SaveResult::WordsMissing => OutcomeKind::WordsMissing,
+                 SaveResult::NothingTranscribed => OutcomeKind::NothingTranscribed,
 +                SaveResult::Partial if session.inputs.iter().all(|i| i.committed == 0) => {
 +                    OutcomeKind::NotSaved
 +                }

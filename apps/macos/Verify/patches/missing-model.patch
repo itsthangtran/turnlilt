@@ -1,0 +1,10 @@
+--- a/apps/turnlilt/scripts/build.sh
++++ b/apps/turnlilt/scripts/build.sh
+@@ -21,6 +21,7 @@
+ cp "$cargo_out/release/turnlilt-speech-engine" "$helper"
+ strip -x "$helper"
+ node "$root/scripts/fetch-speech-model.mjs" --into "$app/Contents/Resources/speech" >/dev/null
++rm "$app/Contents/Resources/speech/speech.gguf"
+ cp "$root/apps/turnlilt/Info.plist" "$app/Contents/Info.plist"
+ sign() { codesign --force --options runtime --timestamp=none --sign "${TURNLILT_SIGN_IDENTITY:--}" "$@"; }
+ # From the inside out. Only the app may use the microphone, not the program that runs the model.

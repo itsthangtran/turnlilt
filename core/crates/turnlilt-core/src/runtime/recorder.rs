@@ -5,33 +5,48 @@ use std::collections::{BTreeMap, BinaryHeap};
 use std::mem;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use super::saver::{Done, End, Finalize, Job, Part};
+use super::words::Words;
 use super::{NO_LEVEL, Shared, nanos};
-use crate::audio::{CaptureInput, Consumer, InputEvent, InputProblem};
+use crate::audio::{CaptureInput, Consumer, EndCause, InputEvent};
 use crate::lock;
 use crate::session::{
-    Blocker, Cutoff, Destination, Effect, Event, Generation, Inputs, OperationId, SessionId, Source,
+    Access, Blocker, Cutoff, Destination, Effect, Event, Generation, Inputs, OperationId, Phase,
+    SessionId, Source,
 };
+use crate::speech::{SpeechEvent, SpeechState};
 use crate::store::{KeepAudio, Overflow};
 
 /// How often the rings are read and the microphone level changes while recording.
 const TICK: Duration = Duration::from_millis(50);
-/// How often accepted frames are committed.
+/// How often changed words are shown while they come in.
+const WORDS_INTERVAL: Duration = Duration::from_millis(250);
+/// How often accepted frames are committed, and the words that are final.
 const COMMIT_INTERVAL: Duration = Duration::from_secs(1);
 /// How many seconds of samples may wait in memory for the store. More wait in the ring.
 const WAITING_SECONDS: usize = 2;
 const EXPIRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// How long the speech engine stays loaded after an offer or attempt that recorded nothing. The next
+/// one often follows at once.
+pub(super) const ENGINE_REST: Duration = Duration::from_secs(60);
 
 pub(crate) enum Work {
     Effect(Effect),
     Input(Owner, InputEvent),
+    Speech(Generation, SpeechEvent),
+    /// Whether the engine works, as the answer to the `prepare` with this number.
+    Prepared(u64, bool),
+    /// A meeting is offered to the user, or not any more.
+    Offered(bool),
     Done(Done),
     /// Nothing prepares or records any more.
     Idle,
     /// The Mac woke, or a clock moved.
     Woke,
+    /// The store thread ended by a fault of its own.
+    StoreBroke,
     End,
 }
 
@@ -66,6 +81,7 @@ struct Recording {
     began: u64,
     keeps_audio: bool,
     tracks: Vec<Track>,
+    words: Words,
     last_commit: u64,
     /// The store has not answered the last commit yet.
     committing: bool,
@@ -85,6 +101,8 @@ struct Track {
     ended: bool,
     /// The input ended by itself at this cutoff, and the store does not know yet.
     lost: Option<Cutoff>,
+    /// The input gave only zeros after this moment, because it was no longer allowed.
+    allowed_until: Option<u64>,
 }
 
 pub(crate) struct Recorder {
@@ -96,6 +114,14 @@ pub(crate) struct Recorder {
     destination: Option<Check>,
     keeps_audio: bool,
     recording: Option<Recording>,
+    /// A meeting is offered to the user.
+    offered: bool,
+    /// The engine was told to load, and no session has begun since.
+    prepared: bool,
+    /// When the engine gives its memory back, unless a meeting is offered or started before.
+    rest_at: Option<u64>,
+    /// Counts the calls, so that an old answer does not count.
+    prepares: u64,
     next_expiry: u64,
     samples: Vec<f32>,
 }
@@ -112,31 +138,69 @@ impl Recorder {
             destination: None,
             keeps_audio: false,
             recording: None,
+            offered: false,
+            prepared: false,
+            rest_at: None,
+            prepares: 0,
             next_expiry: now, // at launch
             samples: Vec::new(),
         }
     }
 
-    pub(crate) fn run(mut self, work: &Receiver<Work>) {
+    /// Returns false if the store thread broke.
+    pub(crate) fn run(&mut self, work: &Receiver<Work>) -> bool {
         loop {
-            match work.recv_timeout(self.pause()) {
-                Ok(Work::End) | Err(RecvTimeoutError::Disconnected) => return,
-                Ok(Work::Effect(effect)) => self.perform(effect),
-                Ok(Work::Input(owner, event)) => self.input_event(owner, event),
-                Ok(Work::Done(done)) => self.done(done),
-                Ok(Work::Idle) => self.release_unopened(),
-                Ok(Work::Woke) => self.next_expiry = self.shared.platform.now(),
-                Err(RecvTimeoutError::Timeout) => {}
+            let mut next = match work.recv_timeout(self.pause()) {
+                Err(RecvTimeoutError::Disconnected) => return true,
+                received => received.ok(),
+            };
+            // An answer that came before a deadline counts, also when this thread is late.
+            let now = self.shared.platform.now();
+            while let Some(received) = next {
+                match received {
+                    Work::End => return true,
+                    Work::StoreBroke => return false,
+                    Work::Effect(effect) => self.perform(effect),
+                    Work::Input(owner, event) => self.input_event(owner, event),
+                    Work::Speech(generation, event) => self.hear(generation, event),
+                    Work::Done(done) => self.done(done),
+                    Work::Idle => {
+                        self.release_unopened();
+                        self.prepare_or_release();
+                    }
+                    Work::Prepared(prepare, works) if prepare == self.prepares => {
+                        self.speech_works(works);
+                    }
+                    Work::Prepared(..) => {}
+                    Work::Offered(offered) => {
+                        self.offered = offered;
+                        // It may work by now.
+                        if offered && self.shared.state().speech == SpeechState::NotWorking {
+                            self.prepared = false;
+                        }
+                        self.prepare_or_release();
+                    }
+                    Work::Woke => self.next_expiry = now,
+                }
+                next = work.try_recv().ok();
             }
-            self.pass_time();
+            self.pass_time(now);
             self.read();
+            self.show_words();
         }
+    }
+
+    /// Closes every input by dropping it. Returns those that were asked to open.
+    pub(crate) fn give_up(self) -> Vec<(Generation, Source)> {
+        let opened = |(key, input): (_, Input)| input.open.map(|_| key);
+        self.inputs.into_iter().filter_map(opened).collect()
     }
 
     /// Until the next deadline, expiry or tick.
     fn pause(&self) -> Duration {
         let deadline = self.timers.peek().map(|Reverse((at, _))| *at);
-        let next = deadline.map_or(self.next_expiry, |at| at.min(self.next_expiry));
+        let next = [deadline, self.rest_at].into_iter().flatten();
+        let next = next.fold(self.next_expiry, u64::min);
         let pause = Duration::from_nanos(next.saturating_sub(self.shared.platform.now()));
         if self.recording.is_some() {
             pause.min(TICK)
@@ -145,13 +209,19 @@ impl Recorder {
         }
     }
 
-    fn pass_time(&mut self) {
-        let now = self.shared.platform.now();
+    fn pass_time(&mut self, now: u64) {
         while let Some(Reverse((at, operation))) = self.timers.peek().copied()
             && at <= now
         {
             self.timers.pop();
             self.shared.apply(Event::Deadline { operation });
+        }
+        if self.rest_at.is_some_and(|at| at <= now) {
+            self.rest_at = None;
+            self.prepared = false;
+            if let Some(speech) = &self.shared.speech {
+                speech.release();
+            }
         }
         if self.next_expiry <= now {
             self.next_expiry = now + nanos(EXPIRY_INTERVAL);
@@ -172,6 +242,7 @@ impl Recorder {
                 inputs,
             } => {
                 self.release_unopened();
+                self.prepare();
                 self.check = Some((generation, Check::new(operation, inputs)));
                 self.check_next();
             }
@@ -208,13 +279,12 @@ impl Recorder {
             }
             Effect::Prepare {
                 operation,
-                generation,
                 note,
                 switched,
                 setup,
+                ..
             } => self.send(Job::Prepare {
                 operation,
-                generation,
                 note,
                 switched,
                 setup,
@@ -225,8 +295,8 @@ impl Recorder {
                 generation,
                 session,
                 at,
-                ..
-            } => self.begin(generation, session, at),
+                missing,
+            } => self.begin(generation, session, at, &missing),
             Effect::InputLost { cutoff, .. } => {
                 if let Some(recording) = &mut self.recording
                     && let Some(track) = recording.track(cutoff.source)
@@ -235,18 +305,27 @@ impl Recorder {
                 }
             }
             Effect::Drain {
+                generation,
                 cutoffs,
                 ended_at,
                 reason,
                 ..
             } => {
+                let mut ended = false;
                 if let Some(recording) = &mut self.recording {
+                    recording.words.stop(&cutoffs, reason.speech_deadline());
+                    ended = recording.words.ended;
                     recording.draining = true;
                     recording.end = Some(End {
                         cutoffs,
                         at: ended_at,
                         reason,
                     });
+                }
+                // The gates are closed, so this finds the last gap. The final save may come next.
+                self.read();
+                if ended {
+                    self.shared.apply(Event::SpeechEnded { generation });
                 }
             }
             Effect::Finalize {
@@ -258,14 +337,18 @@ impl Recorder {
                 ended_at,
                 reason,
             } => {
-                let mut tails = Vec::new();
+                let (mut tails, mut words) = (Vec::new(), Vec::new());
                 if let Some(mut recording) = self.recording.take() {
                     self.shared.set_level(NO_LEVEL);
                     for track in &mut recording.tracks {
                         if let Some(cutoff) = track.lost.take() {
-                            self.send(end_input(generation, session, cutoff, &track.part));
+                            let gap = track.gap_from(cutoff, recording.began);
+                            self.send(end_input(generation, session, cutoff, gap));
                         }
                     }
+                    let committed = |track: &Track| (track.part.source, track.committed);
+                    let committed: Vec<_> = recording.tracks.iter().map(committed).collect();
+                    words = recording.words.last(&committed);
                     let only_gaps = |track: &Track| {
                         track.part.frame == track.committed && !track.part.overflows.is_empty()
                     };
@@ -282,13 +365,69 @@ impl Recorder {
                         reason,
                     },
                     tails,
+                    words,
                 }));
+            }
+            Effect::EndWords { generation } => {
+                if let Some(recording) = self.recording_of(generation) {
+                    recording.words.close();
+                }
             }
             // Performed where the event was applied.
             Effect::EndCommits { .. }
             | Effect::Panel(_)
             | Effect::Publish(_)
             | Effect::ReadyToQuit => {}
+        }
+    }
+
+    // The engine
+
+    fn prepare(&mut self) {
+        let Some(speech) = &self.shared.speech else {
+            return;
+        };
+        let ready = self.prepared && self.shared.state().speech == SpeechState::Ready;
+        self.prepared = true;
+        self.rest_at = None;
+        self.prepares += 1;
+        let (work, prepare) = (self.shared.work.clone(), self.prepares);
+        speech.prepare(Box::new(move |works| {
+            let _ = work.send(Work::Prepared(prepare, works));
+        }));
+        if !ready {
+            self.show_speech(SpeechState::Loading);
+        }
+    }
+
+    /// While nothing prepares or records, the engine is loaded only for an offered meeting. After a
+    /// session it gives its memory back by itself.
+    fn prepare_or_release(&mut self) {
+        let state = self.shared.state();
+        if state.meeting.phase != Phase::Idle {
+            return;
+        }
+        if self.offered && state.meeting.can_start {
+            self.rest_at = None;
+            if !self.prepared {
+                self.prepare();
+            }
+        } else if self.prepared && self.rest_at.is_none() {
+            self.rest_at = Some(self.shared.platform.now() + nanos(ENGINE_REST));
+        }
+    }
+
+    fn speech_works(&self, works: bool) {
+        self.show_speech(if works {
+            SpeechState::Ready
+        } else {
+            SpeechState::NotWorking
+        });
+    }
+
+    fn show_speech(&self, speech: SpeechState) {
+        if self.shared.state().speech != speech {
+            self.shared.change(|state| state.speech = speech);
         }
     }
 
@@ -346,7 +485,8 @@ impl Recorder {
                 .apply(Event::DestinationChecked { operation, result });
         };
         let mut device = self.create(Owner::Destination(operation, source));
-        device.check();
+        // The current meeting still records, and the start of the next one checks again.
+        device.look();
         if let Some(check) = &mut self.destination {
             check.input = Some(device);
         }
@@ -366,7 +506,7 @@ impl Recorder {
                         return self.check_next_of_destination();
                     };
                     self.destination = None;
-                    let result = Err(blocker(problem, source));
+                    let result = Err(Blocker::new(problem, source));
                     self.shared
                         .apply(Event::DestinationChecked { operation, result });
                 }
@@ -375,16 +515,40 @@ impl Recorder {
         };
         let key = (generation, source);
         match event {
+            InputEvent::NeedsAccess => self.shared.apply(Event::Access {
+                generation,
+                source,
+                access: Access::Needed,
+            }),
+            InputEvent::Silent { since } => {
+                let (now, wall) = (self.shared.platform.now(), self.shared.platform.wall());
+                let since = since.and_then(|since| {
+                    wall.checked_sub(Duration::from_nanos(now.saturating_sub(since)))
+                });
+                self.shared.apply(Event::Silent {
+                    generation,
+                    source,
+                    since,
+                });
+            }
             InputEvent::Checked(result) => {
                 if let Some((current, check)) = &self.check
                     && *current == generation
                 {
-                    let Err(problem) = result else {
-                        return self.check_next();
+                    let problem = match result {
+                        Ok(access) => {
+                            self.shared.apply(Event::Access {
+                                generation,
+                                source,
+                                access: access.into(),
+                            });
+                            return self.check_next();
+                        }
+                        Err(problem) => problem,
                     };
                     let operation = check.operation;
                     self.check = None;
-                    let result = Err(blocker(problem, source));
+                    let result = Err(Blocker::new(problem, source));
                     self.shared
                         .apply(Event::InputsChecked { operation, result });
                 }
@@ -399,25 +563,40 @@ impl Recorder {
                 {
                     input.ring = Some((consumer, rate));
                     lock(&self.shared.machine).gates.gates.insert(key, gate);
-                    let opened = true;
-                    self.shared.apply(Event::OpenAnswered { operation, opened });
+                    let result = Ok(());
+                    self.shared.apply(Event::OpenAnswered { operation, result });
                 }
             }
-            InputEvent::NotOpened(_) => {
+            InputEvent::NotOpened(problem) => {
                 if let Some(input) = self.inputs.remove(&key)
                     && let Some(operation) = input.open
                 {
-                    let opened = false;
-                    self.shared.apply(Event::OpenAnswered { operation, opened });
+                    let result = Err(problem);
+                    self.shared.apply(Event::OpenAnswered { operation, result });
                 }
             }
-            InputEvent::Ended(_) => self.shared.apply(Event::InputEnded { generation, source }),
-            InputEvent::Closed { .. } => {
+            InputEvent::Ended(cause) => {
+                if let EndCause::AccessLost { since } = cause
+                    && let Some(recording) = self.recording_of(generation)
+                    && let Some(track) = recording.track(source)
+                {
+                    track.allowed_until = Some(since);
+                }
+                self.shared.apply(Event::InputEnded {
+                    generation,
+                    source,
+                    cause,
+                });
+            }
+            InputEvent::Closed { overloads } => {
                 if let Some(input) = self.inputs.remove(&key) {
                     // One that opened too late never had its gate opened or closed.
                     lock(&self.shared.machine).gates.gates.remove(&key);
                     if let Some(operation) = input.close {
-                        self.shared.apply(Event::Closed { operation });
+                        self.shared.apply(Event::Closed {
+                            operation,
+                            overloads,
+                        });
                     }
                 }
             }
@@ -428,27 +607,23 @@ impl Recorder {
 
     fn done(&mut self, done: Done) {
         match done {
-            Done::Prepared {
-                operation,
-                generation,
-                result,
-            } => {
-                if generation == self.shared.state().meeting.generation {
-                    let kept = result.is_ok_and(|(_, keep_audio)| keep_audio != KeepAudio::Off);
-                    self.keeps_audio = kept;
-                }
+            Done::Prepared { operation, result } => {
+                // The store answers in order, so that of the newest attempt comes last.
+                self.keeps_audio = result.is_ok_and(|(_, keep_audio)| keep_audio != KeepAudio::Off);
                 let result = result.map(|(saved, _)| saved);
                 self.shared.apply(Event::Prepared { operation, result });
             }
             Done::Committed { generation, parts } => {
+                if let Some(recording) = self.recording_of(generation) {
+                    recording.committing = false;
+                }
                 for part in parts {
                     let (source, through) = (part.source, part.frame);
-                    if let Some(recording) = self.recording_of(generation) {
-                        recording.committing = false;
-                        if let Some(track) = recording.track(source) {
-                            track.committed = through;
-                            track.reuse(part.samples);
-                        }
+                    if let Some(recording) = self.recording_of(generation)
+                        && let Some(track) = recording.track(source)
+                    {
+                        track.committed = through;
+                        track.reuse(part.samples);
                     }
                     self.shared.apply(Event::Committed {
                         generation,
@@ -464,10 +639,14 @@ impl Recorder {
                 operation,
                 result,
                 length,
+                audio,
+                missing,
             } => self.shared.apply(Event::Finalized {
                 operation,
                 result,
                 length,
+                audio,
+                missing,
             }),
         }
     }
@@ -478,9 +657,42 @@ impl Recorder {
             .filter(|recording| recording.generation == generation)
     }
 
+    // Words
+
+    fn hear(&mut self, generation: Generation, event: SpeechEvent) {
+        let Some(recording) = self.recording_of(generation) else {
+            return;
+        };
+        if let SpeechEvent::Engine { works } = event {
+            return self.speech_works(works);
+        }
+        let draining = recording.draining;
+        recording.words.hear(event);
+        if recording.words.ended && draining {
+            self.shared.apply(Event::SpeechEnded { generation });
+        }
+    }
+
+    fn show_words(&mut self) {
+        let now = self.shared.platform.now();
+        if let Some(recording) = &mut self.recording
+            && let Some(view) = recording.words.show(now, nanos(WORDS_INTERVAL))
+        {
+            // No outcome shows before this recording is gone.
+            self.shared
+                .change(|state| state.transcript = Some(Arc::new(view)));
+        }
+    }
+
     // Audio
 
-    fn begin(&mut self, generation: Generation, session: SessionId, at: std::time::SystemTime) {
+    fn begin(
+        &mut self,
+        generation: Generation,
+        session: SessionId,
+        at: SystemTime,
+        missing: &[Source],
+    ) {
         let (_, began) = lock(&self.shared.machine).gates.began;
         let tracks: Vec<_> = Source::ALL
             .into_iter()
@@ -490,10 +702,18 @@ impl Recorder {
                 Some(Track::new(source, consumer, rate))
             })
             .collect();
+        let opened: Vec<_> = tracks.iter().map(|t| (t.part.source, t.rate)).collect();
+        let work = self.shared.work.clone();
+        let sink = Box::new(move |event| {
+            let _ = work.send(Work::Speech(generation, event));
+        });
+        let speech = self.shared.speech.clone();
+        let words = Words::begin(speech, generation, &opened, missing, sink);
+        self.prepared = false;
         self.send(Job::Begin {
             generation,
             session,
-            opened: tracks.iter().map(|t| (t.part.source, t.rate)).collect(),
+            opened,
             at,
         });
         self.recording = Some(Recording {
@@ -502,6 +722,7 @@ impl Recorder {
             began,
             keeps_audio: self.keeps_audio,
             tracks,
+            words,
             last_commit: began,
             committing: false,
             draining: false,
@@ -516,7 +737,12 @@ impl Recorder {
         };
         let mut level = None;
         for track in &mut recording.tracks {
-            let loudest = track.read(recording.began, recording.keeps_audio, &mut self.samples);
+            let loudest = track.read(
+                recording.began,
+                recording.keeps_audio,
+                &mut self.samples,
+                &mut recording.words,
+            );
             if track.part.source == Source::Microphone && !track.ended {
                 level = loudest;
             } else if track.part.source == Source::Microphone {
@@ -535,7 +761,9 @@ impl Recorder {
             if track.ended
                 && let Some(cutoff) = track.lost.take()
             {
-                let job = end_input(generation, session, cutoff, &track.part);
+                let gap = track.gap_from(cutoff, recording.began);
+                recording.words.input_lost(cutoff, gap);
+                let job = end_input(generation, session, cutoff, gap);
                 let _ = self.jobs.send(job);
             }
         }
@@ -560,14 +788,47 @@ impl Recorder {
             .filter(new)
             .map(|track| track.take(keeps_audio))
             .collect();
-        if !parts.is_empty() {
+        // Words may go as far as the audio that is stored right before them.
+        let stored = |track: &Track| (track.part.source, track.part.frame);
+        let stored: Vec<_> = recording.tracks.iter().map(stored).collect();
+        let words = recording.words.unsaved(&stored);
+        if !parts.is_empty() || !words.is_empty() {
             recording.committing = true;
             recording.last_commit = now;
             let _ = self.jobs.send(Job::Commit {
                 generation,
                 session,
                 parts,
+                words,
             });
+        }
+    }
+}
+
+/// After a fault: takes the indicator off once every input has said that it is closed.
+pub(crate) fn wait_for_closed(
+    shared: &Shared,
+    mut open: Vec<(Generation, Source)>,
+    work: &Receiver<Work>,
+) {
+    while !open.is_empty()
+        && let Ok(received) = work.recv()
+    {
+        match received {
+            Work::End => return,
+            Work::Input(
+                Owner::Session(generation, source),
+                InputEvent::Closed { .. } | InputEvent::NotOpened(_),
+            ) => {
+                open.retain(|key| *key != (generation, source));
+                if open.is_empty() {
+                    shared.change(|state| {
+                        state.meeting.revision += 1;
+                        state.meeting.indicator = false;
+                    });
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -606,6 +867,7 @@ impl Track {
             committed: 0,
             ended: false,
             lost: None,
+            allowed_until: None,
         }
     }
 
@@ -614,17 +876,25 @@ impl Track {
     }
 
     /// Moves batches from the ring into the part. Returns the loudest sample, if any arrived.
-    fn read(&mut self, began: u64, keeps_audio: bool, samples: &mut Vec<f32>) -> Option<f32> {
+    fn read(
+        &mut self,
+        began: u64,
+        keeps_audio: bool,
+        samples: &mut Vec<f32>,
+        words: &mut Words,
+    ) -> Option<f32> {
         let mut loudest = None;
         while !self.is_full()
             && let Some(batch) = self.consumer.read(samples)
         {
             let start = batch.host_time.cast_signed() - began.cast_signed();
             if batch.gap.is_some() {
-                self.gap(start);
+                self.gap(start, words);
             }
             self.part.frame += samples.len() as u64;
             self.part.end_ns = start + self.length(samples.len() as u64);
+            let (source, end) = (self.part.source, self.part.end_ns);
+            words.feed(source, batch.gap.is_some(), samples, end);
             if keeps_audio {
                 self.part.samples.extend_from_slice(samples);
             }
@@ -637,22 +907,37 @@ impl Track {
             self.ended = true;
             if let Some(tail) = cutoff.tail {
                 let end = self.part.end_ns + self.length(tail.end - tail.start);
-                self.gap(end);
+                self.gap(end, words);
             }
         }
         loudest
     }
 
     /// Records that nothing was accepted from the end of the last frame until `end`.
-    fn gap(&mut self, end: i64) {
+    fn gap(&mut self, end: i64, words: &mut Words) {
         let (frame, start) = (self.part.frame, self.part.end_ns);
+        let end = end.max(start);
         self.part.overflows.push(Overflow {
             start_frame: frame,
             end_frame: frame,
             start_ns: start,
-            end_ns: end.max(start),
+            end_ns: end,
         });
-        self.part.end_ns = end.max(start);
+        self.part.end_ns = end;
+        words.audio_lost(self.part.source, (frame, start), (frame, end));
+    }
+
+    /// The frame and time from which the lost input gave nothing: its end, or earlier if it gave
+    /// only zeros before that.
+    fn gap_from(&self, cutoff: Cutoff, began: u64) -> (u64, i64) {
+        let end = self.part.end_ns;
+        let Some(until) = self.allowed_until else {
+            return (cutoff.frames, end);
+        };
+        let start = (until.cast_signed() - began.cast_signed()).clamp(0, end.max(0));
+        let zeros = u128::from((end - start).unsigned_abs()) * u128::from(self.rate);
+        let zeros = u64::try_from(zeros / 1_000_000_000).unwrap_or(u64::MAX);
+        (cutoff.frames.saturating_sub(zeros), start)
     }
 
     /// The time that this many frames take, in nanoseconds.
@@ -686,20 +971,11 @@ impl Track {
     }
 }
 
-fn end_input(generation: Generation, session: SessionId, cutoff: Cutoff, part: &Part) -> Job {
+fn end_input(generation: Generation, session: SessionId, cutoff: Cutoff, gap: (u64, i64)) -> Job {
     Job::EndInput {
         generation,
         session,
         cutoff,
-        session_ns: part.end_ns,
-    }
-}
-
-fn blocker(problem: InputProblem, source: Source) -> Blocker {
-    match problem {
-        InputProblem::Denied => Blocker::PermissionDenied { source },
-        InputProblem::NotConnected => Blocker::NotConnected { source },
-        InputProblem::Unsupported => Blocker::Unsupported { source },
-        InputProblem::Failed => Blocker::DidNotOpen { source },
+        gap,
     }
 }

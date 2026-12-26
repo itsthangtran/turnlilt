@@ -1,0 +1,14 @@
+Property: IndicatorIsHonest
+The Mac still counts as silent after a sound.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -501,7 +501,7 @@
+                 since,
+             } => {
+                 if let Some(input) = self.input_of(generation, source) {
+-                    input.silent_since = since;
++                    input.silent_since = since.or(input.silent_since);
+                 }
+             }
+             Event::InputEnded {

@@ -1,0 +1,14 @@
+Property: OutcomeMatchesStore
+A meeting with all its audio is shown as incomplete because words are missing.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -831,7 +831,7 @@
+             title: session.details.title.clone(),
+             kind: match result {
+                 SaveResult::Complete => OutcomeKind::Saved,
+-                SaveResult::WordsMissing => OutcomeKind::WordsMissing,
++                SaveResult::WordsMissing => OutcomeKind::Incomplete,
+                 SaveResult::NothingTranscribed => OutcomeKind::NothingTranscribed,
+                 SaveResult::Partial => OutcomeKind::Incomplete,
+                 SaveResult::Nothing => OutcomeKind::NotSaved,

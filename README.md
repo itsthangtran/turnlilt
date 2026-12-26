@@ -2,28 +2,47 @@
 
 Turnlilt is a proposed macOS meeting prompter for people working in English as a second language. It follows a conversation and suggests a response the participant can say aloud. The transcript supports evidence and review, not the main live interface.
 
-**Status:** The app has the live panel, but no suggestions yet. Only its sample meeting records, and only made-up sound. What a recording keeps so far are its times and gaps, not words. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer.
+**Status:** The app records a meeting and turns it into text on this Mac. The note shows the transcript while people speak and after a restart. It has the live panel, but no suggestions yet. Recording real people has not been tested. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer.
 
 ## Build the menu app
 
-On an Apple Silicon Mac with Xcode and Rustup, run these commands from the repository root. Cargo uses the pinned toolchain and lockfile. Leave `TURNLILT_SIGN_IDENTITY` unset for ad hoc signing, or set it locally to the SHA-1 of your Apple Development identity for signed verification.
+On an Apple Silicon Mac with Xcode, Rustup, CMake and Node.js, run these commands from the repository root. Cargo uses the pinned toolchain and lockfile. The first build downloads the speech model, 530 MB, into `.tools/speech` and checks its SHA-256. The app itself never downloads anything. Leave `TURNLILT_SIGN_IDENTITY` unset for ad hoc signing, or set it locally to the SHA-1 of your Apple Development identity for signed verification.
 
 ```sh
 apps/turnlilt/scripts/build.sh
 cargo test --locked -p turnlilt-app
 profile=$(mktemp -d)
-open -n apps/turnlilt/.build/Turnlilt.app --args --profile "$profile"
+open -n apps/turnlilt/.build/Turnlilt.app --args --profile "$profile" --real-inputs
 ```
 
-The menu bar shows **Turnlilt** with **Settings…** and **Quit Turnlilt**. To try the panel, quit and open the sample meeting. It records made-up sound, shows made-up replies, opens no microphone and needs a separate profile:
+The menu bar shows **Turnlilt**. **Start Meeting** records your microphone and the sound of this Mac until you choose **Stop Meeting**. macOS asks for access to each the first time. A launch with `--profile` cannot record without `--real-inputs`. **Open Note** shows the transcript. Sound becomes text on this Mac, and nothing is sent anywhere. The text stays in the profile. The sound is not kept unless you turn on Keep Audio in Settings.
+
+To try the app without recording anyone, quit and open the sample meeting. It has made-up sound, words and replies, opens no microphone and needs a separate profile:
 
 ```sh
 open -n apps/turnlilt/.build/Turnlilt.app --args --profile "$profile" --sample-meeting
 ```
 
-Choose **Turnlilt > Sample Data > Next Reply** to change the reply. Drag the panel, quit, and repeat the command with the same profile. The panel should return to the same place. Control-Shift-Command-H hides it from any app, and **Turnlilt > Show Suggestions** brings it back. Change the shortcut in Settings.
+Choose **Turnlilt > Sample Data > Next Reply** to change the reply, or **Break Transcript** to see what happens without a speech engine. Drag the panel, quit, and repeat the command with the same profile. The panel should return to the same place. Control-Shift-Command-H hides it from any app, and **Turnlilt > Show Suggestions** brings it back. Change the shortcut in Settings.
 
-When this version opens a profile from an earlier one, it keeps a copy of the old data beside the new data, in `turnlilt.sqlite3.v1-backup` or `turnlilt.sqlite3.v2-backup`. A profile from the first version gets both. It never replaces an existing file. If the name is taken, a number follows it, as in `turnlilt.sqlite3.v1-backup-2`.
+When this version opens a profile from an earlier one, it keeps a copy of the old data beside the new data, in a file such as `turnlilt.sqlite3.v2-backup`, named after the old version. An older profile gets one copy for each version it passes. It never replaces an existing file. If the name is taken, a number follows it, as in `turnlilt.sqlite3.v1-backup-2`.
+
+To go back to a backup, quit Turnlilt first. Set `profile` to the profile folder and `backup` to the name of the copy, then run the block below. Without `--profile`, the folder is `com.itsthangtran.turnlilt` in `Library/Application Support` of your home folder. The block moves the current store and its `-journal`, `-wal` and `-shm` files into a new folder and puts the backup in their place. **Never copy a backup over the store while one of those files is still there.** SQLite can then mix newer data into the backup without any error.
+
+```sh
+(
+  set -e
+  cd "$profile"
+  test -f "$backup"
+  newer=$(mktemp -d ./newer-store.XXXXXX)
+  for file in turnlilt.sqlite3 turnlilt.sqlite3-journal turnlilt.sqlite3-wal turnlilt.sqlite3-shm; do
+    if [ -e "$file" ]; then mv "$file" "$newer/"; fi
+  done
+  cp "$backup" turnlilt.sqlite3
+)
+```
+
+The next start updates the restored store again. Recordings stay in the `media` folder. To undo the restore, quit Turnlilt, delete the same four files from the profile and move everything in the `newer-store` folder back, all together.
 
 ## Check the portable core
 

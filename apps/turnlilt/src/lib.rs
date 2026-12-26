@@ -8,10 +8,15 @@ pub mod countdown;
 pub mod launch;
 pub mod meeting_text;
 pub mod messages;
+pub mod note;
+#[cfg(test)]
+mod note_samples;
+pub mod note_window;
 pub mod platform;
 pub mod question;
 pub mod reply;
 pub mod sample;
+pub mod sample_speech;
 pub mod saver;
 pub mod settings;
 pub mod sharing_warning;

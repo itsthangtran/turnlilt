@@ -1,3 +1,5 @@
+mod transcripts;
+
 use std::cell::Cell;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -121,7 +123,7 @@ fn begin(store: &mut Store) -> SessionId {
         .create_attempt(Origin::Start { title: "Note" }, &BOTH, T0)
         .unwrap()
         .session;
-    store.begin_recording(&session, &OPENED, T0).unwrap();
+    store.begin_recording(&session, &OPENED, false, T0).unwrap();
     session
 }
 
@@ -159,7 +161,7 @@ fn operation(
     let mic = |frames| samples(Source::Mic, frames);
     let system = |frames| samples(Source::System, frames);
     match index {
-        2 => store.begin_recording(session, &OPENED, T0),
+        2 => store.begin_recording(session, &OPENED, false, T0),
         3 => store.commit_progress(
             session,
             &[
@@ -181,7 +183,7 @@ fn operation(
             };
             store.commit_progress(session, &[part])
         }
-        5 => store.end_input(session, Source::System, 150, 15 * MS),
+        5 => store.end_input(session, Source::System, 150, (150, 15 * MS)),
         6 => store.commit_progress(session, &[part(Source::System, 150, 15, &system(100..150))]),
         7 => store.stop(session, &end(&[(Source::Mic, 300)])),
         8 => store.commit_progress(session, &[part(Source::Mic, 300, 30, &mic(250..300))]),
@@ -539,7 +541,7 @@ fn a_crashed_session_ends_at_its_last_commit_and_a_lost_device_leaves_a_gap() {
         .commit_progress(&session, &[part(Source::Mic, 100, hour, &mic)])
         .unwrap();
     store
-        .end_input(&session, Source::System, 0, 5 * MS)
+        .end_input(&session, Source::System, 0, (0, 5 * MS))
         .unwrap();
     drop(store);
     drop(Store::open(profile.path()).unwrap());
@@ -641,7 +643,9 @@ fn the_setting_is_pinned_at_start_and_never_changes_earlier_sessions() {
         assert_eq!(attempt.keep_audio, setting);
         store.set_keep_audio(KeepAudio::Off).unwrap();
         let session = attempt.session;
-        store.begin_recording(&session, &OPENED[..1], T0).unwrap();
+        store
+            .begin_recording(&session, &OPENED[..1], false, T0)
+            .unwrap();
         let mic = samples(Source::Mic, 0..10);
         store
             .commit_progress(&session, &[part(Source::Mic, 10, 1, &mic)])
@@ -934,7 +938,7 @@ fn no_file_operation_follows_a_link_or_leaves_the_media_folder() {
     let attempt = store
         .create_attempt(Origin::Start { title: "" }, &BOTH, T0)
         .unwrap();
-    let refused = store.begin_recording(&attempt.session, &OPENED, T0);
+    let refused = store.begin_recording(&attempt.session, &OPENED, false, T0);
     assert_eq!(code(refused), ErrorCode::StoreWriteFailed);
     drop(store);
     let recovery = Store::open(profile.path()).unwrap().take_recovery();
@@ -1042,7 +1046,9 @@ fn an_input_that_did_not_open_is_a_gap_and_the_meeting_is_saved() {
     store.set_keep_audio(KeepAudio::Days7).unwrap();
     let origin = Origin::SwitchMeeting { title: "Note" };
     let session = store.create_attempt(origin, &BOTH, T0).unwrap().session;
-    store.begin_recording(&session, &OPENED[1..], T0).unwrap();
+    store
+        .begin_recording(&session, &OPENED[1..], false, T0)
+        .unwrap();
     let late = [part(Source::Mic, 1, 1, &[0.0])];
     let refused = store.commit_progress(&session, &late);
     assert_eq!(code(refused), ErrorCode::RequestInvalid);
@@ -1053,6 +1059,133 @@ fn an_input_that_did_not_open_is_a_gap_and_the_meeting_is_saved() {
     drop(store);
     let gaps = "SELECT group_concat(concat_ws(' ', source, start_frame, reason)) FROM gaps";
     assert_eq!(text(profile.path(), gaps), "mic 0 not_opened");
+}
+
+#[test]
+fn missing_audio_names_each_source_and_counts_every_moment_once() {
+    use crate::session::{MissingAudio, Source as Input};
+    let lost = |start_frame, end_frame, start, end| Overflow {
+        start_frame,
+        end_frame,
+        start_ns: start * MS,
+        end_ns: end * MS,
+    };
+    let missing = |source, millis, whole| MissingAudio {
+        source,
+        length: std::time::Duration::from_millis(millis),
+        whole,
+    };
+    // The note says the same as the outcome, also after a restart.
+    let assert_missing = |profile: &TempDir, finished: Finished, expected: &[MissingAudio]| {
+        assert_eq!(finished.missing, expected);
+        for _ in 0..2 {
+            let store = Store::open(profile.path()).unwrap();
+            let note = store.notes().unwrap().remove(0);
+            assert_eq!(note.sessions[0].missing, expected);
+        }
+    };
+
+    // The microphone lacks 5 to 8 ms and 10 to 14 ms. It ends at 12 ms, and the meeting at 40 ms.
+    let (profile, mut store, session) = recording(KeepAudio::Off);
+    let within = Progress {
+        overflows: &[lost(50, 80, 5, 8)],
+        ..part(Source::Mic, 100, 10, &[])
+    };
+    let after = Progress {
+        overflows: &[lost(100, 120, 10, 14)],
+        ..part(Source::Mic, 100, 10, &[])
+    };
+    for part in [within, after, part(Source::System, 100, 40, &[])] {
+        store.commit_progress(&session, &[part]).unwrap();
+    }
+    store
+        .end_input(&session, Source::Mic, 100, (100, 12 * MS))
+        .unwrap();
+    let cutoffs = [(Source::System, 100)];
+    let (finished, _) = store.finalize(&session, &end(&cutoffs), false).unwrap();
+    assert_eq!(finished.outcome, Outcome::Saved);
+    drop(store);
+    assert_missing(&profile, finished, &[missing(Input::Microphone, 33, false)]);
+
+    // The microphone never opened, and a crash cuts off system audio. The end is not counted.
+    let profile = TempDir::new().unwrap();
+    let mut store = Store::open(profile.path()).unwrap();
+    let start = Origin::Start { title: "Note" };
+    let session = store.create_attempt(start, &BOTH, T0).unwrap().session;
+    store
+        .begin_recording(&session, &OPENED[1..], false, T0)
+        .unwrap();
+    let system = Progress {
+        overflows: &[lost(10, 20, 1, 3)],
+        ..part(Source::System, 100, 40, &[])
+    };
+    store.commit_progress(&session, &[system]).unwrap();
+    drop(store);
+    let mut recovery = Store::open(profile.path()).unwrap().take_recovery();
+    let expected = [
+        missing(Input::Microphone, 40, true),
+        missing(Input::SystemAudio, 2, false),
+    ];
+    assert_missing(&profile, recovery.sessions.remove(0), &expected);
+
+    // A crash leaves one source with an earlier end than the other, which `saved_ns` shows.
+    let (profile, mut store, session) = recording(KeepAudio::Off);
+    let parts = [
+        part(Source::Mic, 100, 20, &[]),
+        part(Source::System, 100, 40, &[]),
+    ];
+    store.commit_progress(&session, &parts).unwrap();
+    drop(store);
+    let mut recovery = Store::open(profile.path()).unwrap().take_recovery();
+    let finished = recovery.sessions.remove(0);
+    assert_eq!(finished.saved_ns, 20 * MS);
+    assert_missing(&profile, finished, &[]);
+
+    // Nothing is missing when all sources end together.
+    let (profile, mut store, session) = recording(KeepAudio::Off);
+    for source in [Source::Mic, Source::System] {
+        store.end_input(&session, source, 0, (0, 7 * MS)).unwrap();
+    }
+    let (finished, _) = store.finalize(&session, &end(&[]), false).unwrap();
+    drop(store);
+    assert_missing(&profile, finished, &[]);
+}
+
+#[test]
+fn an_input_that_gave_only_silence_is_missing_from_then_on() {
+    use crate::session::{MissingAudio, Source as Input};
+    // System audio was accepted for 40 ms, but was silence from this frame and time.
+    for (gap, length, whole) in [((60, 24 * MS), 16, false), ((0, 0), 40, true)] {
+        let (profile, mut store, session) = recording(KeepAudio::Days7);
+        let (mic, system) = (samples(Source::Mic, 0..100), vec![0.0; 100]);
+        let parts = [
+            part(Source::Mic, 100, 40, &mic),
+            part(Source::System, 90, 36, &system[..90]),
+        ];
+        store.commit_progress(&session, &parts).unwrap();
+        let late = store.end_input(&session, Source::System, 100, (101, 40 * MS));
+        assert_eq!(code(late), ErrorCode::RequestInvalid, "after the cutoff");
+        store.end_input(&session, Source::System, 100, gap).unwrap();
+        // The last accepted frames still arrive, and the kept file has them.
+        let rest = [part(Source::System, 100, 40, &system[90..])];
+        store.commit_progress(&session, &rest).unwrap();
+        let cutoffs = [(Source::Mic, 100)];
+        let (finished, _) = store.finalize(&session, &end(&cutoffs), false).unwrap();
+        assert_eq!(finished.outcome, Outcome::Saved);
+        let missing = MissingAudio {
+            source: Input::SystemAudio,
+            length: std::time::Duration::from_millis(length),
+            whole,
+        };
+        assert_eq!(finished.missing, [missing]);
+        drop(store);
+        assert_eq!(media_states(profile.path()), "retained,retained");
+        let sizes: Vec<_> = media_files(profile.path())
+            .iter()
+            .map(|(_, bytes)| bytes.len())
+            .collect();
+        assert_eq!(sizes, [HEADER + 200; 2]);
+    }
 }
 
 #[test]
@@ -1076,7 +1209,7 @@ fn an_empty_attempt_disappears_and_an_earlier_session_stays() {
 
     let kept = store.create_attempt(start, &BOTH, T0).unwrap();
     store
-        .begin_recording(&kept.session, &OPENED[..1], T0)
+        .begin_recording(&kept.session, &OPENED[..1], false, T0)
         .unwrap();
     let refused = store.delete_attempt(&kept.session);
     assert_eq!(code(refused), ErrorCode::RequestInvalid, "it recorded");
@@ -1131,7 +1264,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
     let start = Origin::Start { title: "" };
     let result = store.create_attempt(start, &[], T0).map(drop);
     refused(result, "no input");
-    let result = store.begin_recording(&session, &OPENED, T0);
+    let result = store.begin_recording(&session, &OPENED, false, T0);
     refused(result, "started twice");
     refused(store.stop(&unknown, &end(&[])), "an unknown session");
     let mut commit = |frame, samples: &[f32], overflows: &[Overflow], what: &str| {
@@ -1155,7 +1288,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
     let result = store.create_attempt(start, &twice, T0).map(drop);
     refused(result, "an input twice");
     let attempt = store.create_attempt(start, &BOTH, T0).unwrap().session;
-    let result = store.begin_recording(&attempt, &[(Source::Mic, 0)], T0);
+    let result = store.begin_recording(&attempt, &[(Source::Mic, 0)], false, T0);
     refused(result, "a rate of zero");
     store.delete_attempt(&attempt).unwrap();
     let result = store.stop(&session, &end(&[(Source::Mic, 99)]));
@@ -1179,7 +1312,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
     let six = samples(Source::Mic, 115..121);
     let result = store.commit_progress(&session, &[part(Source::Mic, 121, 13, &six)]);
     refused(result, "a frame after the cutoff");
-    let result = store.end_input(&session, Source::System, 100, 0);
+    let result = store.end_input(&session, Source::System, 100, (100, 0));
     refused(result, "an input that already ended");
     let (finished, _) = store.finalize(&session, &end(&[]), false).unwrap();
     assert_eq!(finished.outcome, Outcome::Recoverable);
@@ -1211,6 +1344,14 @@ impl Store {
         let query = "SELECT state || ' ' || end_reason || ' ' || (ended_at - started_at)
              FROM sessions ORDER BY rowid DESC LIMIT 1";
         self.conn.query_row(query, [], |row| row.get(0)).unwrap()
+    }
+
+    /// Makes only this kind of write fail, for example `INSERT ON gaps`.
+    pub(crate) fn refuse(&self, write: &str) {
+        let trigger = format!(
+            "CREATE TEMP TRIGGER refuse BEFORE {write} BEGIN SELECT raise(ABORT, 'refused'); END"
+        );
+        self.conn.execute_batch(&trigger).unwrap();
     }
 
     /// Makes every write fail, as on a full disk.

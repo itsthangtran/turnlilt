@@ -1,0 +1,14 @@
+Property: SavedIsComplete
+A meeting without its last words is shown as saved.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -831,7 +831,7 @@
+             title: session.details.title.clone(),
+             kind: match result {
+                 SaveResult::Complete => OutcomeKind::Saved,
+-                SaveResult::WordsMissing => OutcomeKind::WordsMissing,
++                SaveResult::WordsMissing => OutcomeKind::Saved,
+                 SaveResult::NothingTranscribed => OutcomeKind::NothingTranscribed,
+                 SaveResult::Partial => OutcomeKind::Incomplete,
+                 SaveResult::Nothing => OutcomeKind::NotSaved,

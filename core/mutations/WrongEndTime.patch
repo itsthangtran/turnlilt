@@ -3,7 +3,7 @@ The store gets the start as the end time.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -352,7 +352,7 @@
+@@ -365,7 +365,7 @@
                  session: capture.saved.session,
                  complete: capture.complete,
                  cutoffs,

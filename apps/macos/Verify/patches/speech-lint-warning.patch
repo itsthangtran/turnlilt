@@ -1,0 +1,12 @@
+diff --git a/core/crates/turnlilt-speech/tests/planted.rs b/core/crates/turnlilt-speech/tests/planted.rs
+new file mode 100644
+--- /dev/null
++++ b/core/crates/turnlilt-speech/tests/planted.rs
+@@ -0,0 +1,7 @@
++// Only the lint on a Mac sees this.
++#![cfg(target_os = "macos")]
++#[test]
++fn planted() {
++    let words = ["one"];
++    assert!(words.len() > 0);
++}

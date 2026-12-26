@@ -3,12 +3,12 @@ The switch goes on after a partial save.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -746,7 +746,7 @@
+@@ -846,7 +846,7 @@
          };
          if let Some(source) = self.possibly_open() {
              self.next_not_started(switch.destination, Blocker::InputMayBeOpen { source });
--        } else if result != SaveResult::Complete {
+-        } else if matches!(result, SaveResult::Partial | SaveResult::Nothing) {
 +        } else if result == SaveResult::Nothing {
+             // Something is wrong with the capture or the store. Late speech is not such a sign.
              self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
          } else {
-             switch.step = SwitchStep::Rechecking(self.check_destination(&switch.destination));

@@ -1,0 +1,17 @@
+[package]
+name = "turnlilt-speech"
+description = "Local speech recognition for Turnlilt."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+turnlilt-core.workspace = true
+
+# Only the helper program links it. Compiles C++ with CMake.
+[target.'cfg(target_os = "macos")'.dependencies]
+transcribe-cpp = "=0.6.0"

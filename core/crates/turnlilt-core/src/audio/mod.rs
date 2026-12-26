@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::error::{CoreError, ErrorCode};
 
-pub use input::{CaptureInput, EndCause, InputEvent, InputProblem, Report};
+pub use input::{CaptureInput, EndCause, InputAccess, InputEvent, InputProblem, Report};
 
 mod input;
 #[cfg(all(test, loom))]
@@ -52,11 +52,13 @@ pub fn audio_port(rate: u32) -> Result<(Producer, Consumer, Gate), CoreError> {
 }
 
 fn port(frames: usize, records: usize) -> (Producer, Consumer, Gate) {
-    // Writing every element also makes the memory resident before the callback first uses it.
+    // Writing every element makes the memory resident before the callback first uses it. Not zeros:
+    // an optimized build would ask for zeroed memory instead, whose pages the system supplies only
+    // at their first use, which is in the callback. Nothing reads these values.
     let shared = Arc::new(Shared {
         word: AtomicU64::new(0),
         tails: [GapSlot::new(), GapSlot::new()],
-        samples: (0..frames).map(|_| AtomicU32::new(0)).collect(),
+        samples: (0..frames).map(|_| AtomicU32::new(u32::MAX)).collect(),
         records: (0..records).map(|_| Record::new()).collect(),
         read_frames: AtomicU64::new(0),
         read_records: AtomicU64::new(0),
@@ -183,9 +185,9 @@ struct Record {
 impl Record {
     fn new() -> Self {
         Self {
-            offset: AtomicU64::new(0),
-            host_time: AtomicU64::new(0),
-            frames: AtomicU64::new(0),
+            offset: AtomicU64::new(u64::MAX),
+            host_time: AtomicU64::new(u64::MAX),
+            frames: AtomicU64::new(u64::MAX),
             gap: GapSlot::new(),
         }
     }

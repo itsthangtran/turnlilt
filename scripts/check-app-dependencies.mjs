@@ -2,8 +2,8 @@
 // The dependency gate of the Mac app (apps/turnlilt). Two checks, both fail closed:
 //
 //   node scripts/check-app-dependencies.mjs            every crate that is built into the app, with its license
-//   node scripts/check-app-dependencies.mjs --binary F the finished program: linked frameworks, imported
-//                                                      functions and the oldest macOS it accepts
+//   node scripts/check-app-dependencies.mjs --bundle A the finished Turnlilt.app: linked frameworks, imported
+//                                                      functions and the oldest macOS that its programs accept
 //
 // The core has its own, stricter gate: scripts/check-core-dependencies.mjs.
 import { execFileSync } from 'node:child_process';
@@ -32,15 +32,19 @@ const REVIEWED = new Set([
   'objc2-quartz-core',
   // our own capture crate and the system frameworks that it calls
   'turnlilt-capture-macos', 'mach2', 'objc2-av-foundation', 'objc2-core-audio', 'objc2-core-audio-types',
+  // our own speech crate, and the engine with what builds it. Only the helper program links the engine.
+  'turnlilt-speech', 'transcribe-cpp', 'transcribe-cpp-sys', 'transcribe-cpp-types', 'cmake', 'log', 'thiserror',
+  'thiserror-impl', 'proc-macro2', 'quote', 'syn', 'unicode-ident', 'serde_json', 'serde_core', 'itoa', 'memchr', 'zmij',
 ]);
 
-const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos']);
+const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-speech']);
 
 const LICENSES = new Set([
   'MIT', 'Zlib', 'MIT OR Apache-2.0', 'MIT/Apache-2.0', 'Zlib OR Apache-2.0 OR MIT', 'MIT OR Apache-2.0 OR Zlib',
   'BSD-2-Clause OR MIT OR Apache-2.0', // mach2
   'MIT AND OFL-1.1', // rune-text-fonts. OFL covers only the fonts of the `embedded-fonts` feature, which is off.
   'MIT AND BSD-3-Clause', // rune-svg
+  '(MIT OR Apache-2.0) AND Unicode-3.0', 'Unlicense OR MIT', // unicode-ident and memchr, used while building
 ]);
 
 // Rune features that fetch, serve, play media, embed a browser or listen for commands.
@@ -81,16 +85,22 @@ function inspectGraph(out) {
   return { count: names.size, problems };
 }
 
-function inspectBinary({ libraries, imports, loads }) {
+// `needs` proves that the right program was read. Only the app gets Rune's network status.
+const PROGRAMS = [
+  { file: 'Contents/MacOS/Turnlilt', needs: '/AppKit.framework/', status: true },
+  { file: 'Contents/Helpers/turnlilt-speech-engine', needs: '/Metal.framework/', status: false },
+];
+
+function inspectBinary({ libraries, imports, loads }, { needs, status } = PROGRAMS[0]) {
   const problems = [];
   const linked = libraries.split('\n').slice(1).map((line) => line.trim().split(' (')[0]).filter(Boolean);
   const used = imports.split('\n').map((line) => line.trim()).filter(Boolean);
-  if (!linked.some((path) => path.includes('/AppKit.framework/')) || !used.length) problems.push('not a Mac app, so nothing was checked');
+  if (!linked.some((path) => path.includes(needs)) || !used.length) problems.push('not the expected program, so nothing was checked');
   for (const path of linked) {
-    if (path !== NETWORK_FRAMEWORK && FORBIDDEN_LIBRARIES.test(path)) problems.push(`links ${path}`);
+    if (!(status && path === NETWORK_FRAMEWORK) && FORBIDDEN_LIBRARIES.test(path)) problems.push(`links ${path}`);
     if (!/^\/(?:System\/Library|usr\/lib)\//.test(path)) problems.push(`links ${path}, which is not part of macOS`);
   }
-  for (const name of used) if (!STATUS_ONLY.has(name) && FORBIDDEN_IMPORTS.test(name)) problems.push(`imports ${name}`);
+  for (const name of used) if (!(status && STATUS_ONLY.has(name)) && FORBIDDEN_IMPORTS.test(name)) problems.push(`imports ${name}`);
   const oldest = /\bminos (\S+)/.exec(loads)?.[1];
   if (oldest !== MIN_MACOS) problems.push(`accepts macOS ${oldest ?? 'unknown'}, expected ${MIN_MACOS}`);
   return { count: linked.length, problems };
@@ -109,7 +119,13 @@ function selfTest() {
   const graph = `${APP} v0.1.0 (/x)||\nturnlilt-core v0.1.0 (/x)||\n${rune}\n`;
   const program = { libraries: 'x:\n /System/Library/Frameworks/AppKit.framework/AppKit (v)\n', imports: '_write\n', loads: `minos ${MIN_MACOS}` };
   const add = (key, text) => ({ ...program, [key]: program[key] + text });
+  const helper = { ...program, libraries: 'x:\n /System/Library/Frameworks/Metal.framework/Metal (v)\n' };
+  const engine = (change) => inspectBinary({ ...helper, ...change }, PROGRAMS[1]);
   const plants = [
+    engine({ libraries: program.libraries }),
+    ...['_connect', '_getaddrinfo', '_nw_path_monitor_start'].map((name) => engine({ imports: `_write\n${name}\n` })),
+    engine({ libraries: `${helper.libraries} ${NETWORK_FRAMEWORK} (v)\n` }),
+    engine({ loads: 'minos 15.0' }),
     ...['reqwest', 'hyper', 'ureq', 'rustls', 'tungstenite', 'quinn'].map((name) => inspectGraph(`${graph}${name} v1.0.0|MIT|\n`)),
     inspectGraph(graph.replace('|MIT|aat', '|MIT|aat,devtools')),
     inspectGraph(graph.replace('|MIT|aat', '|MIT|default')),
@@ -123,7 +139,7 @@ function selfTest() {
     inspectSource([]),
     inspectBinary({ ...program, loads: 'minos 15.0' }),
   ];
-  const clean = [inspectGraph(graph), inspectBinary(program), inspectBinary(add('imports', '_nw_path_monitor_start\n')),
+  const clean = [inspectGraph(graph), engine({}), inspectBinary(program), inspectBinary(add('imports', '_nw_path_monitor_start\n')),
     inspectSource([{ path: 'x.rs', text: 'fn main() {}' }])];
   const missed = plants.filter((plant) => plant.problems.length === 0).length;
   const wrong = clean.flatMap((result) => result.problems);
@@ -135,20 +151,26 @@ const run = (command, args) => execFileSync(command, args, { encoding: 'utf8', m
 
 try {
   console.log(`ok   self-test: ${selfTest()} planted problems are found`);
-  const at = process.argv.indexOf('--binary');
-  const file = at > 0 ? process.argv[at + 1] : undefined;
-  if (at > 0 && !file) throw new Error('--binary needs a file');
+  const at = process.argv.indexOf('--bundle');
+  const bundle = at > 0 ? process.argv[at + 1] : undefined;
+  if (process.argv.length > 2 && !bundle) throw new Error('usage: check-app-dependencies.mjs [--bundle <app>]');
+  const read = (program) => {
+    const file = path.join(bundle, program.file);
+    const result = inspectBinary({ libraries: run('otool', ['-L', file]), imports: run('nm', ['-u', file]), loads: run('otool', ['-l', file]) }, program);
+    return { count: result.count, problems: result.problems.map((problem) => `${program.file} ${problem}`) };
+  };
   // Without Git, because verify.sh also runs this in a plain copy.
   const sources = fs.readdirSync('apps/turnlilt', { recursive: true }).filter((file) => file.endsWith('.rs'))
     .map((file) => ({ path: `apps/turnlilt/${file}`, text: fs.readFileSync(`apps/turnlilt/${file}`, 'utf8') }));
-  const { count, problems } = at > 0
-    ? inspectBinary({ libraries: run('otool', ['-L', file]), imports: run('nm', ['-u', file]), loads: run('otool', ['-l', file]) })
-    : inspectGraph(run('cargo', ['tree', '--locked', '-p', APP, '-e', 'normal,build', '--target', 'aarch64-apple-darwin',
-      '--prefix', 'none', '-f', '{p}|{l}|{f}']));
-  problems.push(...inspectSource(sources).problems);
+  const results = bundle
+    ? PROGRAMS.map(read)
+    : [inspectGraph(run('cargo', ['tree', '--locked', '-p', APP, '-e', 'normal,build', '--target', 'aarch64-apple-darwin',
+      '--prefix', 'none', '-f', '{p}|{l}|{f}']))];
+  const count = results.map((result) => result.count).join(' and ');
+  const problems = [...results, inspectSource(sources)].flatMap((result) => result.problems);
   for (const problem of problems) console.log(`FAIL ${problem}`);
   if (problems.length) process.exitCode = 1;
-  else console.log(`ok   ${at > 0 ? 'program: linked libraries' : 'graph: crates'} ${count}`);
+  else console.log(`ok   ${bundle ? 'app and helper: linked libraries' : 'graph: crates'} ${count}`);
 } catch (error) {
   console.log(`FAIL ${error.message}`);
   process.exitCode = 1;

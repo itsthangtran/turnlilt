@@ -3,6 +3,9 @@
 //! Every frame carries its own number, so the kept files show which frames were accepted. The clock
 //! of the core moves only when a test moves it.
 
+mod faults;
+mod words;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -17,18 +20,22 @@ use tempfile::TempDir;
 
 use super::{KeptAudio, Platform, Recovered, State};
 use crate::audio::{
-    CaptureInput, EndCause, InputEvent, InputProblem, Producer, Push, Report, audio_port,
+    CaptureInput, EndCause, InputAccess, InputEvent, InputProblem, Producer, Push, Report,
+    audio_port,
 };
 use crate::media::MEDIA_DIR;
 use crate::session::{
     Blocker, CLOSE_DEADLINE, DRAIN_DEADLINE, Destination, Generation, InputState, Inputs,
     MeetingSetup, OPEN_DEADLINE, OutcomeKind, Phase, Problem, Source, SwitchKind,
 };
+use crate::speech::Speech;
 use crate::{Core, DATABASE_FILE, KeepAudio, PanelEvent, Presentation, lock};
 
 const RATE: u64 = 48_000;
 const BATCH: u64 = 512;
 const HEADER: usize = 68;
+/// What every closed input reports.
+const OVERLOADS: u32 = 3;
 const MS: Duration = Duration::from_millis(1);
 const SECOND: Duration = Duration::from_secs(1);
 const HOUR: Duration = Duration::from_secs(60 * 60);
@@ -41,14 +48,14 @@ const NAMES: [&str; 2] = ["mic", "system"];
 /// How the inputs of one source answer. `None` means never.
 #[derive(Clone, Copy)]
 struct Script {
-    check: Option<Result<(), InputProblem>>,
-    opens: Option<bool>,
+    check: Option<Result<InputAccess, InputProblem>>,
+    opens: Option<Result<(), InputProblem>>,
     closes: bool,
 }
 
 const WORKS: Script = Script {
-    check: Some(Ok(())),
-    opens: Some(true),
+    check: Some(Ok(InputAccess::Works)),
+    opens: Some(Ok(())),
     closes: true,
 };
 
@@ -67,6 +74,8 @@ struct Room {
     scripts: BTreeMap<Source, Script>,
     /// Every opened device, in order.
     devices: BTreeMap<Source, Vec<Arc<Mutex<Device>>>>,
+    /// The checks that got no answer, in order.
+    unanswered: Vec<Report>,
 }
 
 struct Sim {
@@ -75,6 +84,11 @@ struct Sim {
     /// Inputs that the core holds.
     inputs: AtomicUsize,
     checks: AtomicUsize,
+    /// A check with its test ran while another input was open.
+    tested: AtomicBool,
+    speech: Option<Arc<words::Engine>>,
+    /// The thread of the core that breaks at its next call.
+    breaks: Mutex<Option<&'static str>>,
 }
 
 struct SimPlatform(Arc<Sim>);
@@ -88,6 +102,7 @@ struct SimInput {
 
 impl Platform for SimPlatform {
     fn input(&self, source: Source, report: Report) -> Box<dyn CaptureInput> {
+        self.0.may_break();
         self.0.inputs.fetch_add(1, Ordering::SeqCst);
         Box::new(SimInput {
             sim: Arc::clone(&self.0),
@@ -101,7 +116,13 @@ impl Platform for SimPlatform {
         self.0.now()
     }
 
+    fn speech(&self) -> Option<Arc<dyn Speech>> {
+        let engine = self.0.speech.clone()?;
+        Some(engine)
+    }
+
     fn wall(&self) -> SystemTime {
+        self.0.may_break();
         UNIX_EPOCH + Duration::from_secs(1_700_000_000) + Duration::from_nanos(self.now())
     }
 }
@@ -109,6 +130,14 @@ impl Platform for SimPlatform {
 impl Sim {
     fn now(&self) -> u64 {
         self.now.load(Ordering::SeqCst)
+    }
+
+    fn may_break(&self) {
+        let name = *lock(&self.breaks);
+        assert!(
+            name.is_none() || thread::current().name() != name,
+            "as asked"
+        );
     }
 
     fn script(&self, source: Source) -> Script {
@@ -120,8 +149,23 @@ impl Sim {
 impl CaptureInput for SimInput {
     fn check(&mut self) {
         self.sim.checks.fetch_add(1, Ordering::SeqCst);
-        if let (Some(result), Some(report)) = (self.sim.script(self.source).check, &mut self.report)
-        {
+        let room = lock(&self.sim.room);
+        let records = room.devices.values().flatten().any(|d| !lock(d).closed);
+        drop(room);
+        self.sim.tested.fetch_or(records, Ordering::SeqCst);
+        self.look();
+    }
+
+    fn look(&mut self) {
+        let Some(result) = self.sim.script(self.source).check else {
+            // The answer may still come, and then the input opens.
+            let report = Arc::new(Mutex::new(self.report.take().expect("checked once")));
+            let later = Arc::clone(&report);
+            self.report = Some(Box::new(move |event| (*lock(&report))(event)));
+            let later = Box::new(move |event| (*lock(&later))(event));
+            return lock(&self.sim.room).unanswered.push(later);
+        };
+        if let Some(report) = &mut self.report {
             report(InputEvent::Checked(result));
         }
     }
@@ -129,7 +173,7 @@ impl CaptureInput for SimInput {
     fn open(&mut self) {
         let mut report = self.report.take().expect("opened once");
         match self.sim.script(self.source).opens {
-            Some(true) => {
+            Some(Ok(())) => {
                 let (producer, consumer, gate) = audio_port(48_000).unwrap();
                 let device = Arc::new(Mutex::new(Device {
                     report: Box::new(|_| {}),
@@ -149,7 +193,7 @@ impl CaptureInput for SimInput {
                 });
                 lock(&device).report = report;
             }
-            Some(false) => report(InputEvent::NotOpened(InputProblem::Failed)),
+            Some(Err(problem)) => report(InputEvent::NotOpened(problem)),
             None => {}
         }
     }
@@ -160,13 +204,20 @@ impl CaptureInput for SimInput {
         {
             let mut device = lock(device);
             device.closed = true;
-            (device.report)(InputEvent::Closed { overloads: 0 });
+            (device.report)(InputEvent::Closed {
+                overloads: OVERLOADS,
+            });
         }
     }
 }
 
 impl Drop for SimInput {
+    /// Closes what is open and says so, as the real one does.
     fn drop(&mut self) {
+        let device = self.device.as_ref();
+        if device.is_some_and(|device| !lock(device).closed) {
+            self.close();
+        }
         self.sim.inputs.fetch_sub(1, Ordering::SeqCst);
     }
 }
@@ -212,12 +263,25 @@ impl Rig {
         Self::open_at(profile.path())
     }
 
+    /// Speech has always caught up and hears nothing.
     fn open_at(profile: &Path) -> Self {
+        Self::open_with(profile, Some(Arc::default()))
+    }
+
+    fn open_with(profile: &Path, speech: Option<Arc<words::Engine>>) -> Self {
+        Self::open_later(profile, speech, Duration::ZERO)
+    }
+
+    /// This long after the clock of a first launch began.
+    fn open_later(profile: &Path, speech: Option<Arc<words::Engine>>, later: Duration) -> Self {
         let sim = Arc::new(Sim {
-            now: AtomicU64::new(1_000_000_000),
+            now: AtomicU64::new(1_000_000_000 + u64::try_from(later.as_nanos()).unwrap()),
             room: Mutex::default(),
             inputs: AtomicUsize::new(0),
             checks: AtomicUsize::new(0),
+            tested: AtomicBool::new(false),
+            speech,
+            breaks: Mutex::default(),
         });
         let platform = Arc::new(SimPlatform(Arc::clone(&sim)));
         let core = Core::open_with(profile, platform).unwrap();
@@ -545,6 +609,7 @@ fn a_stuck_disk_cannot_hold_the_inputs_or_claim_a_complete_save() {
 fn quit_with_a_stuck_disk_lets_the_app_exit_and_the_next_launch_recovers() {
     let profile = TempDir::new().unwrap();
     let rig = Rig::open(&profile);
+    rig.keep_audio();
     rig.record(Inputs::Both);
     rig.play(&BOTH, SECOND);
     rig.commit(&BOTH);
@@ -554,7 +619,8 @@ fn quit_with_a_stuck_disk_lets_the_app_exit_and_the_next_launch_recovers() {
     rig.core.quit();
     let state = rig.until("closed", |s| !s.meeting.indicator);
     assert!(!state.may_exit, "the drain has its time");
-    rig.after(DRAIN_DEADLINE, "may exit", |s| s.may_exit);
+    let state = rig.after(DRAIN_DEADLINE, "may exit", |s| s.may_exit);
+    assert_eq!(state.meeting.phase, Phase::Stopping, "nothing is saved yet");
     drop(rig); // would never return if it waited for the disk
 
     // Stands for the end of the process: what waited for the disk never happens.
@@ -616,6 +682,7 @@ fn quit_while_recording_saves_first() {
 fn a_failed_write_ends_the_recording_at_the_last_saved_moment() {
     let profile = TempDir::new().unwrap();
     let rig = Rig::open(&profile);
+    rig.keep_audio();
     rig.record(Inputs::Both);
     rig.play(&BOTH, SECOND);
     rig.commit(&BOTH);
@@ -703,6 +770,15 @@ fn an_input_that_ends_leaves_a_gap_and_the_other_one_records() {
     });
     rig.play(&[Source::SystemAudio], SECOND);
     assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    // Saved, but the user must learn what is not in it, now and in the note.
+    let outcome = rig.core.state().meeting.outcome.clone().unwrap();
+    let [missing] = outcome.missing[..] else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!((missing.source, missing.whole), (Source::Microphone, false));
+    assert_close(missing.length, SECOND);
+    let note = rig.core.note(&outcome.saved.note).unwrap();
+    assert_eq!(note.summary.sessions[0].missing, outcome.missing);
     drop(rig);
     let gaps = "SELECT source || reason || start_frame || '/' || (start_ns / 1000000) FROM gaps";
     assert_eq!(stored::<String>(&profile, gaps), ["micdevice48000/1000"]);
@@ -714,6 +790,7 @@ fn an_input_that_ends_leaves_a_gap_and_the_other_one_records() {
 fn a_recording_that_a_fault_ended_is_incomplete_although_all_is_saved() {
     let profile = TempDir::new().unwrap();
     let rig = Rig::open(&profile);
+    rig.keep_audio();
     let source = Source::Microphone;
     rig.record(Inputs::Microphone);
     rig.play(&[source], SECOND);
@@ -824,8 +901,15 @@ fn a_panel_that_waits_for_an_input_that_never_closes_can_be_hidden() {
     assert_eq!(state.meeting.problem, may_be_open);
 
     // The panel stays for the message that waits, and only the device can let it show.
-    rig.core.acknowledge(state.meeting.revision);
-    let state = rig.core.state();
+    // Another change can come first and make the dismissal one of an older state.
+    let mut state = state;
+    for _ in 0..100 {
+        rig.core.acknowledge(state.meeting.revision);
+        state = rig.core.state();
+        if state.meeting.outcome.is_none() {
+            break;
+        }
+    }
     assert_eq!(state.meeting.outcome, None);
     assert_eq!(state.meeting.problem, may_be_open);
     assert_eq!(state.panel.presentation, Presentation::Visible);

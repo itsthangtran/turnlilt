@@ -93,7 +93,7 @@ fn held(shortcut: &Shortcut) -> impl Iterator<Item = (char, &'static str)> {
 const fn audio_help(keep_audio: KeepAudio) -> &'static str {
     match keep_audio {
         KeepAudio::Off => {
-            "Turnlilt saves when a meeting took place. It doesn’t keep audio, so you can’t play it back."
+            "Notes and transcripts are kept. Audio isn’t, so you can’t play a meeting back."
         }
         KeepAudio::Days7 => {
             "Audio stays on this Mac for playback for 7 days, then it’s deleted. Applies to new recordings."

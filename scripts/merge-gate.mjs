@@ -78,7 +78,8 @@ The suites are in apps/macos/Verify/suites.json, which verify.sh also reads. Thi
 from GitHub at the head commit, never from the manifest. A suite of kind "test" has the fields of
 core. One of kind "command", such as a lint, only passes or fails, and has the fields of build. A new
 suite needs no change here. Any difference from main's list is printed and needs "checks-changed".
-Ignored and filtered tests count as skipped. Each log is a listed evidence file. This script refuses
+Ignored and filtered tests count as skipped, but a suite that names its one test leaves out the
+others on purpose. Each log is a listed evidence file. This script refuses
 a version 3 pass unless every listed suite and no other has a result, all passed, tests ran in each
 test suite, and none failed or was skipped.
 
