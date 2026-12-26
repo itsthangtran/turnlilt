@@ -11,13 +11,16 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSCellImagePosition, NSEventModifierFlags, NSFont, NSImageView, NSMenu, NSMenuDelegate,
-    NSMenuItem, NSStatusBar, NSStatusItem, NSTextField, NSVariableStatusItemLength, NSView,
+    NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification, NSMenuItem, NSStatusBar,
+    NSStatusItem, NSTextField, NSVariableStatusItemLength, NSView,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+};
 use rune::Color;
 use turnlilt_core::{Presentation, Shortcut};
 
-use super::{Timer, following, symbol};
+use super::{Observation, Timer, following, symbol};
 use crate::app::Command;
 use crate::meeting_text::{EARLIER, Glyph, Menu};
 use crate::sample::SampleAction;
@@ -30,8 +33,10 @@ struct TargetState {
     run: Box<dyn Fn(Command)>,
     /// The state of the meeting that the menu shows.
     revision: Cell<u64>,
-    /// The menu says that a meeting was saved. Whoever closes the menu has read it.
+    /// The menu says that a meeting was saved.
     says_saved: Cell<bool>,
+    /// The state that said so when the user opened the menu. Whoever closes the menu has read it.
+    read: Cell<Option<u64>>,
 }
 
 define_class!(
@@ -46,6 +51,7 @@ define_class!(
 
     // SAFETY: the methods have the signatures of the protocol.
     unsafe impl NSMenuDelegate for Target {
+        // AppKit also calls these two when a program reads the closed menu through accessibility.
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, _menu: &NSMenu) {
             (self.ivars().run)(Command::MenuOpens);
@@ -53,11 +59,7 @@ define_class!(
 
         #[unsafe(method(menuDidClose:))]
         fn menu_did_close(&self, _menu: &NSMenu) {
-            let state = self.ivars();
-            (state.run)(Command::MenuCloses);
-            if state.says_saved.get() {
-                (state.run)(Command::Dismiss(state.revision.get()));
-            }
+            (self.ivars().run)(Command::MenuCloses);
         }
     }
 
@@ -74,6 +76,21 @@ define_class!(
         }
     }
 );
+
+impl Target {
+    fn opened(&self) {
+        let state = self.ivars();
+        let saved = state.says_saved.get();
+        state.read.set(saved.then(|| state.revision.get()));
+    }
+
+    fn closed(&self) {
+        let state = self.ivars();
+        if let Some(revision) = state.read.take() {
+            (state.run)(Command::Dismiss(revision));
+        }
+    }
+}
 
 /// What an item does, and its title. The item's tag is the index.
 const COMMANDS: [(Command, &str); SAMPLE + 6] = [
@@ -155,6 +172,8 @@ pub struct StatusItem {
     separators: [Retained<NSMenuItem>; 3],
     /// Menu items and menus do not keep these alive.
     target: Retained<Target>,
+    /// Only a menu that the user opens on the screen posts these.
+    _tracking: [Observation; 2],
     main: MainThreadMarker,
 }
 
@@ -165,6 +184,7 @@ impl StatusItem {
             run: Box::new(run),
             revision: Cell::new(0),
             says_saved: Cell::new(false),
+            read: Cell::new(None),
         });
         // SAFETY: NSObject's initializer.
         let target: Retained<Target> = unsafe { msg_send![super(target), init] };
@@ -174,6 +194,19 @@ impl StatusItem {
             let item = item(main, title, None, "");
             item.setEnabled(false);
             item
+        };
+        let center = NSNotificationCenter::defaultCenter();
+        let observe = |name, then: fn(&Target)| {
+            let target = target.clone();
+            // SAFETY: AppKit posts the names below on the main thread.
+            unsafe { Observation::new(&center, name, Some(&menu), move || then(&target)) }
+        };
+        // SAFETY: constants of AppKit.
+        let tracking = unsafe {
+            [
+                observe(NSMenuDidBeginTrackingNotification, Target::opened),
+                observe(NSMenuDidEndTrackingNotification, Target::closed),
+            ]
         };
         let this = Self {
             item: NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength),
@@ -196,6 +229,7 @@ impl StatusItem {
             separators: std::array::from_fn(|_| NSMenuItem::separatorItem(main)),
             menu,
             target,
+            _tracking: tracking,
             main,
         };
         let lines = &this.lines;

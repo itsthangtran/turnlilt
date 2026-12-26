@@ -1,5 +1,6 @@
-//! The live panel, the shortcut and Quit without a screen. AppKit needs the main thread, so this runs
-//! without the test harness. Nobody sees a window. The outside journeys prove focus and clicks.
+//! The live panel, the shortcut, the menu and Quit without a screen. AppKit needs the main thread, so
+//! this runs without the test harness. Nobody sees a window. The outside journeys prove focus and
+//! clicks.
 #![allow(unsafe_code)] // asks for accessibility values as assistive technology does
 
 use std::cell::RefCell;
@@ -13,19 +14,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, msg_send};
-use objc2_app_kit::{NSApplication, NSView, NSWindow};
-use objc2_foundation::{NSArray, NSDate, NSPoint, NSRunLoop, NSString};
+use objc2_app_kit::{
+    NSApplication, NSMenuDelegate, NSMenuDidBeginTrackingNotification,
+    NSMenuDidEndTrackingNotification, NSView, NSWindow,
+};
+use objc2_foundation::{NSArray, NSDate, NSNotificationCenter, NSPoint, NSRunLoop, NSString};
 use rune::QuitResponse;
 use turnlilt_app::app::{self, Command, Ui};
 use turnlilt_app::controls::Icon;
 use turnlilt_app::launch::LaunchOptions;
-use turnlilt_app::meeting_text::Controls;
-use turnlilt_app::platform::LivePanel;
+use turnlilt_app::meeting_text::{Controls, Glyph, Menu};
+use turnlilt_app::platform::{LivePanel, MenuState, StatusItem};
 use turnlilt_app::reply::Content;
 use turnlilt_app::sample;
-use turnlilt_core::Core;
+use turnlilt_core::{Core, Presentation};
 
-const TESTS: [(&str, fn()); 5] = [
+const TESTS: [(&str, fn()); 7] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -39,6 +43,14 @@ const TESTS: [(&str, fn()); 5] = [
         a_drag_is_reported_once_when_the_button_is_released,
     ),
     ("the_shortcut_only_ever_hides", the_shortcut_only_ever_hides),
+    (
+        "reading_the_closed_menu_dismisses_nothing",
+        reading_the_closed_menu_dismisses_nothing,
+    ),
+    (
+        "closing_the_menu_dismisses_what_it_said_when_it_opened",
+        closing_the_menu_dismisses_what_it_said_when_it_opened,
+    ),
     (
         "quit_takes_open_windows_off_the_screen",
         quit_takes_open_windows_off_the_screen,
@@ -232,6 +244,100 @@ fn the_shortcut_only_ever_hides() {
     drop(shortcut);
     press_hot_key();
     assert_eq!(commands.borrow().len(), 3);
+}
+
+/// The menu bar item, and what it asked for so far.
+fn status_item() -> (StatusItem, Reported) {
+    let main = MainThreadMarker::new().unwrap();
+    let _app = NSApplication::sharedApplication(main);
+    let commands = Reported::default();
+    let seen = Rc::clone(&commands);
+    let item = StatusItem::new(main, move |command| seen.borrow_mut().push(command));
+    (item, commands)
+}
+
+/// Shows how a meeting ended, or a menu without an ending.
+fn show_ending(item: &StatusItem, revision: u64, outcome: Option<&str>, offers_dismiss: bool) {
+    let meeting = Menu {
+        outcome: outcome.map(str::to_owned),
+        offers_dismiss,
+        ..Menu::default()
+    };
+    item.render(&MenuState {
+        meeting: &meeting,
+        revision,
+        glyph: &Glyph::default(),
+        next: None,
+        has_note: false,
+        earlier: &Default::default(),
+        presentation: Presentation::NoMeeting,
+        shortcut: None,
+        fix_path: None,
+        problem: None,
+        settings_enabled: true,
+    });
+}
+
+fn dismissed(commands: &Reported) -> Vec<Command> {
+    let commands = commands.take().into_iter();
+    commands
+        .filter(|command| matches!(command, Command::Dismiss(_)))
+        .collect()
+}
+
+/// VoiceOver reads the menu like this, and so do apps that search menus. AppKit then tells the
+/// delegate that the menu opened and closed, although the user sees nothing.
+fn reading_the_closed_menu_dismisses_nothing() {
+    let (item, commands) = status_item();
+    show_ending(&item, 9, Some("Saved · under 1 min"), false);
+    // SAFETY: a menu answers with an array or nil.
+    let lines: Option<Retained<NSArray<AnyObject>>> =
+        unsafe { msg_send![item.menu(), accessibilityChildren] };
+    assert!(lines.is_some_and(|lines| lines.count() > 0));
+    assert_eq!(
+        *commands.borrow(),
+        [Command::MenuOpens, Command::MenuCloses],
+        "AppKit acts as if the menu had opened, and nothing is dismissed"
+    );
+}
+
+fn closing_the_menu_dismisses_what_it_said_when_it_opened() {
+    let (item, commands) = status_item();
+    let center = NSNotificationCenter::defaultCenter();
+    // SAFETY: AppKit posts these for a menu on the screen, on the main thread as here.
+    let open = || unsafe {
+        center.postNotificationName_object(NSMenuDidBeginTrackingNotification, Some(item.menu()));
+    };
+    // SAFETY: as above. The delegate hears of it too.
+    let close = || unsafe {
+        if let Some(delegate) = item.menu().delegate() {
+            delegate.menuDidClose(item.menu());
+        }
+        center.postNotificationName_object(NSMenuDidEndTrackingNotification, Some(item.menu()));
+    };
+    let saved = Some("Saved · under 1 min");
+
+    show_ending(&item, 1, None, false);
+    open();
+    show_ending(&item, 2, saved, false);
+    close();
+    assert_eq!(dismissed(&commands), [], "it came while the menu was open");
+
+    open();
+    show_ending(&item, 3, saved, false);
+    close();
+    assert_eq!(
+        dismissed(&commands),
+        [Command::Dismiss(2)],
+        "the user read the ending of state 2, not one that came later"
+    );
+    close();
+    assert_eq!(dismissed(&commands), [], "once is enough");
+
+    show_ending(&item, 4, Some("Transcript stops at 14:05"), true);
+    open();
+    close();
+    assert_eq!(dismissed(&commands), [], "a warning waits for Dismiss");
 }
 
 fn quit_takes_open_windows_off_the_screen() {
