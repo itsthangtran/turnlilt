@@ -11,7 +11,7 @@ created: 2026-12-15
 
 # Turnlilt delivery plan
 
-**M1 in progress. [S00 accepted](phase-01-native-meeting.md#s00-review).** Sprint 0 is active under the [approved M1 run](#approved-m1-run). M2 requires separate approval.
+**M1 in progress, not closed. [S00 accepted](phase-01-native-meeting.md#s00-review).** S01, S02 and S03 are implemented and merged under the [approved M1 run](#approved-m1-run): [#11](https://github.com/itsthangtran/turnlilt/pull/11), [#19](https://github.com/itsthangtran/turnlilt/pull/19), [#21](https://github.com/itsthangtran/turnlilt/pull/21) and [#22](https://github.com/itsthangtran/turnlilt/pull/22). The audio callback [passed its timing limits](phase-01-s02-recording.md#audio-path-limits). Still open: the owner's checks on real devices and the [M1 exit](phase-01-native-meeting.md). M2 requires separate approval.
 
 [Design guide](../../docs/README.md) · [Acceptance scenarios](../../docs/product-design.md#acceptance-scenarios) · [Evidence rules](../../docs/verification.md)
 

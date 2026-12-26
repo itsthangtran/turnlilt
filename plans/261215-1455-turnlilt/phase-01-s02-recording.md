@@ -6,6 +6,8 @@ Limits and choices for the S02 item in [M1](phase-01-native-meeting.md), recorde
 
 **Done means:** in the signed app, one click on Start Meeting creates a note and a session and records the selected inputs. Stop works from the menu and the panel. Every active source has a final accepted frame, nothing after it is kept, and gaps are visible. With Keep Audio off, no media file ever exists.
 
+**Status, 2026-12-26: implemented and merged, not accepted.** The recording runtime came with [#19](https://github.com/itsthangtran/turnlilt/pull/19), and the app records since [#22](https://github.com/itsthangtran/turnlilt/pull/22). The audio path [passed its limits](#audio-path-limits). Still open: the owner's checks on real devices, which are permission prompts, system audio on a real output, sleep, and everything that needs a microphone.
+
 ## Owner decisions
 
 Accepted 2026-12-25.
@@ -67,6 +69,15 @@ Also report copies per sample and the deepest queue.
 **Result, 2026-12-26, three quiet rounds of commit `52042de`: failed.** The p99.9 of a push with 512 frames was 115, 107 and 107 µs against 50 µs. Every other row that a round measures passed, and the longest push took 132 µs. No round was discarded.
 
 The push was slow, not the test. The ring was filled with zeros, and the optimized build turned that into memory whose pages macOS supplies at their first use. So during the first ten seconds of a recording the callback itself waited for each new page of 16 KB, once in eight batches. On a quiet Mac the slowest of these took about 100 µs, on a busy one much less, which hid the fault. In a diagnosis the slowest ones ran on processors 0 and 1. That these are the efficiency cores is an assumption. The ring is now filled with other values, and a test counts the page faults of the callback, which does not depend on the load. Only an optimized build can fail it, and among other tests it can pass by mistake, so the CI also runs it optimized and on its own. The test thread already had the scheduling of an audio thread, and a round now fails if macOS refuses it. A review could not repeat the 100 µs for one page in a fast loop, so the timing stays open until three new quiet rounds on the finished S03 branch pass. S02 at commit `d219a5c` has the old ring and stays as it is, so this row counts as failed there. The fix is in commit `1e93391`.
+
+**Result, 2026-12-26, three new quiet rounds of commit `a646d5e`: passed.** Every row that a round measures held in all three, and no round was discarded. The capture code, the audio code of the core and their packages are the same in `07dd972`.
+
+| 512 frames | Round 1 | Round 2 | Round 3 | Limit |
+| --- | --- | --- | --- | --- |
+| Push, p99.9 | 7.3 µs | 7.0 µs | 12.7 µs | 50 µs |
+| Push, longest | 10.4 µs | 7.8 µs | 18.3 µs | 1 ms |
+
+The slowest Stop took 2.9 µs. Each sample is copied once into the ring and once out of it. The most frames read in one drain were 480,256: a full ring of 480,000, and a batch that arrived meanwhile. Address Sanitizer reported nothing in 69 tests of `07dd972`, teardown included. It leaves out the two tests that count heap calls and page faults, because it changes both.
 
 ## Limits
 
