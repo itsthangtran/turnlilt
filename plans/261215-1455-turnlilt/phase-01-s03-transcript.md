@@ -2,6 +2,8 @@
 
 Part of [M1](phase-01-native-meeting.md). S03 must turn both live sources into text on this Mac, revise it while people speak, and settle one final value per segment. This file fixes how the engine is chosen, then records the result and the plan to connect it.
 
+**Status, 2026-12-26: implemented and merged, not accepted.** Live speech and the transcript came with [#22](https://github.com/itsthangtran/turnlilt/pull/22). Still open: the owner's checks with a real recording and on an unlocked screen, and what is under [Unverified](#unverified).
+
 ## Criteria
 
 **Fixed on 2026-12-25, before the first scored run.** A change after a run needs a dated note with the reason. The harness is [`experiments/s03-asr`](../../experiments/s03-asr/compare-engines.mjs). It is not part of the app.
