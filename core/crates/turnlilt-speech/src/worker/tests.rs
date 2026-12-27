@@ -1,6 +1,7 @@
-//! The worker with a scripted engine. Loud audio is speech, and the text of a segment is its length
+//! The worker with a scripted engine. Loud audio is speech, a murmur is almost speech, and the text of a segment is its length
 //! in tenths of a second, so each test can see which audio arrived.
 
+use std::iter;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
@@ -96,7 +97,12 @@ impl Engine for Scripted {
         limit: &Limit,
     ) -> Result<Vec<f32>, Failure> {
         let loud = |frame: &[f32; DETECTOR_FRAME]| {
-            f32::from(u8::from(frame.iter().any(|x| x.abs() > 0.1)))
+            let above = |level| frame.iter().any(|x| x.abs() > level);
+            match (above(0.1), above(0.05)) {
+                (true, _) => 1.0,
+                (_, true) => (SPEECH + QUIET) / 2.0,
+                _ => 0.0,
+            }
         };
         self.answer(
             limit,
@@ -146,13 +152,26 @@ struct Meeting {
     at: [u64; 2],
 }
 
-/// Tenths of a second of speech or silence.
+/// Tenths of a second of speech, soft speech, a sound that may be speech, or silence.
 #[derive(Clone, Copy)]
 enum Sound {
     Speech(usize),
+    Soft(usize),
+    Murmur(usize),
     Quiet(usize),
 }
-use Sound::{Quiet, Speech as Talk};
+use Sound::{Murmur, Quiet, Soft, Speech as Talk};
+
+impl Sound {
+    fn level(self) -> (f32, usize) {
+        match self {
+            Talk(tenths) => (0.5, tenths),
+            Soft(tenths) => (0.2, tenths),
+            Murmur(tenths) => (0.07, tenths),
+            Quiet(tenths) => (0.0, tenths),
+        }
+    }
+}
 
 fn sink() -> (SpeechSink, Receiver<SpeechEvent>) {
     let (events, received) = mpsc::channel();
@@ -192,12 +211,53 @@ impl Meeting {
         }
     }
 
+    /// The engine loads until the test ends that. Up to 40 s of each source wait for it.
+    fn loading(sources: &[Source]) -> Self {
+        let (worker, script) = worker();
+        set(&script.loads_slowly, true);
+        let meeting = Self::begin((worker, script), sources);
+        let end = Instant::now() + SOON;
+        while meeting.script.loads.load(Ordering::Relaxed) == 0 {
+            assert!(Instant::now() < end, "no load");
+            thread::yield_now();
+        }
+        meeting
+    }
+
+    /// The microphone hears all of this at once.
+    fn all_at_once(sounds: &[Sound]) -> Self {
+        let mut meeting = Self::loading(&[MIC]);
+        meeting.hear(MIC, sounds);
+        set(&meeting.script.loads_slowly, false);
+        meeting
+    }
+
+    /// The microphone hears this in one piece, which is at least a second long. Waits for the text of
+    /// all of it.
+    fn hear_and_read(&mut self, sounds: &[Sound], events: &mut Vec<SpeechEvent>) {
+        let samples: Vec<_> = (sounds.iter())
+            .flat_map(|sound| {
+                let (level, tenths) = sound.level();
+                iter::repeat_n(level, tenths * TENTH)
+            })
+            .collect();
+        let at = &mut self.at[0];
+        (self.worker).feed(FIRST, MIC, *at, Duration::ZERO, &samples);
+        *at += samples.len() as u64;
+        loop {
+            let event = self.events.recv_timeout(5 * SOON).expect("no text");
+            let done =
+                matches!(event, SpeechEvent::Revised { end_frame, .. } if end_frame == self.at[0]);
+            events.push(event);
+            if done {
+                return;
+            }
+        }
+    }
+
     fn hear(&mut self, source: Source, sounds: &[Sound]) {
         for sound in sounds {
-            let (level, tenths) = match *sound {
-                Talk(tenths) => (0.5, tenths),
-                Quiet(tenths) => (0.0, tenths),
-            };
+            let (level, tenths) = sound.level();
             for _ in 0..tenths {
                 let at = &mut self.at[source as usize];
                 self.worker
@@ -232,7 +292,10 @@ impl Meeting {
 
     /// Everything up to and including the end. Also checks the rules that hold for every meeting.
     fn rest(&self) -> Vec<SpeechEvent> {
-        let mut events: Vec<SpeechEvent> = Vec::new();
+        self.rest_after(Vec::new())
+    }
+
+    fn rest_after(&self, mut events: Vec<SpeechEvent>) -> Vec<SpeechEvent> {
         while !matches!(events.last(), Some(SpeechEvent::Ended { .. })) {
             let limit = SPEECH_DEADLINE + Duration::from_secs(5);
             events.push(self.events.recv_timeout(limit).expect("no end"));
@@ -437,29 +500,276 @@ fn the_last_words_before_stop_are_recognized_up_to_the_cutoff() {
     assert!(completed(&events));
 }
 
+/// Start and end of each segment of the microphone, in frames.
+fn parts(events: &[SpeechEvent]) -> Vec<(u64, u64)> {
+    let ends = events.iter().filter_map(|event| match *event {
+        SpeechEvent::Revised {
+            source: MIC,
+            end_frame,
+            is_final: true,
+            ..
+        } => Some(end_frame),
+        _ => None,
+    });
+    starts(events, MIC).into_iter().zip(ends).collect()
+}
+
+/// Every frame up to the end is in exactly one segment.
+fn assert_whole(parts: &[(u64, u64)], end: u64) {
+    assert_eq!(parts[0].0, 0, "{parts:?}");
+    assert!(
+        parts.windows(2).all(|two| two[0].1 == two[1].0),
+        "{parts:?}"
+    );
+    assert_eq!(parts[parts.len() - 1].1, end, "{parts:?}");
+}
+
 #[test]
-fn long_speech_is_cut_and_nothing_is_lost_between_the_parts() {
+fn long_speech_is_cut_at_the_quietest_moment_of_its_last_seconds() {
+    for (case, sounds, from, to) in [
+        ("a pause", &[Talk(100), Quiet(2), Talk(60)][..], 100, 102),
+        ("a softer moment", &[Talk(110), Soft(2), Talk(50)], 110, 112),
+        (
+            "the second is quieter",
+            &[Talk(90), Soft(2), Talk(20), Quiet(2), Talk(50)],
+            112,
+            114,
+        ),
+        (
+            "the first is quieter",
+            &[Talk(90), Quiet(2), Talk(20), Soft(2), Talk(50)],
+            90,
+            92,
+        ),
+        (
+            "the second is longer",
+            &[Talk(90), Quiet(1), Talk(20), Soft(2), Talk(50)],
+            111,
+            113,
+        ),
+        (
+            "right before the limit",
+            &[Talk(110), Soft(2), Talk(36), Quiet(2), Talk(20)],
+            148,
+            150,
+        ),
+        (
+            "at the start of the last seconds",
+            &[Talk(80), Quiet(3), Talk(30), Soft(2), Talk(50)],
+            80,
+            83,
+        ),
+        (
+            "too long ago",
+            &[Talk(75), Quiet(3), Talk(32), Soft(2), Talk(50)],
+            110,
+            112,
+        ),
+    ] {
+        let meeting = Meeting::all_at_once(sounds);
+        meeting.stop(&[MIC]);
+        let events = meeting.rest();
+        let parts = parts(&events);
+        assert_eq!(parts.len(), 2, "{case}: {parts:?}");
+        assert_whole(&parts, meeting.at[0]);
+        let tenths = |n: usize| (n * TENTH) as u64;
+        assert!(
+            (tenths(from)..=tenths(to)).contains(&parts[0].1),
+            "{case}: {parts:?}"
+        );
+        assert_eq!(gaps(&events), [], "{case}");
+        assert!(completed(&events), "{case}");
+    }
+}
+
+#[test]
+fn five_minutes_without_a_pause_are_cut_and_nothing_is_lost_or_doubled() {
     let mut meeting = Meeting::new(&[MIC]);
-    for _ in 0..9 {
-        meeting.hear(MIC, &[Talk(50)]);
-        settle();
+    let mut events = Vec::new();
+    for _ in 0..60 {
+        meeting.hear_and_read(&[Talk(50)], &mut events);
     }
     meeting.stop(&[MIC]);
+    let events = meeting.rest_after(events);
+    let parts = parts(&events);
+    assert_whole(&parts, meeting.at[0]);
+    let longest = (LONGEST + DETECTOR_FRAME) as u64;
+    let shortest = (LONGEST - CUT_WITHIN) as u64;
+    let (_, cut) = parts.split_last().unwrap();
+    for (start, end) in cut {
+        assert!((shortest..=longest).contains(&(end - start)), "{parts:?}");
+    }
+    assert_eq!(gaps(&events), []);
+    assert!(completed(&events));
+}
+
+#[test]
+fn each_part_of_long_speech_is_settled_before_the_next_one_opens() {
+    // The core stores only what is settled. A part that failed is settled too, after its gap.
+    for speechless in [false, true] {
+        let mut meeting = Meeting::loading(&[MIC, SYSTEM]);
+        set(&meeting.script.speechless, speechless);
+        meeting.hear(MIC, &[Talk(390)]);
+        meeting.hear(SYSTEM, &[Talk(350)]);
+        set(&meeting.script.loads_slowly, false);
+        meeting.stop(&[MIC, SYSTEM]);
+        let events = meeting.rest();
+        for wanted in [MIC, SYSTEM] {
+            let (mut settled, mut parts) = (0, 0);
+            let mut end = 0;
+            for event in &events {
+                match *event {
+                    SpeechEvent::Opened {
+                        source,
+                        start_frame,
+                        ..
+                    } if source == wanted => {
+                        assert_eq!((start_frame, settled), (end, end), "{events:?}");
+                        parts += 1;
+                    }
+                    SpeechEvent::Revised {
+                        source,
+                        end_frame,
+                        is_final: true,
+                        ..
+                    } if source == wanted => end = end_frame,
+                    SpeechEvent::Heard {
+                        source,
+                        through_frame,
+                    } if source == wanted => settled = through_frame,
+                    SpeechEvent::Gap {
+                        source,
+                        start_frame,
+                        ..
+                    } if source == wanted => assert!(start_frame >= settled, "{events:?}"),
+                    _ => {}
+                }
+            }
+            assert!(parts >= 3, "{events:?}");
+        }
+        assert_eq!(gaps(&events).is_empty(), !speechless);
+    }
+}
+
+#[test]
+fn a_pause_that_began_before_the_limit_ends_the_next_segment_on_time() {
+    // The first pause is taken for the cut, and the second goes on across the limit.
+    let meeting = Meeting::all_at_once(&[Talk(100), Quiet(3), Talk(45), Quiet(20)]);
+    meeting.stop(&[MIC]);
     let events = meeting.rest();
-    let mut end = 0;
-    for event in &events {
-        match *event {
-            SpeechEvent::Opened { start_frame, .. } => assert_eq!(start_frame, end),
-            SpeechEvent::Revised {
-                end_frame,
-                is_final: true,
-                ..
-            } => end = end_frame,
-            _ => {}
+    let parts = parts(&events);
+    let [_, second] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    // The pause counts from the last frame with speech, not from the cut.
+    let last_word = (148 * TENTH).next_multiple_of(DETECTOR_FRAME);
+    let end = last_word + FRAMES_TO_END * DETECTOR_FRAME;
+    assert_eq!(second.1, end as u64, "{parts:?}");
+}
+
+#[test]
+fn a_cut_in_the_pause_after_the_last_word_opens_nothing_for_the_silence() {
+    let meeting = Meeting::all_at_once(&[Talk(146), Quiet(100), Talk(10), Quiet(10)]);
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    let parts = parts(&events);
+    let [first, second] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    let tenths = |n: usize| (n * TENTH) as u64;
+    assert!((tenths(146)..tenths(151)).contains(&first.1), "{parts:?}");
+    // As for all speech after quiet, 0.3 s come before the words.
+    assert!((tenths(242)..tenths(246)).contains(&second.0), "{parts:?}");
+}
+
+#[test]
+fn a_last_word_between_the_cut_and_the_limit_is_recognized() {
+    // It is too short to open a segment by itself.
+    let mut meeting = Meeting::all_at_once(&[Talk(147), Quiet(2)]);
+    after_loss(&mut meeting, MIC, Duration::ZERO, 0.5, DETECTOR_FRAME);
+    let word = meeting.at[0];
+    meeting.hear(MIC, &[Quiet(20)]);
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    let parts = parts(&events);
+    let [first, second] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    assert_eq!(first.1, second.0, "{parts:?}");
+    assert!(
+        second.0 < word - DETECTOR_FRAME as u64 && second.1 > word,
+        "{parts:?}"
+    );
+}
+
+#[test]
+fn a_sound_that_may_be_speech_does_not_go_on_forever() {
+    let meeting = Meeting::all_at_once(&[Talk(10), Murmur(390)]);
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    // The words may go on softly after the first cut, but not after the second. That one drops none
+    // of what was heard until then.
+    let parts = parts(&events);
+    let [first, second] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    assert_eq!(first.1, second.0, "{parts:?}");
+    assert!(second.1 - second.0 >= LONGEST as u64, "{parts:?}");
+}
+
+#[test]
+fn words_after_a_cut_are_shown_again_at_once() {
+    let mut meeting = Meeting::new(&[MIC]);
+    let mut events = Vec::new();
+    meeting.hear_and_read(&[Talk(90)], &mut events);
+    // Less new speech after the pause than a partial usually waits for.
+    meeting.hear_and_read(&[Talk(56), Quiet(2), Talk(3)], &mut events);
+    assert_eq!(starts(&events, MIC).len(), 2, "{events:?}");
+    meeting.stop(&[MIC]);
+    meeting.rest_after(events);
+}
+
+#[test]
+fn stop_around_a_cut_keeps_every_word_up_to_the_cutoff() {
+    // The limit is reached 15.008 s after the start.
+    for after_limit in [0, 1, 128, 129, DETECTOR_FRAME, 5 * TENTH] {
+        for quiet in [2, 0] {
+            let mut meeting = Meeting::all_at_once(&[Talk(145), Quiet(quiet), Talk(5 - quiet)]);
+            assert_eq!(meeting.engine_works(SOON), Some(true));
+            // Stop comes while the engine is busy with the cut or right before it.
+            set(&meeting.script.hangs, true);
+            after_loss(&mut meeting, MIC, Duration::ZERO, 0.5, after_limit);
+            meeting.stop(&[MIC]);
+            set(&meeting.script.hangs, false);
+            let events = meeting.rest();
+            let ends: Vec<_> = (events.iter())
+                .filter_map(|event| match event {
+                    SpeechEvent::Revised {
+                        end_frame,
+                        is_final: true,
+                        ..
+                    } => Some(*end_frame),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ends.last(), Some(&meeting.at[0]), "{after_limit} {quiet}");
+            assert_eq!(gaps(&events), []);
+            assert!(completed(&events));
         }
     }
-    assert_eq!(end, meeting.at[0]);
-    assert_eq!(finals(&events, MIC).len(), 3);
+}
+
+#[test]
+fn a_part_that_fails_costs_no_other_part() {
+    // The first part is refused, and the words after the cut are not in its gap.
+    let meeting = Meeting::all_at_once(&[Talk(100), Quiet(2), Talk(60)]);
+    meeting.script.refuses.store(100, Ordering::Relaxed);
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    let parts = parts(&events);
+    assert_eq!(finals(&events, MIC)[0], "");
+    assert_eq!(gaps(&events), [(0, parts[0].1, SpeechGap::EngineFailed)]);
+    assert_whole(&parts, meeting.at[0]);
 }
 
 #[test]
