@@ -1,5 +1,6 @@
-// Starts Turnlilt.app with a sample profile, looks at the windows macOS lists for it, and quits it.
-// Reads window numbers, layers and sizes only. Takes no picture and needs no permission.
+// Starts Turnlilt.app with a sample profile, looks at its menu bar item and its panel, and quits it.
+// Takes no picture. macOS lists no window of the app for the item, so this reads it through
+// accessibility. The terminal needs that permission, which GitHub's runners have. It never asks.
 //
 //   swift apps/turnlilt/scripts/launch-check.swift <Turnlilt.app>
 import AppKit
@@ -24,7 +25,18 @@ func layers(of pid: pid_t) -> [Int] {
     return windows.filter { $0[kCGWindowOwnerPID] as? pid_t == pid }.compactMap { $0[kCGWindowLayer] as? Int }
 }
 
+func menuBarItems(of pid: pid_t) -> Int {
+    var bar: CFTypeRef?
+    var items: CFTypeRef?
+    let app = AXUIElementCreateApplication(pid)
+    guard AXUIElementCopyAttributeValue(app, "AXExtrasMenuBar" as CFString, &bar) == .success, let bar,
+          AXUIElementCopyAttributeValue(bar as! AXUIElement, kAXChildrenAttribute as CFString, &items) == .success
+    else { return 0 }
+    return (items as? [AXUIElement])?.count ?? 0
+}
+
 guard CommandLine.arguments.count == 2 else { fail("usage: launch-check.swift <Turnlilt.app>") }
+guard AXIsProcessTrusted() else { fail("no accessibility permission, so nothing was checked") }
 let program = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("Contents/MacOS/Turnlilt")
 let profile = FileManager.default.temporaryDirectory.appendingPathComponent("turnlilt-launch-\(UUID().uuidString)")
 defer { try? FileManager.default.removeItem(at: profile) }
@@ -35,15 +47,14 @@ app.arguments = ["--profile", profile.path, "--sample-meeting"]
 do { try app.run() } catch { fail("the app did not start: \(error.localizedDescription)") }
 print("info macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
 
-let menuBar = Int(CGWindowLevelForKey(.statusWindow))
-guard wait(20, for: { !app.isRunning || layers(of: app.processIdentifier).contains(menuBar) }), app.isRunning else {
+guard wait(20, for: { !app.isRunning || menuBarItems(of: app.processIdentifier) > 0 }), app.isRunning else {
     let seen = layers(of: app.processIdentifier)
     let running = app.isRunning
     app.terminate()
     fail("no menu bar item; running \(running), layers \(seen)")
 }
 _ = wait(2, for: { false })
-let items = layers(of: app.processIdentifier).filter { $0 == menuBar }.count
+let items = menuBarItems(of: app.processIdentifier)
 let panels = layers(of: app.processIdentifier).filter { $0 == Int(CGWindowLevelForKey(.floatingWindow)) }.count
 let memory = Process()
 memory.executableURL = URL(fileURLWithPath: "/usr/bin/footprint")
