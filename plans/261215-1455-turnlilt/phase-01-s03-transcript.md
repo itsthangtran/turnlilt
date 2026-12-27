@@ -104,7 +104,7 @@ Details of the fallback, fixed on the same day while still no timed round had co
 
 ## Result
 
-**Final for M1, 2026-12-25: Cohere Transcribe 2.0 Nano.** Accuracy, memory and timing are measured, and it passes every limit. If it has to be replaced, Qwen3-ASR 1.7B is next. The scripted voices prove little about real people, so T6 tests it again with consented speakers, including Indian English, other accents and real mixed English and Vietnamese.
+**Final for M1, 2026-12-25: Cohere Transcribe 2.0 Nano.** Accuracy, memory and timing are measured on one M1 Max with scripted voices, and it passes every limit there. If it has to be replaced, Qwen3-ASR 1.7B is next. The scripted voices prove little about real people, so T6 tests it again with consented speakers, including Indian English, other accents and real mixed English and Vietnamese.
 
 **Apple's engine can no longer win unless every open model fails.** Its meaning error is about twice that of the leader, well outside a tie, and it needs macOS 26, so macOS 14 and 15 would need a second engine anyway. The app therefore needs no Swift layer for speech.
 
