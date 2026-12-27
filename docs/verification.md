@@ -91,13 +91,18 @@ The verifying session runs `apps/macos/scripts/verify.sh run` at the pull reques
 
 ### Runs in a macOS guest
 
-A complete run may take place in a macOS virtual machine, so that it does not need the owner's screen. Its manifest has `guest` as `environment.machine`. The public status and the squash message then say "in a macOS guest".
+A complete run may take place in a macOS virtual machine, so that it does not need the owner's screen. Its manifest has `guest` as `environment.machine`, and a run on a Mac has `mac`. The gate refuses a manifest that names neither. For a guest, the public status and the squash message say "in a macOS guest".
 
-Such a run proves that the app still builds, passes its tests and behaves as the journeys describe, with made-up sound. It never proves any of these, which need a real Mac:
+Such a run proves that the app still builds, passes its tests and behaves as the journeys describe, with made-up sound, in that guest. A guest counts only after it has caught the planted faults. The gate does not check that, so the verifier must.
 
-- a real microphone or a headset
+System Integrity Protection is off in the guest's base image, unlike on a normal Mac. A guest run therefore proves nothing about behavior that depends on it.
+
+A guest run never proves anything that needs a real Mac, for example:
+
+- a real microphone, a headset or the capture of system audio
 - permissions under the Apple signature
-- real displays
+- real displays, a built-in camera or a real keyboard
+- the speed of speech recognition on the Neural Engine
 - sleep and wake
 - a real call
 

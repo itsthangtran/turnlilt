@@ -84,8 +84,7 @@ a manifest pass unless every listed suite and no other has a result, all passed,
 test suite, and none failed or was skipped.
 
 "environment.machine" is "mac" or "guest", as macOS answers it. For a run in a macOS guest, the status
-and the squash message say so. Another value is refused. A manifest without it is accepted for now,
-and this script then says that the machine is not named.
+and the squash message say so. Another value, or none, is refused.
 
 Exit codes: 0 done, 1 refused or stopped, 64 wrong usage.`;
 
@@ -129,7 +128,7 @@ const REFUSALS = {
   'wrong-base': `the pull request does not target ${BASE}; retarget it first`,
   'not-from-main': `this script or check-repository-rules.mjs differs from ${BASE}; run the copy in an up-to-date ${BASE} checkout`,
   'manifest-unreadable': 'the manifest is missing or is not a version 3 verify.sh manifest',
-  'machine-unknown': 'the manifest names a machine other than mac or guest',
+  'machine-unknown': 'the manifest does not name its machine as mac or guest; run the verify.sh of an up-to-date branch',
   'stale-head': 'the manifest is for another commit; run verify.sh at the pull request head',
   'wrong-kind': 'the manifest is not from "verify.sh run"',
   'failed-run': 'the run or one of its journeys did not pass',
@@ -251,12 +250,11 @@ function readManifest(file) {
   }
   const { screen, machine } = manifest?.environment ?? {};
   if (manifest?.schemaVersion !== 3 || (screen !== undefined && !/^[a-z]{1,10}$/.test(screen))) refuse('manifest-unreadable');
-  if (![undefined, 'mac', 'guest'].includes(machine)) refuse('machine-unknown');
+  if (!['mac', 'guest'].includes(machine)) refuse('machine-unknown');
   return { manifest, screen, machine, file: fs.realpathSync(file), hash: sha256(bytes) };
 }
 
-function requireProof(io, pr, { manifest, machine, file: manifestFile }, checks) {
-  if (!machine) io.say('The manifest does not name its machine. The run may have been in a macOS guest.');
+function requireProof(io, pr, { manifest, file: manifestFile }, checks) {
   const dir = path.dirname(manifestFile);
   if (manifest.kind !== 'run') refuse('wrong-kind');
   if (manifest.outcome !== 'pass') refuse('failed-run');
@@ -896,7 +894,8 @@ const VERDICT_CASES = [
     Object.assign(w.manifest.files.find((file) => file.path === 'core-tests.log'), { bytes: 0, sha256: sha256('') });
   })],
   ['manifest-unreadable', 'free text as the screen state', (w) => { w.manifest.environment.screen = 'free text'; }],
-  ...['vm', 'Guest', 'guest ', '', null, true, ['guest']].map((machine) => [
+  ['machine-unknown', 'manifest without an environment', (w) => { delete w.manifest.environment; }],
+  ...[undefined, 'vm', 'Guest', 'guest ', '', null, true, ['guest']].map((machine) => [
     'machine-unknown', `machine ${JSON.stringify(machine)}`, (w) => { w.manifest.environment.machine = machine; }]),
   ['manifest-unreadable', 'manifest without files', (w) => { delete w.manifest.files; }],
   ['missing-file', 'deleted evidence', (w) => fs.rmSync(w.file('build.log'))],
@@ -1380,7 +1379,6 @@ function selfTest() {
       run(world.io, MERGE);
       expect(world.writes[0].at(-1) === 'Why.\n\nVerified in a macOS guest.', `wrote ${world.writes[0].at(-1)}`);
       expect(world.said.filter((line) => line.includes(', verified in a macOS guest')).length === 2, 'did not say so');
-      expect(!world.said.some((line) => line.includes('does not name its machine')), 'called the machine unknown');
     });
     test('failed run in a guest', (world) => {
       inGuest(world);
@@ -1404,13 +1402,6 @@ function selfTest() {
         expectRefusal(world, 'status-mismatch', MERGE);
       });
     }
-    test('accepted manifest that names no machine, said aloud', (world) => {
-      delete world.manifest.environment.machine;
-      accept(world);
-      run(world.io, MERGE);
-      expect(world.said.filter((line) => line.includes('does not name its machine')).length === 2, 'did not say so twice');
-      expect(!world.statuses[0].description.includes('guest'), 'named a guest');
-    });
     test('accepted reviewed change to a check', (world) => {
       changes('core/a.rs', 'scripts/x.mjs')(world);
       saveManifest(world);
