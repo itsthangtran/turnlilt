@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ciChange, hiddenChange, macCommands } from './checkout.mjs';
 import { FAULTS, GROUPS, JOURNEYS, opensMicrophone } from './journeys.mjs';
+import { MACHINE, SIGNER } from './machine.mjs';
 import {
   EnvironmentProblem, Interrupted, LOCK, SESSION, appsInside, capture, handleSignals, must, processes, removeDir,
   removeSession, start, throwIfInterrupted,
@@ -78,15 +79,15 @@ function sourceState() {
 /** The certificate SHA-1. Never print it or write it anywhere. */
 function signingIdentity() {
   const found = must('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'])
-    .split('\n').filter((line) => line.includes('"Apple Development:')).map((line) => /[0-9A-F]{40}/.exec(line)[0]);
+    .split('\n').filter((line) => line.includes(SIGNER.name)).map((line) => /[0-9A-F]{40}/.exec(line)[0]);
   if (TURNLILT_SIGN_IDENTITY) {
     if (found.includes(TURNLILT_SIGN_IDENTITY.toUpperCase())) return TURNLILT_SIGN_IDENTITY;
-    throw new EnvironmentProblem('TURNLILT_SIGN_IDENTITY is not the SHA-1 of an available Apple Development identity');
+    throw new EnvironmentProblem(`TURNLILT_SIGN_IDENTITY is not the SHA-1 of an available ${SIGNER.title} identity`);
   }
   if (found.length === 1) return found[0];
   throw new EnvironmentProblem(found.length
-    ? 'several Apple Development identities found; set TURNLILT_SIGN_IDENTITY to the one that holds the permission'
-    : 'no Apple Development signing identity found');
+    ? `several ${SIGNER.title} identities found; set TURNLILT_SIGN_IDENTITY to the one that holds the permission`
+    : `no ${SIGNER.title} signing identity found`);
 }
 
 /** Runs a command with its output added to `log`, and returns its exit code. */
@@ -479,6 +480,7 @@ function toolVersions() {
   const swift = must('/usr/bin/xcrun', ['swift', '--version']);
   if (must('swift', ['--version']) !== swift) throw new EnvironmentProblem('the swift in PATH is not the one of the selected Xcode');
   return {
+    machine: MACHINE,
     macos: `${must('/usr/bin/sw_vers', ['-productVersion']).trim()} (${must('/usr/bin/sw_vers', ['-buildVersion']).trim()})`,
     xcode: must('/usr/bin/xcodebuild', ['-version']).trim().replace(/^Xcode (\S+)\nBuild version (\S+)$/, '$1 ($2)'),
     swift: first(/Swift version (\S+)/, swift),
@@ -487,9 +489,9 @@ function toolVersions() {
   };
 }
 
-/** Signed with an Apple certificate, under the ID that the owner's permission names. */
+/** Signed with the certificate for this machine, under the ID that the permission names. */
 const isSigned = (app, id) => capture('/usr/bin/codesign',
-  ['--verify', '--strict', `-R=identifier "${id}" and anchor apple generic`, app]) !== null;
+  ['--verify', '--strict', `-R=identifier "${id}" and ${SIGNER.rule}`, app]) !== null;
 
 function checkBuild() {
   if (![executable(TURNLILT), executable(DRIVER), STAMP].every((file) => fs.existsSync(file))) {
@@ -500,7 +502,7 @@ function checkBuild() {
     throw new EnvironmentProblem('the build is stale; run: apps/macos/scripts/verify.sh build');
   }
   if (!isSigned(TURNLILT, 'com.itsthangtran.turnlilt') || !isSigned(DRIVER, 'com.itsthangtran.turnlilt.verify')) {
-    throw new EnvironmentProblem('an app is not signed with the Apple Development identity');
+    throw new EnvironmentProblem(`an app is not signed with the ${SIGNER.title} identity`);
   }
   return 'both apps match the source and are signed';
 }

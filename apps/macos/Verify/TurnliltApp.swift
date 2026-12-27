@@ -234,10 +234,14 @@ struct TurnliltApp {
 
     func openMenu() throws -> CGWindowID {
         guard let item = try statusItem() else { throw StepError.failed("Turnlilt shows no status item") }
+        return try openMenu(of: item)
+    }
+
+    private func openMenu(of element: AXUIElement) throws -> CGWindowID {
         let before = menuLevelWindows()
         // The press can return only after the menu closes, so it gets its own thread. The
-        // element is immutable and is not used again here.
-        nonisolated(unsafe) let target = item
+        // element is immutable and is only pressed there.
+        nonisolated(unsafe) let target = element
         Thread.detachNewThread { _ = AXUIElementPerformAction(target, kAXPressAction as CFString) }
         guard let window = poll(patience, { menuLevelWindows().subtracting(before).first }) else {
             throw StepError.failed("the menu did not open")
@@ -247,6 +251,10 @@ struct TurnliltApp {
 
     func closeMenu(_ window: CGWindowID) throws {
         if let menu = try menu() { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
+        try waitUntilClosed(window)
+    }
+
+    private func waitUntilClosed(_ window: CGWindowID) throws {
         guard poll(patience, { menuLevelWindows().contains(window) ? nil : true }) != nil else {
             throw StepError.failed("the menu did not close")
         }
@@ -440,8 +448,7 @@ struct TurnliltApp {
     func chooseSetting(_ control: Int, _ value: String) throws {
         guard let window = try window(Self.settingsTitle) else { throw StepError.failed("Settings is not open") }
         let popUp = try elements(in: window, role: kAXPopUpButtonRole)[control]
-        nonisolated(unsafe) let target = popUp
-        Thread.detachNewThread { _ = AXUIElementPerformAction(target, kAXPressAction as CFString) }
+        let menu = try openMenu(of: popUp)
         // AppKit lists the open menu under its button. Rune opens it from the window, so macOS lists it
         // directly there. VoiceOver is told about both in the same way. Nowhere else counts.
         let item = try poll(patience) {
@@ -451,5 +458,7 @@ struct TurnliltApp {
         }
         guard let item else { throw StepError.failed("Settings offers no \(value)") }
         try perform(kAXPressAction, on: item, value)
+        // Turnlilt learns the choice only when the menu has closed, which can take longer than `quiet`.
+        try waitUntilClosed(menu)
     }
 }

@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { SIGNER } from './machine.mjs';
+
 const TMP = process.env.TURNLILT_VERIFY_TMP ?? '';
 export const LOCK = path.join(TMP, 'turnlilt-verify.lock');
 // Fixed names are safe because the lock allows one session. They also let the next run find
@@ -136,7 +138,7 @@ const APPS = [
 /** Running copies of our two apps that work inside `dir`. The code signature decides. */
 export function appsInside(dir, all = processes()) {
   return all.filter(({ pid, command }) => APPS.some((app) => app.start.exec(command)?.[1].startsWith(`${dir}/`)
-    && capture('/usr/bin/codesign', ['--verify', `-R=identifier "${app.id}" and anchor apple generic`, String(pid)]) !== null));
+    && capture('/usr/bin/codesign', ['--verify', `-R=identifier "${app.id}" and ${SIGNER.rule}`, String(pid)]) !== null));
 }
 
 /** Removes a session directory, also when a journey left a read-only profile in it. */
