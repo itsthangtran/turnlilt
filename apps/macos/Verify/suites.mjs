@@ -87,6 +87,7 @@ export const SUITE_FAULTS = {
   'no-speech-tests': { suite: 'speech', check: 'tests-ran' },
   'cut-anywhere': { suite: 'speech', check: 'none-failed' },
   'words-lost-after-a-cut': { suite: 'speech', check: 'none-failed' },
+  'unstored-long-speech': { suite: 'speech', check: 'none-failed' },
   'speech-lint-warning': { suite: 'speech-lint', check: 'command-succeeded' },
   'failing-app-test': { suite: 'app', check: 'none-failed' },
   'ignored-app-test': { suite: 'app', check: 'none-skipped' },
