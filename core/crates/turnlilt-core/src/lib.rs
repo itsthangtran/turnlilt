@@ -4,6 +4,7 @@
 //! Clients call its public API directly. This crate never depends on them.
 
 pub mod audio;
+pub mod caption;
 mod error;
 mod media;
 pub mod notes;
