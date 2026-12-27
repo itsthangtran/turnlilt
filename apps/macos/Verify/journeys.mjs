@@ -196,8 +196,9 @@ export const JOURNEYS = {
     async run(t) {
       for (const [look, args] of LOOKS) {
         const app = t.launch(t.profile(look), { sample: true, args });
-        const seen = await t.act(app, ...[['short', SHORT], ['long', LONG], ['empty', EMPTY]]
-          .flatMap(([name, height]) => [waitForHeight(height), picture(`${look}-${name}`)]));
+        // No picture without a caption: the microphone sign alone counts as a blank window.
+        const seen = await t.act(app, ...[['short', SHORT], ['long', LONG]]
+          .flatMap(([name, height]) => [waitForHeight(height), picture(`${look}-${name}`)]), waitForHeight(EMPTY));
         const boxes = seen.seen.map((state) => state.panel.box);
         t.check(`${look}-background`, Object.values(seen.captured).every(({ dark }) => dark === (look === 'dark')), `the panel is ${look}`);
         t.check(`${look}-heights`, [0, 2, 4].every((index) => seen.actions[index].settled) && boxes.every(({ height }) => height <= LONG),
