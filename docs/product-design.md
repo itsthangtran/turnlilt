@@ -33,6 +33,30 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 
 ## During the meeting
 
+### Captions and your own words
+
+**Current direction, owner decision of 2026-12-28 ([ADR-013](decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies)).** The panel helps the participant follow the call and say what they already mean. It does not propose replies on its own. Rules below about unrequested replies are [deferred](#deferred). Rules about focus, placement, hiding and sharing apply to captions as they did to replies.
+
+**Captions.** One panel shows the newest line from the call: English small, Vietnamese large under it. Technical terms and names stay in English.
+
+- Caption the call only, not the participant's microphone. The note keeps both.
+- English follows the speaker. Vietnamese appears once, when the line is finished, and never changes word by word.
+- Keep the last translated line while the next one is still English only. Replace it when the new translation arrives, after 2.5 seconds, or at once when two newer lines exist.
+- At most two rows per language. A longer line keeps its end and starts with “…”.
+- Captions clear 5 seconds after the last change. The recording indicator stays.
+- Text size, panel opacity and Show Vietnamese are user choices. Controls appear on hover and keyboard focus and are always exposed to VoiceOver.
+- If translation is not available, English captions go on and the panel says so once. Recording never depends on it.
+- Translations are only shown. The note does not store them.
+
+**Your own words.** A global shortcut opens a short input in the same panel. The participant types a thought in Vietnamese, broken English or a mix. Enter returns one English sentence, or two short ones, to say aloud. Escape closes it.
+
+- The panel takes the keyboard only between the shortcut and Enter or Escape, then gives it back to the app that had it. Captions go on, smaller.
+- The sentence keeps every number, negation, name, condition and doubt of the thought and adds nothing. A thought without a subject never becomes the participant's own task.
+- The sentence stays until the participant dismisses it or asks for another. Captions never replace it. It is never spoken, sent or stored.
+- This part starts only after the owner has tried it with his own thoughts, because it narrowly missed its [test](../plans/reports/261227-2348-research-live-help-directions.md#test-on-this-mac).
+
+### Unrequested replies (deferred)
+
 The live panel is the only place for the current reply. Never take focus or replay an arrival when the panel moves or returns. The note window keeps the transcript and earlier suggestions, newest first, and never repeats the current reply. The panel can cover the note window. The participant can move it.
 
 On first use, place the panel at top center on the camera display if identifiable without camera access. Otherwise use the current display. A manual move takes precedence. Remember position per display and restore the preferred display after reconnect unless the user moved the panel elsewhere.
@@ -108,6 +132,7 @@ Investigating linked documentation, code or tests from Ask is [deferred](#deferr
 
 Not part of the first release. The rules stay so that later work starts from them.
 
+- **Unrequested replies.** The [trial](../plans/reports/261227-2355-research-suggestion-trial-decision.md) of 2026-12-27 found no on-device model whose replies were good enough. UX-01, UX-10, UX-11, UX-12, UX-14 and UX-22 wait with them, as far as they concern replies.
 - **Remote suggestions and remote Ask.** Keep [D20 and D21](#remote-review). Draw the review and its states only after M3 shows whether on-device replies are good enough.
 - **Project questions in Ask.** Tracing linked documentation, code and tests follows Project Brief research. Live can still cite a pinned passage.
 - **Questions across a Space or from Library Home.** They need an explicit scope choice and their own design.
@@ -152,6 +177,9 @@ Not part of the first release. The rules stay so that later work starts from the
 | UX-25 | *Deferred.* Without a key, preparing files and starting a meeting still work. A configured key alone sends nothing. Only approved project excerpts reach the selected research destination within the limits. |
 | UX-26 | *Deferred.* The Folder shows an attributable Brief. A corrected or excluded claim stops affecting Live immediately. Refresh preserves edits, flags changed evidence and never rewrites confirmed decisions. |
 | UX-27 | *Deferred.* Cancellation, revocation, changed scope or exhausted budget blocks further research sends and late publication. Live and Ask work from the map alone without inheriting research permissions. |
+| UX-28 | With the call focused, a finished English line from the call shows Vietnamese under it within 2 seconds, with technical terms in English. Numbers, dates, names and negations are the same in both. |
+| UX-29 | A translated line does not vanish while the next one is still being spoken. No caption moves the focus, and a stopped translator leaves English captions and the recording working. |
+| UX-30 | The shortcut, a short thought and Enter give one sayable sentence within 2 seconds. Keys go back to the call afterwards. Nothing is spoken, sent or stored. |
 
 ## Non-goals
 

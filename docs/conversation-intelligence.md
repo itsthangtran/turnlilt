@@ -1,5 +1,7 @@
 # Conversation intelligence
 
+**Deferred since 2026-12-28.** The app no longer proposes replies on its own; see [ADR-013](decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies). These rules stay for a later return.
+
 **Proposed design.** Help the participant while there is still something useful to say. The unit of work is an unresolved opportunity, not an utterance. The panel suggests language. Only the participant decides whether to speak.
 
 ## One conversation, different outcomes

@@ -11,7 +11,7 @@ dependencies: [1]
 
 **Entry:** M1 accepted. Apply the [session lifecycle](../../docs/architecture/session-lifecycle.md) and [admission rules](../../docs/conversation-intelligence.md#timing-and-publication). No remote requests without destination, purpose and text-field approval.
 
-- [ ] **S04 · Help me answer aloud.** Connect A to final segments without Folder context. Default to Simple & Natural. Demo one short reply and a multi-part response of up to three complete sentences without scrolling. Compare an unresolved risk, a self-correction and a question to somebody else. Show a neutral clarification only for the first. Record first readable sentence separately from model completion. Verify ordinary silence, opt-out, revocation, Stop races and recording without a provider. No unauthorized send, invented commitment or stale card (UX-14).
+- [ ] **S04 · Follow the call and say my own words.** Approved by the owner on 2026-12-28 with a new scope, [ADR-013](../../docs/decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies). See the [S04 plan](#s04-plan).
 - [ ] **S05 · Use the right vocabulary.** Pin Space and optional Folder at Start. Separate [recognition hints from corrections](../../docs/references.md#yogurt-capture-and-vocabulary). Run two EN/VI meetings with conflicting labels, case duplicates and an ordinary word resembling a hotword. Mid-call edits affect only the next session. Compare the same question with and without approved excerpts. Conflicting dates require clarification or silence. Show a corrected identifier without disclosing adjacent or out-of-scope text (UX-03, UX-06, UX-12).
 
 **S05 demo:** Edit one Folder’s description, hotwords and optional style. Show a merged list only if shared Space terms get an editing surface. A missing Folder shows No Folder. A missing Space blocks Start. Check an ambiguous alias. Preview all [speaking styles](../../docs/product-design.md#speaking-preferences) on the same statement. Change one Folder’s style and return it to Settings without changing another. Instructions cannot override privacy, facts or uncertainty. Keep partial matches local. Only finalized text can leave under a grant (UX-13, UX-14).
@@ -27,3 +27,19 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 - [ ] **K01 · Attach local sources.** After S05, implement [offline preparation](../../docs/architecture/project-sources.md#add-source) for multiple files, folders and repositories. Demonstrate automatic exclusions, usable partial results, incremental updates, permission loss and removal. Start must not wait. Record UX-21 evidence including zero network traffic and no writes to the selected source. Compare existing local parsers with optional Graphify code-only extraction using the [offline gate](../../docs/verification.md#retrieval-candidate-checks). Compare references on the same inputs, not graph size.
 
 **Exit:** Review K01 evidence. Demo a speakable response, deliberate silence and safe recovery in distinct contexts. Block further evaluation if an input remains open, a gap disappears or session isolation fails.
+
+## S04 plan
+
+**Goal:** during a call, the participant reads each finished English line in Vietnamese and can turn a short thought into an English sentence, all on this Mac.
+
+| Part | Work | Done when |
+| --- | --- | --- |
+| A | Cut long speech at a quiet moment ([#34](https://github.com/itsthangtran/turnlilt/issues/34)) | No cut inside a word where a pause exists nearby, no word lost or doubled |
+| B | Helper `turnlilt-caption-engine`, its worker, packaging and licences | The held-out lines give the same text as in the trial. Crash, hang, missing model, Stop and a full queue leave speech and saving untouched |
+| C | Caption panel: hold, clear, two rows, size, opacity, Show Vietnamese | UX-28 and UX-29 on the signed app with sample speech, including fullscreen, sharing, Hide and VoiceOver |
+| D | Shortcut, input and sentence in the same panel | UX-30. Starts after the owner's own try and a rule for thoughts without a subject |
+
+- **Limits, fixed before measuring:** Vietnamese within 2.0 s after the end of the line for 95% of lines, with speech from both sides and the app's other work running. Speech finals and saving no slower than their M1 limits. If memory pressure turns yellow with nothing else open, stop and decide again.
+- **Order:** A, B and C run in parallel, C against sample captions. D follows. A and B are high risk under the [verification guide](../../docs/verification.md).
+- **Not in S04:** Folder terms, stored translations, translating the participant, spoken output, remote models.
+- **Unverified until the owner tries it:** real voices, real calls, and whether reading helps him while he listens.
