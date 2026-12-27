@@ -37,12 +37,15 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 
 **Current direction, owner decision of 2026-12-28 ([ADR-013](decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies)).** The panel helps the participant follow the call and say what they already mean. It does not propose replies on its own. Rules below about unrequested replies are [deferred](#deferred). Rules about focus, placement, hiding and sharing apply to captions as they did to replies.
 
-**Captions.** One panel shows the newest line from the call: English small, Vietnamese large under it. Technical terms and names stay in English.
+**Captions.** One panel shows the newest sentence from the call: English small, Vietnamese large under it. Technical terms and names stay in English.
 
 - Caption the call only, not the participant's microphone. The note keeps both.
-- English follows the speaker. Vietnamese appears once, when the line is finished, and never changes word by word.
-- Keep the last translated line while the next one is still English only. Replace it when the new translation arrives, after 2.5 seconds, or at once when two newer lines exist.
-- At most two rows per language. A longer line keeps its end and starts with “…”.
+- English follows the speaker. Vietnamese appears once, when the sentence is finished, and never changes word by word.
+- A sentence is finished when more words follow it, or at a pause. Sentences of up to three words join the next one. Without punctuation, the text up to the next pause counts as one sentence.
+- If the final text has other words than a finished sentence, that sentence is translated again. A changed case or sign is not enough. A translation never shows under other words.
+- Keep the last translated sentence while the next one is still English only. Replace it when the new translation arrives, but not within 1.2 seconds, or after 2.5 seconds.
+- If more than two finished sentences wait for the translator, leave out the oldest. They stay in the note.
+- At most two rows per language. A longer sentence keeps its end and starts with “…”.
 - Captions clear 5 seconds after the last change. The recording indicator stays.
 - Text size, panel opacity and Show Vietnamese are user choices. Controls appear on hover and keyboard focus and are always exposed to VoiceOver.
 - If translation is not available, English captions go on and the panel says so once. Recording never depends on it.
@@ -177,8 +180,8 @@ Not part of the first release. The rules stay so that later work starts from the
 | UX-25 | *Deferred.* Without a key, preparing files and starting a meeting still work. A configured key alone sends nothing. Only approved project excerpts reach the selected research destination within the limits. |
 | UX-26 | *Deferred.* The Folder shows an attributable Brief. A corrected or excluded claim stops affecting Live immediately. Refresh preserves edits, flags changed evidence and never rewrites confirmed decisions. |
 | UX-27 | *Deferred.* Cancellation, revocation, changed scope or exhausted budget blocks further research sends and late publication. Live and Ask work from the map alone without inheriting research permissions. |
-| UX-28 | With the call focused, a finished English line from the call shows Vietnamese under it within 2 seconds, with technical terms in English. Numbers, dates, names and negations are the same in both. |
-| UX-29 | A translated line does not vanish while the next one is still being spoken. No caption moves the focus, and a stopped translator leaves English captions and the recording working. |
+| UX-28 | With the call focused, a finished English sentence from the call shows Vietnamese under it within 2 seconds after it was said, with technical terms in English. Numbers, dates, names and negations are the same in both. |
+| UX-29 | A translated sentence does not vanish while the next one is still being spoken. No caption moves the focus, and a stopped translator leaves English captions and the recording working. |
 | UX-30 | The shortcut, a short thought and Enter give one sayable sentence within 2 seconds. Keys go back to the call afterwards. Nothing is spoken, sent or stored. |
 
 ## Non-goals

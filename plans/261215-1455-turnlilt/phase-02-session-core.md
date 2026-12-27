@@ -30,16 +30,16 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 
 ## S04 plan
 
-**Goal:** during a call, the participant reads each finished English line in Vietnamese and can turn a short thought into an English sentence, all on this Mac.
+**Goal:** during a call, the participant reads each finished English sentence in Vietnamese and can turn a short thought into an English sentence, all on this Mac.
 
 | Part | Work | Done when |
 | --- | --- | --- |
 | A | Cut long speech at a quiet moment ([#34](https://github.com/itsthangtran/turnlilt/issues/34)) | No cut inside a word where a pause exists nearby, no word lost or doubled |
 | B | Helper `turnlilt-caption-engine`, its worker, packaging and licences | The held-out lines give the same text as in the trial. Crash, hang, missing model, Stop and a full queue leave speech and saving untouched |
-| C | Caption panel: hold, clear, two rows, size, opacity, Show Vietnamese | UX-28 and UX-29 on the signed app with sample speech, including fullscreen, sharing, Hide and VoiceOver |
+| C | Caption panel, one sentence at a time: hold, clear, two rows, size, opacity, Show Vietnamese | UX-28 and UX-29 on the signed app with sample speech, including fullscreen, sharing, Hide and VoiceOver |
 | D | Shortcut, input and sentence in the same panel | UX-30. Starts after the owner's own try and a rule for thoughts without a subject |
 
-- **Limits, fixed before measuring:** Vietnamese within 2.0 s after the end of the line for 95% of lines, with speech from both sides and the app's other work running. Speech finals and saving no slower than their M1 limits. If memory pressure turns yellow with nothing else open, stop and decide again.
+- **Limits, fixed before measuring:** Vietnamese within 2.0 s after the end of the sentence for 95% of sentences, with speech from both sides and the app's other work running. Speech finals and saving no slower than their M1 limits. If memory pressure turns yellow with nothing else open, stop and decide again.
 - **Order:** A, B and C run in parallel, C against sample captions. D follows. A and B are high risk under the [verification guide](../../docs/verification.md).
 - **Not in S04:** Folder terms, stored translations, translating the participant, spoken output, remote models.
 - **Unverified until the owner tries it:** real voices, real calls, and whether reading helps him while he listens.
