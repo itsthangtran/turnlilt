@@ -232,8 +232,8 @@ impl Meeting {
         meeting
     }
 
-    /// The microphone hears this in one piece, which is at least a second long. Waits for the text of
-    /// all of it.
+    /// The microphone hears this in one piece, which is at least half a second long. Waits for the
+    /// text of all of it.
     fn hear_and_read(&mut self, sounds: &[Sound], events: &mut Vec<SpeechEvent>) {
         let samples: Vec<_> = (sounds.iter())
             .flat_map(|sound| {
@@ -444,13 +444,35 @@ fn text_appears_while_someone_still_speaks() {
     let partials = early.iter().filter(|event| {
         matches!(event, SpeechEvent::Revised { is_final: false, language: Some(language), .. } if language == "vi")
     });
-    assert!((1..=3).contains(&partials.count()), "{early:?}");
+    assert!((1..=6).contains(&partials.count()), "{early:?}");
     meeting.stop(&[MIC]);
     let last = meeting.events.recv_timeout(SPEECH_DEADLINE).unwrap();
     assert!(
         matches!(&last, SpeechEvent::Revised { is_final: true, text, .. } if text.as_str() == "30"),
         "{last:?}"
     );
+}
+
+#[test]
+fn the_first_text_comes_after_half_a_second_of_speech() {
+    let mut meeting = Meeting::new(&[MIC]);
+    let mut events = Vec::new();
+    meeting.hear_and_read(&[Talk(5)], &mut events);
+    meeting.stop(&[MIC]);
+    meeting.rest_after(events);
+}
+
+#[test]
+fn a_slow_engine_gives_text_less_often_and_keeps_half_of_the_time_for_finals() {
+    let seconds = |cost: Duration| pause_after(cost) as f64 / f64::from(RATE);
+    for fast in [Duration::ZERO, 60 * MS, 125 * MS] {
+        assert_eq!(seconds(fast), 0.5, "{fast:?}");
+    }
+    for slow in [200 * MS, 600 * MS, 2000 * MS] {
+        // Both sources speak, and each partial takes this long.
+        let share = 2.0 * slow.as_secs_f64() / seconds(slow);
+        assert!((0.49..=0.501).contains(&share), "{slow:?}: {share}");
+    }
 }
 
 #[test]
