@@ -1,7 +1,7 @@
 # Captions panel
 
 One floating panel shows what the call says above every app, without taking the keyboard: English while it is said, and
-Vietnamese under each finished line. An ordinary launch has no panel until a meeting starts. The argument
+Vietnamese under each finished sentence. An ordinary launch has no panel until a meeting starts. The argument
 `--sample-meeting` with a separate `--profile` records a meeting with made-up sound and words through the real core, and
 adds made-up translations and sharing signals. The menu says so.
 
