@@ -75,6 +75,7 @@ mod tests {
                 generation: Generation(1),
                 source: Source::SystemAudio,
                 segment: SegmentId(1),
+                sentence: 0,
             },
             text: text.into(),
             context: context.iter().map(|&(s, t)| (s, t.into())).collect(),

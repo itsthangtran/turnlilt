@@ -53,6 +53,7 @@ impl Captions {
                 generation: Generation(meeting),
                 source: Source::SystemAudio,
                 segment: SegmentId(segment),
+                sentence: 0,
             },
             text: text.into(),
             context: Vec::new(),

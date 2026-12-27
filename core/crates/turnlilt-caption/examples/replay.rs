@@ -53,6 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 generation: Generation(1),
                 source: Source::SystemAudio,
                 segment: SegmentId(number as u64 + 1),
+                sentence: 0,
             },
             text: text.into(),
             context: fields

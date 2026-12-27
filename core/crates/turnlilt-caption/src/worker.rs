@@ -270,6 +270,7 @@ impl<E: Engine> Translator<'_, E> {
                 generation: Generation(0),
                 source: Source::SystemAudio,
                 segment: SegmentId(0),
+                sentence: 0,
             },
             text: FIRST_LINE.into(),
             context: Vec::new(),

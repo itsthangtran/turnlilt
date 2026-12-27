@@ -145,6 +145,7 @@ fn line(segment: u64) -> LineId {
         generation: Generation(1),
         source: Source::SystemAudio,
         segment: SegmentId(segment),
+        sentence: 0,
     }
 }
 
