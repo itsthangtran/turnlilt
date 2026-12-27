@@ -69,7 +69,7 @@ The core says at any time whether speech can become text. The app never guesses 
 | --- | --- | --- |
 | Loading | “Getting the transcript ready…”, without a warning sign | The same. Audio waits, so no words are lost. |
 | Ready | Nothing | The transcript |
-| Not working | A warning that Turnlilt cannot transcribe. Start still works. | A warning that there is no transcript right now and that recording continues. It goes away once the engine works. The gap stays in the note. |
+| Not working | A warning that Turnlilt cannot transcribe. Start still works. | A warning that there is no transcript right now and that recording continues. While every input is lost, it does not say that recording continues. It goes away once the engine works. The gap stays in the note. |
 
 While Keep Audio is off, both warnings add that nothing, or nothing said now, would be kept.
 

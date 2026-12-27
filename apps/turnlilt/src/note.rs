@@ -13,9 +13,9 @@ use turnlilt_core::{KeptAudio, UserText};
 
 use crate::controls::Icon;
 use crate::meeting_text::{
-    NOTHING_KEPT, Speech, WORDS_MISSING, audio, audio_lost, clock, ending, kept_without_meeting,
-    lost_length, may_be_open, missing, not_recorded, outcome_icon, recording, silence, size,
-    waiting,
+    NOTHING_KEPT, Speech, WORDS_MISSING, also_lost, audio, audio_lost, clock, ending,
+    kept_without_meeting, lost_length, may_be_open, missing, not_recorded, outcome_icon, recording,
+    records_nothing, silence, size, waiting,
 };
 
 // Time of day
@@ -443,7 +443,7 @@ pub struct Message {
 pub struct Header {
     pub title: String,
     pub sign: Option<Icon>,
-    /// "Recording · 12 min", "Saving…", "Saved · 42 min" or the date.
+    /// "Recording · 12 min", "Not recording right now", "Saving…", "Saved · 42 min" or the date.
     pub line: String,
     /// The line counts minutes. VoiceOver reads it only when asked, or it would speak during the call.
     pub counts: bool,
@@ -487,6 +487,7 @@ pub fn live_header(
         Phase::Preparing => (Some(Icon::Busy), "Starting…".to_owned()),
         Phase::Recording => {
             empty = match &speech {
+                _ if records_nothing(state) => String::new(),
                 None => "The transcript appears here as people speak.".to_owned(),
                 Some(speech) if speech.is_warning => String::new(),
                 Some(speech) => speech.words.clone(),
@@ -507,14 +508,18 @@ pub fn live_header(
             detail: None,
         }),
         Some(Problem::InputMissing { source }) if state.phase == Phase::Recording => {
+            // The line above already says that nothing is being recorded.
             let rest = match source {
-                Source::Microphone => "Others are still being recorded. Your voice isn’t.",
-                Source::SystemAudio => "Your microphone is still being recorded. Others aren’t.",
+                _ if records_nothing(state) => also_lost(state),
+                Source::Microphone => Some("Others are still being recorded. Your voice isn’t."),
+                Source::SystemAudio => {
+                    Some("Your microphone is still being recorded. Others aren’t.")
+                }
             };
             Some(Message {
                 sign: Icon::Warning,
                 title: missing(*source, state).to_owned(),
-                detail: Some(rest.to_owned()),
+                detail: rest.map(str::to_owned),
             })
         }
         _ => waiting(state).map(|(_, why)| Message {

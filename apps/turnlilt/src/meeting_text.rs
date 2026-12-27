@@ -136,8 +136,14 @@ pub fn glyph(state: &MeetingState) -> Glyph {
             _ => format!("Turnlilt, {detail}"),
         },
     };
-    if state.indicator {
-        let trouble = Some("exclamationmark.circle");
+    let waits = records_nothing(state);
+    if state.indicator || waits {
+        let trouble = if state.indicator {
+            Some("exclamationmark.circle")
+        } else {
+            Some("exclamationmark.triangle")
+        };
+        let recording = if waits { "not recording" } else { "recording" };
         return match &state.problem {
             Some(Problem::InputMayBeOpen {
                 source: Source::Microphone,
@@ -147,11 +153,14 @@ pub fn glyph(state: &MeetingState) -> Glyph {
             }) => glyph(trouble, "system audio may still be recording"),
             Some(Problem::InputMissing { source }) => glyph(
                 trouble,
-                &format!("recording, {}", spoken(missing(*source, state))),
+                &format!("{recording}, {}", spoken(missing(*source, state))),
             ),
-            Some(Problem::SwitchBlocked { .. }) => glyph(trouble, "recording, couldn’t switch"),
+            Some(Problem::SwitchBlocked { .. }) => {
+                glyph(trouble, &format!("{recording}, couldn’t switch"))
+            }
+            _ if waits => glyph(trouble, recording),
             Some(Problem::NotStarted { .. } | Problem::NextNotStarted { .. }) | None => {
-                glyph(Some("record.circle"), "recording")
+                glyph(Some("record.circle"), recording)
             }
         };
     }
@@ -181,7 +190,7 @@ fn spoken(sentence: &str) -> String {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Menu {
-    /// "Recording · 12 min" or "Saving…".
+    /// "Recording · 12 min", "Not recording right now" or "Saving…".
     pub header: Option<String>,
     pub problem: Option<String>,
     /// Why, when `problem` alone does not say it.
@@ -332,12 +341,13 @@ pub fn panel(state: &MeetingState) -> Panel {
             Some((Icon::Warning, may_be_open(*source).to_owned()))
         }
         Some(Problem::InputMissing { source }) if records => {
-            let rest = match source {
-                Source::Microphone => "Others are still being recorded.",
-                Source::SystemAudio => "Your microphone is still being recorded.",
-            };
             let lost = missing(*source, state);
-            Some((Icon::Warning, format!("{lost} {rest}")))
+            let words = match source {
+                _ if records_nothing(state) => lost.to_owned(),
+                Source::Microphone => format!("{lost} Others are still being recorded."),
+                Source::SystemAudio => format!("{lost} Your microphone is still being recorded."),
+            };
+            Some((Icon::Warning, words))
         }
         Some(Problem::SwitchBlocked { blocker, .. }) => Some((
             Icon::Warning,
@@ -361,6 +371,13 @@ pub fn panel(state: &MeetingState) -> Panel {
         (Some((icon, message)), Some(lost)) => Some((icon, format!("{message} {lost}"))),
         (None, Some(lost)) => Some((Icon::Warning, lost.to_owned())),
         (message, None) => message,
+    };
+    let message = match message {
+        Some((icon, message)) if records_nothing(state) => Some((
+            icon,
+            format!("{message} Nothing is being recorded right now."),
+        )),
+        message => message,
     };
     let plain = message.is_none();
     Panel {
@@ -462,8 +479,17 @@ pub fn switch_question(from: &str, to: &str) -> Question {
 
 // Sentences
 
+/// The meeting goes on, but every input is lost. One of them may come back.
+pub fn records_nothing(state: &MeetingState) -> bool {
+    let may_record = |it: InputState| matches!(it, InputState::Open | InputState::MayBeOpen);
+    state.phase == Phase::Recording && !state.inputs.iter().any(|it| may_record(it.state))
+}
+
 /// "Recording · 12 min".
 pub fn recording(state: &MeetingState, now: SystemTime) -> String {
+    if records_nothing(state) {
+        return "Not recording right now".to_owned();
+    }
     let started = state.meeting.as_ref().and_then(|it| it.started_at);
     let elapsed = started.and_then(|started| now.duration_since(started).ok());
     format!("Recording · {}", length(elapsed.unwrap_or_default()))
@@ -541,7 +567,7 @@ pub fn silence(state: &MeetingState, clock: &Clock, now: SystemTime) -> Option<S
 }
 
 /// The core names one problem at a time. A gap in the recording must show beside any other.
-fn also_lost(state: &MeetingState) -> Option<&'static str> {
+pub fn also_lost(state: &MeetingState) -> Option<&'static str> {
     let named = match state.problem {
         Some(Problem::InputMissing { source } | Problem::InputMayBeOpen { source }) => Some(source),
         _ => None,
@@ -559,6 +585,9 @@ fn switch_blocked(state: &MeetingState) -> String {
         .as_ref()
         .map(|meeting| short(meeting.title.as_str()));
     let title = title.unwrap_or_else(|| "This meeting".to_owned());
+    if records_nothing(state) {
+        return format!("Couldn’t switch. {title} is not over.");
+    }
     format!("Couldn’t switch. {title} is still recording.")
 }
 
@@ -664,6 +693,9 @@ pub fn speech(state: &State, keeps_audio: bool) -> Option<Speech> {
     let words = match state.speech {
         SpeechState::Ready => return None,
         SpeechState::Loading => "Getting the transcript ready…",
+        SpeechState::NotWorking if records_nothing(&state.meeting) => {
+            "There is no transcript right now."
+        }
         SpeechState::NotWorking if records && keeps_audio => {
             "There is no transcript right now. Recording continues."
         }

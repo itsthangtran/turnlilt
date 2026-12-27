@@ -95,6 +95,7 @@ export const SUITE_FAULTS = {
   'layout-unheard': { suite: 'app', check: 'none-failed' },
   'line-for-every-loss': { suite: 'app', check: 'none-failed' },
   'open-menu-moves': { suite: 'app', check: 'none-failed' },
+  'claims-to-record': { suite: 'app', check: 'none-failed' },
   'network-status-in-app': { suite: 'app-gate', check: 'command-succeeded' },
   'network-call-in-app': { suite: 'app-program', check: 'command-succeeded' },
 };

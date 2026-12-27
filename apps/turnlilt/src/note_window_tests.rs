@@ -119,7 +119,7 @@ fn talking() -> Vec<Segment> {
 /// A name, the state and the words it shows.
 type Case = (&'static str, fn() -> Ui, &'static [&'static str]);
 
-const STATES: [Case; 27] = [
+const STATES: [Case; 29] = [
     (
         "none",
         || ui(Path::new("none")),
@@ -254,6 +254,42 @@ const STATES: [Case; 27] = [
             "Others are still being recorded. Your voice isn’t.",
             "The microphone stopped at 10:00",
         ],
+    ),
+    (
+        "live-nothing-recorded",
+        || {
+            let missing = Problem::InputMissing {
+                source: Input::Microphone,
+            };
+            let mut ui = during(Phase::Recording, Some(missing));
+            for input in &mut newest(&mut ui).meeting.inputs {
+                input.state = InputState::Lost;
+            }
+            let gaps = vec![gap(MIC, 40, None, GapReason::InputLost)];
+            ui.note.hear(&transcript(1, talk(), gaps));
+            ui
+        },
+        &[
+            "Not recording right now",
+            "The microphone stopped.",
+            "System audio stopped.",
+            "The microphone stopped at 10:00",
+            "Stop Meeting",
+        ],
+    ),
+    (
+        "live-microphone-away",
+        || {
+            let missing = Problem::InputMissing {
+                source: Input::Microphone,
+            };
+            let mut ui = during(Phase::Recording, Some(missing));
+            let inputs = &mut newest(&mut ui).meeting.inputs;
+            inputs.truncate(1);
+            inputs[0].state = InputState::Lost;
+            ui
+        },
+        &["Not recording right now", "The microphone stopped."],
     ),
     (
         "live-system-audio-lost",
@@ -439,6 +475,12 @@ fn every_state_says_what_is_true_and_cuts_nothing() {
                 assert!(found, "{name}: no “{sentence}” in {words:?}");
             }
             assert_nothing_is_cut(&window, SIZE.0);
+            if name == "live-nothing-recorded" || name == "live-microphone-away" {
+                let claims = words
+                    .iter()
+                    .any(|it| it.contains("Recording") || it.contains("still being"));
+                assert!(!claims, "{name}: {words:?}");
+            }
             let stops = window.find_by_role("button", "Stop Meeting").is_ok();
             let phase = window.state.note.meeting().map(|it| it.phase);
             let runs = matches!(phase, Some(Phase::Preparing | Phase::Recording));
