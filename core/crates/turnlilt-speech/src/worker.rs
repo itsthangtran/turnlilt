@@ -47,6 +47,8 @@ const CUT_WITHIN: usize = RATE as usize * 7;
 /// Long enough to prefer the pause after a sentence to the one at a comma, or to a short loss.
 const CUT_QUIET: usize = RATE as usize / 5;
 const CUT_STEP: usize = RATE as usize / 100;
+/// Audio before the first partial of a segment. With less of it the first words are wrong more often.
+const FIRST_PARTIAL: usize = RATE as usize;
 /// New audio between two partials, if the Mac is fast enough. See [`pause_after`].
 const PARTIAL_EVERY: usize = RATE as usize / 2;
 
@@ -900,7 +902,7 @@ impl Input {
                     .saturating_sub(PREROLL + FRAMES_TO_START * DETECTOR_FRAME)
                     .max(self.settled);
                 let spoken = (self.judged - FRAMES_TO_START * DETECTOR_FRAME, self.judged);
-                self.begin(link, start, spoken, self.judged, PARTIAL_EVERY);
+                self.begin(link, start, spoken, self.judged, FIRST_PARTIAL);
                 self.quiet = 0;
             }
             return Ok(());
@@ -1100,9 +1102,10 @@ impl Input {
     }
 }
 
-/// New audio before the next partial, after one that took this long. At most a quarter of the time
-/// goes into the partials of one source, and half into those of both. A slow Mac then shows text
-/// less often instead of finishing it later.
+/// New audio before the next partial of the segment, after one that took this long. While both
+/// sources speak without a pause, partials take at most half of the time. A slow Mac then shows text
+/// less often and usually finishes it no later. The first partial of a segment does not wait for
+/// this, so many short segments can take more.
 fn pause_after(cost: Duration) -> usize {
     PARTIAL_EVERY.max((4.0 * cost.as_secs_f64() * f64::from(RATE)) as usize)
 }
