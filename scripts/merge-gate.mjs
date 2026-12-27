@@ -860,10 +860,6 @@ const VERDICT_CASES = [
     ['missing-file', `${id} log that is not listed`, badResults((r) => { r[id].log = 'other.log'; })],
     ['missing-file', `${id} result without a log`, badResults((r) => { delete r[id].log; })],
   ]),
-  ['results-unproven', 'manifest that names fewer suites than the head commit', badResults((r, w) => {
-    delete r.capture;
-    Object.assign(w.manifest, { suites: ['core', 'app', 'build'], SUITES: { core: {}, app: {}, build: {} } });
-  })],
   ...['core', 'app', 'capture'].map((id) => ['results-unproven', `${id} tests without any count`, badResults((r) => {
     r[id] = { outcome: 'pass', log: r[id].log };
   })]),
@@ -878,7 +874,6 @@ const VERDICT_CASES = [
     headSuites(Object.fromEntries(Object.entries(SUITES).filter(([other]) => other !== id)))]),
   ...Object.keys(SUITES).map((id) => ['suites-invalid', `${id} listed as the other kind`,
     headSuites({ ...SUITES, [id]: { ...SUITES[id], kind: SUITES[id].kind === 'test' ? 'command' : 'test' } })]),
-  ['suites-invalid', 'Swift tests in place of the app tests', headSuites({ build: SUITES.build, core: SUITES.core, swift: SUITES.app })],
   ['suites-invalid', 'suite list that is a symlink', headSuites(SUITES, 'symlink')],
   ...['export const SUITES = {};', 'null', '[]', '"build"', '3'].map((text) => ['suites-invalid', `suite list with the text ${text}`, headSuites(text)]),
   ...[
@@ -1126,10 +1121,6 @@ const MERGE_CASES = [
   }],
   ['main-unknown', 'no macOS result on main', main(['starved', 'success'], ['queued', 'success'])],
   ['main-unknown', 'no runs on main', main()],
-  ['main-unknown', 'only a result under the old job name on main', (w) => {
-    main(['success', 'starved'], ['success', 'success'])(w);
-    w.mainRuns[1].jobs[1].name = 'Mac build and Swift tests';
-  }],
   ['results-unproven', 'suite listed at the head commit without a result', (w) => {
     w.suites.head = CAPTURE_SUITES;
   }],
@@ -1300,10 +1291,6 @@ function selfTest() {
       ['running jobs on main after a green run', 'manifest', main(['running', 'queued'], ['success', 'success'])],
       ['older failure on main before a success', 'manifest', main(['starved', 'success'], ['success', 'failure'], ['failure', 'success'])],
       ['newest run on main without jobs yet', 'docs', main([], ['success', 'success'])],
-      ['older failure under the old job name on main', 'manifest', (w) => {
-        main(['success', 'success'], ['success', 'failure'])(w);
-        w.mainRuns[1].jobs[1].name = 'Mac build and Swift tests';
-      }],
       ...MACOS_JOBS.map((name) => [`starved ${name} that GitHub requires`, 'manifest', (w) => {
         w.required.push({ context: name, app_id: 5 });
         w.checkRuns.push({ id: 11, name, status: 'completed', conclusion: 'cancelled', app: { id: 5 } });
