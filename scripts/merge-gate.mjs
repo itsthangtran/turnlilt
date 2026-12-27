@@ -433,12 +433,15 @@ function getAll(io, url, key) {
 const readJobs = (io, api, run) => getAll(io, `${api}/actions/runs/${run.id}/jobs?filter=all`, 'jobs');
 
 /** What one attempt of a job says. Anything unknown is a failure. */
-function attemptState({ status, conclusion, runner_id: runnerId, runner_name: runnerName, steps }) {
+function attemptState({ status, conclusion, runner_id: runnerId, runner_name: runnerName, steps, started_at: started, completed_at: completed }) {
   if (status === 'queued') return runnerId || runnerName || steps?.length ? 'running' : 'no-runner';
   if (status !== 'completed') return 'running';
   if (conclusion === 'success') return 'success';
   // How GitHub reports a job that never got a runner. A missing field does not count.
-  return conclusion === 'cancelled' && runnerId === 0 && runnerName === '' && Array.isArray(steps) && steps.length === 0 ? 'no-runner' : 'failed';
+  const hadNone = runnerId === 0 && runnerName === '';
+  // A rerun of other jobs copies such a job into the new attempt, which started after the job ended.
+  const isCopy = runnerId === null && runnerName === null && Date.parse(completed) < Date.parse(started);
+  return conclusion === 'cancelled' && (hadNone || isCopy) && Array.isArray(steps) && steps.length === 0 ? 'no-runner' : 'failed';
 }
 
 /** The state of a named job over all its attempts. One without a runner must not hide an earlier failure. */
@@ -665,6 +668,7 @@ const ATTEMPTS = {
   cancelledOnRunner: { status: 'completed', conclusion: 'cancelled', runner_id: 9, runner_name: 'GitHub Actions 9', steps: [{}] },
   running: { status: 'in_progress', conclusion: null, runner_id: 9, runner_name: 'GitHub Actions 9', steps: [{}] },
   starved: { status: 'completed', conclusion: 'cancelled', runner_id: 0, runner_name: '', steps: [] },
+  copied: { status: 'completed', conclusion: 'cancelled', runner_id: null, runner_name: null, steps: [], started_at: '2026-01-01T02:00:00Z', completed_at: '2026-01-01T01:00:00Z' },
   queued: { status: 'queued', conclusion: null, runner_id: null, runner_name: null, steps: [] },
   skipped: { status: 'completed', conclusion: 'skipped', runner_id: 0, runner_name: '', steps: [] },
 };
@@ -975,6 +979,16 @@ const MERGE_CASES = [
     { runner_id: 9 }, { runner_name: 'x' }, { steps: [{}] },
     { runner_id: undefined }, { runner_name: undefined }, { steps: undefined }, { runner_id: null }, { runner_name: null }, { steps: null },
   ].map((change) => ['macos-failed', `cancelled macOS job with ${Object.keys(change)} ${Object.values(change)}`, headJob('starved', change)]),
+  ...[
+    { runner_id: 9 }, { runner_id: 0 }, { runner_id: undefined }, { runner_name: 'x' }, { runner_name: '' }, { runner_name: undefined },
+    { steps: [{}] }, { steps: null }, { steps: undefined }, { conclusion: 'failure' }, { conclusion: 'skipped' },
+    { started_at: ATTEMPTS.copied.completed_at }, { started_at: '2026-01-01T00:00:00Z' }, { started_at: null }, { started_at: undefined },
+    { completed_at: null }, { completed_at: undefined },
+  ].map((change) => ['macos-failed', `copied macOS job with ${Object.keys(change)} ${Object.values(change)}`, headJob('copied', change)]),
+  ['macos-failed', 'copied macOS job after a failure', (w) => {
+    head('failure', 'success')(w);
+    w.headRuns[0].jobs.push(attempt(300, 0, 'copied', 2));
+  }],
   ...[['macos-14'], ['macos-15', 'other'], [], undefined].map((labels) => [
     'macos-ambiguous', `macOS job with the labels ${labels}`, headJob('starved', { labels })]),
   ['macos-ambiguous', 'green second job of the same name over a failure', (w) => {
@@ -1206,6 +1220,14 @@ function selfTest() {
       ['both jobs without a runner and a manifest', 'manifest', head('starved', 'starved')],
       ['queued jobs and a manifest', 'manifest', head('queued', 'queued')],
       ['no runner and a documents change', 'docs', head('starved', 'queued')],
+      ['macOS job without a runner that a rerun copied', 'manifest', (w) => {
+        head('success', 'starved')(w);
+        w.headRuns[0].jobs.push(attempt(300, 1, 'copied', 2));
+      }],
+      ['copied macOS job on main after a green run', 'manifest', (w) => {
+        main(['success', 'starved'], ['success', 'success'])(w);
+        w.mainRuns[0].jobs.push(attempt(300, 1, 'copied', 2));
+      }],
       ['rerun without a runner after a success', 'manifest', (w) => { w.headRuns[0].jobs.push(attempt(300, 0, 'starved', 2)); }],
       ['hosted success after a failure in an earlier run', 'manifest', (w) => { w.earlierRuns = [ciRun(19, 'failure', 'failure')]; }],
       ['no runner after an earlier run fixed a failure', 'manifest', earlier(['success', 'success'], ['failure', 'success'])],
@@ -1260,6 +1282,7 @@ function selfTest() {
       ['no runner', main(['success', 'starved'], ['success', 'success']), [101]],
       ['two jobs without a runner', main(['starved', 'starved']), [100, 101]],
       ['two attempts without a runner', (w) => { main(['success', 'starved'])(w); w.mainRuns[0].jobs.push(attempt(200, 1, 'starved', 2)); }, [200]],
+      ['a job without a runner that a rerun copied', (w) => { main(['success', 'starved'])(w); w.mainRuns[0].jobs.push(attempt(200, 1, 'copied', 2)); }, [200]],
       ['a second rerun that GitHub refuses', (w) => { main(['starved', 'starved'])(w); w.refuseWrite = (args) => args.at(-1).includes('/101/'); }, [100]],
       ['only an older run without a runner', main(['success', 'success'], ['starved', 'starved']), []],
       ['a failure', main(['success', 'failure']), []],
