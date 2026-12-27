@@ -7,7 +7,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { ciChange, hiddenChange, macCommands } from './checkout.mjs';
+import { ciChange, hiddenChange, macCommands, restoreCopy } from './checkout.mjs';
 import { FAULTS, GROUPS, JOURNEYS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNER } from './machine.mjs';
 import {
@@ -36,6 +36,10 @@ const DRIVER_SOURCES = ['TurnliltApp.swift', 'TurnliltVerify.swift', 'TypingDesk
 const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'scripts/check-app-dependencies.mjs', 'scripts/fetch-speech-model.mjs', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
 
 const ALL_FAULTS = { ...SUITE_FAULTS, ...FAULTS };
+
+// How `faults` builds, also without a fault. Only `run` proves the app as it ships. The optimization
+// stays, because some faults show only with it.
+const LIGHT_BUILD = { CARGO_INCREMENTAL: '1', CARGO_PROFILE_RELEASE_INCREMENTAL: 'true', CARGO_PROFILE_RELEASE_LTO: 'off' };
 
 const STORE = 'turnlilt.sqlite3';
 
@@ -122,13 +126,13 @@ async function removeProducts(root, extraEnv) {
   }
 }
 
-/** Runs one suite in `root` and returns its entry for `results`. */
-async function runSuite(id, root, evidence, extraEnv) {
+/** Runs one suite in `root` and returns its entry for `results`. Without `clean`, it reuses products. */
+async function runSuite(id, root, evidence, extraEnv, clean) {
   const { command, log } = SUITES[id];
   const [name, ...args] = command;
   const file = path.join(evidence, log);
   const startedAt = Date.now();
-  await removeProducts(root, extraEnv);
+  if (clean) await removeProducts(root, extraEnv);
   if (id === 'build') fs.rmSync(path.join(root, APP, '.build'), { recursive: true, force: true });
   const code = await logged(name.includes('/') ? path.join(root, name) : name, args, file, { ...CI_ENV, ...extraEnv }, root);
   const result = judge(id, code, fs.readFileSync(file, 'utf8'));
@@ -142,11 +146,11 @@ async function runSuite(id, root, evidence, extraEnv) {
 const passes = ({ outcome }) => outcome === 'pass';
 
 /** Runs suites in order up to the first that fails, and returns their results by ID. */
-async function runSuites(ids, root, evidence, extraEnv) {
+async function runSuites(ids, root, evidence, extraEnv, clean = true) {
   fs.mkdirSync(evidence, { recursive: true });
   const results = {};
   for (const id of ids) {
-    results[id] = await runSuite(id, root, evidence, extraEnv);
+    results[id] = await runSuite(id, root, evidence, extraEnv, clean);
     if (!passes(results[id])) break;
   }
   return results;
@@ -158,7 +162,7 @@ const binaryHashes = () => [TURNLILT, DRIVER].map((app) => sha256(fs.readFileSyn
 async function buildApps(identity, evidence) {
   fs.rmSync(STAMP, { force: true });
   const source = sourceHash();
-  const result = await runSuite('build', ROOT, evidence, { TURNLILT_SIGN_IDENTITY: identity });
+  const result = await runSuite('build', ROOT, evidence, { TURNLILT_SIGN_IDENTITY: identity }, true);
   if (!passes(result)) return result;
   const log = path.join(evidence, result.log);
   fs.rmSync(DRIVER, { recursive: true, force: true });
@@ -173,42 +177,37 @@ async function buildApps(identity, evidence) {
   return result;
 }
 
-/** Makes a disposable copy of the source with the patch applied. Returns it and the environment to build it in. */
-function copySource(patch, identity) {
-  const copy = path.join(SESSION, 'source');
-  fs.rmSync(copy, { recursive: true, force: true });
-  for (const file of sourceFiles()) {
-    const from = path.join(ROOT, file);
-    const to = path.join(copy, file);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    // Written, not copied: Cargo compares times, so an old time would reuse the last patched core.
-    fs.writeFileSync(to, fs.readFileSync(from), { mode: fs.statSync(from).mode });
-  }
+const COPY = path.join(SESSION, 'source');
+const COPY_TARGET = path.join(ROOT, 'target/verify');
+
+/** Makes the disposable copy equal to the source, whatever the last fault left. Returns the environment to build it in. */
+function prepareCopy(identity) {
+  restoreCopy(ROOT, sourceFiles(), COPY);
   // The speech model, which Git ignores. The build checks its hash and copies it.
-  fs.symlinkSync(path.join(ROOT, '.tools'), path.join(copy, '.tools'));
-  if (capture('/usr/bin/git', ['apply', path.join(VERIFY, 'patches', `${patch}.patch`)], { cwd: copy }) === null) {
-    throw new EnvironmentProblem(`${patch}.patch no longer applies; update it to match the source`);
-  }
-  // The cache is for third-party crates. Turnlilt's own crates are newer each time and rebuild.
+  fs.symlinkSync(path.join(ROOT, '.tools'), path.join(COPY, '.tools'));
   // The tests leave files in the temporary directory if they are stopped, so that goes with the session too.
   const tmp = path.join(SESSION, 'tmp');
   fs.mkdirSync(tmp, { recursive: true });
-  return {
-    copy,
-    buildEnv: { TURNLILT_SIGN_IDENTITY: identity, CARGO_TARGET_DIR: path.join(ROOT, 'target/verify'), TMPDIR: `${tmp}/` },
-  };
+  return { ...LIGHT_BUILD, TURNLILT_SIGN_IDENTITY: identity, CARGO_TARGET_DIR: COPY_TARGET, TMPDIR: `${tmp}/` };
 }
 
-/** Builds a patched copy of the source and returns its app. */
-async function buildPatched(name, identity, log) {
-  const { copy, buildEnv } = copySource(name, identity);
-  await removeProducts(copy, buildEnv);
-  await build(name, path.join(copy, APP, 'scripts/build.sh'), [], log, buildEnv);
+function patchCopy(patch) {
+  if (capture('/usr/bin/git', ['apply', path.join(VERIFY, 'patches', `${patch}.patch`)], { cwd: COPY }) === null) {
+    throw new EnvironmentProblem(`${patch}.patch no longer applies; update it to match the source`);
+  }
+}
+
+/** Builds the copy and returns its app. */
+async function buildCopy(name, buildEnv, log) {
+  await build(name, path.join(COPY, APP, 'scripts/build.sh'), [], log, buildEnv);
   const app = path.join(SESSION, 'apps', name, 'Turnlilt.app');
   fs.mkdirSync(path.dirname(app), { recursive: true });
-  fs.renameSync(path.join(copy, APP, '.build/Turnlilt.app'), app);
+  fs.renameSync(path.join(COPY, APP, '.build/Turnlilt.app'), app);
   return app;
 }
+
+/** The program as Cargo left it, before it is signed. */
+const copyHash = () => sha256(fs.readFileSync(path.join(COPY_TARGET, 'release/Turnlilt')));
 
 // --- Driving
 
@@ -628,12 +627,12 @@ async function checkReady(ids) {
   checkScreen(ids);
 }
 
-/** Runs `ids` against the built apps and records each result in the manifest. */
-async function runJourneys(ids, manifest, evidence) {
+/** Runs `ids` against `app` and records each result in the manifest. */
+async function runJourneys(ids, app, manifest, evidence) {
   await checkReady(ids);
   manifest.journeys = [];
   for (const id of ids) {
-    const result = await runJourney(id, TURNLILT, path.join(evidence, id));
+    const result = await runJourney(id, app, path.join(evidence, id));
     manifest.journeys.push(result);
     console.log(result.outcome === 'pass'
       ? `ok   ${id} ${seconds(result.durationMs)}`
@@ -664,40 +663,37 @@ const run = (ids) => recorded('run', async (manifest, evidence) => {
     manifest.failedAt = `${failed}: ${results[failed].failedCheck}`;
     return false;
   }
-  return runJourneys(ids, manifest, evidence);
+  return runJourneys(ids, TURNLILT, manifest, evidence);
 });
 
 /** Runs the fault's journey against an app with the fault. Returns the check that failed, or null. */
 async function failJourney(id, identity, evidence) {
   const { journey } = FAULTS[id];
-  const app = await buildPatched(id, identity, path.join(evidence, SUITES.build.log));
+  const buildEnv = prepareCopy(identity);
+  patchCopy(id);
+  const app = await buildCopy(id, buildEnv, path.join(evidence, SUITES.build.log));
   return (await runJourney(journey, app, path.join(evidence, id))).failedCheck ?? null;
 }
 
-/** Runs `suite` on the unpatched files, then puts the patched ones back with their old times. */
-async function buildUnpatched(suite, copy, evidence, buildEnv) {
-  const patched = sourceFiles().flatMap((file) => {
-    const [original, target] = [path.join(ROOT, file), path.join(copy, file)];
-    const [good, bad] = [fs.readFileSync(original), fs.readFileSync(target)];
-    return good.equals(bad) ? [] : [{ target, good, bad, times: fs.statSync(target) }];
-  });
-  for (const { target, good } of patched) fs.writeFileSync(target, good);
-  if (!Object.values(await runSuites([suite], copy, evidence, buildEnv)).every(passes)) {
+/** Runs `suite` without the fault, then adds the fault with the old file times. */
+async function patchBehindCargo(suite, patch, evidence, buildEnv) {
+  if (!Object.values(await runSuites([suite], COPY, evidence, buildEnv)).every(passes)) {
     throw new EnvironmentProblem(`the unpatched ${suite} failed`);
   }
-  for (const { target, bad, times } of patched) {
-    fs.writeFileSync(target, bad);
-    fs.utimesSync(target, times.atime, times.mtime);
-  }
+  const times = sourceFiles().map((file) => [path.join(COPY, file), fs.statSync(path.join(COPY, file))]);
+  patchCopy(patch);
+  for (const [file, { atime, mtime }] of times) fs.utimesSync(file, atime, mtime);
 }
 
 /** Runs the fault's suite in a copy with the fault. Returns the check that failed, or null. */
 async function failSuite(id, identity, evidence) {
-  const { suite, patch = id, stale } = SUITE_FAULTS[id];
-  const { copy, buildEnv } = copySource(patch, identity);
-  if (stale) await buildUnpatched(suite, copy, path.join(evidence, id, 'unpatched'), buildEnv);
+  const { suite, patch = id, stale = false } = SUITE_FAULTS[id];
+  const buildEnv = prepareCopy(identity);
+  if (stale) await patchBehindCargo(suite, patch, path.join(evidence, id, 'unpatched'), buildEnv);
+  else patchCopy(patch);
   const { needs } = SUITES[suite];
-  const results = await runSuites(needs ? [needs, suite] : [suite], copy, path.join(evidence, id), buildEnv);
+  // Only a stale fault needs the cleaning of a complete run: it is what that cleaning is for.
+  const results = await runSuites(needs ? [needs, suite] : [suite], COPY, path.join(evidence, id), buildEnv, stale);
   if (!results[suite]) throw new EnvironmentProblem(`${needs} failed with ${patch}.patch, so ${suite} has nothing to check`);
   return results[suite].failedCheck ?? null;
 }
@@ -707,13 +703,18 @@ const faults = (ids) => recorded('faults', async (manifest, evidence) => {
   manifest.allFaults = ids.length === Object.keys(ALL_FAULTS).length;
   checkOtherCopies();
   const identity = signingIdentity();
-  // What fails without a fault proves nothing, so the unpatched source goes first.
+  // What fails without a fault proves nothing, so the unpatched source goes first, built as the faults are.
   const targets = (kind, all) => Object.keys(all).filter((id) => ids.some((fault) => ALL_FAULTS[fault][kind] === id));
   const suites = targets('suite', SUITES).filter((id) => id !== 'build');
   const journeys = targets('journey', JOURNEYS);
+  const buildLog = path.join(evidence, SUITES.build.log);
   if (!passes(await buildApps(identity, evidence))) return false;
-  if (!Object.values(await runSuites(suites, ROOT, evidence)).every(passes)) return false;
-  if (journeys.length && !await runJourneys(journeys, manifest, evidence)) return false;
+  const buildEnv = prepareCopy(identity);
+  await removeProducts(COPY, buildEnv);
+  if (!Object.values(await runSuites(['build', ...suites], COPY, evidence, buildEnv, false)).every(passes)) return false;
+  const unpatched = await buildCopy('unpatched', buildEnv, buildLog);
+  const unpatchedHash = copyHash();
+  if (journeys.length && !await runJourneys(journeys, unpatched, manifest, evidence)) return false;
   manifest.faults = [];
   for (const id of ids) {
     const { journey, suite, check } = ALL_FAULTS[id];
@@ -727,6 +728,9 @@ const faults = (ids) => recorded('faults', async (manifest, evidence) => {
       ? `ok   ${id} caught: ${target} failed at ${check}`
       : `FAIL ${id} missed: ${target} ${failedCheck ? `failed at ${failedCheck}` : 'passed'}, expected a failure at ${check}`);
   }
+  // Products stay between faults. If one fault had reached the next, this would not be the first program again.
+  await buildCopy('unpatched-again', prepareCopy(identity), buildLog);
+  if (copyHash() !== unpatchedHash) throw new EnvironmentProblem('the unpatched source builds another program after the faults, so a fault may have reached the next one');
   return manifest.faults.every((fault) => fault.outcome === 'caught');
 });
 

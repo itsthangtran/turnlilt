@@ -164,9 +164,13 @@ apps/macos/scripts/verify.sh faults build core app        # every fault of the b
 apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
 
-`faults` first runs the journeys or tests on the unpatched source, where they must pass. It then makes a disposable copy per
-fault and requires the journey or suite to fail at the named check. A patch that no longer applies exits 2. Update that
-patch to break the same behavior in the new source.
+`faults` works in a disposable copy of the source. It first runs the journeys or tests there without a fault, and they must
+pass. Then it plants each fault in turn, requires the journey or suite to fail at the named check, and restores the copy. A
+patch that no longer applies exits 2. Update that patch to break the same behavior in the new source.
+
+To be fast, these builds leave out link-time optimization and reuse what earlier builds left, also the ones without a fault.
+So `faults` proves that the checks notice a fault, and only `run` proves the app as it ships. After the last fault, the
+restored source must give the same program as before the first one, or the command exits 2.
 
 `self-test` starts look-alike processes and requires cleanup to stop ours and leave the others. It also requires blank
 captures to be rejected, test output to be counted correctly and every fault to apply to the current source. Run it after
