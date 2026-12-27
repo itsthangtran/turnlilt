@@ -1,0 +1,13 @@
+[package]
+name = "turnlilt-caption"
+description = "Local translation of captions for Turnlilt."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+turnlilt-core.workspace = true
