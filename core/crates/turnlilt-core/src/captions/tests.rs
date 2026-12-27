@@ -527,3 +527,33 @@ fn a_translator_that_still_loads_is_told_until_it_answers() {
     let view = rig.view();
     assert!(!view.prepares && view.says_unavailable);
 }
+
+#[test]
+fn a_translator_that_loads_again_is_not_called_unavailable() {
+    let mut rig = Rig::new();
+    rig.captions.set_preparing();
+    rig.hear(TranslationEvent::Unavailable(Unavailable::NotWorking));
+    assert!(rig.view().says_unavailable);
+
+    rig.generation = Generation(2);
+    // The app asks before it passes the new meeting on.
+    rig.captions.set_preparing();
+    rig.partial(1, "One");
+    let view = rig.view();
+    assert!(view.prepares && !view.says_unavailable);
+    assert_eq!(view.caption.unwrap().vietnamese, Vietnamese::Awaited);
+    rig.hear(TranslationEvent::Unavailable(Unavailable::NotWorking));
+    assert!(rig.view().says_unavailable, "it is still true");
+}
+
+#[test]
+fn debug_output_has_no_words_of_the_call() {
+    let mut rig = Rig::new();
+    let text = "The secret zirkon plan is done. Zirkon costs more.";
+    let request = rig.say(Source::SystemAudio, 1, text, false).unwrap();
+    rig.answer(&request);
+    rig.view();
+    let view = rig.view();
+    let debug = format!("{:?} {view:?}", rig.captions);
+    assert!(!debug.to_lowercase().contains("zirkon"), "{debug}");
+}

@@ -28,7 +28,7 @@ use turnlilt_app::app::{self, Command, Ui};
 use turnlilt_app::controls::Icon;
 use turnlilt_app::launch::LaunchOptions;
 use turnlilt_app::meeting_text::{Controls, Glyph, Menu, Speech};
-use turnlilt_app::panel_content::{Content, LISTENING, StyleChange};
+use turnlilt_app::panel_content::{Content, LISTENING, PREPARES, StyleChange};
 use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem, Timer};
 use turnlilt_app::sample_translation::LINES;
 use turnlilt_core::captions::{Caption, Vietnamese};
@@ -144,6 +144,14 @@ fn caption(english: &str, vietnamese: Vietnamese) -> Content {
     }
 }
 
+/// While the translator loads.
+fn loading() -> Content {
+    Content {
+        context: PREPARES.to_owned(),
+        ..caption("Hello.", Vietnamese::Awaited)
+    }
+}
+
 /// The third line is much too long for the panel.
 fn sample_line(index: usize) -> Content {
     let (english, vietnamese) = LINES[index];
@@ -185,6 +193,11 @@ fn the_panel_says_and_does_what_the_state_allows() {
         (
             caption("Hello.", Vietnamese::Awaited),
             vec!["Hello."],
+            50.0 + 8.0 + 22.0 + 4.0 + 29.0,
+        ),
+        (
+            loading(),
+            vec![PREPARES, "Hello."],
             50.0 + 8.0 + 22.0 + 4.0 + 29.0,
         ),
         (
@@ -396,6 +409,9 @@ fn the_buttons_for_the_captions_say_what_they_do() {
     view.setFrameSize(objc2_foundation::NSSize::new(440.0, panel.height()));
     view.layoutSubtreeIfNeeded();
     picture(&panel, "line");
+    panel.show(loading());
+    picture(&panel, "loading");
+    panel.show(sample_line(0));
     let buttons = || {
         let all = children(&view).into_iter();
         let buttons = all.filter(|child| text(child, "role") == "AXButton");

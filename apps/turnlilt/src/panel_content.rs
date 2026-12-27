@@ -12,7 +12,7 @@ use crate::meeting_text::{Controls, Panel};
 /// Until the first line of a meeting.
 pub const LISTENING: &str = "Captions appear here when someone in the call speaks.";
 pub const NO_VIETNAMESE: &str = "Vietnamese isn’t available. Captions go on in English.";
-const PREPARES: &str = "Getting Vietnamese ready…";
+pub const PREPARES: &str = "Getting Vietnamese ready…";
 
 /// A caption, with what the user must know about the recording.
 #[derive(Clone, PartialEq, Eq)]

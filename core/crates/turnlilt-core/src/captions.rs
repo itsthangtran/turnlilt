@@ -11,8 +11,8 @@
 
 mod sentences;
 
-use std::mem;
 use std::time::{Duration, Instant};
+use std::{fmt, mem};
 
 use crate::UserText;
 use crate::caption::{CONTEXT_LINES, LineId, TranslationEvent, TranslationRequest};
@@ -106,7 +106,6 @@ impl Line {
 }
 
 /// How far a segment was read. Its finished lines are the first ones of its text.
-#[derive(Debug)]
 struct Reading {
     segment: SegmentId,
     revision: u32,
@@ -115,6 +114,18 @@ struct Reading {
     finished: Vec<String>,
     /// The number of the next line.
     next: u32,
+}
+
+/// Without the words of the call, so that no log or panic can hold them.
+impl fmt::Debug for Reading {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reading")
+            .field("segment", &self.segment)
+            .field("revision", &self.revision)
+            .field("is_final", &self.is_final)
+            .field("next", &self.next)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the view showed last, to notice a change.
@@ -328,9 +339,14 @@ impl Captions {
         }
     }
 
-    /// The translator was asked to load. It answers whether it can work.
-    pub const fn set_preparing(&mut self) {
+    /// The translator was asked to load. It answers whether it can work, so what it said before no
+    /// longer counts.
+    pub fn set_preparing(&mut self) {
         self.prepares = true;
+        self.unavailable = false;
+        if matches!(self.notice, Notice::Due) {
+            self.notice = Notice::NotNeeded;
+        }
     }
 
     /// There is no translator, or it stopped working.
