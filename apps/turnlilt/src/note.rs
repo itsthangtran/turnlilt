@@ -369,6 +369,9 @@ pub const fn speaker(source: Source) -> &'static str {
     }
 }
 
+/// A stop of up to this long is called brief.
+const BRIEF: Duration = Duration::from_secs(5);
+
 /// Says what is missing and never guesses: missing words are not called missing audio.
 pub fn gap_text(gap: &Missing, clock: &Clock) -> String {
     let at = clock.time(gap.at);
@@ -387,7 +390,10 @@ pub fn gap_text(gap: &Missing, clock: &Clock) -> String {
                 .map(|it| clock.time(gap.at + it.as_millis() as i64));
             let what = match back {
                 None => format!("{input} stopped at {at}"),
-                Some(back) if back == at => format!("{input} stopped briefly at {at}"),
+                Some(back) if back == at && gap.length <= Some(BRIEF) => {
+                    format!("{input} stopped briefly at {at}")
+                }
+                Some(back) if back == at => format!("{input} stopped and returned at {at}"),
                 Some(back) => format!("{input} stopped at {at} and returned at {back}"),
             };
             (what, true)

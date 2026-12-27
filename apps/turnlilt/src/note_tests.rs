@@ -400,8 +400,10 @@ fn every_gap_has_its_words_and_missing_words_are_not_called_missing_audio() {
             let ended = match reason {
                 Incomplete => words.to_owned(),
                 InputLost => {
-                    let briefly = words.replace("stopped", "stopped briefly");
-                    format!("{briefly} · 12 s not recorded")
+                    let brief = words.replace("stopped", "stopped briefly");
+                    assert_eq!(text(Some(5)), format!("{brief} · 5 s not recorded"));
+                    let returned = words.replace("stopped", "stopped and returned");
+                    format!("{returned} · 12 s not recorded")
                 }
                 QueueFull | EngineFailed | NoEngine => format!("{words} · 12 s"),
                 _ => format!("{words} · 12 s not recorded"),
