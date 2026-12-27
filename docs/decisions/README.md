@@ -68,7 +68,7 @@ The reasons are that agents can build and check the interface headlessly, that t
 
 - Rune never enters `turnlilt-core`. The Rune app calls the core's public Rust API directly.
 - Pin Rune to one commit with its network features off. Do not fork it.
-- Where a window fails the focus, VoiceOver, menu bar or macOS 15 requirements, write that window with AppKit from Rust.
+- Where a window fails the focus, VoiceOver, menu bar or macOS 26 requirements, write that window with AppKit from Rust.
 - The Rune app replaces the Swift app and `turnlilt-bindings` in one change, which must pass every S01 journey.
 - Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
 - M1 has no Windows or Linux app.
@@ -99,7 +99,7 @@ The panel may move to Rune once the journeys that drive the app from outside sho
 Known limits at the pinned commit:
 
 - **Network framework.** Rune always links a monitor that reads whether a network exists, and has no feature to leave it out. The monitor opens no connection and starts only if the app asks for that status, which Turnlilt never does. `scripts/check-app-dependencies.mjs` allows only the 12 functions of this monitor and fails on any other network function, or if the app asks for the status.
-- **macOS 15.** The minimum is 15.0 since the owner’s decision of 2026-12-27; before, it was 14.0. The program declares 15.0 and links nothing newer. The oldest hosted run is a later update of macOS 15, so 15.0 itself has static evidence only.
+- **macOS 26.** The minimum is 26.0 since the owner’s decision of 2026-12-28; before, it was 15.0. Nothing is kept for older systems. Hosted runs build and test on a later update of macOS 26, so 26.0 itself has static evidence only.
 - **Accessibility.** Rune removes a control with an opacity of 0.01 or less from the accessibility tree. Never hide a control that VoiceOver must reach by making it transparent.
 - **Size.** The program is many times larger than the Swift one.
 

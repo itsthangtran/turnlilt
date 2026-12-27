@@ -173,7 +173,7 @@ async function buildApps(identity, evidence) {
   fs.rmSync(DRIVER, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(executable(DRIVER)), { recursive: true });
   fs.copyFileSync(path.join(VERIFY, 'Info.plist'), path.join(DRIVER, 'Contents/Info.plist'));
-  const target = `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macosx15.0`;
+  const target = `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macosx26.0`;
   await build('Turnlilt Verify', '/usr/bin/xcrun', ['swiftc', '-O', '-swift-version', '6', '-parse-as-library',
     '-warnings-as-errors', '-target', target, ...DRIVER_SOURCES, '-o', executable(DRIVER)], log);
   await build('The Turnlilt Verify signature', '/usr/bin/codesign',

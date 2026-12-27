@@ -14,7 +14,7 @@ Accepted 2026-12-25.
 
 | | Decision |
 | --- | --- |
-| Q1 | The minimum is macOS 15.0 (owner decision, 2026-12-27). It was 14.0 before, and Start said that recording needs macOS 14.2. |
+| Q1 | The minimum is macOS 26.0 (owner decision, 2026-12-28). It was 15.0 from 2026-12-27 and 14.0 before. |
 | Q2 | With Keep Audio off, Saved covers times and gaps only until S03 adds the transcript. The README will say so. |
 | Q3 | No Open Note or Recover Note until S03 has a window for them. |
 | Q4 | Start is blocked while a selected input is missing. This Mac has no microphone, so tests use synthetic input. |

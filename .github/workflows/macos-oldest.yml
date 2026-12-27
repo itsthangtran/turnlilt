@@ -1,6 +1,7 @@
-# Runs the Rust app on the oldest macOS that GitHub hosts. Runs only by hand or on a probe branch.
-# That is macOS 15, the oldest one that Turnlilt supports. The image has a later update than 15.0,
-# so for 15.0 itself there are only static checks (scripts/check-app-dependencies.mjs --bundle).
+# Launches the app on macOS 26, the oldest one that Turnlilt supports, and measures its panel there.
+# CI builds and tests on macOS 26 but never launches the app. Runs only by hand or on a probe branch.
+# The image has a later update than 26.0, so for 26.0 itself there are only static checks
+# (scripts/check-app-dependencies.mjs --bundle).
 name: Oldest macOS
 
 on:
@@ -21,8 +22,8 @@ defaults:
 
 jobs:
   launch:
-    name: Launch on macOS 15
-    runs-on: macos-15
+    name: Launch on macOS 26
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,7 +44,7 @@ jobs:
       - name: Panel probe
         if: always()
         run: |
-          export MACOSX_DEPLOYMENT_TARGET=15.0
+          export MACOSX_DEPLOYMENT_TARGET=26.0
           status=0
           for mode in --window "--window --release-gpu" "" --faint "--faint --described"; do
             echo "== panel_probe $mode"

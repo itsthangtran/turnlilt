@@ -67,12 +67,9 @@ const CHECKS_CHANGED = 'checks-changed';
 const FIXES_MAIN = 'fixes-main';
 // Job names in ci.yml. main has no result under a new name, and a missing result refuses every merge.
 // So to rename a job, first merge a gate that accepts both names, at the head and on main. Then
-// rename the job. Remove the old name here once main has a result under the new one.
-const MACOS_JOBS = ['Core (macos-15)', 'Mac build and tests'];
-const MACOS_LABEL = 'macos-15';
-// The same jobs on macOS 26, by their name there. The change of ci.yml that moves them also removes this.
-const NEXT_MACOS_LABEL = 'macos-26';
-const NEXT_MACOS_JOBS = { 'Core (macos-26)': MACOS_JOBS[0], [MACOS_JOBS[1]]: MACOS_JOBS[1] };
+// rename the job and remove the old name here. Merges wait until main has a result under the new one.
+const MACOS_JOBS = ['Core (macos-26)', 'Mac build and tests'];
+const MACOS_LABEL = 'macos-26';
 const SUITE_LIST = 'apps/macos/Verify/suites.json';
 const MACOS_SUITES = { build: 'command', core: 'test', app: 'test' }; // What the two macOS jobs always run.
 const GATE_FILES = ['merge-gate.mjs', 'check-repository-rules.mjs'];
@@ -418,10 +415,7 @@ function getAll(io, url, key) {
   if (entries.length !== pages[0].total_count) refuse('runs-incomplete');
   return entries;
 }
-/** A job of the next macOS counts as the one it replaces, so neither hides a result of the other. */
-const readJobs = (io, api, run) => getAll(io, `${api}/actions/runs/${run.id}/jobs?filter=all`, 'jobs')
-  .map((job) => (Object.hasOwn(NEXT_MACOS_JOBS, job.name) && job.labels?.length === 1 && job.labels[0] === NEXT_MACOS_LABEL
-    ? { ...job, name: NEXT_MACOS_JOBS[job.name], labels: [MACOS_LABEL] } : job));
+const readJobs = (io, api, run) => getAll(io, `${api}/actions/runs/${run.id}/jobs?filter=all`, 'jobs');
 
 /** What one attempt of a job says. Anything unknown is a failure. */
 function attemptState({ status, conclusion, runner_id: runnerId, runner_name: runnerName, steps, started_at: started, completed_at: completed }) {
@@ -950,16 +944,6 @@ const earlier = (...runs) => (w) => {
   head('starved', 'success')(w);
   w.earlierRuns = runs.map((kinds, i) => ciRun(19 - i, ...kinds));
 };
-/** Moves the jobs of these runs to macOS 26. */
-const onNext = (runs) => {
-  for (const job of runs.flatMap((run) => run.jobs)) {
-    Object.assign(job, { name: job.name.replace('macos-15', 'macos-26'), labels: ['macos-26'] });
-  }
-};
-const nextHead = (...kinds) => (w) => {
-  head(...kinds)(w);
-  onNext(w.headRuns);
-};
 /** Changes the core job of the run at the head commit. */
 const headJob = (kind, change) => (w) => {
   head('success', 'success')(w);
@@ -1038,29 +1022,8 @@ const MERGE_CASES = [
     head('failure', 'success')(w);
     w.headRuns[0].jobs.push(attempt(300, 0, 'copied', 2));
   }],
-  ...[['macos-14'], ['macos-15', 'other'], [], undefined].map((labels) => [
+  ...[['macos-15'], ['macos-26', 'other'], [], undefined].map((labels) => [
     'macos-ambiguous', `macOS job with the labels ${labels}`, headJob('starved', { labels })]),
-  ...[['macos-26', 'other'], ['macos-27'], ['macos-15']].map((labels) => [
-    'macos-missing', `macOS 26 core job with the labels ${labels}`, headJob('success', { name: 'Core (macos-26)', labels })]),
-  ['macos-ambiguous', 'macOS 15 core job on macOS 26', headJob('success', { labels: ['macos-26'] })],
-  ['macos-ambiguous', 'macOS 26 core job beside a failed one on macOS 15', (w) => {
-    head('failure', 'success')(w);
-    w.headRuns[0].jobs.push({ ...w.headRuns[0].jobs[0], ...ATTEMPTS.success, id: 300, name: 'Core (macos-26)', labels: ['macos-26'] });
-  }],
-  ['macos-failed', 'failed core job on macOS 26', nextHead('failure', 'success')],
-  ['macos-failed', 'failed Mac build job on macOS 26', nextHead('success', 'failure')],
-  ['macos-failed-before', 'failure on macOS 15 before a macOS 26 job without a runner', (w) => {
-    earlier(['failure', 'success'])(w);
-    onNext(w.headRuns);
-  }],
-  ['main-red', 'failure on macOS 26 on main', (w) => {
-    main(['success', 'failure'], ['success', 'success'])(w);
-    onNext(w.mainRuns.slice(0, 1));
-  }],
-  ['main-red', 'failure on macOS 15 on main before a macOS 26 job without a runner', (w) => {
-    main(['starved', 'success'], ['failure', 'success'])(w);
-    onNext(w.mainRuns.slice(0, 1));
-  }],
   ['macos-ambiguous', 'green second job of the same name over a failure', (w) => {
     head('failure', 'success')(w);
     w.headRuns[0].jobs.push({ ...w.headRuns[0].jobs[0], ...ATTEMPTS.success, id: 300 });
@@ -1283,9 +1246,6 @@ function selfTest() {
     for (const [name, kind, plant] of [
       ['both jobs without a runner and a manifest', 'manifest', head('starved', 'starved')],
       ['queued jobs and a manifest', 'manifest', head('queued', 'queued')],
-      ['jobs on macOS 26', 'manifest', nextHead('success', 'success')],
-      ['jobs on macOS 26 without a runner', 'manifest', nextHead('starved', 'starved')],
-      ['jobs on macOS 26, also on main', 'manifest', (w) => { nextHead('success', 'success')(w); onNext(w.mainRuns); }],
       ['no runner and a documents change', 'docs', head('starved', 'queued')],
       ['macOS jobs that CI skipped for documents', 'docs', (w) => { head('skipped', 'skipped')(w); w.headRuns[0].jobs.shift(); }],
       ['documents run on main after a green run', 'manifest', main(['skipped', 'skipped'], ['success', 'success'])],
