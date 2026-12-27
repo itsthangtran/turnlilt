@@ -32,12 +32,14 @@ const REVIEWED = new Set([
   'objc2-quartz-core',
   // our own capture crate and the system frameworks that it calls
   'turnlilt-capture-macos', 'mach2', 'objc2-av-foundation', 'objc2-core-audio', 'objc2-core-audio-types',
+  // our own caption crate, which runs llama.cpp in a helper program that CMake builds
+  'turnlilt-caption',
   // our own speech crate, and the engine with what builds it. Only the helper program links the engine.
   'turnlilt-speech', 'transcribe-cpp', 'transcribe-cpp-sys', 'transcribe-cpp-types', 'cmake', 'log', 'thiserror',
   'thiserror-impl', 'proc-macro2', 'quote', 'syn', 'unicode-ident', 'serde_json', 'serde_core', 'itoa', 'memchr', 'zmij',
 ]);
 
-const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-speech']);
+const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-speech', 'turnlilt-caption']);
 
 const LICENSES = new Set([
   'MIT', 'Zlib', 'MIT OR Apache-2.0', 'MIT/Apache-2.0', 'Zlib OR Apache-2.0 OR MIT', 'MIT OR Apache-2.0 OR Zlib',
@@ -89,6 +91,7 @@ function inspectGraph(out) {
 const PROGRAMS = [
   { file: 'Contents/MacOS/Turnlilt', needs: '/AppKit.framework/', status: true },
   { file: 'Contents/Helpers/turnlilt-speech-engine', needs: '/Metal.framework/', status: false },
+  { file: 'Contents/Helpers/turnlilt-caption-engine', needs: '/Metal.framework/', status: false },
 ];
 
 function inspectBinary({ libraries, imports, loads }, { needs, status } = PROGRAMS[0]) {

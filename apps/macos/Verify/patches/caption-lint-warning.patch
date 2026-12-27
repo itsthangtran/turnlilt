@@ -1,0 +1,10 @@
+diff --git a/core/crates/turnlilt-caption/tests/planted.rs b/core/crates/turnlilt-caption/tests/planted.rs
+new file mode 100644
+--- /dev/null
++++ b/core/crates/turnlilt-caption/tests/planted.rs
+@@ -0,0 +1,5 @@
++#[test]
++fn planted() {
++    let words = ["one"];
++    assert!(words.len() > 0);
++}

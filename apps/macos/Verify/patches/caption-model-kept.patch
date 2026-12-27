@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-caption/src/worker.rs
++++ b/core/crates/turnlilt-caption/src/worker.rs
+@@ -230,8 +230,6 @@
+     }
+ 
+     fn release(&mut self) {
+-        self.engine.release();
+-        self.loaded = false;
+         self.sink = None;
+         self.said = None;
+         self.failures = 0;

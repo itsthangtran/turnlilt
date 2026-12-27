@@ -33,7 +33,7 @@ const STAMP = path.join(PACKAGE, '.build/verify-build.json');
 const DRIVER_SOURCES = ['TurnliltApp.swift', 'TurnliltVerify.swift', 'TypingDesk.swift'].map((file) => path.join(VERIFY, file));
 // Everything that decides what the two apps do.
 // The scripts are those that a build or a suite runs.
-const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'scripts/check-app-dependencies.mjs', 'scripts/fetch-speech-model.mjs', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
+const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'scripts/check-app-dependencies.mjs', 'scripts/fetch-models.mjs', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
 
 const ALL_FAULTS = { ...SUITE_FAULTS, ...FAULTS };
 
@@ -122,7 +122,7 @@ async function build(label, command, args, log, extraEnv) {
 async function removeProducts(root, extraEnv) {
   // Without `--release`, Cargo cleans the debug products only.
   for (const profile of [[], ['--release']]) {
-    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-speech', 'turnlilt-capture-macos', 'turnlilt-app'].flatMap((name) => ['-p', name])],
+    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-speech', 'turnlilt-caption', 'turnlilt-capture-macos', 'turnlilt-app'].flatMap((name) => ['-p', name])],
       { cwd: root, env: { ...process.env, ...extraEnv } }).done;
     throwIfInterrupted();
     if (code !== 0) throw new EnvironmentProblem('cargo clean failed; check Cargo.toml and Cargo.lock');

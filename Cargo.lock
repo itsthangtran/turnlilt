@@ -1390,6 +1390,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "turnlilt-caption"
+version = "0.1.0"
+dependencies = [
+ "turnlilt-core",
+]
+
+[[package]]
 name = "turnlilt-capture-macos"
 version = "0.1.0"
 dependencies = [

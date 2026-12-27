@@ -182,6 +182,21 @@ jobs:
         if: runner.os == 'macOS' && needs.rules.outputs.documents != 'true'
         run: cargo clippy --locked -p turnlilt-speech --all-targets --all-features -- -D warnings
 
+      - name: Test captions
+        if: needs.rules.outputs.documents != 'true'
+        run: |
+          cargo test --locked --no-fail-fast -p turnlilt-caption 2>&1 | tee ci-logs/caption-test.txt
+          if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/caption-test.txt; then
+            echo "::error::Caption tests reported skipped cases"; exit 1
+          fi
+          if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/caption-test.txt; then
+            echo "::error::Caption tests ran no cases"; exit 1
+          fi
+
+      - name: Lint captions
+        if: runner.os == 'macOS' && needs.rules.outputs.documents != 'true'
+        run: cargo clippy --locked -p turnlilt-caption --all-targets --all-features -- -D warnings
+
       # The same faults on one system are enough: the coordinator has no platform code.
       - name: Planted session faults
         if: runner.os == 'Linux' && needs.rules.outputs.documents != 'true'
@@ -293,7 +308,7 @@ jobs:
         run: cargo clippy --locked -p turnlilt-app --all-targets -- -D warnings
 
       # The build checks the SHA-256 of every model, also when it comes from the cache. Without the
-      # cache it downloads 530 MB.
+      # cache it downloads 530 MB. It does not download the caption model: this app has no captions.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/speech
