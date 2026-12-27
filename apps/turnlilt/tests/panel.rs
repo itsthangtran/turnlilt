@@ -3,13 +3,14 @@
 //! clicks.
 #![allow(unsafe_code)] // asks for accessibility values as assistive technology does
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -18,18 +19,21 @@ use objc2_app_kit::{
     NSApplication, NSMenuDelegate, NSMenuDidBeginTrackingNotification,
     NSMenuDidEndTrackingNotification, NSView, NSWindow,
 };
-use objc2_foundation::{NSArray, NSDate, NSNotificationCenter, NSPoint, NSRunLoop, NSString};
+use objc2_foundation::{
+    NSArray, NSDate, NSDistributedNotificationCenter, NSNotificationCenter, NSPoint, NSRunLoop,
+    NSString,
+};
 use rune::QuitResponse;
 use turnlilt_app::app::{self, Command, Ui};
 use turnlilt_app::controls::Icon;
 use turnlilt_app::launch::LaunchOptions;
 use turnlilt_app::meeting_text::{Controls, Glyph, Menu};
-use turnlilt_app::platform::{LivePanel, MenuState, StatusItem};
+use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem};
 use turnlilt_app::reply::Content;
 use turnlilt_app::sample;
 use turnlilt_core::{Core, Presentation};
 
-const TESTS: [(&str, fn()); 7] = [
+const TESTS: [(&str, fn()); 8] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -43,6 +47,10 @@ const TESTS: [(&str, fn()); 7] = [
         a_drag_is_reported_once_when_the_button_is_released,
     ),
     ("the_shortcut_only_ever_hides", the_shortcut_only_ever_hides),
+    (
+        "a_new_keyboard_layout_is_heard_in_the_background",
+        a_new_keyboard_layout_is_heard_in_the_background,
+    ),
     (
         "reading_the_closed_menu_dismisses_nothing",
         reading_the_closed_menu_dismisses_nothing,
@@ -244,6 +252,34 @@ fn the_shortcut_only_ever_hides() {
     drop(shortcut);
     press_hot_key();
     assert_eq!(commands.borrow().len(), 3);
+}
+
+/// macOS tells every app in this way that the layout changed. The test has a name of its own, so
+/// that no other app hears of a change that did not happen.
+fn a_new_keyboard_layout_is_heard_in_the_background() {
+    let main = MainThreadMarker::new().unwrap();
+    let _app = NSApplication::sharedApplication(main);
+    let name = NSString::from_str(&format!("turnlilt-test-{}", std::process::id()));
+    let heard = Rc::new(Cell::new(0));
+    let count = Rc::clone(&heard);
+    let observation = Observation::of_other_apps(main, &name, move || count.set(count.get() + 1));
+    let center = NSDistributedNotificationCenter::defaultCenter();
+    // SAFETY: a notification with a name and nothing else.
+    let post = || unsafe { center.postNotificationName_object(&name, None) };
+    // AppKit does this when an app that was active goes to the background.
+    center.setSuspended(true);
+    post();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while heard.get() == 0 && Instant::now() < deadline {
+        run_loop(0.05);
+    }
+    let in_background = heard.get();
+    drop(observation);
+    post();
+    run_loop(0.2);
+    center.setSuspended(false);
+    assert_eq!(in_background, 1);
+    assert_eq!(heard.get(), 1, "nothing arrives after the end");
 }
 
 /// The menu bar item, and what it asked for so far.

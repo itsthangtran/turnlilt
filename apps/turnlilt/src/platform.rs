@@ -22,10 +22,7 @@ use objc2_app_kit::{
     NSWindowCollectionBehavior, NSWorkspace, NSWorkspaceDidWakeNotification,
     NSWorkspaceWillSleepNotification,
 };
-use objc2_foundation::{
-    NSArray, NSDistributedNotificationCenter, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer,
-    ns_string,
-};
+use objc2_foundation::{NSArray, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, ns_string};
 use objc2_quartz_core::CATransaction;
 use rune::Color;
 
@@ -161,12 +158,10 @@ fn find_button(parent: &AnyObject, title: &NSString) -> Option<Retained<AnyObjec
 }
 
 /// Calls back on the main thread when the user picks another keyboard layout.
-pub fn observe_keyboard(changed: impl Fn() + 'static) -> Observation {
-    let center = NSDistributedNotificationCenter::defaultCenter();
+pub fn observe_keyboard(main: MainThreadMarker, changed: impl Fn() + 'static) -> Observation {
     // The value of kTISNotifySelectedKeyboardInputSourceChanged.
     let name = ns_string!("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged");
-    // SAFETY: distributed notifications arrive on the main thread's run loop.
-    unsafe { Observation::new(&Retained::into_super(center), name, None, changed) }
+    Observation::of_other_apps(main, name, changed)
 }
 
 fn set_restorable(window: &NSWindow, restorable: bool) {

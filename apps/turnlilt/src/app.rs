@@ -212,7 +212,7 @@ impl Native {
             silence: None,
             menu_opens: None,
             _sleep: None,
-            _keyboard: platform::observe_keyboard(move || keyboard(Command::KeyboardChanged)),
+            _keyboard: platform::observe_keyboard(main, move || keyboard(Command::KeyboardChanged)),
             app,
         }
     }
