@@ -6,7 +6,7 @@ Limits and choices for the S02 item in [M1](phase-01-native-meeting.md), recorde
 
 **Done means:** in the signed app, one click on Start Meeting creates a note and a session and records the selected inputs. Stop works from the menu and the panel. Every active source has a final accepted frame, nothing after it is kept, and gaps are visible. With Keep Audio off, no media file ever exists.
 
-**Status, 2026-12-26: implemented and merged, not accepted.** The recording runtime came with [#19](https://github.com/itsthangtran/turnlilt/pull/19), and the app records since [#22](https://github.com/itsthangtran/turnlilt/pull/22). The audio path [passed its limits](#audio-path-limits). Still open: the owner's checks on real devices, which are permission prompts, system audio on a real output, sleep, and everything that needs a microphone.
+**Status: accepted with [M1](phase-01-native-meeting.md#m1-acceptance) on 2026-12-27, device checks unverified.** The recording runtime came with [#19](https://github.com/itsthangtran/turnlilt/pull/19), and the app records since [#22](https://github.com/itsthangtran/turnlilt/pull/22). The audio path [passed its limits](#audio-path-limits). Still unverified: the checks on real devices, which are permission prompts, system audio on a real output, sleep, and everything that needs a microphone.
 
 ## Owner decisions
 
@@ -118,4 +118,4 @@ UI journeys do not check speed. Measure these in Rust tests and in one recorded 
 - P6 is the first build that can record. Until then Start Meeting appears in the sample launch only.
 - After P3 reaches a real profile, an older app refuses the store. Going back needs the version 2 backup.
 
-**Needs a microphone, unverified until P8:** its prompt and denial, UID pinning, unplugging during capture, losing both real inputs, a change of default input, real levels and their rest in silence, real close time and alignment of two devices. S02 stays open until these have run.
+**Needs a microphone, unverified until P8:** its prompt and denial, UID pinning, unplugging during capture, losing both real inputs, a change of default input, real levels and their rest in silence, real close time and alignment of two devices. The owner accepted M1 on 2026-12-27 without them, so they stay unverified.
