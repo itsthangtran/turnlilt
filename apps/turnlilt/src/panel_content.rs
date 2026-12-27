@@ -12,6 +12,7 @@ use crate::meeting_text::{Controls, Panel};
 /// Until the first line of a meeting.
 pub const LISTENING: &str = "Captions appear here when someone in the call speaks.";
 pub const NO_VIETNAMESE: &str = "Vietnamese isn’t available. Captions go on in English.";
+const PREPARES: &str = "Getting Vietnamese ready…";
 
 /// A caption, with what the user must know about the recording.
 #[derive(Clone, PartialEq, Eq)]
@@ -57,10 +58,14 @@ impl Content {
             message = Some((Icon::Warning, NO_VIETNAMESE.to_owned()));
             microphone = false; // the message takes its place
         }
-        let listening = if captions.begun { "" } else { LISTENING };
+        let quiet = match (captions.prepares, captions.begun) {
+            (true, _) => PREPARES,
+            (false, true) => "",
+            (false, false) => LISTENING,
+        };
         let (icon, context) = match message {
             Some((icon, message)) => (Some(icon), message),
-            None => (None, meeting.hint.unwrap_or_else(|| listening.to_owned())),
+            None => (None, meeting.hint.unwrap_or_else(|| quiet.to_owned())),
         };
         Self {
             context,
@@ -172,6 +177,7 @@ mod tests {
                 vietnamese: Vietnamese::Text("Một.".into()),
             }),
             says_unavailable: false,
+            prepares: false,
             begun: true,
         }
     }
@@ -201,6 +207,11 @@ mod tests {
         let content = |view| Content::new(view, CaptionStyle::default(), recording());
         let nothing = CaptionView::default();
         assert_eq!(content(nothing.clone()).context, LISTENING);
+        let prepares = CaptionView {
+            prepares: true,
+            ..shown()
+        };
+        assert_eq!(content(prepares).context, PREPARES);
         assert_eq!(content(shown()).context, "");
         let cleared = CaptionView {
             begun: true,

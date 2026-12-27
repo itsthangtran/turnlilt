@@ -48,15 +48,16 @@ impl Captioner {
             self.meeting = current;
         }
         let transcript = state.transcript.as_deref().filter(|_| records);
-        let request = self.captions.follow(meeting.generation, transcript, now);
-        if let (Some(translator), Some(request)) = (&self.translator, request) {
-            translator.translate(request);
-        }
+        self.captions.follow(meeting.generation, transcript, now);
+        self.translate();
     }
 
     fn prepare(&mut self, sink: impl FnOnce() -> TranslateSink) {
         match &self.translator {
-            Some(translator) if !self.prepared => translator.prepare(sink()),
+            Some(translator) if !self.prepared => {
+                self.captions.set_preparing();
+                translator.prepare(sink());
+            }
             Some(_) => {}
             None => self.captions.set_unavailable(),
         }
@@ -73,10 +74,20 @@ impl Captioner {
         self.prepared = false;
     }
 
+    /// Gives the translator its next line once it is done with the one before.
+    fn translate(&mut self) {
+        if let Some(translator) = &self.translator
+            && let Some(request) = self.captions.next_request()
+        {
+            translator.translate(request);
+        }
+    }
+
     pub fn hear(&mut self, event: TranslationEvent, now: Instant) {
         // One that was on its way when the model went says nothing about the next meeting.
         if self.prepared {
             self.captions.hear(event, now);
+            self.translate();
         }
     }
 

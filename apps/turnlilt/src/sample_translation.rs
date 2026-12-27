@@ -138,6 +138,7 @@ mod tests {
             generation: Generation(1),
             source: Source::SystemAudio,
             segment: SegmentId(1),
+            sentence: 0,
         };
         let ask = || {
             translator.translate(TranslationRequest {
