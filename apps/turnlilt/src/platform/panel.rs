@@ -36,7 +36,7 @@ use turnlilt_core::{Core, Presentation};
 use super::displays;
 use super::observe::Observation;
 use crate::app::Command;
-use crate::reply::Content;
+use crate::panel_content::Content;
 use content::PanelView;
 
 /// How often a drag is checked for its end. AppKit reports no end of a window drag.
@@ -176,7 +176,7 @@ impl LivePanel {
         self.inner.is_mouse_down.set(is_mouse_down);
     }
 
-    /// The height that shows all of the reply.
+    /// The height that shows all of the content.
     pub fn height(&self) -> f64 {
         self.inner.view.fitting_height()
     }
@@ -213,13 +213,10 @@ impl LivePanel {
         if view.shows(&content) {
             return;
         }
-        let visible = window.isVisible();
-        let spoken = content.spoken();
-        if visible && !spoken.is_empty() {
+        let spoken = content.spoken().to_owned();
+        if view.show(content) && window.isVisible() {
             announce(window, &spoken);
         }
-        let animated = visible && content.icon.is_none();
-        view.show(content, animated);
     }
 }
 
@@ -238,13 +235,13 @@ impl Inner {
             .then(|| {
                 let displays = displays::current(self.main);
                 let height = self.view.fitting_height();
-                self.core.panel_frame(&displays, content::WIDTH, height)
+                self.core.panel_frame(&displays, self.view.width(), height)
             })
             .flatten();
         let Some(frame) = frame else {
             self.end_drag();
             window.makeFirstResponder(None);
-            // A fade would leave the reply in the first frames that others see.
+            // A fade would leave the caption in the first frames that others see.
             if self.presentation.get() == Presentation::HiddenForSharing {
                 window.setAnimationBehavior(NSWindowAnimationBehavior::None);
             }
@@ -324,7 +321,7 @@ fn window(main: MainThreadMarker, view: &PanelView) -> Retained<PanelWindow> {
     });
     let frame = NSRect::new(
         NSPoint::ZERO,
-        NSSize::new(content::WIDTH, view.fitting_height()),
+        NSSize::new(view.width(), view.fitting_height()),
     );
     // SAFETY: the designated initializer of NSWindow.
     let window: Retained<PanelWindow> = unsafe {
@@ -357,7 +354,7 @@ fn window(main: MainThreadMarker, view: &PanelView) -> Retained<PanelWindow> {
     window
 }
 
-/// VoiceOver reads a new reply without moving its cursor.
+/// VoiceOver reads a new message without moving its cursor.
 fn announce(window: &NSWindow, text: &str) {
     let text = NSString::from_str(text);
     let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::Medium.0);

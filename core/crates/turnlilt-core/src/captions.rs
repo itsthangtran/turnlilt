@@ -41,6 +41,8 @@ pub struct CaptionView {
     pub caption: Option<Caption>,
     /// Say that captions go on in English only.
     pub says_unavailable: bool,
+    /// Someone in the call has spoken in this meeting.
+    pub begun: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,6 +231,7 @@ impl Captions {
         let view = CaptionView {
             caption,
             says_unavailable,
+            begun: self.changed.is_some(),
         };
         (view, change.into_iter().chain(notice_ends).min())
     }

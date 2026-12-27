@@ -1,13 +1,15 @@
-//! Settings: the shortcut for Hide Suggestions, and how long new recordings keep their audio. The
-//! controls show what the core has saved, never what the user just asked for.
+//! Settings: the shortcut for Hide Suggestions, how long new recordings keep their audio, and how the
+//! captions look. The controls show what the core has saved, never what the user just asked for.
 
 use rune::{Cx, El, PopupMenu, Tx, col, el, row, text};
-use turnlilt_core::{KeepAudio, Shortcut};
+use turnlilt_core::{CaptionStyle, KeepAudio, Shortcut, TextSize};
 
 use crate::app::Ui;
 use crate::controls::{Colors, HELP, LABEL, field_problem, focus_first, pop_up_button};
+use crate::messages;
+use crate::panel_content::{OPACITIES, SIZES, percent};
 
-pub const SIZE: (f32, f32) = (560.0, 200.0);
+pub const SIZE: (f32, f32) = (560.0, 404.0);
 const LABELS: f32 = 176.0;
 
 /// What Settings knows beyond the saved preferences.
@@ -17,6 +19,8 @@ pub struct Settings {
     pub saving_keep_audio: bool,
     /// Stays until a save works. Choosing again is the only way to retry.
     pub keep_audio_not_saved: bool,
+    /// A change of the captions waits for the core.
+    pub saving_captions: bool,
     /// The last saved key, which stays in its menu while the shortcut is off.
     key: Option<char>,
 }
@@ -59,6 +63,7 @@ const MODIFIERS: [Shortcut; 12] = {
     ]
 };
 const OFF: &str = "Off";
+const ON: &str = "On";
 
 const KEEP_AUDIO: [(KeepAudio, &str); 5] = [
     (KeepAudio::Off, OFF),
@@ -67,6 +72,19 @@ const KEEP_AUDIO: [(KeepAudio, &str); 5] = [
     (KeepAudio::Days90, "90 Days"),
     (KeepAudio::UntilDeleted, "Until Deleted"),
 ];
+
+const fn size_title(size: TextSize) -> &'static str {
+    match size {
+        TextSize::S => "Small",
+        TextSize::M => "Medium",
+        TextSize::L => "Large",
+        TextSize::XL => "Extra Large",
+    }
+}
+
+const fn vietnamese_title(wanted: bool) -> &'static str {
+    if wanted { ON } else { OFF }
+}
 
 fn keys() -> impl Iterator<Item = char> {
     ('A'..='Z').chain('0'..='9')
@@ -161,6 +179,35 @@ impl Ui {
             self.set_keep_audio(*keep_audio);
         }
     }
+
+    fn captions(&self) -> CaptionStyle {
+        self.preferences().map(|it| it.captions).unwrap_or_default()
+    }
+
+    fn choose_size(&mut self, picked: &str) {
+        if let Some(size) = SIZES.into_iter().find(|it| size_title(*it) == picked) {
+            self.set_captions(CaptionStyle {
+                size,
+                ..self.captions()
+            });
+        }
+    }
+
+    fn choose_opacity(&mut self, picked: &str) {
+        if let Some(opacity) = OPACITIES.into_iter().find(|it| percent(*it) == picked) {
+            self.set_captions(CaptionStyle {
+                opacity,
+                ..self.captions()
+            });
+        }
+    }
+
+    fn choose_vietnamese(&mut self, picked: &str) {
+        self.set_captions(CaptionStyle {
+            vietnamese: picked == ON,
+            ..self.captions()
+        });
+    }
 }
 
 /// Opens the menu of a pop-up button. A menu that is dismissed changes nothing.
@@ -215,6 +262,83 @@ fn keep_audio_menu(ui: &Ui) -> PopupMenu {
     )
 }
 
+fn size_menu(ui: &Ui) -> PopupMenu {
+    let titles = SIZES.map(size_title);
+    PopupMenu::picker(
+        titles.map(|title| (title, title)),
+        size_title(ui.captions().size),
+    )
+}
+
+fn opacity_menu(ui: &Ui) -> PopupMenu {
+    let titles = OPACITIES.map(percent);
+    PopupMenu::picker(
+        titles.map(|title| (title, title)),
+        percent(ui.captions().opacity),
+    )
+}
+
+fn vietnamese_menu(ui: &Ui) -> PopupMenu {
+    let title = vietnamese_title(ui.captions().vietnamese);
+    PopupMenu::picker([(ON, ON), (OFF, OFF)], title)
+}
+
+/// The settings that the panel has buttons for too.
+fn caption_settings(ui: &Ui, colors: &Colors) -> [El; 3] {
+    let ready = ui.preferences().is_some() && !ui.settings.saving_captions;
+    let captions = ui.captions();
+    let problem = ui.problem();
+    let problem = problem
+        .as_deref()
+        .filter(|it| *it == messages::CAPTIONS_NOT_SAVED);
+    let button = |key, name, title| pop_up_button(key, name, title, ready, colors);
+    let size = menu(
+        button("size", "Text size", size_title(captions.size)),
+        "size",
+        size_menu,
+        Ui::choose_size,
+    );
+    let opacity = menu(
+        button("opacity", "Panel opacity", percent(captions.opacity)),
+        "opacity",
+        opacity_menu,
+        Ui::choose_opacity,
+    );
+    let vietnamese = menu(
+        button(
+            "vietnamese",
+            "Show Vietnamese",
+            vietnamese_title(captions.vietnamese),
+        ),
+        "vietnamese",
+        vietnamese_menu,
+        Ui::choose_vietnamese,
+    );
+    [
+        setting(
+            "Text size:",
+            size.w(140.0).self_start(),
+            "The panel grows with its captions.",
+            problem,
+            colors,
+        ),
+        setting(
+            "Panel opacity:",
+            opacity.w(140.0).self_start(),
+            "Lets you see what is behind the panel. The captions stay solid.",
+            None,
+            colors,
+        ),
+        setting(
+            "Show Vietnamese:",
+            vietnamese.w(140.0).self_start(),
+            "Translates each finished line of the call on this Mac. The note doesn’t keep it.",
+            None,
+            colors,
+        ),
+    ]
+}
+
 pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let colors = Colors::of(cx);
     let saved = ui.preferences();
@@ -261,6 +385,10 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     )
     .w(140.0)
     .self_start();
+    // The captions say this in their own row.
+    let problem = ui
+        .problem()
+        .filter(|problem| problem != messages::CAPTIONS_NOT_SAVED);
     focus_first(col(), "modifiers")
         .key("settings")
         .w_full()
@@ -271,7 +399,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             "Hide Suggestions shortcut:",
             shortcut_controls,
             "Works in every app. It only hides, and never shows them again.",
-            ui.problem().as_deref(),
+            problem.as_deref(),
             &colors,
         ))
         .child(setting(
@@ -281,6 +409,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             ui.keep_audio_problem(),
             &colors,
         ))
+        .children(caption_settings(ui, &colors))
 }
 
 fn setting(

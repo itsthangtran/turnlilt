@@ -2,6 +2,7 @@
 
 use rune::Color;
 use rune::tok::{Family, TextStyle};
+use turnlilt_core::{Opacity, TextSize};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
@@ -64,6 +65,25 @@ impl Palette {
         }
     }
 
+    /// The background of the panel. What is behind it shines through, but never through the text.
+    pub fn background(&self, opacity: Opacity) -> Color {
+        let a = match opacity {
+            Opacity::Full => 1.0,
+            Opacity::Percent90 => 0.9,
+            Opacity::Percent80 => 0.8,
+        };
+        Color { a, ..self.bg_panel }
+    }
+
+    /// Quiet text in the panel. The faintest color needs a solid background.
+    pub fn faint(&self, opacity: Opacity) -> Color {
+        if opacity == Opacity::Full {
+            self.text_tertiary
+        } else {
+            self.text_secondary
+        }
+    }
+
     pub const fn current(dark: bool, contrast: bool) -> Self {
         match (dark, contrast) {
             (false, false) => Self::LIGHT,
@@ -87,18 +107,72 @@ pub const RADIUS: f32 = 12.0;
 
 /// A size of text, also for the panel in AppKit.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextSize {
+pub struct TypeSize {
     pub size: f64,
     pub line_height: f64,
     pub medium: bool,
 }
 
-pub const OPENER_SIZE: TextSize = text_size(22.0, 29.0, true);
-pub const FOLLOW_SIZE: TextSize = text_size(19.0, 26.0, false);
-pub const CONTEXT_SIZE: TextSize = text_size(11.0, 14.0, false);
+/// The panel at one reading size. Everything grows with the text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    pub width: f64,
+    /// On both sides.
+    pub inset: f64,
+    pub top: f64,
+    pub bottom: f64,
+    pub english: TypeSize,
+    pub vietnamese: TypeSize,
+}
 
-const fn text_size(size: f64, line_height: f64, medium: bool) -> TextSize {
-    TextSize {
+impl Reading {
+    /// The width of the text.
+    pub const fn measure(&self) -> f64 {
+        self.width - 2.0 * self.inset
+    }
+}
+
+/// Vietnamese has the size of a `live-opener`. English has that of a `live-follow` two sizes
+/// smaller, but never less than the smallest live size.
+pub const fn reading(size: TextSize) -> Reading {
+    let ([width, inset, top, bottom], english, vietnamese) = match size {
+        TextSize::S => (
+            [380.0, 18.0, 12.0, 10.0],
+            text_size(16.0, 22.0, false),
+            text_size(19.0, 25.0, true),
+        ),
+        TextSize::M => (
+            [440.0, 20.0, 14.0, 12.0],
+            text_size(16.0, 22.0, false),
+            OPENER_SIZE,
+        ),
+        TextSize::L => (
+            [500.0, 22.0, 16.0, 14.0],
+            text_size(16.0, 22.0, false),
+            text_size(26.0, 34.0, true),
+        ),
+        TextSize::XL => (
+            [560.0, 24.0, 18.0, 16.0],
+            FOLLOW_SIZE,
+            text_size(30.0, 39.0, true),
+        ),
+    };
+    Reading {
+        width,
+        inset,
+        top,
+        bottom,
+        english,
+        vietnamese,
+    }
+}
+
+const OPENER_SIZE: TypeSize = text_size(22.0, 29.0, true);
+const FOLLOW_SIZE: TypeSize = text_size(19.0, 26.0, false);
+pub const CONTEXT_SIZE: TypeSize = text_size(11.0, 14.0, false);
+
+const fn text_size(size: f64, line_height: f64, medium: bool) -> TypeSize {
+    TypeSize {
         size,
         line_height,
         medium,
@@ -110,7 +184,7 @@ pub const FOLLOW: TextStyle = style(FOLLOW_SIZE);
 pub const CONTEXT: TextStyle = style(CONTEXT_SIZE);
 pub const BODY: TextStyle = style(text_size(13.0, 16.0, false));
 
-const fn style(size: TextSize) -> TextStyle {
+const fn style(size: TypeSize) -> TextStyle {
     TextStyle {
         size: size.size as f32,
         weight: if size.medium { 500.0 } else { 400.0 },
@@ -135,6 +209,41 @@ mod tests {
         0.2126 * part(color.r) + 0.7152 * part(color.g) + 0.0722 * part(color.b)
     }
 
+    /// The worst case: a black or white window right behind the panel.
+    #[test]
+    fn captions_stay_readable_over_anything() {
+        for dark in [false, true] {
+            let palette = Palette::current(dark, false);
+            for opacity in [Opacity::Full, Opacity::Percent90, Opacity::Percent80] {
+                let panel = palette.background(opacity);
+                for behind in [0.0, 1.0] {
+                    let mix = |part: f32| part * panel.a + behind * (1.0 - panel.a);
+                    let panel = Color {
+                        r: mix(panel.r),
+                        g: mix(panel.g),
+                        b: mix(panel.b),
+                        a: 1.0,
+                    };
+                    for (color, floor) in [
+                        (palette.text_primary, 4.5),
+                        (palette.text_secondary, 4.5),
+                        (palette.faint(opacity), 4.5),
+                        (palette.warning, 3.0),
+                        (palette.error, 3.0),
+                    ] {
+                        let ratio = ratio(color, panel);
+                        assert!(ratio >= floor, "{ratio} in dark {dark} at {opacity:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn ratio(a: Color, b: Color) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
     #[test]
     fn contrast_floors_in_every_appearance() {
         for (dark, contrast) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -148,8 +257,7 @@ mod tests {
                 (palette.warning, 3.0),
                 (palette.error, 3.0),
             ] {
-                let (a, b) = (luminance(color), luminance(palette.bg_panel));
-                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                let ratio = ratio(color, palette.bg_panel);
                 assert!(
                     ratio >= floor,
                     "{ratio} in dark {dark}, contrast {contrast}"

@@ -4,7 +4,9 @@ use turnlilt_core::session::{
 };
 
 use super::*;
-use crate::reply::{Content, Reply};
+use turnlilt_core::captions::{Caption, CaptionView, Vietnamese};
+
+use crate::panel_content::Content;
 
 const LONG: &str = "Quarterly planning with the whole product group";
 const CUT: &str = "Quarterly planning with the w…";
@@ -289,15 +291,14 @@ fn silence_is_told_after_a_minute_and_is_no_problem() {
     assert_eq!(glyph(&long), glyph(&calm));
     assert_eq!(menu(&long, true, now()), menu(&calm, true, now()));
 
-    let reply = Reply::new("Rollout plan", &[&["Start at 10%."]]);
     let content = |state: &MeetingState| {
         let mut shown = panel(state);
         shown.hint = told(state);
-        Content::new(&reply, shown)
+        Content::new(CaptionView::default(), Default::default(), shown)
     };
     let quiet = content(&long);
     assert_eq!((quiet.icon, quiet.context.as_str()), (None, words));
-    assert_eq!(quiet.spoken(), "Start at 10%.", "nothing interrupts a call");
+    assert_eq!(quiet.spoken(), "", "nothing interrupts a call");
     let mut lost_too = lost(MIC, InputCause::Ended(EndCause::DeviceGone));
     lost_too.silent_since = long.silent_since;
     let warning = content(&lost_too);
@@ -327,7 +328,7 @@ fn a_broken_core_offers_only_quit() {
         }
     );
     assert_eq!(glyph.symbol, Some("exclamationmark.triangle"));
-    assert!(!panel.keeps_reply && !panel.microphone);
+    assert!(!panel.keeps_captions && !panel.microphone);
     assert_eq!(panel.controls, Controls::Saving);
     let (sign, words) = panel.message.unwrap();
     assert_eq!(sign, Icon::Error);
@@ -386,7 +387,7 @@ fn a_meeting_without_a_transcript_says_so_everywhere_and_goes_on() {
         Some((Icon::Warning, words.to_owned())),
         "the setting may have changed since the start, so it does not count"
     );
-    assert!(kept.panel.keeps_reply);
+    assert!(kept.panel.keeps_captions);
     assert_eq!(kept.menu.speech.unwrap().words, words);
     assert_eq!(kept.glyph.symbol, Some("exclamationmark.circle"));
     assert_eq!(kept.glyph.label, "Turnlilt, recording without a transcript");
@@ -671,7 +672,7 @@ fn the_panel_says_what_happened_and_offers_what_is_possible() {
         let panel = panel(&state);
         assert_eq!(panel.message, Some((icon, words.clone())));
         assert_eq!(
-            panel.keeps_reply,
+            panel.keeps_captions,
             state.phase == Phase::Recording,
             "{words}"
         );
@@ -684,7 +685,7 @@ fn the_panel_says_what_happened_and_offers_what_is_possible() {
         assert_eq!(panel.controls, controls, "{words}");
     }
     let running = panel(&recording_for(60));
-    assert_eq!((running.message, running.keeps_reply), (None, true));
+    assert_eq!((running.message, running.keeps_captions), (None, true));
 }
 
 #[test]
@@ -1075,11 +1076,20 @@ fn no_debug_output_names_a_meeting() {
     );
     let menu = menu(&state, false, now());
     let question = switch_question("Weekly Sync", "Design Review");
-    let reply = Reply::new("Weekly Sync", &[&["Design Review"]]);
-    let content = Content::new(&reply, panel(&state));
+    let view = CaptionView {
+        caption: Some(Caption {
+            english: "Weekly Sync".into(),
+            vietnamese: Vietnamese::Text("Design Review".into()),
+        }),
+        ..CaptionView::default()
+    };
+    let shown = panel(&recording_for(60));
+    let caption = Content::new(view.clone(), Default::default(), shown);
+    assert!(caption.caption.is_some());
+    let content = Content::new(view.clone(), Default::default(), panel(&state));
     assert!(menu.problem.as_ref().unwrap().contains("Design Review"));
     let printed = format!(
-        "{menu:?} {question:?} {reply:?} {content:?} {:?}",
+        "{menu:?} {question:?} {view:?} {caption:?} {content:?} {:?}",
         panel(&state)
     );
     assert!(

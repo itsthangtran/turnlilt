@@ -313,12 +313,12 @@ pub enum Controls {
 /// What the panel shows about the recording.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Panel {
-    /// Replaces the heading of the reply. Never cut off.
+    /// Shows above the caption. Never cut off.
     pub message: Option<(Icon, String)>,
-    /// Takes the place of the heading too, but gives way to a message.
+    /// Shows there too, but gives way to a message.
     pub hint: Option<String>,
-    /// Whether the reply may still show.
-    pub keeps_reply: bool,
+    /// Whether captions may still show.
+    pub keeps_captions: bool,
     pub controls: Controls,
     /// Whether the microphone records.
     pub microphone: bool,
@@ -327,7 +327,7 @@ pub struct Panel {
 impl fmt::Debug for Panel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Panel")
-            .field("keeps_reply", &self.keeps_reply)
+            .field("keeps_captions", &self.keeps_captions)
             .field("controls", &self.controls)
             .field("microphone", &self.microphone)
             .finish_non_exhaustive()
@@ -383,7 +383,7 @@ pub fn panel(state: &MeetingState) -> Panel {
     Panel {
         message,
         hint: None,
-        keeps_reply: records || plain,
+        keeps_captions: records || plain,
         controls: match state.phase {
             Phase::Preparing | Phase::Recording => Controls::Meeting,
             Phase::Stopping => Controls::Saving,
@@ -427,7 +427,7 @@ fn broken(may_hear: bool) -> Shown {
     let panel = Panel {
         message: Some((Icon::Error, format!("{problem} {advice}"))),
         hint: None,
-        keeps_reply: false,
+        keeps_captions: false,
         // There is nothing to stop, and dismissing would repair nothing.
         controls: Controls::Saving,
         microphone: false,

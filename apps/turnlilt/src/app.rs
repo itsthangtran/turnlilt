@@ -6,12 +6,14 @@ use std::time::{Instant, SystemTime};
 
 use objc2::MainThreadMarker;
 use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, WindowHandle, el};
+use turnlilt_core::caption::{TranslateSink, TranslationEvent};
 use turnlilt_core::session::{Destination, Generation, Inputs, MeetingSetup, NoteId, Phase};
 use turnlilt_core::{
-    Core, CoreError, KeepAudio, PanelEvent, PanelState, Preferences, Presentation, Shortcut, State,
-    Subscription, UserText,
+    CaptionStyle, Core, CoreError, KeepAudio, PanelEvent, PanelState, Preferences, Presentation,
+    Shortcut, State, Subscription, UserText,
 };
 
+use crate::captioner::Captioner;
 use crate::capture::{OpenCore, open_core};
 use crate::countdown::Countdown;
 use crate::launch::{LaunchOptions, Sound};
@@ -19,10 +21,10 @@ use crate::meeting_text::{self, Fix, Shown};
 use crate::messages;
 use crate::note::Clock;
 use crate::note_window::NotePane;
+use crate::panel_content::{Content, StyleChange, changed};
 use crate::platform::{
     self, HideShortcut, LivePanel, MenuState, Observation, ShortcutStatus, StatusItem, Timer,
 };
-use crate::reply::{Content, Reply};
 use crate::sample::{self, SampleAction, SampleMeeting};
 use crate::saver::Saver;
 use crate::settings::Settings;
@@ -57,8 +59,7 @@ pub struct Ui {
     subscription: Option<Subscription>,
     pub(crate) saver: Option<Saver>,
     opening: Option<Worker>,
-    /// The newest reply. It shows only while a meeting records.
-    reply: Reply,
+    pub captioner: Captioner,
     countdown: Countdown,
     /// The page of System Settings that macOS did not open.
     refused: Option<Fix>,
@@ -86,6 +87,8 @@ struct Native {
     shortcut: HideShortcut,
     /// Ends the time that a saved meeting shows.
     timer: Option<Timer>,
+    /// Changes or clears the caption.
+    captions: Option<Timer>,
     /// Says that this Mac has been silent for a minute.
     silence: Option<Timer>,
     /// Opens the menu again.
@@ -102,6 +105,7 @@ pub(crate) struct Problems {
     pub no_inputs: bool,
     pub shortcut_not_saved: bool,
     pub placement_not_saved: bool,
+    pub captions_not_saved: bool,
     pub shortcut_taken: Option<Shortcut>,
 }
 
@@ -115,6 +119,9 @@ impl Problems {
             .or(self
                 .placement_not_saved
                 .then_some(messages::PLACEMENT_NOT_SAVED))
+            .or(self
+                .captions_not_saved
+                .then_some(messages::CAPTIONS_NOT_SAVED))
             .map(str::to_owned)
             .or_else(|| self.shortcut_taken.map(messages::shortcut_taken))
     }
@@ -128,6 +135,8 @@ pub enum Command {
     Show,
     Stop,
     Start,
+    /// A button in the panel changes how the captions look.
+    ChangeStyle(StyleChange),
     /// Opens the page of System Settings that can remove the problem.
     Fix,
     /// The user has read the state of the meeting with this revision.
@@ -139,6 +148,8 @@ pub enum Command {
     Attention,
     /// This Mac has played nothing for a minute.
     SilenceLasts,
+    /// The caption changes or leaves by itself.
+    CaptionsDue,
     /// The saved meeting showed for long enough.
     CountdownOver,
     /// The user put the panel somewhere else.
@@ -209,6 +220,7 @@ impl Native {
             panel: None,
             shortcut: hide_shortcut(main, hide),
             timer: None,
+            captions: None,
             silence: None,
             menu_opens: None,
             _sleep: None,
@@ -243,7 +255,7 @@ impl Ui {
             subscription: None,
             saver: None,
             opening: None,
-            reply: Reply::listening(),
+            captioner: Captioner::default(),
             countdown: Countdown::default(),
             refused: None,
             leaving: None,
@@ -268,9 +280,9 @@ impl Ui {
     /// Opens the profile off the main thread, because it can wait for the disk.
     fn open(&mut self, app: AppHandle<Self>) {
         let options = self.options.clone();
-        let outage = self.sample.outage.clone();
+        let outages = self.sample.outages.clone();
         let opening = Worker::spawn("turnlilt-open", move || {
-            let core = open_core(&options, outage);
+            let core = open_core(&options, outages);
             app.update(move |ui, tx| ui.opened(core, tx));
         });
         match opening {
@@ -297,6 +309,7 @@ impl Ui {
             return self.fail(messages::UNEXPECTED);
         };
         self.saver = Some(saver);
+        self.captioner = Captioner::new(core.translator());
         if let Some(app) = self.app.clone() {
             // Subscribed first, so that no change is missed.
             self.subscription = Some(core.on_change(move || app.update(Self::refresh)));
@@ -336,11 +349,9 @@ impl Ui {
             self.keeps = (state.meeting.generation, keeps);
         }
         let ended = self.note.follow(&state);
-        if self.options.is_sample()
-            && let Some(first) = self.sample.follow(state.meeting.generation)
-        {
-            self.reply = first;
-        }
+        let app = self.app.clone();
+        let sink = || Self::translations(app);
+        self.captioner.follow(&state, sink, Instant::now());
         self.state = Some(state);
         switch_question::follow(self);
         if ended.is_some() {
@@ -348,6 +359,20 @@ impl Ui {
         }
         show_warning(self, self.panel.warning, tx);
         self.register_shortcut();
+        self.render();
+    }
+
+    /// Brings what the translator says to the main thread.
+    fn translations(app: Option<AppHandle<Self>>) -> TranslateSink {
+        Box::new(move |event| {
+            if let Some(app) = &app {
+                app.update(move |ui, _| ui.translated(event));
+            }
+        })
+    }
+
+    fn translated(&mut self, event: TranslationEvent) {
+        self.captioner.hear(event, Instant::now());
         self.render();
     }
 
@@ -367,7 +392,9 @@ impl Ui {
         let problem = self.problem();
         let sample = self.options.is_sample();
         let next = sample.then(|| self.next_meeting().setup.title);
-        let Some(native) = &self.native else { return };
+        let Some(native) = &mut self.native else {
+            return;
+        };
         let presentation = self.panel.presentation;
         let revision = self
             .state
@@ -378,10 +405,18 @@ impl Ui {
             let now = SystemTime::now();
             meeting_text::shown(state, self.keeps.1, visible, &Clock::system(), now)
         });
-        let has_panel = shown.is_some();
         let Shown { menu, glyph, panel } = shown.unwrap_or_default();
-        if let Some(view) = native.panel.as_ref().filter(|_| has_panel) {
-            view.render(presentation, Content::new(&self.reply, panel), revision);
+        if let (Some(view), Some(state)) = (&native.panel, &self.state) {
+            let now = Instant::now();
+            let visible = presentation == Presentation::Visible;
+            let (captions, due) = self.captioner.view(visible, now);
+            native.captions = due.map(|due| {
+                let run = sender(&native.app);
+                let left = due.saturating_duration_since(now);
+                Timer::after(native.main, left, move || run(Command::CaptionsDue))
+            });
+            let content = Content::new(captions, state.preferences.captions, panel);
+            view.render(presentation, content, revision);
         }
         let earlier = self.state.as_deref().map(meeting_text::earlier);
         let refused = self.refused.filter(|page| menu.fix == Some(*page));
@@ -494,6 +529,11 @@ impl Ui {
             Command::Hide => self.panel_event(PanelEvent::Hide, tx),
             Command::Show => self.panel_event(PanelEvent::Show, tx),
             Command::Stop => self.meeting(tx, Core::stop_meeting),
+            Command::ChangeStyle(change) => {
+                if let Some(style) = self.preferences().map(|saved| saved.captions) {
+                    self.set_captions(changed(style, change));
+                }
+            }
             Command::PanelMoved => {
                 self.save(Request::Placement, |core, id| core.save_panel_placement(id))
             }
@@ -547,7 +587,7 @@ impl Ui {
             }
             Command::OpenNote => windows::open(self, tx, WindowId::Note),
             Command::Attention => self.count_down(),
-            Command::SilenceLasts => self.render(),
+            Command::SilenceLasts | Command::CaptionsDue => self.render(),
             Command::CountdownOver => match self.countdown.ended(Instant::now()) {
                 Some(revision) => self.meeting(tx, |core| core.acknowledge(revision)),
                 None => self.count_down(),
@@ -566,10 +606,6 @@ impl Ui {
 
     fn act(&mut self, action: SampleAction, tx: &mut Tx) {
         match action {
-            SampleAction::NextReply => {
-                self.reply = self.sample.next_reply();
-                self.render();
-            }
             SampleAction::StartSharing => {
                 let event = self.sample.start_sharing();
                 self.panel_event(event, tx);
@@ -585,8 +621,10 @@ impl Ui {
                     self.switch_meeting(from, to, tx);
                 }
             }
-            SampleAction::BreakTranscript => self.sample.outage.set(true),
-            SampleAction::RepairTranscript => self.sample.outage.set(false),
+            SampleAction::BreakTranscript => self.sample.outages.speech.set(true),
+            SampleAction::RepairTranscript => self.sample.outages.speech.set(false),
+            SampleAction::BreakTranslation => self.sample.outages.translation.set(true),
+            SampleAction::RepairTranslation => self.sample.outages.translation.set(false),
         }
     }
 
@@ -606,6 +644,16 @@ impl Ui {
             self.settings.saving_keep_audio = true;
             self.save(Request::KeepAudio, move |core, id| {
                 core.set_keep_audio(id, keep_audio)
+            });
+        }
+    }
+
+    /// Saves how the captions look. One change at a time.
+    pub fn set_captions(&mut self, captions: CaptionStyle) {
+        if !self.settings.saving_captions && self.state.is_some() {
+            self.settings.saving_captions = true;
+            self.save(Request::Captions, move |core, id| {
+                core.set_captions(id, captions)
             });
         }
     }
@@ -654,6 +702,10 @@ impl Ui {
                 self.settings.saving_keep_audio = false;
                 self.settings.keep_audio_not_saved = failed;
             }
+            Request::Captions => {
+                self.settings.saving_captions = false;
+                self.problems.captions_not_saved = failed;
+            }
         }
         self.refresh(tx);
     }
@@ -670,6 +722,7 @@ impl Ui {
         if let Some(core) = &self.core {
             core.quit();
         }
+        self.captioner.release();
         if let Some(opening) = self.opening.take() {
             opening.finish();
         }
@@ -684,6 +737,7 @@ impl Ui {
 pub enum Request {
     Shortcut,
     KeepAudio,
+    Captions,
     Placement,
 }
 

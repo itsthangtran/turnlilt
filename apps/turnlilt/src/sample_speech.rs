@@ -8,13 +8,12 @@ use std::time::Duration;
 use turnlilt_core::session::{Cutoff, Generation, Source};
 use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink};
 
-/// Who speaks from which second of a round, and the words. Both can speak at once.
-const TALK: [(Source, f64, &str); 5] = [
-    (
-        Source::SystemAudio,
-        0.4,
-        "Good morning. Shall we start with the budget?",
-    ),
+use crate::sample_translation::LINES;
+
+/// Who speaks from which second of a round, and the words. Both can speak at once. The last line of
+/// the call follows the one before at once, and is too long for the panel.
+const TALK: [(Source, f64, &str); 6] = [
+    (Source::SystemAudio, 0.4, LINES[0].0),
     (
         Source::Microphone,
         3.4,
@@ -25,19 +24,17 @@ const TALK: [(Source, f64, &str); 5] = [
         7.0,
         "Chị Thảo nói rằng ngân sách quý tới sẽ được duyệt trước thứ Sáu.",
     ),
-    (
-        Source::SystemAudio,
-        9.0,
-        "The travel line is still too high, so I would like to move part of it into the offsite.",
-    ),
+    (Source::SystemAudio, 9.0, LINES[1].0),
+    (Source::SystemAudio, 14.0, LINES[2].0),
     (
         Source::Microphone,
         15.0,
         "I can check with her this afternoon.",
     ),
 ];
-/// The talk repeats after this many seconds.
-const ROUND: f64 = 18.0;
+/// The talk repeats after this many seconds. The pause at the end is long enough for the last caption
+/// to leave the panel.
+const ROUND: f64 = 36.0;
 const SECONDS_PER_WORD: f64 = 0.25;
 
 /// Whether the engine is out of order. The sample menu changes it.
@@ -49,7 +46,7 @@ impl Outage {
         self.0.store(out, Ordering::Relaxed);
     }
 
-    fn is_on(&self) -> bool {
+    pub fn is_on(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 }
@@ -368,7 +365,7 @@ mod tests {
 
     #[test]
     fn a_whole_round_is_heard_word_by_word_and_then_repeats() {
-        let events = hear(19, 0..0);
+        let events = hear(37, 0..0);
         let mut all: Vec<_> = TALK.iter().map(|line| line.2).collect();
         all.push("Good morning."); // of the second round, cut by the end
         let mut heard = finals(&events);

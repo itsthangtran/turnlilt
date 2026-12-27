@@ -100,7 +100,7 @@ impl Target {
 }
 
 /// What an item does, and its title. The item's tag is the index.
-const COMMANDS: [(Command, &str); SAMPLE + 6] = [
+const COMMANDS: [(Command, &str); SAMPLE + 7] = [
     (Command::Fix, "Fix…"),
     (Command::Dismiss(0), "Dismiss"),
     (Command::Start, "Start Meeting"),
@@ -111,7 +111,6 @@ const COMMANDS: [(Command, &str); SAMPLE + 6] = [
     (Command::Show, "Show Suggestions"),
     (Command::OpenNote, "Open Note"),
     (Command::Settings, "Settings…"),
-    (Command::Sample(SampleAction::NextReply), "Next Reply"),
     (Command::Sample(SampleAction::StartSharing), "Start Sharing"),
     (Command::Sample(SampleAction::EndSharing), "End Sharing"),
     (
@@ -125,6 +124,14 @@ const COMMANDS: [(Command, &str); SAMPLE + 6] = [
     (
         Command::Sample(SampleAction::RepairTranscript),
         "Repair Transcript",
+    ),
+    (
+        Command::Sample(SampleAction::BreakTranslation),
+        "Break Translation",
+    ),
+    (
+        Command::Sample(SampleAction::RepairTranslation),
+        "Repair Translation",
     ),
 ];
 /// The first command of the menu that stands in for a call.

@@ -13,7 +13,7 @@ use crate::testing::{
     words,
 };
 
-const TALL: (f32, f32) = (SIZE.0, 320.0);
+const TALL: (f32, f32) = (SIZE.0, 520.0);
 
 /// Settings in the app on a real core. The saver waits for the test, so that a test sees the time
 /// in between.
@@ -63,7 +63,7 @@ impl Live {
 
     fn saving(&self) -> bool {
         let ui = &self.window.state;
-        ui.saving_shortcut || ui.settings.saving_keep_audio
+        ui.saving_shortcut || ui.settings.saving_keep_audio || ui.settings.saving_captions
     }
 
     /// Lets the saver work and waits for its answer.
@@ -183,6 +183,9 @@ fn every_menu_checks_the_saved_value_and_every_choice_is_valid() {
         ("Shortcut modifiers", "8", 13),
         ("Shortcut key", "H", 36),
         ("Keep audio", OFF, 5),
+        ("Text size", "Medium", 4),
+        ("Panel opacity", "100%", 3),
+        ("Show Vietnamese", ON, 2),
     ] {
         live.window.click_by_role("combobox", control);
         let menu = live.window.popup_menu().unwrap();
@@ -224,6 +227,40 @@ fn keep_audio_saves_every_value_and_says_what_it_means_for_playback() {
 }
 
 #[test]
+fn each_caption_setting_is_saved_without_changing_the_others() {
+    let mut live = Live::open();
+    let mut expected = CaptionStyle::default();
+    for (control, title) in [
+        ("Text size", "Extra Large"),
+        ("Panel opacity", "80%"),
+        ("Show Vietnamese", OFF),
+        ("Text size", "Small"),
+        ("Show Vietnamese", ON),
+    ] {
+        match title {
+            "Extra Large" => expected.size = TextSize::XL,
+            "Small" => expected.size = TextSize::S,
+            "80%" => expected.opacity = turnlilt_core::Opacity::Percent80,
+            wanted => expected.vietnamese = wanted == ON,
+        }
+        live.pick(control, Some(title));
+        assert!(!live.control("Panel opacity").1, "one change at a time");
+        assert!(live.control("Shortcut key").1);
+        live.answer();
+        assert_eq!(live.control(control), (title.to_owned(), true));
+        assert_eq!(live.core.preferences().unwrap().captions, expected);
+    }
+    live.fail(Request::Captions);
+    let said = words(&live.window).into_iter();
+    let failed = said.filter(|it| it == messages::CAPTIONS_NOT_SAVED);
+    assert_eq!(failed.count(), 1, "in its own row only");
+    assert_eq!(live.control("Text size"), ("Small".to_owned(), true));
+    live.pick("Text size", Some("Large"));
+    live.answer();
+    assert!(!live.says(messages::CAPTIONS_NOT_SAVED));
+}
+
+#[test]
 fn changes_accepted_before_quit_are_saved() {
     let mut live = Live::open();
     live.pick("Shortcut key", Some("J"));
@@ -240,7 +277,7 @@ fn the_controls_wait_for_the_profile() {
     let window = window(ui(profile.path()), view, TALL, LIGHT);
     let controls = window.elements().into_iter();
     let controls: Vec<_> = controls.filter(|it| it.role == "combobox").collect();
-    assert_eq!(controls.len(), 3);
+    assert_eq!(controls.len(), 6);
     assert!(controls.iter().all(|it| it.disabled));
 }
 
@@ -254,6 +291,7 @@ const STATES: [Case; 6] = [
         let mut ui = saved_ui();
         ui.saving_shortcut = true;
         ui.settings.saving_keep_audio = true;
+        ui.settings.saving_captions = true;
         ui
     }),
     ("failed", || {
