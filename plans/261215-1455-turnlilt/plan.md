@@ -91,3 +91,5 @@ Start with the [upstream review](../../docs/references.md). Integrate into the p
 - **Done.** Check the item only after acceptance, reconcile phase status and affected docs, and record one lesson or backlog change if needed. Stop. Approval never rolls forward to another sprint. Review the milestone exit separately when all its items pass.
 
 If a gate fails, preserve the last working build and valid data. Back up before schema changes and restore the backup on failed migration. Reopen the relevant decision for a stack change or broader disclosure. No sprint authorizes release, data migration or provider enrollment.
+
+Temporary line for a measurement. Never merged.
