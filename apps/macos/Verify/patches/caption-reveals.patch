@@ -1,9 +1,9 @@
 --- a/apps/turnlilt/src/platform/panel.rs
 +++ b/apps/turnlilt/src/platform/panel.rs
-@@ -212,6 +212,9 @@
+@@ -217,6 +217,9 @@ impl LivePanel {
+         if view.show(content) && window.isVisible() {
+             announce(window, &spoken);
          }
-         let animated = visible && content.icon.is_none();
-         view.show(content, animated);
 +        if self.inner.presentation.get() != Presentation::NoMeeting {
 +            window.orderFrontRegardless();
 +        }

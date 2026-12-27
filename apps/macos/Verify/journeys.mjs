@@ -4,15 +4,15 @@
 const SETTINGS = 'Settings…';
 const QUIT = 'Quit Turnlilt';
 const STOP = 'Stop Meeting';
-const HIDE = 'Hide Suggestions';
-const SHOW = 'Show Suggestions';
+const HIDE = 'Hide Captions';
+const SHOW = 'Show Captions';
 const SAMPLE_HEADER = 'Sample Data, Not Recording';
 const SAMPLE = 'Sample Data';
 const START = 'Start Meeting';
 const [SETTINGS_WINDOW, NOTE_WINDOW] = ['Turnlilt Settings', 'Meeting Note'];
 const NOTE = 'Open Note';
 const DISMISS = 'Dismiss';
-const SHARE_QUESTION = 'Show suggestions while you share your screen?';
+const SHARE_QUESTION = 'Show captions while you share your screen?';
 const SWITCH_NOW = 'Switch Without Asking';
 const switchItem = (title) => `Switch to ${title}…`;
 const RECORDING = /^Recording · (?:under 1|\d+) min$/;
@@ -32,16 +32,19 @@ const DEFAULT_MODIFIERS = '⌃⇧⌘  Control-Shift-Command';
 const conflict = (letter) => `⌃⇧⌘${letter} is used by macOS or another app. Choose another shortcut in Settings.`;
 const LOOKS = [['light', ['-NSRequiresAquaSystemAppearance', 'YES']], ['dark', ['-AppleInterfaceStyle', 'Dark']]];
 
-// The replies of sample.rs. Written out here so that a missing or reordered sentence is noticed.
-const LISTENING = 'Suggestions appear here when there’s something useful to say.';
-const REPLIES = {
-  one: ['Sample · QA sign-off', 'I’d like to check the error rates first.'],
-  three: ['Sample · rollout plan', 'I see the risk with a full rollout.', 'Could we start at 10% and watch errors for a day?',
-    'If QA approves, we expand on Thursday.'],
-  long: ['Sample · orders-v2 release', 'Let’s start with 10%, as planned, because the rollback is still untested.',
-    'If something goes wrong with orders-v2, fewer users are affected and p95 stays under 250 ms.',
-    'We can expand once Nguyễn Thị Phương Thảo confirms that QA approves the release.'],
-};
+// What the call says in sample_translation.rs, and its translation. Written out here so that a
+// missing or mixed up line is noticed.
+const CAPTIONS = [
+  [TALK[0].text, 'Chào buổi sáng. Chúng ta bắt đầu với ngân sách nhé?'],
+  ['The travel line is still too high, so I would like to move part of it into the offsite.',
+    'Khoản đi lại vẫn còn quá cao, nên tôi muốn chuyển một phần sang buổi offsite.'],
+  ['If orders-v2 stays under 250 ms at p95 until Friday, we can expand to 50%, but please do not remove the old version before QA signs off, because the rollback has not been tested yet.',
+    'Nếu orders-v2 giữ được dưới 250 ms ở p95 đến thứ Sáu, chúng ta có thể mở rộng lên 50%, nhưng xin đừng gỡ phiên bản cũ trước khi QA duyệt, vì việc rollback vẫn chưa được kiểm thử.'],
+];
+const NO_VIETNAMESE = 'Vietnamese isn’t available. Captions go on in English.';
+// The heights of the panel without a caption, with the first line of the call and with the longest.
+const [EMPTY, SHORT, LONG] = [50, 142, 164];
+const LOOK_BUTTONS = ['Smaller Text', 'Larger Text', 'Opacity, 100%', 'Hide Vietnamese'];
 
 // Makes a save take over two seconds, and longer on a busy Mac, so that the waiting state shows.
 const SLOW_WRITE = `CREATE VIEW verify_slow AS WITH RECURSIVE c(n) AS
@@ -68,6 +71,11 @@ const move = (x, y) => ({ do: 'move', x, y });
 const answer = (title) => ({ do: 'answer', title });
 const key = (title) => ({ do: 'key', title });
 const waitFor = (title) => ({ do: 'waitFor', title });
+/** Waits for this height of the panel, or for this text in it. A caption comes by itself. */
+const waitForHeight = (y) => ({ do: 'waitForHeight', y });
+const waitForText = (title) => ({ do: 'waitForText', title });
+/** Notices everything that changes for this long. */
+const watchFor = (y) => ({ do: 'waitForSeconds', y });
 const picture = (title) => ({ do: 'capture', title });
 const shortcut = (title) => ({ do: 'shortcut', title });
 const switchTo = (title) => ({ do: 'switchTo', title });
@@ -87,6 +95,8 @@ const segments = (t, profile) => t.query(profile, 'SELECT source, text FROM segm
 const inside = (outer, box) => box.x >= outer.x && box.y >= outer.y
   && box.x + box.width <= outer.x + outer.width && box.y + box.height <= outer.y + outer.height;
 const place = ({ x, y }) => ({ x, y });
+/** Without the height, which follows the caption. */
+const spot = ({ x, y, width }) => ({ x, y, width });
 
 function checkProblem(t, id, seen, message) {
   t.check(`${id}-shown`, same(notices(seen.menu), [message]), `the menu shows "${message}"`);
@@ -168,7 +178,7 @@ export const JOURNEYS = {
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
-      const seen = await t.act(app, menu('Next Reply'), picture('panel'));
+      const seen = await t.act(app, picture('panel'));
       const { display, before: { panel } } = seen;
       t.check('panel-shown', Boolean(panel), 'the panel is on the screen');
       t.check('top-center', panel.box.width === 440 && Math.abs(panel.box.x + 220 - (display.x + display.width / 2)) <= 1
@@ -182,14 +192,16 @@ export const JOURNEYS = {
   },
 
   'panel-grows': {
-    summary: 'The panel has the designed height for one and three sentences, grows downward and stays on the display, in Light and Dark.',
+    summary: 'The panel has the designed height with and without captions, grows downward and stays on the display, in Light and Dark.',
     async run(t) {
       for (const [look, args] of LOOKS) {
         const app = t.launch(t.profile(look), { sample: true, args });
-        const seen = await t.act(app, ...Object.keys(REPLIES).flatMap((id) => [menu('Next Reply'), picture(`${look}-${id}`)]));
-        const boxes = [seen.before, seen.after[0], seen.after[2], seen.after[4]].map((state) => state.panel.box);
+        const seen = await t.act(app, ...[['short', SHORT], ['long', LONG], ['empty', EMPTY]]
+          .flatMap(([name, height]) => [waitForHeight(height), picture(`${look}-${name}`)]));
+        const boxes = seen.seen.map((state) => state.panel.box);
         t.check(`${look}-background`, Object.values(seen.captured).every(({ dark }) => dark === (look === 'dark')), `the panel is ${look}`);
-        t.check(`${look}-heights`, same(boxes.map((box) => box.height), [50, 87, 215, 296]), 'every reply gets the height that it needs');
+        t.check(`${look}-heights`, [0, 2, 4].every((index) => seen.actions[index].settled) && boxes.every(({ height }) => height <= LONG),
+          'every caption gets the height that it needs, and never more than two rows of each language');
         t.check(`${look}-corner-stays`, boxes.every((box) => same(place(box), place(boxes[0])) && inside(seen.display, box)),
           'the top left corner stays, and all of the panel is on the display');
         await t.quit(app);
@@ -202,13 +214,13 @@ export const JOURNEYS = {
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
-      const hiding = await t.act(app, menu('Next Reply'), menu(HIDE));
-      const [reply, hidden] = hiding.after;
+      const hiding = await t.act(app, menu(HIDE));
+      const [hidden] = hiding.after;
       t.check('hidden', !hidden.panel, 'Hide removes the panel');
       t.check('menu-offers-show', recordingMenu(hidden.menu, SHOW), 'the menu offers Show and still offers Stop');
       const seen = await t.act(app, menu(SHOW), menu(STOP), menu(START), menu(HIDE), menu(STOP), menu(START));
       const [shown, stopped, restarted, , stoppedHidden, last] = seen.after;
-      t.check('same-panel-back', Boolean(shown.panel) && same(shown.panel, reply.panel), 'Show brings the panel back unchanged');
+      t.check('same-panel-back', Boolean(shown.panel) && same(spot(shown.panel.box), spot(hiding.before.panel.box)), 'Show brings the panel back in the same place');
       t.check('stopped', Boolean(stopped.panel) && canStart(stopped.menu), 'Stop ends the meeting, and the panel stays to say how it ended');
       t.check('new-meeting-shows', Boolean(restarted.panel), 'a separate new meeting starts visible');
       t.check('stopped-while-hidden', !stoppedHidden.panel && canStart(stoppedHidden.menu) && titles(stoppedHidden.menu).some((title) => SAVED.test(title)),
@@ -226,7 +238,7 @@ export const JOURNEYS = {
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
-      const seen = await t.act(app, menu('Next Reply'), menu(STOP), { do: 'waitForNoPanel' });
+      const seen = await t.act(app, waitForHeight(SHORT), menu(STOP), { do: 'waitForNoPanel' });
       const [, stopped, gone] = seen.after;
       t.check('says-how-it-ended', Boolean(stopped.panel) && stopped.panel.box.height === 50, 'the panel says in one line how the meeting ended');
       const [{ startedAt: shownAt }, { samples, settled }] = [seen.actions[1], seen.actions[2]];
@@ -242,15 +254,16 @@ export const JOURNEYS = {
   },
 
   'no-surprise-reveal': {
-    summary: 'A hidden panel stays hidden through replies, sharing, a meeting switch and opening Settings.',
+    summary: 'A hidden panel stays hidden through captions, sharing, a meeting switch and opening Settings.',
     async run(t) {
       const app = t.launch(t.profile('profile'), { sample: true });
-      const seen = await t.act(app, menu(HIDE), menu('Next Reply'), menu('Next Reply'), menu('Start Sharing'), menu('End Sharing'),
-        menu(SWITCH_NOW), menu(SETTINGS), menu('Next Reply'), menu(SHOW));
+      // The talk of the call goes on all the time, and starts again with the next meeting.
+      const seen = await t.act(app, menu(HIDE), menu('Start Sharing'), menu('End Sharing'), menu(SWITCH_NOW), menu(SETTINGS),
+        watchFor(8), menu(SHOW));
       t.check('shown-before', Boolean(seen.before.panel), 'the panel shows before Hide');
       t.check('hidden', !seen.after[0].panel, 'the panel is hidden');
       t.check('stays-hidden', seen.actions.slice(1, -1).every(hiddenThroughout), 'no state until Show has the panel on the screen');
-      t.check('show-works', seen.now.panel?.box.height === 87, 'Show brings the panel back at the size of the first reply of the new meeting');
+      t.check('show-works', Boolean(seen.now.panel), 'Show brings the panel back');
       await t.quit(app);
     },
   },
@@ -286,7 +299,7 @@ export const JOURNEYS = {
       const profile = await plantedStore(t, `INSERT INTO panel_bounds VALUES ('not connected', 0.6, 0.9, 0.2, 0.1);
         UPDATE preferences SET preferred_display = 'not connected';`);
       const app = t.launch(profile, { sample: true });
-      const seen = await t.act(app, menu('Next Reply'), menu('Next Reply'));
+      const seen = await t.act(app, waitForHeight(LONG));
       t.check('visible-elsewhere', [seen.before, ...seen.seen].every((state) => state.panel && inside(seen.display, state.panel.box)),
         'the whole panel is on the connected display');
       await t.quit(app);
@@ -410,8 +423,8 @@ export const JOURNEYS = {
     async run(t) {
       const profile = t.profile('profile');
       const crashed = t.launch(profile, { sample: true });
-      const seen = await t.act(crashed, menu('Next Reply'));
-      t.check('records', recordingMenu(seen.now.menu, HIDE), 'the meeting records');
+      const seen = await t.act(crashed);
+      t.check('records', recordingMenu(seen.before.menu, HIDE), 'the meeting records');
       await t.wait(4); // The core saves every second.
       await t.kill(crashed);
       const audio = `${profile}/media/${'0'.repeat(32)}-mic.caf`;
@@ -547,12 +560,12 @@ export const JOURNEYS = {
     unlocked: true,
     async run(t) {
       const app = t.launch(t.profile('profile'), { sample: true });
-      const { now: reply } = await t.act(app, menu('Next Reply'));
-      t.check('controls-exposed', same(reply.panel.buttons, [HIDE, STOP]), 'the panel has Hide Suggestions and Stop Meeting');
-      const seen = await t.act(app, focusButton(HIDE), button(HIDE), menu(SHOW), button(STOP));
-      t.check('focus-reveals', seen.after[0].panel.lineWidth < reply.panel.lineWidth - 60, 'the line beside the buttons makes room for them on focus');
-      t.check('hidden', !seen.after[1].panel && titles(seen.after[1].menu).includes(SHOW), 'Hide in the panel removes it');
-      t.check('same-panel-back', same(seen.after[2].panel, reply.panel), 'Show brings back the same reply in the same place');
+      const { now: caption, captured: { plain } } = await t.act(app, waitForHeight(SHORT), picture('plain'));
+      t.check('controls-exposed', same(caption.panel.buttons, [...LOOK_BUTTONS, HIDE, STOP]), 'the panel has the buttons for its look, Hide Captions and Stop Meeting');
+      const seen = await t.act(app, focusButton(HIDE), picture('focused'), button(HIDE), menu(SHOW), button(STOP));
+      t.check('focus-reveals', seen.captured.focused.topLine > plain.topLine + 0.02, 'the buttons show above the caption on focus');
+      t.check('hidden', !seen.after[2].panel && titles(seen.after[2].menu).includes(SHOW), 'Hide in the panel removes it');
+      t.check('same-panel-back', same(spot(seen.after[3].panel.box), spot(caption.panel.box)), 'Show brings the panel back in the same place');
       const { texts, buttons } = seen.now.panel ?? {};
       t.check('stopped', texts?.length === 1 && SAVED.test(texts[0]) && canStart(seen.now.menu), 'Stop in the panel ends the meeting, and the panel says that it is saved');
       t.check('only-dismiss', same(buttons, [DISMISS]), 'nothing is left to hide or stop, only to dismiss');
@@ -562,46 +575,86 @@ export const JOURNEYS = {
       await t.quit(app);
       for (const [look, args] of LOOKS) {
         const shown = t.launch(t.profile(look), { sample: true, args });
-        await t.act(shown, menu('Next Reply'), focusButton(HIDE), picture(`${look}-controls`));
+        await t.act(shown, waitForHeight(SHORT), focusButton(HIDE), picture(`${look}-controls`));
         await t.quit(shown);
       }
     },
   },
 
-  'readable-samples': {
-    summary: 'VoiceOver reads every sentence of each reply whole and in order, in Light and Dark.',
+  'captions-readable': {
+    summary: 'VoiceOver reads each line of the call whole, with its own Vietnamese under it, and never a mix of two lines.',
     unlocked: true,
     async run(t) {
-      for (const [look, args] of LOOKS) {
-        const app = t.launch(t.profile(look), { sample: true, args });
-        const seen = await t.act(app, menu('Next Reply'), menu('Next Reply'), menu('Next Reply'));
-        t.check(`${look}-empty`, same(seen.before.panel.texts, [LISTENING]), 'the panel says that it has no suggestion yet');
-        Object.entries(REPLIES).forEach(([id, texts], index) => {
-          t.check(`${look}-${id}-complete`, same(seen.after[index].panel.texts, texts), 'every sentence reads whole and in order');
-        });
-        await t.quit(app);
-      }
+      const app = t.launch(t.profile('profile'), { sample: true });
+      const seen = await t.act(app, ...CAPTIONS.map(([, vietnamese]) => waitForText(vietnamese)));
+      const shown = seen.seen.map((state) => state.panel.texts);
+      t.check('own-translation', CAPTIONS.every((caption) => shown.every((texts) => !texts.includes(caption[1]) || same(texts, caption))),
+        'no translation ever shows under another line');
+      CAPTIONS.forEach((caption, index) => {
+        t.check(`line-${index + 1}-complete`, same(seen.after[index].panel?.texts, caption), 'the line and its translation read whole and in order');
+      });
+      t.check('partial-first', shown.some((texts) => texts.length === 1 && texts[0] !== CAPTIONS[1][0] && CAPTIONS[1][0].startsWith(texts[0])),
+        'English shows while it is being said');
+      checkInactive(t, seen);
+      await t.quit(app);
     },
   },
 
-  'drag-and-relaunch': {
-    summary: 'A moved panel stays there for new replies and after a relaunch, and always ends up fully visible.',
+  'captions-without-vietnamese': {
+    summary: 'When the translator fails, the panel says so, English captions and the recording go on, and Vietnamese returns by itself.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(t.profile('profile'), { sample: true });
+      const broken = await t.act(app, menu('Break Translation'), waitForText(NO_VIETNAMESE), waitForText(CAPTIONS[2][0]));
+      t.check('says-so', broken.actions[1].settled, `the panel says "${NO_VIETNAMESE}"`);
+      const { panel, menu: items } = broken.now;
+      t.check('english-goes-on', broken.actions[2].settled && !panel.texts.includes(CAPTIONS[2][1]), 'the next line shows in English');
+      t.check('still-records', recordingMenu(items, HIDE), 'the meeting goes on');
+      const repaired = await t.act(app, menu('Repair Translation'), waitForText(CAPTIONS[0][1]));
+      t.check('vietnamese-returns', repaired.actions[1].settled, 'a later line has its translation again');
+      await t.quit(app);
+    },
+  },
+
+  'captions-look': {
+    summary: 'The buttons in the panel change its size, opacity and languages, and a relaunch keeps that.',
     unlocked: true,
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
-      const seen = await t.act(app, move(-300, 250), menu('Next Reply'), menu('Next Reply'));
+      const seen = await t.act(app, button('Larger Text'), button('Opacity, 100%'), button('Hide Vietnamese'), waitForText(CAPTIONS[2][0]));
+      const changed = ['Smaller Text', 'Larger Text', 'Opacity, 90%', 'Show Vietnamese', HIDE, STOP];
+      t.check('wider', seen.before.panel.box.width === 440 && seen.after[0].panel.box.width === 500, 'larger text makes the panel wider');
+      t.check('buttons-follow', same(seen.now.panel.buttons, changed), 'the buttons name what they do next');
+      t.check('english-only', same(seen.now.panel.texts, [CAPTIONS[2][0]]), 'only English shows');
+      checkInactive(t, seen);
+      await t.quit(app);
+      t.checkStore('look-saved', profile, { revision: 3 });
+      const again = t.launch(profile, { sample: true });
+      const { before: { panel } } = await t.act(again);
+      t.check('kept', panel.box.width === 500 && same(panel.buttons, changed), 'the panel looks the same after a relaunch');
+      await t.quit(again);
+    },
+  },
+
+  'drag-and-relaunch': {
+    summary: 'A moved panel stays there for new captions and after a relaunch, and always ends up fully visible.',
+    unlocked: true,
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const seen = await t.act(app, move(-300, 250), waitForHeight(LONG));
       const start = seen.before.panel.box;
       const target = { x: start.x - 300, y: start.y + 250 };
       t.check('moved', same(place(seen.after[0].panel.box), target), 'the panel is where it was dropped');
-      t.check('first-line-stays', seen.after.every((state) => same(place(state.panel.box), target)) && seen.now.panel.box.height > start.height,
+      t.check('top-line-stays', seen.after.every((state) => same(place(state.panel.box), target)) && seen.actions[1].settled,
         'the panel grows downward and its top left corner stays');
       checkInactive(t, seen);
       await t.quit(app);
       t.checkStore('position-saved', profile, { moved: true, revision: 1 });
       const again = t.launch(profile, { sample: true });
-      const back = await t.act(again, move(5000, 5000), menu('Next Reply'), menu('Next Reply'));
-      t.check('position-restored', same(back.before.panel.box, { ...start, ...target }), 'the panel returns to the same place');
+      const back = await t.act(again, move(5000, 5000), waitForHeight(LONG));
+      t.check('position-restored', same(spot(back.before.panel.box), { ...target, width: start.width }), 'the panel returns to the same place');
       t.check('kept-visible', back.after.every((state) => inside(back.display, state.panel.box)), 'a panel dropped off the screen comes back into view');
       await t.quit(again);
       t.checkStore('second-position-saved', profile, { moved: true, revision: 2 });
@@ -724,7 +777,6 @@ export const JOURNEYS = {
       const until = Math.ceil(Date.now() / 1000) + REFUSED_SECONDS;
       const profile = await plantedStore(t, refuseSaves(until));
       const app = t.launch(profile, { sample: true });
-      await t.act(app, menu('Next Reply'));
       const message = 'Couldn’t save the panel position. Move the panel to try again.';
       const failed = await t.act(app, move(-200, 100), waitFor(message));
       t.check('error-shown', titles(failed.now.menu).includes(message), 'the menu shows the save error');
@@ -743,8 +795,8 @@ export const JOURNEYS = {
     unlocked: true,
     async run(t) {
       const profile = t.profile('profile');
-      const seen = await t.actWhileTyping(profile, menu('Next Reply'), move(-250, 200), menu('Next Reply'), button(HIDE), menu(SHOW),
-        menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu(START));
+      const seen = await t.actWhileTyping(profile, waitForHeight(SHORT), move(-250, 200), waitForHeight(LONG), button('Larger Text'), button(HIDE),
+        menu(SHOW), menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu(START));
       const { typing } = seen;
       t.check('typed-throughout', typing.sent > 100 && typing.fullscreen, 'the call was typed in and stayed fullscreen');
       t.check('panel-over-call', typing.panelTicks > 0 && typing.panelInFrontTicks === typing.panelTicks, 'the panel shows in front of the fullscreen call');
@@ -801,13 +853,13 @@ export const FAULTS = {
   'sample-in-ordinary-launch': { journey: 'launch', check: 'menu-items' },
   'first-place-at-edge': { journey: 'first-placement', check: 'top-center' },
   'left-out-of-shares': { journey: 'first-placement', check: 'no-false-promise' },
-  'cut-off-reply': { journey: 'panel-grows', check: 'light-heights' },
+  'cut-off-caption': { journey: 'panel-grows', check: 'light-heights' },
   'grows-upward': { journey: 'panel-grows', check: 'light-corner-stays' },
   'always-dark': { journey: 'panel-grows', check: 'light-background' },
   'ignored-hide': { journey: 'hide-and-show', check: 'hidden' },
   'saved-stays': { journey: 'saved-goes-away', check: 'leaves-by-itself' },
   'saved-too-short': { journey: 'saved-goes-away', check: 'time-to-read' },
-  'reply-reveals': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
+  'caption-reveals': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
   'brief-reveal': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
   'unprotected-share': { journey: 'sharing-hides', check: 'hidden-by-sharing' },
   'show-without-asking': { journey: 'sharing-hides', check: 'show-asks' },
@@ -835,7 +887,10 @@ export const FAULTS = {
   'unnamed-speakers': { journey: 'read-the-note', check: 'speakers' },
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
   'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
-  'unread-sentence': { journey: 'readable-samples', check: 'light-three-complete' },
+  'unread-translation': { journey: 'captions-readable', check: 'line-1-complete' },
+  'mixed-lines': { journey: 'captions-readable', check: 'own-translation' },
+  'unspoken-english-only': { journey: 'captions-without-vietnamese', check: 'says-so' },
+  'ignored-look': { journey: 'captions-look', check: 'wider' },
   'position-not-saved': { journey: 'drag-and-relaunch', check: 'position-saved' },
   'cancel-shows': { journey: 'sharing-warning', check: 'cancel-keeps-hidden' },
   'lasting-confirmation': { journey: 'second-share', check: 'second-share-hides' },

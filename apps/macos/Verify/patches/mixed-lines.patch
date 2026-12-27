@@ -1,0 +1,14 @@
+--- a/core/crates/turnlilt-core/src/captions.rs
++++ b/core/crates/turnlilt-core/src/captions.rs
+@@ -255,7 +255,10 @@ impl Captions {
+             Vietnamese::None | Vietnamese::Awaited => None,
+         };
+         let caption = Caption {
+-            english: line.text.clone(),
++            english: self
++                .lines
++                .last()
++                .map_or_else(|| line.text.clone(), |newest| newest.text.clone()),
+             vietnamese,
+         };
+         let seen = Some((line.segment, line.text.clone(), translated));

@@ -5,7 +5,7 @@
          app.hide(None);
      }
 +    for window in app.windows() {
-+        if window.title().to_string() == "Suggestions" {
++        if window.title().to_string() == "Captions" {
 +            window.orderFrontRegardless();
 +        }
 +    }

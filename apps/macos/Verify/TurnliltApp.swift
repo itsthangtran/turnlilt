@@ -34,8 +34,6 @@ struct Panel: Codable, Equatable {
     var texts: [String]?
     /// The accessibility names of the buttons.
     var buttons: [String]?
-    /// The width of the first text. It makes room while Hide and Stop show.
-    var lineWidth: Double?
 }
 
 /// The question on the screen: about sharing, or about leaving a meeting.
@@ -76,6 +74,16 @@ struct Snapshot: Codable, Equatable {
     var active: Bool
 }
 
+extension Snapshot {
+    /// Without the captions, which go on changing while people speak.
+    var steady: Snapshot {
+        var state = self
+        state.panel?.texts = nil
+        state.panel?.box.height = 0
+        return state
+    }
+}
+
 struct Sample: Codable {
     /// Read no later than this, in milliseconds since 1970.
     var at: Int
@@ -102,7 +110,7 @@ func milliseconds() -> Int { Int((Date().timeIntervalSince1970 * 1000).rounded(.
 struct TurnliltApp {
     let pid: pid_t
     private let application: AXUIElement
-    private static let panelTitle = "Suggestions"
+    private static let panelTitle = "Captions"
     private static let settingsTitle = "Turnlilt Settings"
     private static let noteTitle = "Meeting Note"
     static let settingsItem = "Settings…"
@@ -320,11 +328,6 @@ struct TurnliltApp {
         panel.buttons = try elements(in: window, role: kAXButtonRole).map(name)
         let texts = try elements(in: window, role: kAXStaticTextRole)
         panel.texts = try texts.map { try text($0, kAXValueAttribute) }
-        if let value = try texts.first.flatMap({ try attribute($0, kAXSizeAttribute) }) {
-            var size = CGSize.zero
-            AXValueGetValue(value as! AXValue, .cgSize, &size) // The attribute's only type.
-            panel.lineWidth = size.width
-        }
         return panel
     }
 
@@ -368,15 +371,16 @@ struct TurnliltApp {
         }
     }
 
-    /// Every distinct state until nothing changes any more, or until `done` holds.
-    func settle(until done: ((Snapshot) -> Bool)? = nil) throws -> (samples: [Sample], settled: Bool) {
+    /// Every distinct state until nothing but the captions changes any more, or until `done` holds.
+    func settle(until done: ((Snapshot) -> Bool)? = nil, within seconds: Double? = nil) throws -> (samples: [Sample], settled: Bool) {
         var samples: [Sample] = []
         var changed = Date()
-        let settled: Bool? = try poll(done == nil ? patience : reaction) {
+        let settled: Bool? = try poll(seconds ?? (done == nil ? patience : reaction)) {
             let state = try snapshot()
-            if samples.last?.state != state {
+            let last = samples.last?.state
+            if last != state {
+                if last?.steady != state.steady { changed = Date() }
                 samples.append(Sample(at: milliseconds(), state: state))
-                changed = Date()
             }
             if let done { return done(state) ? true : nil }
             let saving = state.settings?.enabled == false

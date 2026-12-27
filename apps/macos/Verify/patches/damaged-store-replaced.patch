@@ -10,8 +10,8 @@ diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/
 +            SCHEMA_VERSION => store
 +                .conn
 +                .execute_batch(&format!(
-+                    "{CREATE_V2} ALTER TABLE preferences ADD COLUMN keep_audio TEXT NOT NULL DEFAULT 'off';
-+                     INSERT INTO preferences VALUES (1, NULL, 'control+shift+command+H', 0, 'off');"
++                    "{CREATE_V2} ALTER TABLE preferences ADD COLUMN keep_audio TEXT NOT NULL DEFAULT 'off'; {UPGRADE_TO_V5}
++                     INSERT INTO preferences VALUES (1, NULL, 'control+shift+command+H', 0, 'off', 'm', '100', 1);"
 +                ))
 +                .map_err(open_error)?,
              _ => return Err(CoreError::new(ErrorCode::StoreIncompatible)),

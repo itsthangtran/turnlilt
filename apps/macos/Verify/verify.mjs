@@ -14,7 +14,7 @@ import {
   EnvironmentProblem, Interrupted, LOCK, SESSION, appsInside, capture, handleSignals, must, processes, removeDir,
   removeSession, start, throwIfInterrupted,
 } from './processes.mjs';
-import { firstLineContrast, hasContent, isDark } from './screenshot.mjs';
+import { firstLineContrast, hasContent, isDark, topLineShare } from './screenshot.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { selfTest } from './self-test.mjs';
 import { CI_ENV, SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
@@ -266,6 +266,7 @@ async function drive(step, dir, { pid, actions, pictures, ready, whenReady } = {
         const png = fs.readFileSync(picture);
         captured[name].dark = isDark(png);
         captured[name].firstLineContrast = Number(firstLineContrast(png).toFixed(1));
+        captured[name].topLine = Number(topLineShare(png, 440).toFixed(3)); // of a panel at its usual size
       }
       fs.rmSync(request);
     }

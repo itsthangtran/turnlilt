@@ -503,6 +503,7 @@ fn only_the_user_focuses_a_button_of_the_panel() {
         window.selectNextKeyView(None);
         assert!(panel.has_attention(), "the user reaches the buttons");
         if appearance == 1 {
+            run_loop(0.3); // the buttons fade in
             picture(&panel, "buttons");
         }
         panel.render(Presentation::HiddenByUser, shown.clone(), appearance);

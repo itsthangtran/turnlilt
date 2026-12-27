@@ -1,7 +1,7 @@
 # Preferences
 
-Turnlilt keeps two preferences: where the user put the panel, and the global shortcut that hides it. **Settings…** in the
-menu changes the shortcut or turns it off. A new value shows only after the core has saved it. If the save fails, the menu
+Turnlilt keeps where the user put the panel, how its captions look, how long audio stays, and the global shortcut that
+hides the panel. **Settings…** in the menu changes all but the place. A new value shows only after the core has saved it. If the save fails, the menu
 and Settings say so and keep the old value. A profile from the first version is backed up and updated when it opens.
 
 ## Sub-features
@@ -20,7 +20,8 @@ Unlocked screen:
   and that the new shortcut replaces the old one, fixes a conflict and can be turned off.
 - `write-failure` proves that a failed save shows an error and keeps the old value, and that a second try works.
 
-`drag-and-relaunch` and `position-write-failure` cover the position. See [Suggestions panel](panel.md).
+`drag-and-relaunch` and `position-write-failure` cover the position, and `captions-look` how captions look. See
+[Captions panel](panel.md).
 
 ## How to get to it (user POV)
 
@@ -40,6 +41,7 @@ Preconditions: the baseline in the [index](README.md).
 
 ## Gotchas
 
+- App tests cover the caption controls in Settings. `captions-look` uses the buttons in the panel.
 - The journeys ask macOS who holds the shortcut. Nobody presses it, so the press itself is not covered.
 - macOS reports a conflict only when both apps claim the shortcut exclusively. Turnlilt cannot see an app that does not,
   and takes the shortcut from it.
