@@ -1,7 +1,8 @@
 //! What the app asks of a translator for captions, and what it gets back. `turnlilt-caption`
 //! implements it.
 //!
-//! Only finished lines are translated, and translations are only shown: nothing here is stored.
+//! A line is a sentence of the call, or a few very short ones. Only finished lines are translated,
+//! and translations are only shown: nothing here is stored.
 
 use crate::UserText;
 use crate::session::{Generation, Source};
@@ -17,6 +18,9 @@ pub struct LineId {
     pub generation: Generation,
     pub source: Source,
     pub segment: SegmentId,
+    /// Counts from 0 in each segment. The same line can come again with other words, after its first
+    /// answer, because the final text of the segment changed them.
+    pub sentence: u32,
 }
 
 /// One line to translate into Vietnamese.
