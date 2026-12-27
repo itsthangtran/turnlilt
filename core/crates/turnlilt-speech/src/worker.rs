@@ -34,13 +34,19 @@ const RETRY_AFTER: Duration = Duration::from_secs(10);
 /// So many failed calls in a row mean that the engine does not work.
 const FAILURES: u8 = 2;
 
-// The segment rule of the engine comparison (plans/261215-1455-turnlilt/phase-01-s03-transcript.md).
+// Where a segment begins and ends (plans/261215-1455-turnlilt/phase-01-s03-transcript.md).
 const SPEECH: f32 = 0.5;
 const QUIET: f32 = 0.35;
 const FRAMES_TO_START: usize = 3; // 96 ms
 const FRAMES_TO_END: usize = 19; // 608 ms
 const PREROLL: usize = RATE as usize * 3 / 10;
-const LONGEST: usize = RATE as usize * 20;
+/// Speech without a pause is cut here, at the quietest moment of its last seconds. Most sentences
+/// end within that time.
+const LONGEST: usize = RATE as usize * 15;
+const CUT_WITHIN: usize = RATE as usize * 7;
+/// Long enough to prefer the pause after a sentence to the one at a comma, or to a short loss.
+const CUT_QUIET: usize = RATE as usize / 5;
+const CUT_STEP: usize = RATE as usize / 100;
 /// New audio between two partials.
 const PARTIAL_EVERY: usize = RATE as usize;
 
@@ -492,6 +498,9 @@ struct Open {
     start: usize,
     /// Where the detector heard speech first and last, without the quiet around it.
     spoken: (usize, usize),
+    /// End of the last frame that the detector was sure about. Before `start` if that was in the
+    /// segment that was cut.
+    sure: usize,
     revision: u32,
     text: UserText,
     /// Position up to which the last partial went.
@@ -890,21 +899,8 @@ impl Input {
                 let start = (self.judged)
                     .saturating_sub(PREROLL + FRAMES_TO_START * DETECTOR_FRAME)
                     .max(self.settled);
-                self.open = Some(Open {
-                    segment: self.segments,
-                    start,
-                    spoken: (self.judged - FRAMES_TO_START * DETECTOR_FRAME, self.judged),
-                    revision: 0,
-                    text: UserText::default(),
-                    tried: start,
-                    pause: Some(PARTIAL_EVERY),
-                });
-                link.send(SpeechEvent::Opened {
-                    source: self.source,
-                    segment: self.segments,
-                    start_frame: self.frame(start),
-                });
-                self.segments += 1;
+                let spoken = (self.judged - FRAMES_TO_START * DETECTOR_FRAME, self.judged);
+                self.begin(link, start, spoken, self.judged, PARTIAL_EVERY);
                 self.quiet = 0;
             }
             return Ok(());
@@ -915,11 +911,77 @@ impl Input {
             open.spoken.1 = self.judged;
             0
         };
-        if self.quiet >= FRAMES_TO_END || self.judged - open.start >= LONGEST {
+        if probability >= SPEECH {
+            open.sure = self.judged;
+        }
+        if self.quiet >= FRAMES_TO_END {
             self.close(self.judged, engine, link)?;
             self.loud = 0;
+        } else if self.judged - open.start >= LONGEST {
+            self.cut(engine, link)?;
         }
         Ok(())
+    }
+
+    /// Opens a segment. Its first partial waits for this much audio.
+    fn begin(
+        &mut self,
+        link: &Link,
+        start: usize,
+        spoken: (usize, usize),
+        sure: usize,
+        pause: usize,
+    ) {
+        self.open = Some(Open {
+            segment: self.segments,
+            start,
+            spoken,
+            sure,
+            revision: 0,
+            text: UserText::default(),
+            tried: start,
+            pause: Some(pause),
+        });
+        link.send(SpeechEvent::Opened {
+            source: self.source,
+            segment: self.segments,
+            start_frame: self.frame(start),
+        });
+        self.segments += 1;
+    }
+
+    /// Ends the open segment at its quietest recent moment. The next one begins right there, because
+    /// the detector has already heard the words after it.
+    fn cut(&mut self, engine: &mut Supervisor<impl Engine>, link: &Link) -> Result<(), Expired> {
+        let Some(open) = &self.open else {
+            return Ok(());
+        };
+        let (sure, last) = (open.sure, open.spoken.1);
+        // A sound that the detector was never sure about ends here, or it would go on forever.
+        let at = if sure > open.start {
+            self.quietest()
+        } else {
+            self.judged
+        };
+        self.close(at, engine, link)?;
+        self.loud = 0;
+        if last > at {
+            // At once, so that words that were already shown come back soon.
+            self.begin(link, at, (at, last), sure, 0);
+        }
+        Ok(())
+    }
+
+    /// The middle of the quietest moment in the last seconds.
+    fn quietest(&self) -> usize {
+        let from = self.judged - CUT_WITHIN;
+        let audio = &self.samples[from - self.base..self.judged - self.base];
+        let level = |at: usize| audio[at..at + CUT_QUIET].iter().map(|x| x * x).sum::<f32>();
+        let quietest = (0..=CUT_WITHIN - CUT_QUIET)
+            .step_by(CUT_STEP)
+            .map(|at| (at, level(at)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        quietest.map_or(self.judged, |(at, _)| from + at + CUT_QUIET / 2)
     }
 
     /// Recognizes the open segment once more, for its final. The segment stays open if the
@@ -942,7 +1004,7 @@ impl Input {
             Ok(words) => (words.text, words.language),
             Err(reason) => {
                 let (from, to) = open.spoken;
-                self.report(link, self.frame(from), self.frame(to), reason);
+                self.report(link, self.frame(from), self.frame(to.min(end)), reason);
                 (UserText::default(), None)
             }
         };
