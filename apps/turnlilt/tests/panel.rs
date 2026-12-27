@@ -33,7 +33,7 @@ use turnlilt_app::reply::Content;
 use turnlilt_app::sample;
 use turnlilt_core::{Core, Presentation};
 
-const TESTS: [(&str, fn()); 10] = [
+const TESTS: [(&str, fn()); 11] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -66,6 +66,10 @@ const TESTS: [(&str, fn()); 10] = [
     (
         "no_command_moves_while_the_menu_is_open",
         no_command_moves_while_the_menu_is_open,
+    ),
+    (
+        "a_closed_menu_forgets_what_changed_while_it_was_open",
+        a_closed_menu_forgets_what_changed_while_it_was_open,
     ),
     (
         "quit_takes_open_windows_off_the_screen",
@@ -459,41 +463,88 @@ fn menu_rows(item: &StatusItem) -> Vec<(String, f64, bool)> {
         .collect()
 }
 
-fn no_command_moves_while_the_menu_is_open() {
-    let (item, _) = status_item();
-    let show = |meeting: Menu, problem| {
-        let presentation = if meeting.offers_stop {
-            Presentation::Visible
-        } else {
-            Presentation::NoMeeting
-        };
-        item.render(&MenuState {
-            meeting: &meeting,
-            revision: 1,
-            glyph: &Glyph::default(),
-            next: None,
-            has_note: false,
-            earlier: &Default::default(),
-            presentation,
-            shortcut: None,
-            fix_path: None,
-            problem,
-            settings_enabled: true,
-        });
+fn show_menu(item: &StatusItem, meeting: &Menu, problem: Option<&str>) {
+    let presentation = if meeting.offers_stop {
+        Presentation::Visible
+    } else {
+        Presentation::NoMeeting
     };
-    let idle = |speech: Option<&str>| Menu {
+    item.render(&MenuState {
+        meeting,
+        revision: 1,
+        glyph: &Glyph::default(),
+        next: None,
+        has_note: false,
+        earlier: &Default::default(),
+        presentation,
+        shortcut: None,
+        fix_path: None,
+        problem,
+        settings_enabled: true,
+    });
+}
+
+/// No meeting, and what the menu says about the transcript.
+fn idle(speech: Option<&str>) -> Menu {
+    Menu {
         offers_start: true,
         speech: speech.map(|words| Speech {
             words: words.to_owned(),
             is_warning: false,
         }),
         ..Menu::default()
-    };
-    let recording = || Menu {
+    }
+}
+
+fn recording() -> Menu {
+    Menu {
         header: Some("Recording · 12 min".to_owned()),
         offers_stop: true,
         ..Menu::default()
+    }
+}
+
+/// A command that went while the menu was open works again when it is needed, and a menu that opens
+/// again at once has its usual rows.
+fn a_closed_menu_forgets_what_changed_while_it_was_open() {
+    let (item, _) = status_item();
+    let works = |title: &str| {
+        let row = menu_rows(&item).into_iter().find(|it| it.0 == title);
+        row.is_some_and(|it| it.2)
     };
+    for (first, then, command) in [
+        (recording(), idle(None), "Stop Meeting"),
+        (idle(None), recording(), "Start Meeting"),
+    ] {
+        show_menu(&item, &first, None);
+        assert!(works(command));
+        open_menu(&item);
+        show_menu(&item, &then, None);
+        assert!(!works(command), "{command} has nothing to do");
+        close_menu(&item);
+        run_loop(0.05);
+        show_menu(&item, &first, None);
+        assert!(works(command), "{command} works again");
+    }
+
+    let line = "Getting the transcript ready…";
+    show_menu(&item, &idle(None), None);
+    let usual = menu_rows(&item);
+    show_menu(&item, &idle(Some(line)), None);
+    open_menu(&item);
+    show_menu(&item, &idle(None), None);
+    assert_ne!(menu_rows(&item), usual, "the line leaves its room");
+    close_menu(&item);
+    open_menu(&item);
+    assert_eq!(menu_rows(&item), usual, "before the event loop ran");
+    run_loop(0.05);
+    assert_eq!(menu_rows(&item), usual);
+    close_menu(&item);
+}
+
+fn no_command_moves_while_the_menu_is_open() {
+    let (item, _) = status_item();
+    let show = |meeting: Menu, problem| show_menu(&item, &meeting, problem);
     let loading = "Getting the transcript ready…";
     let long = "Turnlilt can’t transcribe on this Mac right now. Nothing of a meeting would be kept, \
                 because Keep Audio is off.";
@@ -515,6 +566,7 @@ fn no_command_moves_while_the_menu_is_open() {
     let starts = || vec![idle(Some(loading)), recording(), idle(None)];
     for (name, states) in [
         ("a line goes", speech()),
+        ("a tall line goes", vec![idle(Some(long)), idle(None)]),
         ("a line grows", grows()),
         ("a line comes", comes()),
         ("a meeting ends", ends()),
