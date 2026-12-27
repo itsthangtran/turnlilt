@@ -211,16 +211,22 @@ impl Meeting {
         }
     }
 
-    /// The microphone hears all of this at once. At most 40 s, which wait while the engine loads.
-    fn all_at_once(sounds: &[Sound]) -> Self {
+    /// The engine loads until the test ends that. Up to 40 s of each source wait for it.
+    fn loading(sources: &[Source]) -> Self {
         let (worker, script) = worker();
         set(&script.loads_slowly, true);
-        let mut meeting = Self::begin((worker, script), &[MIC]);
+        let meeting = Self::begin((worker, script), sources);
         let end = Instant::now() + SOON;
         while meeting.script.loads.load(Ordering::Relaxed) == 0 {
             assert!(Instant::now() < end, "no load");
             thread::yield_now();
         }
+        meeting
+    }
+
+    /// The microphone hears all of this at once.
+    fn all_at_once(sounds: &[Sound]) -> Self {
+        let mut meeting = Self::loading(&[MIC]);
         meeting.hear(MIC, sounds);
         set(&meeting.script.loads_slowly, false);
         meeting
@@ -595,6 +601,70 @@ fn five_minutes_without_a_pause_are_cut_and_nothing_is_lost_or_doubled() {
     }
     assert_eq!(gaps(&events), []);
     assert!(completed(&events));
+}
+
+#[test]
+fn each_part_of_long_speech_is_settled_before_the_next_one_opens() {
+    // The core stores only what is settled. A part that failed is settled too, after its gap.
+    for speechless in [false, true] {
+        let mut meeting = Meeting::loading(&[MIC, SYSTEM]);
+        set(&meeting.script.speechless, speechless);
+        meeting.hear(MIC, &[Talk(390)]);
+        meeting.hear(SYSTEM, &[Talk(350)]);
+        set(&meeting.script.loads_slowly, false);
+        meeting.stop(&[MIC, SYSTEM]);
+        let events = meeting.rest();
+        for wanted in [MIC, SYSTEM] {
+            let (mut settled, mut parts) = (0, 0);
+            let mut end = 0;
+            for event in &events {
+                match *event {
+                    SpeechEvent::Opened {
+                        source,
+                        start_frame,
+                        ..
+                    } if source == wanted => {
+                        assert_eq!((start_frame, settled), (end, end), "{events:?}");
+                        parts += 1;
+                    }
+                    SpeechEvent::Revised {
+                        source,
+                        end_frame,
+                        is_final: true,
+                        ..
+                    } if source == wanted => end = end_frame,
+                    SpeechEvent::Heard {
+                        source,
+                        through_frame,
+                    } if source == wanted => settled = through_frame,
+                    SpeechEvent::Gap {
+                        source,
+                        start_frame,
+                        ..
+                    } if source == wanted => assert!(start_frame >= settled, "{events:?}"),
+                    _ => {}
+                }
+            }
+            assert!(parts >= 3, "{events:?}");
+        }
+        assert_eq!(gaps(&events).is_empty(), !speechless);
+    }
+}
+
+#[test]
+fn a_pause_that_began_before_the_limit_ends_the_next_segment_on_time() {
+    // The first pause is taken for the cut, and the second goes on across the limit.
+    let meeting = Meeting::all_at_once(&[Talk(100), Quiet(3), Talk(45), Quiet(20)]);
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    let parts = parts(&events);
+    let [_, second] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    // The pause counts from the last frame with speech, not from the cut.
+    let last_word = (148 * TENTH).next_multiple_of(DETECTOR_FRAME);
+    let end = last_word + FRAMES_TO_END * DETECTOR_FRAME;
+    assert_eq!(second.1, end as u64, "{parts:?}");
 }
 
 #[test]

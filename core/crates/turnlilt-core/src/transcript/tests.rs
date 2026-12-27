@@ -129,6 +129,32 @@ fn text_waits_for_its_audio_and_for_earlier_segments() {
 }
 
 #[test]
+fn speech_without_a_pause_is_stored_part_by_part() {
+    let mut transcript = Transcript::default();
+    let sources = [Source::Microphone, Source::SystemAudio];
+    let mut open = sources.map(|source| transcript.open(source, 0, 0));
+    for part in 1..=6 {
+        let cut = part * 100;
+        // One source after the other, as the parts of two people end at different times.
+        for source in sources {
+            let id = &mut open[source as usize];
+            transcript.apply(update(*id, 1, cut, "words", true));
+            transcript.heard(source, cut);
+            *id = transcript.open(source, cut, cut as i64);
+            let parts = transcript.take_unsaved(&sources.map(|source| (source, cut + 50)));
+            let [stored] = &parts[..] else {
+                panic!("{parts:?}");
+            };
+            assert_eq!((stored.source, stored.through), (source, cut));
+            let frames: Vec<_> = (stored.segments.iter())
+                .map(|segment| (segment.start_frame, segment.end_frame))
+                .collect();
+            assert_eq!(frames, [(cut - 100, cut)]);
+        }
+    }
+}
+
+#[test]
 fn a_segment_without_words_or_with_a_failed_engine_is_finished() {
     let mut transcript = Transcript::default();
     let id = transcript.open(Source::Microphone, 10, 10);

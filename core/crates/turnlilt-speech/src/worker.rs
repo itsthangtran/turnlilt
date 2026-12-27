@@ -965,6 +965,11 @@ impl Input {
         };
         self.close(at, engine, link)?;
         self.loud = 0;
+        // The text can be stored now. Without a pause there is no other moment for that.
+        link.send(SpeechEvent::Heard {
+            source: self.source,
+            through_frame: self.frame(at),
+        });
         if last > at {
             // At once, so that words that were already shown come back soon.
             self.begin(link, at, (at, last), sure, 0);
