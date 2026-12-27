@@ -719,7 +719,7 @@ fn a_blocked_input_is_named_and_nothing_opens_or_stays() {
     for (problem, blocker) in [
         (InputProblem::Denied, Blocker::PermissionDenied { source }),
         (InputProblem::NotConnected, Blocker::NotConnected { source }),
-        (InputProblem::Unsupported, Blocker::Unsupported { source }),
+        (InputProblem::Unsupported, Blocker::DidNotOpen { source }),
         (InputProblem::Failed, Blocker::DidNotOpen { source }),
     ] {
         let check = Some(Err(problem));
@@ -1070,7 +1070,7 @@ fn an_app_without_capture_is_told_so() {
         thread::sleep(MS);
     }
     let source = Source::Microphone;
-    let blocker = Blocker::Unsupported { source };
+    let blocker = Blocker::DidNotOpen { source };
     let problem = Some(Problem::NotStarted { blocker });
     assert_eq!(core.state().meeting.problem, problem);
 }

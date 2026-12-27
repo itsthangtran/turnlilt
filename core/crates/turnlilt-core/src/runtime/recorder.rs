@@ -17,7 +17,7 @@ use crate::session::{
     SessionId, Source,
 };
 use crate::speech::{SpeechEvent, SpeechState};
-use crate::store::{KeepAudio, Overflow};
+use crate::store::{KeepAudio, LossCause, Overflow};
 
 /// How often the rings are read and the microphone level changes while recording.
 const TICK: Duration = Duration::from_millis(50);
@@ -27,6 +27,9 @@ const WORDS_INTERVAL: Duration = Duration::from_millis(250);
 const COMMIT_INTERVAL: Duration = Duration::from_secs(1);
 /// How many seconds of samples may wait in memory for the store. More wait in the ring.
 const WAITING_SECONDS: usize = 2;
+/// How long an input that is away must be silent before the user is told. One that comes back faster
+/// leaves only a gap.
+const AWAY_AFTER_NS: i64 = 1_000_000_000;
 const EXPIRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// How long the speech engine stays loaded after an offer or attempt that recorded nothing. The next
 /// one often follows at once.
@@ -72,6 +75,8 @@ struct Input {
     close: Option<OperationId>,
     /// From the answer until recording begins.
     ring: Option<(Consumer, u32)>,
+    /// Why it is away. While it records, the track knows it instead.
+    away: Option<EndCause>,
 }
 
 struct Recording {
@@ -103,6 +108,12 @@ struct Track {
     lost: Option<Cutoff>,
     /// The input gave only zeros after this moment, because it was no longer allowed.
     allowed_until: Option<u64>,
+    /// Why the input gives nothing for now.
+    away: Option<EndCause>,
+    /// The user was told that it is away.
+    told: bool,
+    /// The words end in an open gap, until the input is back.
+    open_gap: bool,
 }
 
 pub(crate) struct Recorder {
@@ -302,6 +313,7 @@ impl Recorder {
                     && let Some(track) = recording.track(cutoff.source)
                 {
                     track.lost = Some(cutoff);
+                    track.away = None;
                 }
             }
             Effect::Drain {
@@ -468,6 +480,7 @@ impl Recorder {
             open: None,
             close: None,
             ring: None,
+            away: None,
         };
         self.inputs.insert((generation, source), input);
     }
@@ -573,6 +586,26 @@ impl Recorder {
                 {
                     let result = Err(problem);
                     self.shared.apply(Event::OpenAnswered { operation, result });
+                }
+            }
+            InputEvent::Away { cause } => {
+                let mut told = false;
+                if let Some(track) = self
+                    .recording_of(generation)
+                    .and_then(|recording| recording.track(source))
+                {
+                    track.away = cause;
+                    told = track.told;
+                    track.told &= cause.is_some();
+                } else if let Some(input) = self.inputs.get_mut(&key) {
+                    input.away = cause;
+                }
+                if told {
+                    self.shared.apply(Event::InputAway {
+                        generation,
+                        source,
+                        cause,
+                    });
                 }
             }
             InputEvent::Ended(cause) => {
@@ -699,7 +732,9 @@ impl Recorder {
             .filter_map(|source| {
                 let input = self.inputs.get_mut(&(generation, source))?;
                 let (consumer, rate) = input.ring.take()?;
-                Some(Track::new(source, consumer, rate))
+                let mut track = Track::new(source, consumer, rate);
+                track.away = input.away.take();
+                Some(track)
             })
             .collect();
         let opened: Vec<_> = tracks.iter().map(|t| (t.part.source, t.rate)).collect();
@@ -735,7 +770,10 @@ impl Recorder {
         let Some(recording) = &mut self.recording else {
             return;
         };
+        let now = self.shared.platform.now();
+        let at = now.cast_signed() - recording.began.cast_signed();
         let mut level = None;
+        let mut away = Vec::new();
         for track in &mut recording.tracks {
             let loudest = track.read(
                 recording.began,
@@ -743,7 +781,12 @@ impl Recorder {
                 &mut self.samples,
                 &mut recording.words,
             );
-            if track.part.source == Source::Microphone && !track.ended {
+            if recording.draining {
+                track.end_away(at);
+            } else if track.tells_away(at, &mut recording.words) {
+                away.push((track.part.source, track.away));
+            }
+            if track.part.source == Source::Microphone && !track.ended && !track.told {
                 level = loudest;
             } else if track.part.source == Source::Microphone {
                 level = Some(NO_LEVEL);
@@ -757,6 +800,13 @@ impl Recorder {
         }
 
         let (generation, session) = (recording.generation, recording.session);
+        for (source, cause) in away {
+            self.shared.apply(Event::InputAway {
+                generation,
+                source,
+                cause,
+            });
+        }
         for track in &mut recording.tracks {
             if track.ended
                 && let Some(cutoff) = track.lost.take()
@@ -773,7 +823,6 @@ impl Recorder {
         {
             let _ = self.jobs.send(Job::Stop { session, end });
         }
-        let now = self.shared.platform.now();
         let keeps_audio = recording.keeps_audio;
         let due = recording.draining
             || now.saturating_sub(recording.last_commit) >= nanos(COMMIT_INTERVAL)
@@ -868,6 +917,9 @@ impl Track {
             ended: false,
             lost: None,
             allowed_until: None,
+            away: None,
+            told: false,
+            open_gap: false,
         }
     }
 
@@ -888,9 +940,11 @@ impl Track {
             && let Some(batch) = self.consumer.read(samples)
         {
             let start = batch.host_time.cast_signed() - began.cast_signed();
-            let lost = match batch.gap {
-                Some(_) => self.gap(start, words),
-                None => Duration::ZERO,
+            // Before its first batch the ring knows no gap.
+            let lost = if batch.gap.is_some() || self.open_gap {
+                self.gap(start, words)
+            } else {
+                Duration::ZERO
             };
             self.part.frame += samples.len() as u64;
             self.part.end_ns = start + self.length(samples.len() as u64);
@@ -919,15 +973,45 @@ impl Track {
     fn gap(&mut self, end: i64, words: &mut Words) -> Duration {
         let (frame, start) = (self.part.frame, self.part.end_ns);
         let end = end.max(start);
+        if mem::take(&mut self.open_gap) {
+            self.push_gap(end, LossCause::InputBack);
+            words.input_back(self.part.source, (frame, start), (frame, end));
+        } else {
+            self.push_gap(end, LossCause::Dropped);
+            words.audio_lost(self.part.source, (frame, start), (frame, end));
+        }
+        Duration::from_nanos(end.abs_diff(start))
+    }
+
+    fn push_gap(&mut self, end: i64, cause: LossCause) {
         self.part.overflows.push(Overflow {
-            start_frame: frame,
-            end_frame: frame,
-            start_ns: start,
+            start_frame: self.part.frame,
+            end_frame: self.part.frame,
+            start_ns: self.part.end_ns,
             end_ns: end,
+            cause,
         });
         self.part.end_ns = end;
-        words.audio_lost(self.part.source, (frame, start), (frame, end));
-        Duration::from_nanos(end.abs_diff(start))
+    }
+
+    /// Whether the user has to be told now that the input is away. Then its words end here.
+    fn tells_away(&mut self, now: i64, words: &mut Words) -> bool {
+        let since = self.part.end_ns;
+        if self.told || self.away.is_none() || self.is_full() || now - since < AWAY_AFTER_NS {
+            return false;
+        }
+        self.told = true;
+        if !mem::replace(&mut self.open_gap, true) {
+            words.input_away(self.part.source, (self.part.frame, since));
+        }
+        true
+    }
+
+    /// The recording stops while the input is away. The ring does not know what is missing.
+    fn end_away(&mut self, now: i64) {
+        if self.lost.is_none() && mem::take(&mut self.open_gap) {
+            self.push_gap(now.max(self.part.end_ns), LossCause::InputAway);
+        }
     }
 
     /// The frame and time from which the lost input gave nothing: its end, or earlier if it gave

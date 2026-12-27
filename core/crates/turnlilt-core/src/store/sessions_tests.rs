@@ -176,6 +176,7 @@ fn operation(
                 end_frame: 180,
                 start_ns: 15 * MS,
                 end_ns: 18 * MS,
+                cause: LossCause::Dropped,
             }];
             let part = Progress {
                 overflows: &lost,
@@ -500,6 +501,7 @@ fn repeating_a_successful_commit_changes_nothing() {
             end_frame,
             start_ns: 5 * MS,
             end_ns: 8 * MS,
+            cause: LossCause::Dropped,
         }]
     };
     let with_gap = Progress {
@@ -1061,6 +1063,54 @@ fn an_input_that_did_not_open_is_a_gap_and_the_meeting_is_saved() {
     assert_eq!(text(profile.path(), gaps), "mic 0 not_opened");
 }
 
+/// The app says that a voice is missing from this number on, and calls less than that short gaps.
+#[test]
+fn losses_close_together_count_as_one() {
+    let steady = |count: i64, every, length| (0..count).map(|it| (it * every, length)).collect();
+    type Losses = Vec<(i64, i64)>;
+    let table: [(&str, Losses, u64); 6] = [
+        (
+            "a long one before a short one",
+            vec![(0, 400), (5000, 14)],
+            400,
+        ),
+        (
+            "a short one before a long one",
+            vec![(0, 14), (5000, 400)],
+            400,
+        ),
+        ("half of everything", steady(30, 100, 50), 500),
+        ("one buffer now and then", steady(5, 1000, 20), 20),
+        ("just near", vec![(0, 50), (999, 50)], 100),
+        ("not near", vec![(0, 50), (1000, 50)], 50),
+    ];
+    for (name, losses, expected) in table {
+        let (_profile, mut store, session) = recording(KeepAudio::Off);
+        let overflows: Vec<_> = losses
+            .iter()
+            .map(|(start, length)| Overflow {
+                start_frame: (start * 10).cast_unsigned(),
+                end_frame: ((start + length) * 10).cast_unsigned(),
+                start_ns: start * MS,
+                end_ns: (start + length) * MS,
+                cause: LossCause::Dropped,
+            })
+            .collect();
+        let progress = Progress {
+            overflows: &overflows,
+            ..part(Source::Mic, 60_000, 6000, &[])
+        };
+        store.commit_progress(&session, &[progress]).unwrap();
+        let cutoffs = [(Source::Mic, 60_000), (Source::System, 0)];
+        let (finished, _) = store.finalize(&session, &end(&cutoffs), false).unwrap();
+        let [missing] = finished.missing[..] else {
+            panic!("{name}: only the microphone lost audio");
+        };
+        let most = std::time::Duration::from_millis(expected);
+        assert_eq!(missing.most_at_once, most, "{name}");
+    }
+}
+
 #[test]
 fn missing_audio_names_each_source_and_counts_every_moment_once() {
     use crate::session::{MissingAudio, Source as Input};
@@ -1069,10 +1119,12 @@ fn missing_audio_names_each_source_and_counts_every_moment_once() {
         end_frame,
         start_ns: start * MS,
         end_ns: end * MS,
+        cause: LossCause::Dropped,
     };
-    let missing = |source, millis, whole| MissingAudio {
+    let missing = |source, millis, most_at_once, whole| MissingAudio {
         source,
         length: std::time::Duration::from_millis(millis),
+        most_at_once: std::time::Duration::from_millis(most_at_once),
         whole,
     };
     // The note says the same as the outcome, also after a restart.
@@ -1105,7 +1157,11 @@ fn missing_audio_names_each_source_and_counts_every_moment_once() {
     let (finished, _) = store.finalize(&session, &end(&cutoffs), false).unwrap();
     assert_eq!(finished.outcome, Outcome::Saved);
     drop(store);
-    assert_missing(&profile, finished, &[missing(Input::Microphone, 33, false)]);
+    assert_missing(
+        &profile,
+        finished,
+        &[missing(Input::Microphone, 33, 33, false)],
+    );
 
     // The microphone never opened, and a crash cuts off system audio. The end is not counted.
     let profile = TempDir::new().unwrap();
@@ -1123,8 +1179,8 @@ fn missing_audio_names_each_source_and_counts_every_moment_once() {
     drop(store);
     let mut recovery = Store::open(profile.path()).unwrap().take_recovery();
     let expected = [
-        missing(Input::Microphone, 40, true),
-        missing(Input::SystemAudio, 2, false),
+        missing(Input::Microphone, 40, 40, true),
+        missing(Input::SystemAudio, 2, 2, false),
     ];
     assert_missing(&profile, recovery.sessions.remove(0), &expected);
 
@@ -1175,6 +1231,7 @@ fn an_input_that_gave_only_silence_is_missing_from_then_on() {
         let missing = MissingAudio {
             source: Input::SystemAudio,
             length: std::time::Duration::from_millis(length),
+            most_at_once: std::time::Duration::from_millis(length),
             whole,
         };
         assert_eq!(finished.missing, [missing]);
@@ -1253,6 +1310,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
             end_frame,
             start_ns: 11 * MS,
             end_ns: 12 * MS,
+            cause: LossCause::Dropped,
         }]
     };
     let refused = |result: Result<(), CoreError>, what: &str| {

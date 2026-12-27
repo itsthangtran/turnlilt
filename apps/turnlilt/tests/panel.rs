@@ -27,13 +27,13 @@ use rune::QuitResponse;
 use turnlilt_app::app::{self, Command, Ui};
 use turnlilt_app::controls::Icon;
 use turnlilt_app::launch::LaunchOptions;
-use turnlilt_app::meeting_text::{Controls, Glyph, Menu};
+use turnlilt_app::meeting_text::{Controls, Glyph, Menu, Speech};
 use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem};
 use turnlilt_app::reply::Content;
 use turnlilt_app::sample;
 use turnlilt_core::{Core, Presentation};
 
-const TESTS: [(&str, fn()); 9] = [
+const TESTS: [(&str, fn()); 11] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -62,6 +62,14 @@ const TESTS: [(&str, fn()); 9] = [
     (
         "closing_the_menu_dismisses_what_it_said_when_it_opened",
         closing_the_menu_dismisses_what_it_said_when_it_opened,
+    ),
+    (
+        "no_command_moves_while_the_menu_is_open",
+        no_command_moves_while_the_menu_is_open,
+    ),
+    (
+        "a_closed_menu_forgets_what_changed_while_it_was_open",
+        a_closed_menu_forgets_what_changed_while_it_was_open,
     ),
     (
         "quit_takes_open_windows_off_the_screen",
@@ -420,20 +428,219 @@ fn reading_the_closed_menu_dismisses_nothing() {
     );
 }
 
+/// What AppKit tells about a menu that the user opens on the screen.
+fn open_menu(item: &StatusItem) {
+    let center = NSNotificationCenter::defaultCenter();
+    // SAFETY: AppKit posts it on the main thread as here.
+    unsafe {
+        center.postNotificationName_object(NSMenuDidBeginTrackingNotification, Some(item.menu()));
+    }
+}
+
+fn close_menu(item: &StatusItem) {
+    if let Some(delegate) = item.menu().delegate() {
+        delegate.menuDidClose(item.menu());
+    }
+    let center = NSNotificationCenter::defaultCenter();
+    // SAFETY: as above.
+    unsafe {
+        center.postNotificationName_object(NSMenuDidEndTrackingNotification, Some(item.menu()));
+    }
+}
+
+/// The visible rows: title, where the row starts, and whether it can be chosen. AppKit gives a row
+/// without a view one fixed height.
+fn menu_rows(item: &StatusItem) -> Vec<(String, f64, bool)> {
+    let mut y = 0.0;
+    let items = item.menu().itemArray();
+    let visible = items.iter().filter(|it| !it.isHidden());
+    visible
+        .map(|it| {
+            let row = (it.title().to_string(), y, it.isEnabled());
+            y += it.view().map_or(22.0, |view| view.frame().size.height);
+            row
+        })
+        .collect()
+}
+
+fn show_menu(item: &StatusItem, meeting: &Menu, problem: Option<&str>) {
+    let presentation = if meeting.offers_stop {
+        Presentation::Visible
+    } else {
+        Presentation::NoMeeting
+    };
+    item.render(&MenuState {
+        meeting,
+        revision: 1,
+        glyph: &Glyph::default(),
+        next: None,
+        has_note: false,
+        earlier: &Default::default(),
+        presentation,
+        shortcut: None,
+        fix_path: None,
+        problem,
+        settings_enabled: true,
+    });
+}
+
+/// No meeting, and what the menu says about the transcript.
+fn idle(speech: Option<&str>) -> Menu {
+    Menu {
+        offers_start: true,
+        speech: speech.map(|words| Speech {
+            words: words.to_owned(),
+            is_warning: false,
+        }),
+        ..Menu::default()
+    }
+}
+
+fn recording() -> Menu {
+    Menu {
+        header: Some("Recording · 12 min".to_owned()),
+        offers_stop: true,
+        ..Menu::default()
+    }
+}
+
+/// A command that went while the menu was open works again when it is needed, and a menu that opens
+/// again at once has its usual rows.
+fn a_closed_menu_forgets_what_changed_while_it_was_open() {
+    let (item, _) = status_item();
+    let works = |title: &str| {
+        let row = menu_rows(&item).into_iter().find(|it| it.0 == title);
+        row.is_some_and(|it| it.2)
+    };
+    for (first, then, command) in [
+        (recording(), idle(None), "Stop Meeting"),
+        (idle(None), recording(), "Start Meeting"),
+    ] {
+        show_menu(&item, &first, None);
+        assert!(works(command));
+        open_menu(&item);
+        show_menu(&item, &then, None);
+        assert!(!works(command), "{command} has nothing to do");
+        close_menu(&item);
+        run_loop(0.05);
+        show_menu(&item, &first, None);
+        assert!(works(command), "{command} works again");
+    }
+
+    let line = "Getting the transcript ready…";
+    show_menu(&item, &idle(None), None);
+    let usual = menu_rows(&item);
+    show_menu(&item, &idle(Some(line)), None);
+    open_menu(&item);
+    show_menu(&item, &idle(None), None);
+    assert_ne!(menu_rows(&item), usual, "the line leaves its room");
+    close_menu(&item);
+    open_menu(&item);
+    assert_eq!(menu_rows(&item), usual, "before the event loop ran");
+    run_loop(0.05);
+    assert_eq!(menu_rows(&item), usual);
+    close_menu(&item);
+}
+
+fn no_command_moves_while_the_menu_is_open() {
+    let (item, _) = status_item();
+    let show = |meeting: Menu, problem| show_menu(&item, &meeting, problem);
+    let loading = "Getting the transcript ready…";
+    let long = "Turnlilt can’t transcribe on this Mac right now. Nothing of a meeting would be kept, \
+                because Keep Audio is off.";
+    let titles = || -> Vec<String> { menu_rows(&item).into_iter().map(|it| it.0).collect() };
+    let find = |title: &str| menu_rows(&item).into_iter().find(|it| it.0 == title);
+
+    // Each time the menu opens in the first state and gets the others while it is open.
+    let speech = || vec![idle(Some(loading)), idle(None), idle(Some(long))];
+    let grows = || vec![idle(Some(loading)), idle(Some(long)), idle(None)];
+    let comes = || {
+        vec![
+            idle(None),
+            idle(Some(loading)),
+            idle(None),
+            idle(Some(loading)),
+        ]
+    };
+    let ends = || vec![recording(), idle(Some(loading)), recording()];
+    let starts = || vec![idle(Some(loading)), recording(), idle(None)];
+    for (name, states) in [
+        ("a line goes", speech()),
+        ("a tall line goes", vec![idle(Some(long)), idle(None)]),
+        ("a line grows", grows()),
+        ("a line comes", comes()),
+        ("a meeting ends", ends()),
+        ("a meeting starts", starts()),
+    ] {
+        let mut states = states.into_iter();
+        show(states.next().unwrap(), None);
+        run_loop(0.05);
+        open_menu(&item);
+        let mut before = menu_rows(&item);
+        let items = item.menu().itemArray();
+        for state in states.by_ref() {
+            let (says, stops) = (state.speech.clone(), state.offers_stop);
+            show(state, None);
+            let now = menu_rows(&item);
+            for (row, was) in now.iter().zip(&before) {
+                assert_eq!(row.1, was.1, "{name}: a row moved");
+                assert!(
+                    row.0 == was.0
+                        || was.0.starts_with("Recording")
+                        || was.0.is_empty()
+                        || row.0.is_empty(),
+                    "{name}: {} became {}",
+                    was.0,
+                    row.0
+                );
+            }
+            assert!(now.len() >= before.len(), "{name}: the rows below moved up");
+            // AppKit draws wrong titles when the open menu gains, loses or moves an item.
+            assert_eq!(item.menu().itemArray(), items, "{name}");
+            for words in [loading, long] {
+                let expected = says.as_ref().is_some_and(|it| it.words == words);
+                assert_eq!(find(words).is_some(), expected, "{name}: {words}");
+            }
+            for (command, works) in [("Stop Meeting", stops), ("Start Meeting", !stops)] {
+                let row = find(command);
+                assert_eq!(row.is_some_and(|it| it.2), works, "{name}: {command}");
+            }
+            before = now;
+        }
+        close_menu(&item);
+        run_loop(0.05);
+        let closed = titles();
+        assert_eq!(closed.last().unwrap(), "Quit Turnlilt", "{name}");
+        let is_empty = closed.iter().filter(|it| it.is_empty());
+        assert_eq!(
+            is_empty.count(),
+            2,
+            "{name}: only the separators: {closed:?}"
+        );
+    }
+
+    // Closed again, the menu has what the last state says, in the usual order.
+    show(idle(Some(loading)), None);
+    open_menu(&item);
+    show(idle(Some(long)), Some("A problem"));
+    close_menu(&item);
+    run_loop(0.05);
+    let expected = [
+        "A problem",
+        "Start Meeting",
+        "No Folder",
+        long,
+        "",
+        "Settings…",
+        "",
+        "Quit Turnlilt",
+    ];
+    assert_eq!(titles(), expected);
+}
+
 fn closing_the_menu_dismisses_what_it_said_when_it_opened() {
     let (item, commands) = status_item();
-    let center = NSNotificationCenter::defaultCenter();
-    // SAFETY: AppKit posts these for a menu on the screen, on the main thread as here.
-    let open = || unsafe {
-        center.postNotificationName_object(NSMenuDidBeginTrackingNotification, Some(item.menu()));
-    };
-    // SAFETY: as above. The delegate hears of it too.
-    let close = || unsafe {
-        if let Some(delegate) = item.menu().delegate() {
-            delegate.menuDidClose(item.menu());
-        }
-        center.postNotificationName_object(NSMenuDidEndTrackingNotification, Some(item.menu()));
-    };
+    let (open, close) = (|| open_menu(&item), || close_menu(&item));
     let saved = Some("Saved · under 1 min");
 
     show_ending(&item, 1, None, false);

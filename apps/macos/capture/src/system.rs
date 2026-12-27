@@ -2,7 +2,7 @@
 //! Rust value. No decisions here, because no test runs this code: it would open devices.
 
 use std::ffi::c_void;
-use std::mem::{self, MaybeUninit};
+use std::mem::MaybeUninit;
 use std::ptr::{self, NonNull};
 use std::sync::{Once, mpsc};
 
@@ -16,7 +16,7 @@ use objc2_core_audio_types::{
     AudioStreamBasicDescription, kAudioFormatFlagIsFloat, kAudioFormatLinearPCM,
 };
 use objc2_core_foundation::{CFDictionary, CFRetained, CFString};
-use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSProcessInfo, NSString, NSUUID};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSUUID};
 
 use crate::callback::{Registration, io_proc, play_signal, property_changed};
 use crate::device::{Access, Format, Hal, Refusal, Tap, Tapped};
@@ -166,26 +166,6 @@ fn use_own_notification_thread() {
     });
 }
 
-/// Finds a function that older systems lack. A direct reference would stop the whole app from
-/// launching there, because the linker cannot mark it as optional.
-///
-/// # Safety
-///
-/// `F` is the type of a C function pointer with the signature of this symbol.
-unsafe fn optional<F: Copy>(name: &std::ffi::CStr) -> Result<F, Refusal> {
-    const { assert!(size_of::<F>() == size_of::<*mut c_void>()) };
-    // SAFETY: the name ends with a zero byte.
-    let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
-    if symbol.is_null() {
-        return Err(Refusal::Other);
-    }
-    // SAFETY: not NULL, of the same size, and the caller promises the signature.
-    Ok(unsafe { mem::transmute_copy(&symbol) })
-}
-
-type CreateTap = unsafe extern "C-unwind" fn(&CATapDescription, *mut AudioObjectID) -> i32;
-type DestroyTap = unsafe extern "C-unwind" fn(AudioObjectID) -> i32;
-
 /// The object that stands for a process in Core Audio.
 fn process(pid: u32) -> Result<AudioObjectID, Refusal> {
     let pid = pid as libc::pid_t;
@@ -206,11 +186,6 @@ fn process(pid: u32) -> Result<AudioObjectID, Refusal> {
 }
 
 impl Hal for System {
-    fn version(&self) -> (isize, isize) {
-        let version = NSProcessInfo::processInfo().operatingSystemVersion();
-        (version.majorVersion, version.minorVersion)
-    }
-
     fn microphone_access(&self) -> Access {
         // SAFETY: a constant of the framework.
         let Some(audio) = (unsafe { AVMediaTypeAudio }) else {
@@ -362,8 +337,6 @@ impl Hal for System {
     }
 
     fn create_tap(&self, tapped: Tapped) -> Result<Tap, Refusal> {
-        // SAFETY: the signature is that of AudioHardwareTapping.h.
-        let create: CreateTap = unsafe { optional(c"AudioHardwareCreateProcessTap") }?;
         let itself =
             NSArray::from_retained_slice(&[NSNumber::new_u32(process(std::process::id())?)]);
         #[cfg(any(test, feature = "device-session"))]
@@ -403,15 +376,13 @@ impl Hal for System {
         };
         let mut id = kAudioObjectUnknown;
         // SAFETY: both arguments are valid for the call.
-        check(unsafe { create(&tap, &raw mut id) })?;
+        check(unsafe { AudioHardwareCreateProcessTap(Some(&tap), &raw mut id) })?;
         Ok(Tap { id, uid })
     }
 
     fn destroy_tap(&self, tap: AudioObjectID) -> Result<(), Refusal> {
-        // SAFETY: the signature is that of AudioHardwareTapping.h.
-        let destroy: DestroyTap = unsafe { optional(c"AudioHardwareDestroyProcessTap") }?;
         // SAFETY: takes a plain ID.
-        check(unsafe { destroy(tap) })
+        check(unsafe { AudioHardwareDestroyProcessTap(tap) })
     }
 
     fn create_aggregate(&self, tap_uid: &str) -> Result<AudioObjectID, Refusal> {
@@ -568,6 +539,3 @@ fn watched(device: AudioObjectID) -> impl Iterator<Item = (AudioObjectID, u32)> 
         (object, selector)
     })
 }
-
-#[cfg(test)]
-mod tests;

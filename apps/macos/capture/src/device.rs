@@ -8,8 +8,9 @@ use objc2_core_audio::{AudioDeviceIOProcID, AudioObjectID};
 use turnlilt_core::audio::{Consumer, EndCause, Gate, InputAccess, InputProblem, audio_port};
 
 use crate::callback::{Registration, signal};
+use crate::carry::Carrier;
 use crate::clock;
-use crate::input::{Opened, Work};
+use crate::input::{Opened, TICK, Work};
 
 /// A microphone that is silent still calls back. After this long without a usable batch, with a time
 /// and data, it is lost.
@@ -22,6 +23,24 @@ const RETRY: Duration = Duration::from_millis(100);
 
 /// How long system audio may take to come back after its device failed. Then the input has ended.
 const REBUILD_LIMIT: Duration = Duration::from_secs(3);
+
+/// How long a lost microphone is waited for. A headset can be away for minutes, for a call on another
+/// device or on a walk to the kitchen. Without a limit, a meeting with only a microphone could seem to
+/// record for hours.
+const AWAY_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// How often a microphone that is not there is looked for. That opens nothing.
+const LOOK_INTERVAL: Duration = Duration::from_millis(500);
+/// How often a microphone is opened again before it has worked for `STEADY_AFTER`, and the pauses
+/// between: the first, doubled each time, and the longest. One that fails every time then ends
+/// within about two minutes.
+const ATTEMPTS: u32 = 12;
+const STEADY_AFTER: Duration = Duration::from_secs(60);
+const FIRST_PAUSE: Duration = Duration::from_millis(250);
+const LONGEST_PAUSE: Duration = Duration::from_secs(8);
+/// How often the audio of a microphone with another rate is converted. Stop loses at most this much
+/// of its end.
+const CARRY_TICK: Duration = Duration::from_millis(20);
+
 /// Whether a tap calls back while nothing plays is not known. So its missing callbacks count only
 /// while another app plays: first none for `MISSING_AFTER`, then for the rest of `CALLBACK_LIMIT`.
 const MISSING_AFTER: Duration = Duration::from_millis(500);
@@ -36,9 +55,6 @@ const ZEROS_LIMIT: Duration = Duration::from_secs(2);
 const TEST_RESTART: Duration = Duration::from_secs(5);
 /// How long the output and the test tap may take to call back. Then the test says nothing.
 const START_LIMIT: Duration = Duration::from_secs(5);
-
-/// Process taps are new in this version. Older systems open the app but cannot record.
-const TAP_VERSION: (isize, isize) = (14, 2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -84,7 +100,6 @@ pub(crate) enum Tapped {
 
 /// The parts of macOS that capture needs. Tests replace it, so that they open no device.
 pub(crate) trait Hal: Send + 'static {
-    fn version(&self) -> (isize, isize);
     fn microphone_access(&self) -> Access;
     /// Shows the system's prompt and waits for the answer.
     fn ask_for_microphone(&self) -> bool;
@@ -259,13 +274,34 @@ impl AccessTest {
     }
 }
 
+/// A lost microphone that is opened again when the same device is there.
+struct Return {
+    cause: EndCause,
+    /// When its last batch came.
+    since: u64,
+    /// When to look for it again.
+    next: u64,
+    /// It is open again and has not delivered yet.
+    is_open: bool,
+}
+
 pub(crate) struct Device<H> {
     hal: H,
     kind: Kind,
     /// Set by a check that passed. The microphone to open, by its lasting ID.
     pinned: Option<Pinned>,
     parts: Parts,
+    /// The rate of the present device.
     rate: f64,
+    /// Converts a microphone that came back with another rate.
+    carrier: Option<Carrier>,
+    returning: Option<Return>,
+    /// How often the microphone was opened again since it last worked for long, and since when it
+    /// works.
+    attempts: u32,
+    back_since: u64,
+    /// The overloads of inputs that another one replaced.
+    earlier_overloads: u32,
     /// The overloads of the recording, once it is closing.
     overloads: Option<u32>,
     /// Since when the device is gone, and why.
@@ -299,6 +335,13 @@ fn passed(limit: Duration, since: u64, now: u64) -> bool {
     u128::from(now.saturating_sub(since)) > limit.as_nanos()
 }
 
+/// How long to wait before a microphone is opened again after this many attempts, in nanoseconds.
+fn pause(attempts: u32) -> u64 {
+    let doubled = |last: u32| FIRST_PAUSE.saturating_mul(1 << last.min(8));
+    let pause = attempts.checked_sub(1).map_or(Duration::ZERO, doubled);
+    pause.min(LONGEST_PAUSE).as_nanos() as u64
+}
+
 impl<H: Hal> Device<H> {
     pub(crate) fn new(hal: H, kind: Kind) -> Self {
         Self {
@@ -307,6 +350,11 @@ impl<H: Hal> Device<H> {
             pinned: None,
             parts: Parts::default(),
             rate: 0.0,
+            carrier: None,
+            returning: None,
+            attempts: 0,
+            back_since: 0,
+            earlier_overloads: 0,
             overloads: None,
             rebuilding: None,
             rebuilt: false,
@@ -343,9 +391,6 @@ impl<H: Hal> Device<H> {
     }
 
     fn check_system_audio(&mut self, now: u64) -> Option<Result<InputAccess, InputProblem>> {
-        if self.hal.version() < TAP_VERSION {
-            return Some(Err(InputProblem::Unsupported));
-        }
         if self.answer.is_none() {
             self.answer = self.test_access(now);
         }
@@ -422,7 +467,17 @@ impl<H: Hal> Device<H> {
         };
 
         let mut format = self.hal.format(device).map_err(failed)?;
-        let ports = if self.parts.registration.is_some() {
+        let is_new = self.parts.registration.is_none();
+        let ports = if is_new || self.kind == Kind::Microphone {
+            if !format.is_float || format.rate.fract() != 0.0 {
+                return Err(InputProblem::Unsupported);
+            }
+            if is_new || format.rate != self.rate {
+                self.new_ring(format.rate)?
+            } else {
+                None
+            }
+        } else {
             if format.rate != self.rate {
                 // The new output may run at another rate. The aggregate can convert it.
                 self.hal.set_rate(device, self.rate).map_err(failed)?;
@@ -432,17 +487,6 @@ impl<H: Hal> Device<H> {
                 return Err(InputProblem::Unsupported);
             }
             None
-        } else {
-            if !format.is_float || format.rate.fract() != 0.0 {
-                return Err(InputProblem::Unsupported);
-            }
-            self.rate = format.rate;
-            let rate = format.rate as u32;
-            let (producer, consumer, gate) =
-                audio_port(rate).map_err(|_| InputProblem::Unsupported)?;
-            let input = Registration::new(producer, rate).ok_or(InputProblem::Failed)?;
-            self.parts.registration = Some(input);
-            Some((consumer, gate))
         };
         let input = self
             .parts
@@ -453,11 +497,43 @@ impl<H: Hal> Device<H> {
         // Listens first, so that nothing between the start and the listener is missed.
         self.parts.listening = true;
         self.hal.listen(device, input).map_err(failed)?;
+        // The rate may have changed since it was read.
+        input.note(signal::RATE_CHANGED);
         let callback = self.hal.create_callback(device, input).map_err(failed)?;
         self.parts.start(&self.hal, callback).map_err(failed)?;
         if let Some(input) = &self.parts.registration {
             input.started();
         }
+        Ok(ports)
+    }
+
+    /// Makes a ring for this rate. The first one is the recording's. The rate of a microphone that came
+    /// back belongs to the app that changed it, so this converts and does not set it back.
+    fn new_ring(&mut self, rate: f64) -> Result<Option<(Consumer, Gate)>, InputProblem> {
+        let (from, to) = (rate as u32, self.rate as u32);
+        let (producer, consumer, gate) = audio_port(from).map_err(|_| InputProblem::Unsupported)?;
+        let input = Registration::new(producer, from).ok_or(InputProblem::Failed)?;
+        let ports = if let Some(old) = self.parts.registration.take() {
+            let overloads = old.overloads();
+            if let Some(carrier) = &mut self.carrier {
+                carrier.follow(consumer, from);
+            } else {
+                match old.into_ring() {
+                    Ok(ring) => self.carrier = Some(Carrier::new(ring, to, consumer, from)),
+                    Err(old) => {
+                        self.parts.registration = Some(old);
+                        return Err(InputProblem::Failed);
+                    }
+                }
+            }
+            self.earlier_overloads = self.earlier_overloads.saturating_add(overloads);
+            gate.open(); // the recording's own gate still decides what counts
+            None
+        } else {
+            Some((consumer, gate))
+        };
+        self.parts.registration = Some(input);
+        self.rate = rate;
         Ok(ports)
     }
 
@@ -473,6 +549,84 @@ impl<H: Hal> Device<H> {
     }
 
     fn ended_at(&mut self, now: u64) -> Option<EndCause> {
+        match self.kind {
+            Kind::Microphone => self.microphone_ended(now),
+            Kind::SystemAudio => self.system_audio_ended(now),
+        }
+    }
+
+    /// A lost microphone is opened again, and never another one. It ends when that takes too long or
+    /// fails too often, or when the user no longer allows it.
+    fn microphone_ended(&mut self, now: u64) -> Option<EndCause> {
+        if let Some(carrier) = &mut self.carrier {
+            carrier.carry();
+        }
+        let input = self.parts.registration.as_ref();
+        let last = input.map_or(now, Registration::last_callback);
+        if self.returning.as_ref().is_none_or(|lost| lost.is_open) {
+            if self.returning.is_some() && input.is_some_and(Registration::delivers) {
+                self.returning = None;
+                self.back_since = now;
+                return None;
+            }
+            let Some(cause) = self.lost(now) else {
+                if self.returning.is_none() && passed(STEADY_AFTER, self.back_since, now) {
+                    self.attempts = 0;
+                }
+                return None;
+            };
+            if matches!(cause, EndCause::AccessLost { .. }) {
+                return Some(cause);
+            }
+            let before = self.returning.take();
+            let (cause, since) = before.map_or((cause, last), |lost| (lost.cause, lost.since));
+            self.returning = Some(Return {
+                cause,
+                since,
+                next: now.saturating_add(pause(self.attempts)),
+                is_open: false,
+            });
+            // The next tick releases it, which can block. This one says that it is away.
+            return None;
+        }
+
+        let lost = self.returning.as_mut()?;
+        if passed(AWAY_LIMIT, lost.since, now) || self.attempts >= ATTEMPTS {
+            return Some(lost.cause);
+        }
+        // Before the pause: until then a device that has another rate now fills the ring.
+        if !self.parts.disconnect(&self.hal) || now < lost.next {
+            return None;
+        }
+        if self.hal.microphone_access() != Access::Allowed {
+            let since = self.allowed;
+            return Some(EndCause::AccessLost { since });
+        }
+        self.allowed = now;
+        let Some(Pinned::Microphone(uid)) = &self.pinned else {
+            return Some(lost.cause);
+        };
+        if self.hal.device(uid).is_none() {
+            lost.cause = EndCause::DeviceGone;
+            lost.next = now.saturating_add(LOOK_INTERVAL.as_nanos() as u64);
+            return None;
+        }
+        // A callback that has not returned says nothing about the device.
+        let input = self.parts.registration.as_mut();
+        if !input.is_some_and(Registration::renew) {
+            lost.next = now.saturating_add(RETRY.as_nanos() as u64);
+            return None;
+        }
+        self.attempts += 1;
+        lost.next = now.saturating_add(pause(self.attempts));
+        let is_open = self.connect().is_ok();
+        if let Some(lost) = &mut self.returning {
+            lost.is_open = is_open;
+        }
+        None
+    }
+
+    fn system_audio_ended(&mut self, now: u64) -> Option<EndCause> {
         if self.rebuilding.is_none() {
             let cause = self.lost(now)?;
             // A rebuilt device that never called back will not do so the next time.
@@ -480,7 +634,7 @@ impl<H: Hal> Device<H> {
             let is_useless = self.rebuilt
                 && cause == EndCause::NoCallbacks
                 && !input.is_some_and(Registration::delivers);
-            if self.kind == Kind::Microphone || is_useless {
+            if is_useless {
                 return Some(cause);
             }
             self.rebuilding = Some((now, cause));
@@ -568,7 +722,6 @@ impl<H: Hal> Work for Device<H> {
                 self.pinned = None;
                 answer
             }
-            Kind::SystemAudio if self.hal.version() < TAP_VERSION => Err(InputProblem::Unsupported),
             Kind::SystemAudio => Ok(InputAccess::Unknown),
         }
     }
@@ -596,6 +749,18 @@ impl<H: Hal> Work for Device<H> {
         self.ended_at(clock::now())
     }
 
+    fn away(&self) -> Option<EndCause> {
+        self.returning.as_ref().map(|lost| lost.cause)
+    }
+
+    fn tick(&self) -> Duration {
+        if self.carrier.is_some() {
+            CARRY_TICK
+        } else {
+            TICK
+        }
+    }
+
     fn silent_since(&self) -> Option<u64> {
         self.silent_since_at(clock::now())
     }
@@ -603,9 +768,10 @@ impl<H: Hal> Work for Device<H> {
     fn close(&mut self) -> Option<u32> {
         let input = self.parts.registration.as_ref();
         // Only once: after a release that has to wait, another input may use the slot.
-        let overloads = *self
-            .overloads
-            .get_or_insert_with(|| input.map_or(0, Registration::overloads));
+        let overloads = *self.overloads.get_or_insert_with(|| {
+            let last = input.map_or(0, Registration::overloads);
+            self.earlier_overloads.saturating_add(last)
+        });
         // Both, so that a test that hangs does not keep the recording's device.
         let test = self.close_test();
         (self.parts.close(&self.hal) && test).then_some(overloads)

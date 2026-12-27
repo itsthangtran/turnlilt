@@ -8,6 +8,7 @@
 //!
 //! Frames are offsets within one source. `session_ns` counts from the start of the recording.
 
+use std::collections::VecDeque;
 use std::io;
 use std::time::Duration;
 
@@ -19,6 +20,8 @@ use super::{Store, step};
 use crate::media::{self, AudioFile, Media};
 use crate::notes::KeptAudio;
 use crate::session::MissingAudio;
+use crate::speech::NEAR_LOSS;
+use crate::transcript::GapReason;
 use crate::{CoreError, ErrorCode, Preferences};
 
 /// Milliseconds since 1970. The caller owns the clock.
@@ -27,6 +30,7 @@ pub(crate) type UnixMillis = i64;
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 /// From this much speech without words in one source, a meeting is not simply saved.
 const UNHEARD_NS: i64 = 1_000_000_000;
+const NEAR_NS: i64 = NEAR_LOSS.as_nanos() as i64;
 
 /// A crash leaves at most one ring of uncommitted audio in a file. More than that means that the
 /// store is older than the file.
@@ -147,6 +151,17 @@ pub(crate) struct Attempt {
     pub(crate) keep_audio: KeepAudio,
 }
 
+/// Why no frames were accepted for a while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LossCause {
+    /// Frames were dropped.
+    Dropped,
+    /// The input was away and came back.
+    InputBack,
+    /// The input was still away when the recording stopped. Stored without an end.
+    InputAway,
+}
+
 /// Frames that were dropped between two accepted ones, or after the last one.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Overflow {
@@ -154,6 +169,7 @@ pub(crate) struct Overflow {
     pub(crate) end_frame: u64,
     pub(crate) start_ns: i64,
     pub(crate) end_ns: i64,
+    pub(crate) cause: LossCause,
 }
 
 /// What one source delivered since its last commit.
@@ -664,18 +680,26 @@ fn commit_part(
     )?;
     for lost in part.overflows {
         let (start, end) = (frames(lost.start_frame)?, frames(lost.end_frame)?);
+        let (reason, has_end) = match lost.cause {
+            LossCause::Dropped => (GapReason::AudioLost, true),
+            LossCause::InputBack => (GapReason::InputLost, true),
+            LossCause::InputAway => (GapReason::InputLost, false),
+        };
+        let stored_end = has_end.then_some(end);
+        let stored_ns = has_end.then_some(lost.end_ns);
         let known = tx
             .prepare_cached(
                 "SELECT 1 FROM gaps WHERE session_id = ?1 AND source = ?2 AND start_frame = ?3
-                     AND end_frame = ?4 AND start_ns = ?5 AND end_ns = ?6 AND reason = 'overflow'",
+                     AND end_frame IS ?4 AND start_ns = ?5 AND end_ns IS ?6 AND reason = ?7",
             )?
             .exists(params![
                 session.0,
                 part.source,
                 start,
-                end,
+                stored_end,
                 lost.start_ns,
-                lost.end_ns
+                stored_ns,
+                reason
             ])?;
         if known {
             continue;
@@ -686,14 +710,15 @@ fn commit_part(
         tx.execute(
             "INSERT INTO gaps
                  (session_id, source, start_frame, end_frame, start_ns, end_ns, reason)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'overflow')",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 session.0,
                 part.source,
                 start,
-                end,
+                stored_end,
                 lost.start_ns,
-                lost.end_ns
+                stored_ns,
+                reason
             ],
         )?;
         mark.execute(params![session.0, part.source, end, lost.end_ns])?;
@@ -919,18 +944,28 @@ pub(super) fn missing_audio(
     let last = ends.fold(heard, i64::max);
     let mut missing = Vec::new();
     for source in [Source::Mic, Source::System] {
-        let (mut length, mut counted, mut whole) = (0, 0, false);
+        let (mut length, mut most_at_once, mut counted, mut whole) = (0, 0, 0, false);
+        // The losses that begin close to the last one.
+        let (mut near, mut at_once) = (VecDeque::new(), 0);
         for &(_, start, end, nothing) in gaps.iter().filter(|gap| gap.0 == source) {
             let end = end.unwrap_or(last);
             // Gaps can overlap, for example when a device ends while its last frames are lost.
-            length += (end - start.max(counted)).max(0);
+            let more = (end - start.max(counted)).max(0);
+            length += more;
             counted = end.max(counted);
+            near.push_back((start, more));
+            at_once += more;
+            while let Some((_, old)) = near.pop_front_if(|it| start - it.0 >= NEAR_NS) {
+                at_once -= old;
+            }
+            most_at_once = most_at_once.max(at_once);
             whole |= nothing;
         }
         if length > 0 {
             missing.push(MissingAudio {
                 source: source.into(),
                 length: Duration::from_nanos(length.cast_unsigned()),
+                most_at_once: Duration::from_nanos(most_at_once.cast_unsigned()),
                 whole,
             });
         }

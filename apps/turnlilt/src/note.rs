@@ -7,14 +7,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rune::{HourCycle, LocalTime};
 use turnlilt_core::notes::{NoteSummary, SessionState};
 use turnlilt_core::session::{MeetingState, Outcome, Phase, Problem};
-use turnlilt_core::speech::SHORT_LOSS;
+use turnlilt_core::speech::{NEAR_LOSS, SHORT_LOSS};
 use turnlilt_core::transcript::{Gap, GapReason, Segment, Source, TranscriptView};
 use turnlilt_core::{KeptAudio, UserText};
 
 use crate::controls::Icon;
 use crate::meeting_text::{
-    NOTHING_KEPT, Speech, WORDS_MISSING, audio, audio_lost, clock, ending, kept_without_meeting,
-    length, may_be_open, missing, not_recorded, outcome_icon, recording, silence, size, waiting,
+    NOTHING_KEPT, Speech, WORDS_MISSING, also_lost, audio, audio_lost, clock, ending,
+    kept_without_meeting, lost_length, may_be_open, missing, not_recorded, outcome_icon, recording,
+    records_nothing, silence, size, waiting,
 };
 
 // Time of day
@@ -119,8 +120,10 @@ pub enum Content {
 /// The losses without a line of their own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Unmarked {
-    /// Time that both sources lost counts once.
-    pub lost: Duration,
+    /// For each source, in the order of [`Source::ALL`]. Never added up, like everywhere else.
+    pub audio: [Duration; 2],
+    /// The same for audio that was recorded and has no text.
+    pub words: [Duration; 2],
     /// They took so much of one source that words are probably missing.
     pub warns: bool,
 }
@@ -164,11 +167,14 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
         let more = part_rows(index, part, &mut rows);
         // A running meeting has no end yet to state a total at, but a warning cannot wait.
         if part.ended || more.warns {
-            unmarked.lost += more.lost;
+            for source in 0..2 {
+                unmarked.audio[source] += more.audio[source];
+                unmarked.words[source] += more.words[source];
+            }
             unmarked.warns |= more.warns;
         }
     }
-    if unmarked.warns || (!unmarked.lost.is_zero() && !rows.is_empty()) {
+    if unmarked.warns || (unmarked != Unmarked::default() && !rows.is_empty()) {
         rows.push(Row {
             key: "unmarked".to_owned(),
             content: Content::Unmarked(unmarked),
@@ -182,11 +188,10 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
 /// A loss of less than this costs no word. A syllable takes about twice as long, and the voice
 /// detector needs 96 ms of speech to call anything speech. Speech goes on across it.
 const WORD_NS: i64 = SHORT_LOSS.as_nanos() as i64;
-/// Losses that begin within this time can hit the same words, so they count together.
-const NEAR_NS: i64 = 1_000_000_000;
+const NEAR_NS: i64 = NEAR_LOSS.as_nanos() as i64;
 /// So much without a line in one source is a warning after all, however evenly it is spread. The
 /// same limit as for missing words and missing audio.
-const TOO_MUCH_NS: i64 = 1_000_000_000;
+const TOO_MUCH: Duration = Duration::from_secs(1);
 
 /// A gap with a line of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,18 +251,24 @@ fn marks(gaps: &[Gap]) -> (Vec<Mark<'_>>, Unmarked) {
 }
 
 fn unmarked(short: &[(&Gap, i64)]) -> Unmarked {
-    let (mut lost, mut until) = (0, 0);
-    let mut of_source = [0; 2];
+    let mut unmarked = Unmarked::default();
+    let mut until = [[0; 2]; 2];
     for (gap, length) in short {
+        let source = gap.source as usize;
+        let (lost, until) = match gap.reason {
+            GapReason::AudioLost => (&mut unmarked.audio[source], &mut until[0][source]),
+            _ => (&mut unmarked.words[source], &mut until[1][source]),
+        };
+        // Losses can overlap. The sentence about the whole meeting counts such time once, too.
         let end = gap.start_ns + length;
-        lost += (end - gap.start_ns.max(until)).max(0);
-        until = end.max(until);
-        of_source[gap.source as usize] += length;
+        *lost += from_start(end - gap.start_ns.max(*until));
+        *until = end.max(*until);
     }
-    Unmarked {
-        lost: from_start(lost),
-        warns: of_source.iter().any(|lost| *lost >= TOO_MUCH_NS),
-    }
+    let both = unmarked.audio.iter().zip(&unmarked.words);
+    unmarked.warns = both
+        .map(|(audio, words)| *audio + *words)
+        .any(|it| it >= TOO_MUCH);
+    unmarked
 }
 
 /// Something is missing in between. The others say what became of an input or of the end, and that
@@ -358,14 +369,35 @@ pub const fn speaker(source: Source) -> &'static str {
     }
 }
 
+/// A stop of up to this long is called brief.
+const BRIEF: Duration = Duration::from_secs(5);
+
 /// Says what is missing and never guesses: missing words are not called missing audio.
 pub fn gap_text(gap: &Missing, clock: &Clock) -> String {
     let at = clock.time(gap.at);
     let is_microphone = gap.source == Source::Microphone;
     let (what, lost) = match gap.reason {
         GapReason::Incomplete => return format!("Transcript incomplete from {at}"),
-        GapReason::InputLost if is_microphone => (format!("The microphone stopped at {at}"), true),
-        GapReason::InputLost => (format!("System audio stopped at {at}"), true),
+        GapReason::InputLost => {
+            let input = if is_microphone {
+                "The microphone"
+            } else {
+                "System audio"
+            };
+            // Only an input that records again has an end.
+            let back = gap
+                .length
+                .map(|it| clock.time(gap.at + it.as_millis() as i64));
+            let what = match back {
+                None => format!("{input} stopped at {at}"),
+                Some(back) if back == at && gap.length <= Some(BRIEF) => {
+                    format!("{input} stopped briefly at {at}")
+                }
+                Some(back) if back == at => format!("{input} stopped and returned at {at}"),
+                Some(back) => format!("{input} stopped at {at} and returned at {back}"),
+            };
+            (what, true)
+        }
         GapReason::NotOpened if is_microphone => ("The microphone didn’t open".to_owned(), true),
         GapReason::NotOpened => ("System audio didn’t open".to_owned(), true),
         GapReason::AudioLost if is_microphone => {
@@ -380,26 +412,28 @@ pub fn gap_text(gap: &Missing, clock: &Clock) -> String {
         }
     };
     match gap.length {
-        Some(length) if lost => format!("{what} · {} not recorded", short_length(length)),
-        Some(length) => format!("{what} · {}", short_length(length)),
+        Some(length) if lost => format!("{what} · {} not recorded", lost_length(length)),
+        Some(length) => format!("{what} · {}", lost_length(length)),
         None => what,
     }
 }
 
-pub fn unmarked_text(lost: Duration) -> String {
-    format!(
-        "Short gaps aren’t marked above · {} in all",
-        short_length(lost)
-    )
-}
-
-/// "12 s" under a minute. A gap is never shown as nothing.
-fn short_length(gap: Duration) -> String {
-    match gap.as_secs() {
-        0 => "under 1 s".to_owned(),
-        seconds @ 1..60 => format!("{seconds} s"),
-        _ => length(gap),
+/// "Short gaps aren’t marked above · 2 s of your voice · under 1 s of others".
+pub fn unmarked_text(gaps: &Unmarked) -> String {
+    let [mine, theirs] = gaps.audio;
+    let [my_words, their_words] = gaps.words;
+    let mut text = "Short gaps aren’t marked above".to_owned();
+    for (lost, of) in [
+        (mine, "of your voice"),
+        (theirs, "of others"),
+        (my_words, "of your voice without text"),
+        (their_words, "of others without text"),
+    ] {
+        if !lost.is_zero() {
+            text += &format!(" · {} {of}", lost_length(lost));
+        }
     }
+    text
 }
 
 // Header
@@ -415,7 +449,7 @@ pub struct Message {
 pub struct Header {
     pub title: String,
     pub sign: Option<Icon>,
-    /// "Recording · 12 min", "Saving…", "Saved · 42 min" or the date.
+    /// "Recording · 12 min", "Not recording right now", "Saving…", "Saved · 42 min" or the date.
     pub line: String,
     /// The line counts minutes. VoiceOver reads it only when asked, or it would speak during the call.
     pub counts: bool,
@@ -459,6 +493,7 @@ pub fn live_header(
         Phase::Preparing => (Some(Icon::Busy), "Starting…".to_owned()),
         Phase::Recording => {
             empty = match &speech {
+                _ if records_nothing(state) => String::new(),
                 None => "The transcript appears here as people speak.".to_owned(),
                 Some(speech) if speech.is_warning => String::new(),
                 Some(speech) => speech.words.clone(),
@@ -479,14 +514,18 @@ pub fn live_header(
             detail: None,
         }),
         Some(Problem::InputMissing { source }) if state.phase == Phase::Recording => {
+            // The line above already says that nothing is being recorded.
             let rest = match source {
-                Source::Microphone => "Others are still being recorded. Your voice isn’t.",
-                Source::SystemAudio => "Your microphone is still being recorded. Others aren’t.",
+                _ if records_nothing(state) => also_lost(state),
+                Source::Microphone => Some("Others are still being recorded. Your voice isn’t."),
+                Source::SystemAudio => {
+                    Some("Your microphone is still being recorded. Others aren’t.")
+                }
             };
             Some(Message {
                 sign: Icon::Warning,
                 title: missing(*source, state).to_owned(),
-                detail: Some(rest.to_owned()),
+                detail: rest.map(str::to_owned),
             })
         }
         _ => waiting(state).map(|(_, why)| Message {

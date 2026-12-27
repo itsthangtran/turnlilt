@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use std::{io, mem};
 
 use turnlilt_core::UserText;
+use turnlilt_core::audio::Resampler;
 use turnlilt_core::session::{Cutoff, Generation, Source};
 use turnlilt_core::speech::{SHORT_LOSS, Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink};
 
-use crate::resample::Resampler;
 use crate::{DETECTOR_FRAME, Deadline, Engine, Failure, Limit, RATE};
 
 /// How much audio of one source may wait. More is left out of the transcript.
@@ -684,7 +684,7 @@ impl Input {
             ending: false,
             left_out: None,
             ended: false,
-            resampler: Resampler::new(rate),
+            resampler: Resampler::new(rate, RATE),
             first_frame: 0,
             next_frame: None,
             length: 0,

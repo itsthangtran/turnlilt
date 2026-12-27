@@ -11,7 +11,7 @@ use turnlilt_core::audio::{
 use crate::Report;
 
 /// How soon the worker notices what a listener has marked, or that the callbacks have ended.
-const TICK: Duration = Duration::from_millis(100);
+pub(crate) const TICK: Duration = Duration::from_millis(100);
 
 pub(crate) struct Opened {
     pub(crate) rate: u32,
@@ -31,6 +31,14 @@ pub(crate) trait Work: Send + 'static {
     fn open(&mut self) -> Result<Opened, InputProblem>;
     /// Called on every tick while open, until it returns a cause.
     fn ended(&mut self) -> Option<EndCause>;
+    /// Why the open device gives nothing for now, for [`InputEvent::Away`].
+    fn away(&self) -> Option<EndCause> {
+        None
+    }
+    /// How long to wait until the next tick.
+    fn tick(&self) -> Duration {
+        TICK
+    }
     /// Since when the open device has delivered only zeros, for [`InputEvent::Silent`].
     fn silent_since(&self) -> Option<u64>;
     /// Returns the number of overloads once the device is released and no callback runs. Called
@@ -95,12 +103,15 @@ fn run(mut work: impl Work, mut report: Report, commands: &Receiver<Command>) {
     let mut open_gate: Option<Gate> = None;
     let mut asked_for_access = false;
     let mut is_silent = false;
+    let mut away = None;
+    let mut at_once = false;
     // An `open` that came during the check.
     let mut open_next = false;
     loop {
         let waits = matches!(state, State::Checking | State::Open | State::Closing);
         let command = if waits {
-            commands.recv_timeout(TICK)
+            let tick = if at_once { Duration::ZERO } else { work.tick() };
+            commands.recv_timeout(tick)
         } else {
             commands.recv().map_err(RecvTimeoutError::from)
         };
@@ -179,6 +190,12 @@ fn run(mut work: impl Work, mut report: Report, commands: &Receiver<Command>) {
                 gate.close();
             }
             report(InputEvent::Ended(cause));
+        }
+        at_once = state == State::Open && work.away() != away;
+        if at_once {
+            // The next look then releases the device, before more of its frames come.
+            away = work.away();
+            report(InputEvent::Away { cause: away });
         }
         if state == State::Closing
             && let Some(overloads) = work.close()

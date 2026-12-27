@@ -237,6 +237,28 @@ impl Registration {
         true
     }
 
+    /// Ends the input and gives back its ring, with the first frame after the last batch and when it
+    /// was due. The input itself while a callback is still inside. Then call it again.
+    pub(crate) fn into_ring(mut self) -> Result<(Producer, Option<(u64, u64)>), Self> {
+        if !self.renew() {
+            return Err(self);
+        }
+        let _table = table();
+        // SAFETY: nothing was inside when the token changed, and nobody has the new one. Whatever
+        // enters with an old token leaves at once. `_table` keeps other registrations out.
+        let recording = unsafe { (*slot(self.token).recording.get()).take() };
+        drop(_table);
+        match recording {
+            Some(Recording { producer, end, .. }) => Ok((producer, end)),
+            None => Err(self),
+        }
+    }
+
+    /// Notes a signal, as a listener would.
+    pub(crate) fn note(&self, signal: u32) {
+        slot(self.token).signals.fetch_or(signal, Ordering::Relaxed);
+    }
+
     /// The client data for Core Audio.
     pub(crate) fn client(&self) -> *mut c_void {
         self.token as usize as *mut c_void
@@ -294,6 +316,11 @@ impl Registration {
 
 #[cfg(test)]
 impl Registration {
+    /// As if a batch had come at this time.
+    pub(crate) fn heard_at(&self, now: u64) {
+        slot(self.token).last_callback.store(now, Ordering::Relaxed);
+    }
+
     /// Releases the input. A late callback of an earlier input in the same slot can delay this.
     pub(crate) fn release_fully(&self) {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(60);

@@ -18,10 +18,12 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use crate::error::{CoreError, ErrorCode};
 
 pub use input::{CaptureInput, EndCause, InputAccess, InputEvent, InputProblem, Report};
+pub use resample::Resampler;
 
 mod input;
 #[cfg(all(test, loom))]
 mod interleavings;
+mod resample;
 #[cfg(all(test, not(loom)))]
 mod tests;
 

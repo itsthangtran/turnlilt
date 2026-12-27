@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Answers, on a real Mac, what no test can: which app macOS names when it asks about system audio,
 # and what a tap delivers when it is denied, allowed, silent, after a change of output and after
-# sleep. For the owner of the Mac, under ten minutes. Needs macOS 14.2 and an unlocked screen.
+# sleep. For the owner of the Mac, under ten minutes. Needs an unlocked screen.
 #
 #   apps/macos/capture/device-session/run.sh build    # builds and signs, and starts nothing
 #   apps/macos/capture/device-session/run.sh          # builds, then runs the session
@@ -45,7 +45,7 @@ if [ "$part" != build ] && pgrep -x Turnlilt >/dev/null; then
   exit 2
 fi
 
-export MACOSX_DEPLOYMENT_TARGET=14.0
+export MACOSX_DEPLOYMENT_TARGET=15.0
 cargo build --locked --release --manifest-path "$root/Cargo.toml" \
   -p turnlilt-capture-macos --features device-session --bin device-session
 rm -rf "$work"

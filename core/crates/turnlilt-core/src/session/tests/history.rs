@@ -31,6 +31,8 @@ pub struct InputSeen {
     pub ended: bool,
     /// It ended while the meeting recorded.
     pub lost: bool,
+    /// It is open and gives nothing for now.
+    pub away: bool,
     pub close: Option<OperationId>,
     pub close_deadline: bool,
     pub closed: bool,
@@ -52,7 +54,7 @@ impl InputSeen {
     pub fn shown(&self) -> InputState {
         if self.in_doubt() {
             InputState::MayBeOpen
-        } else if self.lost {
+        } else if self.lost || (self.away && !self.ended) {
             InputState::Lost
         } else if self.ended || self.open_deadline || self.opened == Some(false) {
             InputState::Missing
@@ -296,6 +298,7 @@ impl History {
                             if input.usable() {
                                 input.ended = true;
                                 input.lost = recording;
+                                input.cause = None;
                             }
                         }
                         session.lost_last |= recording;
@@ -321,6 +324,19 @@ impl History {
             } => {
                 if let Some(input) = self.session(*generation).and_then(|s| s.input(*source)) {
                     input.silent_since = *since;
+                }
+            }
+            Event::InputAway {
+                generation,
+                source,
+                cause,
+            } => {
+                if let Some(session) = self.session(*generation)
+                    && let Some(input) = session.input(*source)
+                    && input.usable()
+                {
+                    input.away = cause.is_some();
+                    input.cause = cause.map(InputCause::Ended);
                 }
             }
             Event::InputEnded {

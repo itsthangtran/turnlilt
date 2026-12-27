@@ -156,7 +156,17 @@ fn part(source: Source, seconds: u64) -> MissingAudio {
     MissingAudio {
         source,
         length: Duration::from_secs(seconds),
+        most_at_once: Duration::from_secs(seconds),
         whole: false,
+    }
+}
+
+/// Many losses that are too short for a word.
+fn pieces(source: Source, millis: u64) -> MissingAudio {
+    MissingAudio {
+        length: Duration::from_millis(millis),
+        most_at_once: Duration::from_millis(20),
+        ..part(source, 0)
     }
 }
 
@@ -479,13 +489,35 @@ fn messages() -> Vec<(MeetingState, Icon, String)> {
         (
             lacking(Saved, vec![part(MIC, 750)]),
             warning,
-            "Saved · 42 min. Your voice is missing for 12 min.",
+            "Saved · 42 min. Your voice is missing for 12 min 30 s.",
         ),
         (
             lacking(Incomplete, vec![part(MIC, 1), whole(SYSTEM)]),
             warning,
             "Stopped at 42:00. Everything before that is saved. Your voice is missing for \
-             under 1 min. Others weren’t recorded.",
+             1 s. Others weren’t recorded.",
+        ),
+        (
+            lacking(Saved, vec![pieces(MIC, 1900), pieces(SYSTEM, 1000)]),
+            warning,
+            "Saved · 42 min. Your voice has short gaps, 2 s in all. The audio of others has \
+             short gaps, 1 s in all.",
+        ),
+        (
+            lacking(
+                Saved,
+                vec![MissingAudio {
+                    most_at_once: Duration::from_millis(100),
+                    ..pieces(MIC, 1900)
+                }],
+            ),
+            warning,
+            "Saved · 42 min. Your voice is missing for 2 s.",
+        ),
+        (
+            lacking(Saved, vec![pieces(MIC, 999)]),
+            Icon::Done,
+            "Saved · 42 min",
         ),
         (
             lacking(WordsMissing, vec![whole(MIC), part(SYSTEM, 60)]),
@@ -570,7 +602,7 @@ fn messages() -> Vec<(MeetingState, Icon, String)> {
     table.into_iter().map(words).collect()
 }
 
-const BLOCKERS: [(Blocker, &str, Option<Fix>); 13] = [
+const BLOCKERS: [(Blocker, &str, Option<Fix>); 12] = [
     (
         Blocker::PermissionDenied { source: MIC },
         "Microphone access is off.",
@@ -590,11 +622,6 @@ const BLOCKERS: [(Blocker, &str, Option<Fix>); 13] = [
         Blocker::NotConnected { source: SYSTEM },
         "System audio isn’t available.",
         Some(Fix::Sound),
-    ),
-    (
-        Blocker::Unsupported { source: SYSTEM },
-        "Turnlilt needs macOS 14.2 or later to record a meeting.",
-        Some(Fix::SoftwareUpdate),
     ),
     (
         Blocker::CheckTimedOut,
@@ -697,7 +724,6 @@ fn a_circle_in_the_menu_bar_means_an_open_input_and_nothing_else() {
 #[test]
 fn the_menu_bar_item_speaks_its_state() {
     let denied = Blocker::PermissionDenied { source: MIC };
-    let old = Blocker::Unsupported { source: SYSTEM };
     let triangle = Some("exclamationmark.triangle");
     let trouble = Some("exclamationmark.circle");
     for (state, symbol, label) in [
@@ -732,11 +758,6 @@ fn the_menu_bar_item_speaks_its_state() {
             blocked(denied),
             triangle,
             "Turnlilt, microphone access is off",
-        ),
-        (
-            blocked(old),
-            triangle,
-            "Turnlilt, recording needs macOS 14.2 or later",
         ),
         (
             next_failed("Design Review", denied, OutcomeKind::Saved, 60),
@@ -1065,4 +1086,115 @@ fn no_debug_output_names_a_meeting() {
         !printed.contains("Review") && !printed.contains("Sync"),
         "{printed}"
     );
+}
+
+#[test]
+fn a_loss_is_never_understated() {
+    for (millis, told) in [
+        (14, "under 1 s"),
+        (999, "under 1 s"),
+        (1_000, "1 s"),
+        (1_001, "2 s"),
+        (1_900, "2 s"),
+        (59_001, "1 min"),
+        (60_000, "1 min"),
+        (60_001, "1 min 1 s"),
+        (750_000, "12 min 30 s"),
+        (3_599_001, "1 h"),
+        (3_600_001, "1 h 1 min"),
+    ] {
+        assert_eq!(
+            lost_length(Duration::from_millis(millis)),
+            told,
+            "{millis} ms"
+        );
+    }
+}
+
+/// The meeting goes on while the inputs that the user chose are away.
+fn away(chosen: &[Source]) -> MeetingState {
+    let mut state = during(Problem::InputMissing { source: chosen[0] });
+    state.inputs.retain(|it| chosen.contains(&it.source));
+    for input in &mut state.inputs {
+        input.state = InputState::Lost;
+        input.cause = Some(InputCause::Ended(EndCause::DeviceGone));
+    }
+    state.indicator = false;
+    state
+}
+
+#[test]
+fn nothing_claims_to_record_while_every_input_is_away() {
+    for (chosen, words, label) in [
+        (
+            &[MIC][..],
+            "Microphone disconnected.",
+            "Turnlilt, not recording, microphone disconnected",
+        ),
+        (
+            &[MIC, SYSTEM],
+            "Microphone disconnected. System audio stopped.",
+            "Turnlilt, not recording, microphone disconnected",
+        ),
+        (
+            &[SYSTEM],
+            "System audio stopped.",
+            "Turnlilt, not recording, system audio stopped",
+        ),
+    ] {
+        let state = away(chosen);
+        let shown_as = panel(&state);
+        let expected = format!("{words} Nothing is being recorded right now.");
+        assert_eq!(shown_as.message, Some((Icon::Warning, expected)));
+        assert!(!shown_as.microphone && shown_as.controls == Controls::Meeting);
+        let says = menu(&state, true, now());
+        assert_eq!(says.header.as_deref(), Some("Not recording right now"));
+        assert!(says.offers_stop);
+        let sign = glyph(&state);
+        assert_eq!(sign.symbol, Some("exclamationmark.triangle"));
+        assert_eq!(sign.label, label);
+        // Until the device has let go of the input.
+        let in_use = glyph(&MeetingState {
+            indicator: true,
+            ..state.clone()
+        });
+        assert_eq!(in_use.symbol, Some("exclamationmark.circle"));
+        assert_eq!(in_use.label, label);
+
+        let mut core = core_state(state.clone());
+        core.speech = SpeechState::NotWorking;
+        let speech = speech(&core, true).unwrap().words;
+        assert_eq!(speech, "There is no transcript right now.");
+
+        let mut refused = state.clone();
+        refused.problem = switch_blocked_by(Blocker::PlaceMissing).problem;
+        let label = glyph(&refused).label;
+        assert_eq!(label, "Turnlilt, not recording, couldn’t switch");
+        let message = panel(&refused).message.unwrap().1;
+        assert!(message.starts_with("Couldn’t switch. Weekly Sync is not over."));
+        assert!(message.ends_with("Nothing is being recorded right now."));
+
+        // One input comes back, and it is the only one that anything claims to record.
+        let mut back = state;
+        back.inputs[0].state = InputState::Open;
+        back.indicator = true;
+        back.problem = (chosen.len() > 1).then_some(Problem::InputMissing { source: SYSTEM });
+        let header = menu(&back, true, now()).header;
+        assert_eq!(header.as_deref(), Some("Recording · 1 min"));
+        assert!(glyph(&back).label.starts_with("Turnlilt, recording"));
+        let message = panel(&back).message.map(|it| it.1);
+        let rest = "System audio stopped. Your microphone is still being recorded.";
+        assert_eq!(message.as_deref(), (chosen.len() > 1).then_some(rest));
+    }
+    let unsure = MeetingState {
+        problem: Some(Problem::InputMayBeOpen { source: MIC }),
+        ..away(&[MIC])
+    };
+    let mut unsure = MeetingState {
+        indicator: true,
+        ..unsure
+    };
+    unsure.inputs[0].state = InputState::MayBeOpen;
+    assert!(!records_nothing(&unsure), "nobody knows");
+    assert!(!records_nothing(&stopping()));
 }

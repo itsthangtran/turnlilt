@@ -397,7 +397,8 @@ EndCapture(s) ==
      ELSE UNCHANGED switchVars
 
 \* An input ends by itself. Losing one leaves a gap and the meeting can still be Saved.
-\* Losing the last one ends the capture as incomplete.
+\* Losing the last one ends the capture as incomplete. A microphone that is away and may come back is
+\* not lost: it stays "open" and accepts no frame.
 LoseInput(s, i) ==
   /\ dev[s][i] = "open"
   /\ dev' = [dev EXCEPT ![s] = [j \in Inputs |->

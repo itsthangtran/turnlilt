@@ -623,7 +623,10 @@ impl Ui {
             }),
         };
         saver.save(read, move |note| {
-            app.update(move |ui, _| ui.note.opened(note));
+            app.update(move |ui, _| {
+                ui.note.opened(note);
+                ui.render(); // the menu has Open Note
+            });
         });
     }
 

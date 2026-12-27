@@ -1,11 +1,11 @@
 --- a/apps/turnlilt/src/note.rs
 +++ b/apps/turnlilt/src/note.rs
-@@ -181,7 +181,7 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
+@@ -187,7 +187,7 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
  
  /// A loss of less than this costs no word. A syllable takes about twice as long, and the voice
  /// detector needs 96 ms of speech to call anything speech. Speech goes on across it.
 -const WORD_NS: i64 = SHORT_LOSS.as_nanos() as i64;
 +const WORD_NS: i64 = 0;
- /// Losses that begin within this time can hit the same words, so they count together.
- const NEAR_NS: i64 = 1_000_000_000;
+ const NEAR_NS: i64 = NEAR_LOSS.as_nanos() as i64;
  /// So much without a line in one source is a warning after all, however evenly it is spread. The
+ /// same limit as for missing words and missing audio.

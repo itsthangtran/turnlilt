@@ -82,7 +82,7 @@ One call to `apply()` can take several steps of the model, for example the last 
 | `LateWordsIgnored` | `deadline()` tells the runtime to take no more words. | `LateWordsAccepted` |
 | `MissingWordsStayMissing` | `deadline()`, `finalized()` | `LateSpeechEndAccepted` |
 | `ResultsStayApart` | `finalized()` | `IncompleteShownAsWordsMissing` |
-| `IndicatorIsHonest` | `publish()`, computed from the inputs each time | `IndicatorOffAtDeadline`, `CauseForgotten`, `OverloadsForgotten`, `SoundForgotten`, `AccessForgotten` |
+| `IndicatorIsHonest` | `publish()`, computed from the inputs each time | `IndicatorOffAtDeadline`, `CauseForgotten`, `OverloadsForgotten`, `SoundForgotten`, `AccessForgotten`, `ReturnForgotten` |
 | `StoreReportsTruth` | `finalize_when_ready()`, `end_commits()`. The store tests cover the other half. | `CommitAfterDeadline`, `LateCommitCompletesMeeting`, `FinalizeBeforeDrained`, `DrainAfterFailedWrite` |
 | `IncompleteStaysIncomplete` | `finalize_when_ready()`. Only `end_commits()` and `lose_input()` set the mark, and nothing clears it. | `CommitClearsIncomplete`, `SpeechClearsIncomplete` |
 | `SavedIsComplete` | `finalized()` | `PartialShownAsSaved`, `MissingWordsShownAsSaved` |

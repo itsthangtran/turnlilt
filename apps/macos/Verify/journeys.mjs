@@ -467,6 +467,8 @@ export const JOURNEYS = {
       await t.quit(app);
       t.check('words-stored', same(segments(t, profile).slice(0, 2), TALK), 'the store holds the words of both sides in order');
       const again = t.launch(profile);
+      const first = await t.step(again, 'firstMenu');
+      t.check('first-menu', same(steady(first.menu), [START, FOLDER, NOTE, SETTINGS, QUIT]), 'the first menu after a launch has every row once and in its place');
       const later = await t.step(again, 'inspect');
       t.check('offered-later', same(steady(later.menu), [START, FOLDER, NOTE, SETTINGS, QUIT]), 'after a restart the menu offers the note');
       await t.act(again, menu(NOTE));
@@ -825,7 +827,8 @@ export const FAULTS = {
   'shared-profile': { journey: 'profile-in-use', check: 'in-use-shown' },
   'silent-cut-off': { journey: 'cut-off-meeting', check: 'cut-off-told' },
   'missing-model': { journey: 'speech-ready', check: 'engine-works' },
-  'note-only-now': { journey: 'transcript-kept', check: 'offered-later' },
+  'note-only-now': { journey: 'transcript-kept', check: 'first-menu' },
+  'late-note': { journey: 'transcript-kept', check: 'first-menu' },
   'unspoken-outage': { journey: 'transcript-gap', check: 'outage-told' },
   'unspoken-loss': { journey: 'transcript-gap', check: 'end-names-loss' },
   'note-opens-behind': { journey: 'read-the-note', check: 'comes-forward' },

@@ -105,10 +105,6 @@ pub enum Blocker {
     NotConnected {
         source: Source,
     },
-    /// This version of the system cannot record the input.
-    Unsupported {
-        source: Source,
-    },
     /// Nobody answered the permission prompt, or a check did not finish.
     CheckTimedOut,
     /// The note, Space or Folder is gone or no longer matches what was displayed.
@@ -132,8 +128,7 @@ impl Blocker {
         match problem {
             InputProblem::Denied => Self::PermissionDenied { source },
             InputProblem::NotConnected => Self::NotConnected { source },
-            InputProblem::Unsupported => Self::Unsupported { source },
-            InputProblem::Failed => Self::DidNotOpen { source },
+            InputProblem::Unsupported | InputProblem::Failed => Self::DidNotOpen { source },
         }
     }
 }
@@ -227,6 +222,13 @@ pub enum Event {
         source: Source,
         since: Option<SystemTime>,
     },
+    /// An open input gives nothing for now and may come back. `None` when it is back. Send it only after
+    /// the `OpenAnswered` of the same input.
+    InputAway {
+        generation: Generation,
+        source: Source,
+        cause: Option<EndCause>,
+    },
     /// An input ended by itself. Send it after the `OpenAnswered` of the same input. The input
     /// still needs its `CloseInput`. Silence is not an end.
     InputEnded {
@@ -305,6 +307,9 @@ pub struct Cutoff {
 pub struct MissingAudio {
     pub source: Source,
     pub length: Duration,
+    /// The most that losses close together add up to, or one alone. Below
+    /// [`SHORT_LOSS`](crate::speech::SHORT_LOSS), none of them is long enough to cost a word.
+    pub most_at_once: Duration,
     /// There is nothing at all of this source.
     pub whole: bool,
 }
@@ -464,7 +469,7 @@ pub enum InputState {
     Open,
     /// It did not open. The meeting has a gap from the start.
     Missing,
-    /// It ended by itself. The meeting has a gap from there.
+    /// It ended by itself, or it is away and may come back. The meeting has a gap from there.
     Lost,
     /// It is closing or closed as asked.
     Closed,

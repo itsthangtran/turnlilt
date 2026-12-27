@@ -12,7 +12,7 @@ use crate::media::{Media, sync_dir};
 use crate::{CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut};
 pub use sessions::KeepAudio;
 pub(crate) use sessions::{
-    CaptureEnd, EndReason, Origin, Outcome, Overflow, Progress, Source, UnixMillis,
+    CaptureEnd, EndReason, LossCause, Origin, Outcome, Overflow, Progress, Source, UnixMillis,
 };
 use sessions::{Fault, Recovery};
 

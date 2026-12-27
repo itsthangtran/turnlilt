@@ -1,8 +1,6 @@
-//! Converts a stream of samples to 16 kHz with a windowed sinc filter.
+//! Converts a stream of samples to another rate with a windowed sinc filter.
 
 use std::f64::consts::PI;
-
-use crate::RATE;
 
 /// Zero crossings of the filter on each side.
 const CROSSINGS: f64 = 16.0;
@@ -24,9 +22,10 @@ pub struct Resampler {
 }
 
 impl Resampler {
-    pub fn new(rate: u32) -> Self {
-        let divisor = gcd(rate, RATE);
-        let (up, down) = ((RATE / divisor) as usize, (rate / divisor) as usize);
+    /// Neither rate may be zero.
+    pub fn new(from: u32, to: u32) -> Self {
+        let divisor = gcd(from, to);
+        let (up, down) = ((to / divisor) as usize, (from / divisor) as usize);
         // Relative to the input rate.
         let band = PASSBAND * (up as f64 / down as f64).min(1.0);
         let half = if up == down {
@@ -67,7 +66,7 @@ impl Resampler {
         self.next = self.half * self.up;
     }
 
-    /// Output sample `n` since the reset is the input at `n * rate / 16000`.
+    /// Output sample `n` since the reset is the input at `n * from / to`.
     pub fn push(&mut self, samples: &[f32], output: &mut Vec<f32>) {
         if self.half == 0 {
             output.extend_from_slice(samples);
@@ -109,6 +108,8 @@ fn gcd(a: u32, b: u32) -> u32 {
 mod tests {
     use super::*;
 
+    const RATE: u32 = 16_000;
+
     fn tone(rate: u32, hertz: f64, seconds: f64) -> Vec<f32> {
         (0..(f64::from(rate) * seconds) as usize)
             .map(|i| (2.0 * PI * hertz * i as f64 / f64::from(rate)).sin() as f32)
@@ -116,7 +117,7 @@ mod tests {
     }
 
     fn convert(rate: u32, input: &[f32], step: usize) -> Vec<f32> {
-        let mut resampler = Resampler::new(rate);
+        let mut resampler = Resampler::new(rate, RATE);
         let mut output = Vec::new();
         for chunk in input.chunks(step) {
             resampler.push(chunk, &mut output);

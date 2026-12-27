@@ -5,7 +5,6 @@
 //! then costs one segment, never the recording, and can be stopped at any moment.
 
 mod process;
-mod resample;
 mod worker;
 
 pub use process::{EngineProcess, SPEECH_MODEL, VOICE_MODEL};

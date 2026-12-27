@@ -82,7 +82,7 @@ pub struct Gap {
     pub source: Source,
     pub start_frame: u64,
     pub start_ns: i64,
-    /// End frame and time. `None` until the end of the session.
+    /// End frame and time. `None` while it goes on. A lost input that never returns keeps it that way.
     pub end: Option<(u64, i64)>,
     pub reason: GapReason,
 }
@@ -232,9 +232,17 @@ impl Transcript {
         self.revision += 1;
     }
 
+    /// Forgets the gap of an input that is gone, before the one that replaces it.
+    pub(crate) fn drop_open_loss(&mut self, source: Source) {
+        self.gaps.retain(|gap| {
+            gap.source != source || gap.reason != GapReason::InputLost || gap.end.is_some()
+        });
+    }
+
     /// Where audio of the source was lost next after this frame.
     pub(crate) fn next_loss(&self, source: Source, after: u64) -> Option<u64> {
-        let of_source = |gap: &&Gap| gap.source == source && gap.reason == GapReason::AudioLost;
+        let is_loss = |gap: &Gap| matches!(gap.reason, GapReason::AudioLost | GapReason::InputLost);
+        let of_source = |gap: &&Gap| gap.source == source && is_loss(gap);
         let frames = self
             .gaps
             .iter()

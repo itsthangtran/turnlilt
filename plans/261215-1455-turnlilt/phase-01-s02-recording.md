@@ -14,7 +14,7 @@ Accepted 2026-12-25.
 
 | | Decision |
 | --- | --- |
-| Q1 | The app opens on macOS 14.0 and 14.1, and Start says that recording needs macOS 14.2. The minimum version stays 14.0. |
+| Q1 | The minimum is macOS 15.0 (owner decision, 2026-12-27). It was 14.0 before, and Start said that recording needs macOS 14.2. |
 | Q2 | With Keep Audio off, Saved covers times and gaps only until S03 adds the transcript. The README will say so. |
 | Q3 | No Open Note or Recover Note until S03 has a window for them. |
 | Q4 | Start is blocked while a selected input is missing. This Mac has no microphone, so tests use synthetic input. |
@@ -27,7 +27,7 @@ Accepted 2026-12-25.
 | Input | Choice | Reason |
 | --- | --- | --- |
 | System audio | A Core Audio process tap: private, unmuted, global, without Turnlilt's own process, in a private aggregate device | It asks for system audio only. ScreenCaptureKit also asks for the picture. One callback then serves both inputs. |
-| Microphone | A HAL callback on the default input at Start, pinned by device UID | It never follows a later change of default. It shares the tap's code. |
+| Microphone | A HAL callback on the default input at Start, pinned by device UID | It never follows a later change of default. When it is lost, the same device is opened again, and no other. It shares the tap's code. |
 
 - The two inputs stay on separate devices. Rust places each batch on the session clock by its host time.
 - Do not set `kAudioAggregateDeviceTapAutoStartKey`. With it, start waits for the first sound, so a quiet Mac would look like a failed open.
@@ -92,6 +92,8 @@ The slowest Stop took 2.9 µs. Each sample is copied once into the ring and once
 | Overflow | Drop the whole newest batch, count it and show a gap | Never block, never fill with silence. |
 | Commit interval | 1 s | A crash loses at most about 2 s. |
 | Microphone loss without a signal | No usable batch for 5 s after the start, then for 2 s between batches. A wireless microphone may start at once and deliver later, so the first wait equals the open deadline. | A quiet Mac may stop the callbacks of system audio. There, 2 s without one count only while another app plays: the device is rebuilt once and the input ends after 2 s more. P6 must confirm that a tap calls back while an app plays silence. |
+| Return of a lost microphone | Only the device with the same UID, without a question to the user. While it is absent, it is looked for twice a second and nothing is opened. When it is there, at most 12 attempts, with pauses that double from 250 ms to 8 s. The count starts again after 60 s of sound. The input ends after 10 min away, when the attempts are used up or when the permission is withdrawn. The user is told once no sound has come for 1 s. A Stop before that stores no gap for this last second. | A Bluetooth headset can change its rate or leave when a call begins (*not observed here yet*), and a call taken on a phone lasts minutes. One end at the first signal would leave the user's side empty for the rest of the meeting. A longer wait would let a meeting with only a microphone seem to record for hours. |
+| New rate of a returned microphone | The device keeps it. Its sound goes through a ring of its own and is converted every 20 ms to the rate at which the recording began, before the recording's ring. | Setting the rate back would disturb the call app. The file, the count of frames and the clock keep one rate, and the callback does not change. Stop loses at most the last 20 ms. |
 | Stop to inputs closed | ≤ 500 ms in 19 of 20 runs, and never past 2 s without the warning | The system's microphone sign should go out while the user is still looking. |
 | Stop to visible Saving | ≤ 100 ms, measured inside the app | Feels immediate. |
 | Switch check | 2 s | Local checks only. |

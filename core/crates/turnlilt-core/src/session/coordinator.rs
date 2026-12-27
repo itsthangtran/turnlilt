@@ -504,6 +504,18 @@ impl Coordinator {
                     input.silent_since = since;
                 }
             }
+            Event::InputAway {
+                generation,
+                source,
+                cause,
+            } => {
+                if let Some(input) = self.input_of(generation, source)
+                    && input.handle == Handle::Open
+                {
+                    input.gap = cause.map(|_| InputState::Lost);
+                    input.cause = cause.map(InputCause::Ended);
+                }
+            }
             Event::InputEnded {
                 generation,
                 source,

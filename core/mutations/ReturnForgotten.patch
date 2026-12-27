@@ -1,0 +1,14 @@
+Property: IndicatorIsHonest
+A microphone that is back still counts as lost.
+
+--- a/core/crates/turnlilt-core/src/session/coordinator.rs
++++ b/core/crates/turnlilt-core/src/session/coordinator.rs
+@@ -512,7 +512,7 @@
+                 if let Some(input) = self.input_of(generation, source)
+                     && input.handle == Handle::Open
+                 {
+-                    input.gap = cause.map(|_| InputState::Lost);
++                    input.gap = cause.map(|_| InputState::Lost).or(input.gap);
+                     input.cause = cause.map(InputCause::Ended);
+                 }
+             }

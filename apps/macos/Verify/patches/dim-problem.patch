@@ -1,11 +1,11 @@
---- a/apps/turnlilt/src/platform/menu.rs
-+++ b/apps/turnlilt/src/platform/menu.rs
-@@ -396,7 +396,7 @@
+--- a/apps/turnlilt/src/platform/menu/rows.rs
++++ b/apps/turnlilt/src/platform/menu/rows.rs
+@@ -268,7 +268,7 @@ impl Rows {
+             return false;
          }
-         item.setTitle(&title);
-         let line = message.map(|message| line(self.main, message, sign));
--        item.setView(line.as_deref());
-+        let _ = line;
-     }
- }
- 
+         item.setTitle(&NSString::from_str(&words.text));
+-        item.setView(view.as_deref());
++        let _ = &view;
+         read_aloud(item, true);
+         row.says.borrow_mut().clone_from(&words.text);
+         true

@@ -94,10 +94,10 @@ async function setup() {
   const head = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   if (head !== runtime.commit) throw new Error('the runtime is not at the pinned commit');
   const out = path.join(source, 'out-release');
-  run('cmake', ['-S', source, '-B', out, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0', '-DBUILD_SHARED_LIBS=OFF']);
+  run('cmake', ['-S', source, '-B', out, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0', '-DBUILD_SHARED_LIBS=OFF']);
   run('cmake', ['--build', out, '--target', 'transcribe', '-j4']);
   const libraries = readdirSync(out, { recursive: true }).filter((f) => /^(src|ggml)\/.*\.a$/.test(f)).map((f) => path.join(out, f));
-  run('swiftc', ['-O', '-swift-version', '5', '-parse-as-library', '-target', 'arm64-apple-macos14.0', '-o', RUNNER,
+  run('swiftc', ['-O', '-swift-version', '5', '-parse-as-library', '-target', 'arm64-apple-macos15.0', '-o', RUNNER,
     '-import-objc-header', path.join(HERE, 'runner/transcribe-bridge.h'), '-I', path.join(source, 'include'),
     path.join(HERE, 'runner/SpeechRunner.swift'), ...libraries, '-lc++',
     ...['Metal', 'MetalKit', 'Accelerate', 'Foundation'].flatMap((f) => ['-framework', f])]);

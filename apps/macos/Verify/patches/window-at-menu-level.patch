@@ -1,9 +1,9 @@
 --- a/apps/turnlilt/src/platform/menu.rs
 +++ b/apps/turnlilt/src/platform/menu.rs
-@@ -156,6 +156,19 @@
+@@ -198,6 +198,19 @@ impl StatusItem {
+         });
+         // SAFETY: NSObject's initializer.
          let target: Retained<Target> = unsafe { msg_send![super(target), init] };
-         let menu = NSMenu::new(main);
-         menu.setAutoenablesItems(false);
 +        // SAFETY: a plain window that stays.
 +        unsafe {
 +            let window = objc2_app_kit::NSWindow::initWithContentRect_styleMask_backing_defer(

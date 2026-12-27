@@ -119,7 +119,7 @@ fn talking() -> Vec<Segment> {
 /// A name, the state and the words it shows.
 type Case = (&'static str, fn() -> Ui, &'static [&'static str]);
 
-const STATES: [Case; 27] = [
+const STATES: [Case; 29] = [
     (
         "none",
         || ui(Path::new("none")),
@@ -154,7 +154,7 @@ const STATES: [Case; 27] = [
             });
             ui
         },
-        &["Short gaps aren’t marked above · under 1 s in all"],
+        &["Short gaps aren’t marked above · under 1 s of your voice"],
     ),
     (
         "live-silent",
@@ -256,6 +256,42 @@ const STATES: [Case; 27] = [
         ],
     ),
     (
+        "live-nothing-recorded",
+        || {
+            let missing = Problem::InputMissing {
+                source: Input::Microphone,
+            };
+            let mut ui = during(Phase::Recording, Some(missing));
+            for input in &mut newest(&mut ui).meeting.inputs {
+                input.state = InputState::Lost;
+            }
+            let gaps = vec![gap(MIC, 40, None, GapReason::InputLost)];
+            ui.note.hear(&transcript(1, talk(), gaps));
+            ui
+        },
+        &[
+            "Not recording right now",
+            "The microphone stopped.",
+            "System audio stopped.",
+            "The microphone stopped at 10:00",
+            "Stop Meeting",
+        ],
+    ),
+    (
+        "live-microphone-away",
+        || {
+            let missing = Problem::InputMissing {
+                source: Input::Microphone,
+            };
+            let mut ui = during(Phase::Recording, Some(missing));
+            let inputs = &mut newest(&mut ui).meeting.inputs;
+            inputs.truncate(1);
+            inputs[0].state = InputState::Lost;
+            ui
+        },
+        &["Not recording right now", "The microphone stopped."],
+    ),
+    (
         "live-system-audio-lost",
         || {
             live(
@@ -306,7 +342,7 @@ const STATES: [Case; 27] = [
     (
         "reopened-gap",
         || stored(SessionState::Saved, talk(), Some(GapReason::AudioLost)),
-        &["Some of your audio was lost at 10:31 · 10 min not recorded"],
+        &["Some of your audio was lost at 10:31 · 10 min 58 s not recorded"],
     ),
     (
         "recoverable",
@@ -352,11 +388,12 @@ const STATES: [Case; 27] = [
             session.missing = vec![MissingAudio {
                 source: Input::Microphone,
                 length: Duration::from_secs(658),
+                most_at_once: Duration::from_secs(658),
                 whole: false,
             }];
             ui
         },
-        &["Your voice is missing for 10 min."],
+        &["Your voice is missing for 10 min 58 s."],
     ),
     (
         "unfinished",
@@ -438,6 +475,12 @@ fn every_state_says_what_is_true_and_cuts_nothing() {
                 assert!(found, "{name}: no “{sentence}” in {words:?}");
             }
             assert_nothing_is_cut(&window, SIZE.0);
+            if name == "live-nothing-recorded" || name == "live-microphone-away" {
+                let claims = words
+                    .iter()
+                    .any(|it| it.contains("Recording") || it.contains("still being"));
+                assert!(!claims, "{name}: {words:?}");
+            }
             let stops = window.find_by_role("button", "Stop Meeting").is_ok();
             let phase = window.state.note.meeting().map(|it| it.phase);
             let runs = matches!(phase, Some(Phase::Preparing | Phase::Recording));

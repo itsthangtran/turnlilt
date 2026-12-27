@@ -6,7 +6,8 @@ use super::*;
 use crate::notes::{self, SessionState};
 use crate::session::{Cutoff, Effect, EndReason, SWITCH_SPEECH_DEADLINE};
 use crate::speech::{
-    SPEECH_DEADLINE, Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink, SpeechState,
+    SHORT_LOSS, SPEECH_DEADLINE, Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink,
+    SpeechState,
 };
 use crate::transcript::{GapReason, TranscriptView};
 
@@ -864,6 +865,99 @@ fn lost_audio_inside_an_outage_does_not_count_as_missing_words() {
     let note = rig.core.state().meeting.outcome.clone().unwrap().saved.note;
     let view = &rig.core.note(&note).unwrap().transcripts[0];
     let words = view.gaps.iter().filter(|gap| gap.reason.is_speech());
+    let lengths: Vec<_> = words
+        .map(|gap| (gap.end.unwrap().1 - gap.start_ns) / 1_000_000)
+        .collect();
+    assert_eq!(lengths, [480, 464]);
+}
+
+#[test]
+fn a_microphone_that_ends_before_the_user_was_told_is_one_gap() {
+    let profile = TempDir::new().unwrap();
+    let (rig, engine) = listening(&profile);
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, 2 * SECOND);
+    let cause = EndCause::DeviceGone;
+    let device = rig.device(MIC);
+    (lock(&device).report)(InputEvent::Away { cause: Some(cause) });
+    (lock(&device).report)(InputEvent::Ended(cause));
+    rig.wait("closed", || lock(&device).closed);
+    rig.play(&[SYSTEM], 3 * SECOND);
+    let lost = |s: &State| {
+        let gaps = s.transcript.as_deref().map_or(&[][..], |view| &view.gaps);
+        let lost = gaps.iter().filter(|gap| gap.reason == GapReason::InputLost);
+        lost.count()
+    };
+    let state = rig.after(SECOND, "the gap shows", |s| lost(s) > 0);
+    assert_eq!(lost(&state), 1);
+    engine.busy.store(false, Ordering::SeqCst);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+}
+
+#[test]
+fn a_microphone_that_is_away_is_one_gap_that_ends_when_it_is_back() {
+    let profile = TempDir::new().unwrap();
+    let (rig, engine) = listening(&profile);
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, 2 * SECOND);
+    let report = |cause| (lock(&rig.device(MIC)).report)(InputEvent::Away { cause });
+    let gaps = |state: &State| {
+        let view = state.transcript.as_deref();
+        view.map_or(Vec::new(), |view| view.gaps.clone())
+    };
+    report(Some(EndCause::DeviceGone));
+    rig.play(&[SYSTEM], 60 * SECOND);
+    let state = rig.after(SECOND / 4, "the open gap shows", |s| !gaps(s).is_empty());
+    let shown = gaps(&state);
+    let [gap] = shown[..] else {
+        panic!("{shown:?}");
+    };
+    assert_eq!((gap.source, gap.reason), (MIC, GapReason::InputLost));
+    assert_eq!((gap.start_frame, gap.end), (2 * RATE, None));
+    // Its last sentence ends now and does not stay open until the microphone is back.
+    engine.with(Generation(1), |heard| {
+        let ends = |fed: &&(Source, u64, u64, Duration)| fed.0 == MIC && fed.2 == 0;
+        let ends: Vec<_> = heard.fed.iter().filter(ends).collect();
+        assert_eq!(ends, [&(MIC, 2 * RATE, 0, SHORT_LOSS)]);
+        assert_eq!(heard.ended, []);
+    });
+
+    let gone = u64::try_from((60 * SECOND).as_millis()).unwrap() * RATE / 1000;
+    lock(&rig.device(MIC)).next += gone;
+    rig.play(&BOTH, 2 * SECOND);
+    report(None);
+    let state = rig.after(SECOND / 4, "the gap ends", |s| {
+        gaps(s).iter().any(|gap| gap.end.is_some())
+    });
+    let shown = gaps(&state);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].reason, GapReason::InputLost);
+    let (frame, end) = shown[0].end.unwrap();
+    assert_eq!((frame, shown[0].start_ns), (2 * RATE, 2_000_000_000));
+    assert!(end >= 62_000_000_000, "{end}");
+
+    // Less than a second without words, but the microphone was away in between.
+    let (from, to) = (2 * RATE - 480 * RATE / 1000, 2 * RATE + 464 * RATE / 1000);
+    engine.open(1, MIC, 1, 0);
+    engine.text(1, (MIC, 1, 1), from, "một câu", true);
+    engine.say(
+        1,
+        SpeechEvent::Gap {
+            source: MIC,
+            start_frame: from,
+            end_frame: to,
+            reason: SpeechGap::EngineFailed,
+        },
+    );
+    engine.busy.store(false, Ordering::SeqCst);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    let note = rig.core.state().meeting.outcome.clone().unwrap().saved.note;
+    let stored = &rig.core.note(&note).unwrap().transcripts[0];
+    let lost: Vec<_> = (stored.gaps.iter())
+        .filter(|gap| gap.reason == GapReason::InputLost)
+        .collect();
+    assert_eq!(lost, [&shown[0]]);
+    let words = stored.gaps.iter().filter(|gap| gap.reason.is_speech());
     let lengths: Vec<_> = words
         .map(|gap| (gap.end.unwrap().1 - gap.start_ns) / 1_000_000)
         .collect();
