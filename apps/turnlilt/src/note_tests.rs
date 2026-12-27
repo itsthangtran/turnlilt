@@ -108,7 +108,11 @@ fn lost(source: Source, at: i64, length: i64) -> Gap {
 fn only_a_loss_that_can_cost_a_word_gets_a_line() {
     let burst = |source, count: i64| (0..count).map(move |it| lost(source, 5000 + it * 120, 14));
     type Lines = &'static [(Source, i64, i64)];
-    let table: [(&str, Vec<Gap>, Lines, i64); 14] = [
+    let failed = Gap {
+        reason: GapReason::EngineFailed,
+        ..lost(MIC, 5100, 60)
+    };
+    let table: [(&str, Vec<Gap>, Lines, i64); 15] = [
         ("nothing", vec![], &[], 0),
         ("one buffer", vec![lost(MIC, 5000, 14)], &[], 14),
         ("just below", vec![lost(MIC, 5000, 99)], &[], 99),
@@ -155,6 +159,12 @@ fn only_a_loss_that_can_cost_a_word_gets_a_line() {
             vec![lost(MIC, 5000, 60), lost(OTHERS, 5001, 60)],
             &[],
             61,
+        ),
+        (
+            "lost audio and lost words never add up to a burst",
+            vec![lost(MIC, 5000, 60), failed],
+            &[],
+            120,
         ),
         (
             "a burst takes nothing from the other source",

@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use rune::ElementInfo;
 use rune::{Key, KeyEvent, Runtime};
 use turnlilt_core::notes::{NoteSummary, SessionState, SessionSummary};
 use turnlilt_core::session::{
@@ -902,4 +903,36 @@ fn stop_in_the_note_window_stops_the_meeting() {
     let mut window = shown(ui, LIGHT);
     window.click("stop");
     until(&shared, |state| state.meeting.outcome.is_some());
+}
+
+/// Whether one of the signs of `controls` stands right before these words.
+fn has_sign(window: &Runtime<Ui>, start: &str) -> bool {
+    let elements = window.elements();
+    let is_text = |it: &&ElementInfo| it.text.as_ref().is_some_and(|it| it.starts_with(start));
+    let [x, y, _, height] = elements.iter().find(is_text).expect("the words").rect;
+    elements.iter().any(|it| {
+        let [left, top, w, h] = it.rect;
+        (w, h) == (15.0, 15.0)
+            && (0.0..12.0).contains(&(x - left - w))
+            && top >= y - 2.0
+            && top < y + height
+    })
+}
+
+#[test]
+fn short_gaps_get_a_sign_only_when_they_took_a_second() {
+    for (count, warns) in [(11, false), (12, true)] {
+        let steady = (0..count).map(|second| {
+            let mut lost = gap(MIC, 5 + second, None, GapReason::AudioLost);
+            lost.end = Some((0, lost.start_ns + 90_000_000));
+            lost
+        });
+        let mut ui = during(Phase::Idle, None);
+        ui.note.open(Note {
+            summary: summary(SessionState::Saved),
+            transcripts: vec![transcript(u64::MAX, talk(), steady.collect())],
+        });
+        let window = shown(ui, LIGHT);
+        assert_eq!(has_sign(&window, "Short gaps"), warns, "{count} gaps");
+    }
 }
