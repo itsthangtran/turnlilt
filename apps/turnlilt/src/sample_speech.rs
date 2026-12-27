@@ -10,26 +10,26 @@ use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechGap, Speech
 
 use crate::sample_translation::LINES;
 
-/// Who speaks from which second of a round, and the words. Both can speak at once. The last line of
-/// the call follows the one before at once, and is too long for the panel.
-const TALK: [(Source, f64, &str); 6] = [
-    (Source::SystemAudio, 0.4, LINES[0].0),
+/// Who speaks from which second of a round, and the sentences. Both can speak at once. The call says
+/// its last two sentences without a pause, so they are one segment, and the last one is too long for
+/// the panel.
+const TALK: [(Source, f64, &[&str]); 5] = [
+    (Source::SystemAudio, 0.4, &[LINES[0].0]),
     (
         Source::Microphone,
         3.4,
-        "Yes. Nguyễn Thị Phương Thảo sent the numbers yesterday.",
+        &["Yes. Nguyễn Thị Phương Thảo sent the numbers yesterday."],
     ),
     (
         Source::Microphone,
         7.0,
-        "Chị Thảo nói rằng ngân sách quý tới sẽ được duyệt trước thứ Sáu.",
+        &["Chị Thảo nói rằng ngân sách quý tới sẽ được duyệt trước thứ Sáu."],
     ),
-    (Source::SystemAudio, 9.0, LINES[1].0),
-    (Source::SystemAudio, 14.0, LINES[2].0),
+    (Source::SystemAudio, 9.0, &[LINES[1].0, LINES[2].0]),
     (
         Source::Microphone,
         15.0,
-        "I can check with her this afternoon.",
+        &["I can check with her this afternoon."],
     ),
 ];
 /// The talk repeats after this many seconds. The pause at the end is long enough for the last caption
@@ -79,7 +79,7 @@ struct Input {
 }
 
 struct Open {
-    words: &'static str,
+    sentences: &'static [&'static str],
     start: u64,
     said: usize,
     revision: u32,
@@ -205,7 +205,7 @@ impl Session {
         let mut input = self.inputs.swap_remove(at);
         input.heard = cutoff.frames;
         if let Some(open) = &input.open {
-            let said = first_words(open.words, open.said).to_owned();
+            let said = first_words(open.sentences, open.said);
             input.revise(cutoff.frames, &said, true, &self.sink);
         }
         input.report_gap(cutoff.frames, &self.sink);
@@ -218,25 +218,25 @@ impl Session {
 
 impl Input {
     /// The line with this number, and the frame at which it begins.
-    fn line(&self, number: usize) -> (u64, &'static str) {
+    fn line(&self, number: usize) -> (u64, &'static [&'static str]) {
         let lines = TALK.iter().filter(|line| line.0 == self.source);
         let count = lines.clone().count();
-        let (_, second, words) = lines.into_iter().nth(number % count).expect("a line");
+        let (_, second, sentences) = lines.into_iter().nth(number % count).expect("a line");
         let start = (number / count) as f64 * ROUND + second;
-        ((start * self.rate) as u64, words)
+        ((start * self.rate) as u64, *sentences)
     }
 
     /// Says what fits before `heard`: one word after the other, then the final.
     fn speak(&mut self, sink: &SpeechSink) {
         loop {
             if self.open.is_none() {
-                let (start, words) = self.line(self.next);
+                let (start, sentences) = self.line(self.next);
                 if start >= self.heard {
                     return;
                 }
                 self.next += 1;
                 self.open = Some(Open {
-                    words,
+                    sentences,
                     start,
                     said: 0,
                     revision: 0,
@@ -248,8 +248,8 @@ impl Input {
                 });
             }
             let Some(open) = &mut self.open else { return };
-            let (start, words) = (open.start, open.words);
-            let count = words.split(' ').count();
+            let (start, sentences) = (open.start, open.sentences);
+            let count = words(sentences).count();
             let spoken = (self.heard - start) as f64 / self.rate / SECONDS_PER_WORD;
             let said = (spoken as usize).min(count);
             if said == open.said {
@@ -257,7 +257,7 @@ impl Input {
             }
             open.said = said;
             let end = start + (said as f64 * SECONDS_PER_WORD * self.rate) as u64;
-            self.revise(end, first_words(words, said), said == count, sink);
+            self.revise(end, &first_words(sentences, said), said == count, sink);
             if said < count {
                 return;
             }
@@ -307,13 +307,12 @@ impl Input {
     }
 }
 
-fn first_words(words: &str, count: usize) -> &str {
-    let mut spaces = words.match_indices(' ');
-    match count.checked_sub(1).map(|last| spaces.nth(last)) {
-        None => "",
-        Some(Some((end, _))) => &words[..end],
-        Some(None) => words,
-    }
+fn words(sentences: &[&'static str]) -> impl Iterator<Item = &'static str> {
+    sentences.iter().flat_map(|sentence| sentence.split(' '))
+}
+
+fn first_words(sentences: &[&'static str], count: usize) -> String {
+    words(sentences).take(count).collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -366,8 +365,8 @@ mod tests {
     #[test]
     fn a_whole_round_is_heard_word_by_word_and_then_repeats() {
         let events = hear(37, 0..0);
-        let mut all: Vec<_> = TALK.iter().map(|line| line.2).collect();
-        all.push("Good morning."); // of the second round, cut by the end
+        let mut all: Vec<_> = TALK.iter().map(|line| line.2.join(" ")).collect();
+        all.push("Good morning.".into()); // of the second round, cut by the end
         let mut heard = finals(&events);
         heard.sort_unstable();
         all.sort_unstable();

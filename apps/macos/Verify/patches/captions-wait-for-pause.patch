@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-core/src/captions/sentences.rs
++++ b/core/crates/turnlilt-core/src/captions/sentences.rs
+@@ -16,7 +16,7 @@ const ABBREVIATIONS: [&str; 16] = [
+ pub fn split(text: &str) -> Vec<&str> {
+     let mut pieces = Vec::new();
+     let mut rest = text.trim();
+-    let mut from = 0;
++    let mut from = rest.len();
+     while let Some(end) = sentence_end(rest, from) {
+         from = end;
+         if rest[..end].split_whitespace().count() < FEWEST_WORDS && end < rest.len() {
