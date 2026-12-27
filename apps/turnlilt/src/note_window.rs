@@ -38,7 +38,8 @@ use crate::controls::{
 };
 use crate::meeting_text::{self, until_silence};
 use crate::note::{
-    self, Clock, Content, Header, Missing, Part, Row, SpeechState, epoch_ms, gap_text, speaker,
+    self, Clock, Content, Header, Part, Row, SpeechState, epoch_ms, gap_text, speaker,
+    unmarked_text,
 };
 use turnlilt_core::{CoreError, State};
 
@@ -411,10 +412,10 @@ fn line(row_: &Row, clock: &Clock, colors: &Colors) -> El {
                     .color(colors.base.text_primary),
             ),
         Content::Speech { text: words, state } => speech(words.as_str(), *state, colors),
-        Content::Gap(gap) => missing(gap, clock, colors),
-        // No warning sign, because no word is missing.
-        Content::Unmarked(lost) => row().w_full().pt(10.0).pl(TIMES + 12.0).child(
-            text(note::unmarked_text(*lost))
+        Content::Gap(gap) => missing(gap_text(gap, clock), colors),
+        Content::Unmarked(gaps) if gaps.warns => missing(unmarked_text(gaps.lost), colors),
+        Content::Unmarked(gaps) => row().w_full().pt(10.0).pl(TIMES + 12.0).child(
+            text(unmarked_text(gaps.lost))
                 .font(HELP)
                 .color(colors.base.text_secondary)
                 .wrap(),
@@ -463,7 +464,7 @@ fn speech(words: &str, state: SpeechState, colors: &Colors) -> El {
     }
 }
 
-fn missing(gap: &Missing, clock: &Clock, colors: &Colors) -> El {
+fn missing(words: String, colors: &Colors) -> El {
     row()
         .w_full()
         .py(10.0)
@@ -471,7 +472,7 @@ fn missing(gap: &Missing, clock: &Clock, colors: &Colors) -> El {
         .gap(8.0)
         .child(icon(Icon::Warning, colors).mt(1.0))
         .child(
-            text(gap_text(gap, clock))
+            text(words)
                 .font(LABEL)
                 .color(colors.base.text_secondary)
                 .wrap()

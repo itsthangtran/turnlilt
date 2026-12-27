@@ -112,7 +112,16 @@ pub enum Content {
     },
     Gap(Missing),
     /// All losses together that are too short for a line. Once, below everything.
-    Unmarked(Duration),
+    Unmarked(Unmarked),
+}
+
+/// The losses without a line of their own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unmarked {
+    /// Time that both sources lost counts once.
+    pub lost: Duration,
+    /// They took so much of one source that words are probably missing.
+    pub warns: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,14 +158,19 @@ pub struct Missing {
 /// The missing end of a recording is one row after all words, whichever source it is from.
 pub fn rows(parts: &[Part]) -> Vec<Row> {
     let mut rows = Vec::new();
-    let mut unmarked = 0;
+    let mut unmarked = Unmarked::default();
     for (index, part) in parts.iter().enumerate() {
-        unmarked += part_rows(index, part, &mut rows);
+        let more = part_rows(index, part, &mut rows);
+        // A running meeting has no end yet to state a total at, but a warning cannot wait.
+        if part.ended || more.warns {
+            unmarked.lost += more.lost;
+            unmarked.warns |= more.warns;
+        }
     }
-    if unmarked > 0 && !rows.is_empty() {
+    if unmarked.warns || (!unmarked.lost.is_zero() && !rows.is_empty()) {
         rows.push(Row {
             key: "unmarked".to_owned(),
-            content: Content::Unmarked(from_start(unmarked)),
+            content: Content::Unmarked(unmarked),
         });
     }
     rows
@@ -169,6 +183,9 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
 const WORD_NS: i64 = 100_000_000;
 /// Losses that begin within this time can hit the same words, so they count together.
 const NEAR_NS: i64 = 1_000_000_000;
+/// So much without a line in one source is a warning after all, however evenly it is spread. The
+/// same limit as for missing words and missing audio.
+const TOO_MUCH_NS: i64 = 1_000_000_000;
 
 /// A gap with a line of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,8 +199,8 @@ struct Mark<'a> {
 }
 
 /// Decides for a running and for a saved meeting which gaps the reader sees. Returns them in order,
-/// and how much is missing in all the others. A later gap never takes a line away.
-fn marks(gaps: &[Gap]) -> (Vec<Mark<'_>>, i64) {
+/// and what is missing in all the others. A later gap never takes a line away.
+fn marks(gaps: &[Gap]) -> (Vec<Mark<'_>>, Unmarked) {
     let mut marks: Vec<Mark> = Vec::new();
     let mut short: Vec<(&Gap, i64)> = Vec::new();
     for gap in gaps {
@@ -224,7 +241,22 @@ fn marks(gaps: &[Gap]) -> (Vec<Mark<'_>>, i64) {
         }
     }
     marks.sort_by_key(|it| it.gap.start_ns);
-    (marks, short.iter().map(|(_, lost)| lost).sum())
+    (marks, unmarked(&short))
+}
+
+fn unmarked(short: &[(&Gap, i64)]) -> Unmarked {
+    let (mut lost, mut until) = (0, 0);
+    let mut of_source = [0; 2];
+    for (gap, length) in short {
+        let end = gap.start_ns + length;
+        lost += (end - gap.start_ns.max(until)).max(0);
+        until = end.max(until);
+        of_source[gap.source as usize] += length;
+    }
+    Unmarked {
+        lost: from_start(lost),
+        warns: of_source.iter().any(|lost| *lost >= TOO_MUCH_NS),
+    }
 }
 
 /// Something is missing in between. The others say what became of an input or of the end, and that
@@ -247,10 +279,10 @@ fn hears(transcript: &TranscriptView) -> bool {
         || gaps.any(|gap| gap.reason != GapReason::NoEngine)
 }
 
-/// Returns how much is missing without a line. A running meeting has no end yet to say it at.
-fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> i64 {
+/// Returns what is missing without a line.
+fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> Unmarked {
     if !hears(part.transcript) {
-        return 0;
+        return Unmarked::default();
     }
     let mut segments = part.transcript.segments.iter().peekable();
     let (marks, unmarked) = marks(&part.transcript.gaps);
@@ -269,7 +301,7 @@ fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> i64 {
     if let Some(first) = marks.iter().find(is_end) {
         rows.push(gap_row(index, part, first));
     }
-    if part.ended { unmarked } else { 0 }
+    unmarked
 }
 
 fn speech(

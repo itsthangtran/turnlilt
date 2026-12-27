@@ -28,7 +28,7 @@ fn read(rows: &[Row]) -> Vec<String> {
         Content::Speaker { source, at } => format!("{} {}", clock(*at), speaker(*source)),
         Content::Speech { text, state } => format!("{state:?}: {}", text.as_str()),
         Content::Gap(gap) => gap_text(gap, &UTC),
-        Content::Unmarked(lost) => unmarked_text(*lost),
+        Content::Unmarked(gaps) => unmarked_text(gaps.lost),
     };
     rows.iter().map(line).collect()
 }
@@ -154,7 +154,7 @@ fn only_a_loss_that_can_cost_a_word_gets_a_line() {
             "two sources never add up to a burst",
             vec![lost(MIC, 5000, 60), lost(OTHERS, 5001, 60)],
             &[],
-            120,
+            61,
         ),
         (
             "a burst takes nothing from the other source",
@@ -188,7 +188,7 @@ fn only_a_loss_that_can_cost_a_word_gets_a_line() {
             })
             .collect();
         assert_eq!(
-            (shown.as_slice(), unmarked / 1_000_000),
+            (shown.as_slice(), unmarked.lost.as_millis() as i64),
             (lines, rest),
             "{name}"
         );
@@ -201,6 +201,35 @@ fn only_a_loss_that_can_cost_a_word_gets_a_line() {
             );
             before = shown;
         }
+    }
+}
+
+#[test]
+fn a_steady_loss_that_never_gets_a_line_becomes_a_warning() {
+    let steady = |source, count: i64| (0..count).map(move |it| lost(source, 5000 + it * 1000, 90));
+    let both = || {
+        let mut gaps: Vec<_> = steady(MIC, 11).chain(steady(OTHERS, 11)).collect();
+        gaps.sort_by_key(|it| it.start_ns);
+        gaps
+    };
+    for (name, gaps, total, warns) in [
+        ("just below a second", steady(MIC, 11).collect(), 990, false),
+        ("over a second", steady(MIC, 12).collect(), 1080, true),
+        ("an hour", steady(OTHERS, 3600).collect(), 324_000, true),
+        (
+            "two sources never add up, and shared time counts once",
+            both(),
+            990,
+            false,
+        ),
+    ] {
+        let (lines, unmarked) = marks(&gaps);
+        assert!(lines.is_empty(), "{name}");
+        let lost = Duration::from_millis(total);
+        assert_eq!(unmarked, Unmarked { lost, warns }, "{name}");
+        // The warning does not wait for the end of the meeting, or for words.
+        let said = !of(&view(1, Vec::new(), gaps), false).is_empty();
+        assert_eq!(said, warns, "{name}");
     }
 }
 
