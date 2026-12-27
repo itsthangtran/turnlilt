@@ -11,6 +11,10 @@ use crate::session::{Cutoff, Generation, Source};
 /// How long speech usually may take after the cutoff. Then the transcript has an incomplete tail.
 pub const SPEECH_DEADLINE: Duration = Duration::from_secs(10);
 
+/// A loss of this much audio, or several that add up to it within a second, can cost a word. One lost
+/// buffer of an input is shorter, and speech goes on across it.
+pub const SHORT_LOSS: Duration = Duration::from_millis(100);
+
 /// Turns the audio of a meeting into text on its own thread. No method waits for the engine, and a
 /// slow or broken engine never holds up recording. Dropping it during a session sends no
 /// [`SpeechEvent::Ended`].
@@ -31,15 +35,15 @@ pub trait Speech: Send + Sync {
         sink: SpeechSink,
     );
     /// Offers the next accepted frames. `frame` is the number of accepted frames before them, so
-    /// dropped audio does not show in it. `after_gap` says that some was dropped right before, and
-    /// no segment then spans that place. When speech is too far behind, these frames are left out
-    /// and reported as a gap.
+    /// dropped audio does not show in it. `lost` is how much was dropped right before. A segment
+    /// can go on across less than [`SHORT_LOSS`], but not across more. When speech is too far
+    /// behind, these frames are left out and reported as a gap.
     fn feed(
         &self,
         generation: Generation,
         source: Source,
         frame: u64,
-        after_gap: bool,
+        lost: Duration,
         samples: &[f32],
     );
     /// One input ended and the meeting goes on. Feed the rest up to the cutoff, before or after.

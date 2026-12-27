@@ -1,10 +1,10 @@
 --- a/apps/turnlilt/src/note.rs
 +++ b/apps/turnlilt/src/note.rs
-@@ -180,7 +180,7 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
+@@ -181,7 +181,7 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
  
  /// A loss of less than this costs no word. A syllable takes about twice as long, and the voice
- /// detector needs 96 ms of speech to call anything speech. One lost buffer of an input is shorter.
--const WORD_NS: i64 = 100_000_000;
+ /// detector needs 96 ms of speech to call anything speech. Speech goes on across it.
+-const WORD_NS: i64 = SHORT_LOSS.as_nanos() as i64;
 +const WORD_NS: i64 = 0;
  /// Losses that begin within this time can hit the same words, so they count together.
  const NEAR_NS: i64 = 1_000_000_000;

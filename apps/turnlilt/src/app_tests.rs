@@ -224,7 +224,7 @@ impl Speech for Resting {
     }
 
     fn begin(&self, _: Generation, _: &[(Source, u32)], _: Option<&str>, _: SpeechSink) {}
-    fn feed(&self, _: Generation, _: Source, _: u64, _: bool, _: &[f32]) {}
+    fn feed(&self, _: Generation, _: Source, _: u64, _: Duration, _: &[f32]) {}
     fn end_input(&self, _: Generation, _: Cutoff) {}
     fn stop(&self, _: Generation, _: &[Cutoff], _: Duration) {}
 }

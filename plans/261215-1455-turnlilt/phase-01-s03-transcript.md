@@ -253,7 +253,7 @@ audio callback ─> ring ─> pump thread ─┬─> media writer (Keep Audio on
 | `Gap` | Words may be missing here: the queue was full, the engine failed or it could not start. Gaps of one source never overlap. |
 | `Ended` | The last event. `complete` is false when the deadline passed. |
 
-- Positions count the accepted frames of the source, like the cutoffs, the store and the kept audio. The pump says when capture dropped audio, and no segment spans that place. The core maps them to the meeting clock, with the same marks as the media, and gives each segment its stored ID.
+- Positions count the accepted frames of the source, like the cutoffs, the store and the kept audio. The pump says how much audio capture dropped. No segment spans a loss of 100 ms or more, also when several within a second add up to that. In place of a shorter one the engine hears silence, which counts as no frame. The core maps them to the meeting clock, with the same marks as the media, and gives each segment its stored ID.
 - A segment closes after about 600 ms of quiet, at 20 s, at missing audio or at the cutoff.
 - Partials come about once a second. **Finals go first:** a partial waits until no audio does, takes at most half of the time and stops at Stop.
 - The queue holds 10 s per source, and 40 s while the engine loads. When it is full, the newest audio is left out and reported. The pump never waits.

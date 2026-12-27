@@ -138,7 +138,14 @@ impl Speech for SampleSpeech {
         });
     }
 
-    fn feed(&self, generation: Generation, source: Source, frame: u64, _: bool, samples: &[f32]) {
+    fn feed(
+        &self,
+        generation: Generation,
+        source: Source,
+        frame: u64,
+        _: Duration,
+        samples: &[f32],
+    ) {
         self.with(generation, |session| {
             session.follow(!self.outage.is_on());
             session.hear(source, frame + samples.len() as u64);
@@ -330,7 +337,13 @@ mod tests {
         for second in 0..seconds {
             out.set(outage.contains(&second));
             for (source, _) in BOTH {
-                speech.feed(Generation(1), source, second * 1000, false, &[0.0; 1000]);
+                speech.feed(
+                    Generation(1),
+                    source,
+                    second * 1000,
+                    Duration::ZERO,
+                    &[0.0; 1000],
+                );
             }
         }
         let cutoffs = BOTH.map(|(source, _)| Cutoff {

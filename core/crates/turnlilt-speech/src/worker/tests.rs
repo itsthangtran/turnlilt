@@ -200,7 +200,8 @@ impl Meeting {
             };
             for _ in 0..tenths {
                 let at = &mut self.at[source as usize];
-                self.worker.feed(FIRST, source, *at, false, &[level; TENTH]);
+                self.worker
+                    .feed(FIRST, source, *at, Duration::ZERO, &[level; TENTH]);
                 *at += TENTH as u64;
             }
         }
@@ -421,7 +422,7 @@ fn the_last_words_before_stop_are_recognized_up_to_the_cutoff() {
     meeting.worker.stop(FIRST, &[cutoff], SPEECH_DEADLINE);
     settle();
     meeting.hear(MIC, &[Talk(5)]);
-    (meeting.worker).feed(FIRST, MIC, meeting.at[0], false, &[0.5; 100]);
+    (meeting.worker).feed(FIRST, MIC, meeting.at[0], Duration::ZERO, &[0.5; 100]);
     let events = meeting.rest();
     assert_eq!(finals(&events, MIC), ["18"]);
     let end = events.iter().find_map(|event| match event {
@@ -767,7 +768,13 @@ fn audio_that_comes_right_after_a_load_still_fits() {
     set(&script.loads_slowly, true);
     let worker = Arc::new(worker);
     let feed = |worker: &SpeechWorker, tenth: usize| {
-        worker.feed(FIRST, MIC, (tenth * TENTH) as u64, false, &[0.0; TENTH]);
+        worker.feed(
+            FIRST,
+            MIC,
+            (tenth * TENTH) as u64,
+            Duration::ZERO,
+            &[0.0; TENTH],
+        );
     };
     let done = after_a_load(&worker, move |worker| feed(worker, 200));
     settle();
@@ -955,7 +962,9 @@ fn a_newer_meeting_cannot_hold_up_the_end_of_the_one_before() {
     let next = Generation(2);
     meeting.worker.begin(next, &[(MIC, RATE)], None, sink);
     set(&meeting.script.hangs, true);
-    meeting.worker.feed(next, MIC, 0, false, &[0.5; 5 * TENTH]);
+    meeting
+        .worker
+        .feed(next, MIC, 0, Duration::ZERO, &[0.5; 5 * TENTH]);
     assert!(!completed(&meeting.rest()));
     assert!(stop.elapsed() < within, "{:?}", stop.elapsed());
     set(&meeting.script.hangs, false);
@@ -1128,20 +1137,219 @@ fn a_jump_in_the_audio_ends_the_segment_and_keeps_the_time() {
     assert_eq!(starts, [0, 66]);
 }
 
+/// Feeds audio at this level after a loss. Only accepted frames count, so the number does not jump.
+fn after_loss(meeting: &mut Meeting, source: Source, lost: Duration, level: f32, samples: usize) {
+    let at = &mut meeting.at[source as usize];
+    let samples = vec![level; samples];
+    (meeting.worker).feed(FIRST, source, *at, lost, &samples);
+    *at += samples.len() as u64;
+}
+
+fn starts(events: &[SpeechEvent], wanted: Source) -> Vec<u64> {
+    let start = |event: &SpeechEvent| match *event {
+        SpeechEvent::Opened {
+            source,
+            start_frame,
+            ..
+        } if source == wanted => Some(start_frame),
+        _ => None,
+    };
+    events.iter().filter_map(start).collect()
+}
+
+const MS: Duration = Duration::from_millis(1);
+
 #[test]
-fn no_segment_spans_audio_that_capture_dropped() {
+fn speech_goes_on_across_a_short_loss_and_ends_at_a_longer_one() {
+    let just_below = SHORT_LOSS - Duration::from_micros(100);
+    for (lost, expected) in [
+        (14 * MS, &["20"][..]),
+        (just_below, &["20"]),
+        (SHORT_LOSS, &["10", "10"]),
+        (3000 * MS, &["10", "10"]),
+    ] {
+        for (source, other) in [(MIC, SYSTEM), (SYSTEM, MIC)] {
+            let mut meeting = Meeting::new(&[MIC, SYSTEM]);
+            meeting.hear(source, &[Talk(10)]);
+            meeting.hear(other, &[Talk(10)]);
+            after_loss(&mut meeting, source, lost, 0.5, TENTH);
+            meeting.hear(source, &[Talk(9)]);
+            meeting.hear(other, &[Talk(10)]);
+            meeting.stop(&[MIC, SYSTEM]);
+            let events = meeting.rest();
+            assert_eq!(finals(&events, source), expected, "{lost:?} {source:?}");
+            assert_eq!(finals(&events, other), ["20"], "{lost:?} {source:?}");
+            assert_eq!(gaps(&events), [], "capture reports its own gaps");
+            // The silence in place of the loss adds no frames.
+            let end = events.iter().rev().find_map(|event| match event {
+                SpeechEvent::Revised {
+                    source: of,
+                    end_frame,
+                    ..
+                } if *of == source => Some(*end_frame),
+                _ => None,
+            });
+            assert_eq!(end, Some(meeting.at[source as usize]));
+            assert!(completed(&events));
+        }
+    }
+}
+
+#[test]
+fn short_losses_that_add_up_within_a_second_end_the_segment() {
     let mut meeting = Meeting::new(&[MIC]);
-    meeting.hear(MIC, &[Talk(10)]);
-    // Only accepted frames count, so the number does not jump.
-    let at = meeting.at[0];
-    (meeting.worker).feed(FIRST, MIC, at, true, &[0.5; TENTH]);
-    meeting.at[0] += TENTH as u64;
+    meeting.hear(MIC, &[Talk(5)]);
+    for _ in 0..4 {
+        after_loss(&mut meeting, MIC, 30 * MS, 0.5, 2 * TENTH);
+    }
+    meeting.stop(&[MIC]);
+    // The fourth one is too much. The first part has 1.1 s of audio and 90 ms of silence.
+    assert_eq!(finals(&meeting.rest(), MIC), ["11", "2"]);
+
+    let mut meeting = Meeting::new(&[MIC]);
+    for _ in 0..10 {
+        after_loss(&mut meeting, MIC, 60 * MS, 0.5, 10 * TENTH);
+        settle();
+    }
+    meeting.stop(&[MIC]);
+    // One each second is no burst. The first one is before all audio, so nine count.
+    assert_eq!(finals(&meeting.rest(), MIC), ["105"]);
+}
+
+#[test]
+fn a_loss_that_ended_a_segment_does_not_count_for_the_next_one() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.hear(MIC, &[Talk(5)]);
+    for _ in 0..3 {
+        after_loss(&mut meeting, MIC, 60 * MS, 0.5, 3 * TENTH);
+    }
+    meeting.stop(&[MIC]);
+    // The second one ends it.
+    assert_eq!(finals(&meeting.rest(), MIC), ["8", "6"]);
+}
+
+#[test]
+fn a_burst_that_begins_in_quiet_also_ends_the_segment() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.hear(MIC, &[Quiet(10)]);
+    after_loss(&mut meeting, MIC, 60 * MS, 0.0, 5 * TENTH);
+    // The quiet part is dealt with before the speech and the second loss.
+    settle();
+    meeting.hear(MIC, &[Talk(4)]);
+    after_loss(&mut meeting, MIC, 60 * MS, 0.5, 4 * TENTH);
+    meeting.stop(&[MIC]);
+    assert_eq!(finals(&meeting.rest(), MIC).len(), 2);
+}
+
+#[test]
+fn short_losses_before_a_longer_one_move_no_word_after_it() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.hear(MIC, &[Quiet(10)]);
+    for _ in 0..5 {
+        after_loss(&mut meeting, MIC, 60 * MS, 0.0, 10 * TENTH);
+        settle();
+    }
+    after_loss(&mut meeting, MIC, SHORT_LOSS, 0.0, 10 * TENTH);
+    let speech = meeting.at[0];
+    meeting.hear(MIC, &[Talk(5)]);
+    meeting.stop(&[MIC]);
+    let starts = starts(&meeting.rest(), MIC);
+    let [start] = starts[..] else {
+        panic!("{starts:?}")
+    };
+    assert!(
+        start.abs_diff(speech - 3 * TENTH as u64) <= 512,
+        "{start} {speech}"
+    );
+}
+
+#[test]
+fn a_loss_at_the_edge_of_speech_or_of_the_meeting_moves_no_word() {
+    let mut meeting = Meeting::new(&[MIC]);
+    // Before the first frame it is not part of the audio, as before.
+    after_loss(&mut meeting, MIC, 99 * MS, 0.5, TENTH + 16);
+    meeting.hear(MIC, &[Talk(9), Quiet(10)]);
+    let speech = [meeting.at[0], 0];
+    after_loss(&mut meeting, MIC, 14 * MS, 0.5, TENTH);
     meeting.hear(MIC, &[Talk(9)]);
+    let speech = [speech[0], meeting.at[0]];
+    after_loss(&mut meeting, MIC, 14 * MS, 0.0, TENTH);
+    meeting.hear(MIC, &[Quiet(9)]);
     meeting.stop(&[MIC]);
     let events = meeting.rest();
-    assert_eq!(finals(&events, MIC), ["10", "10"]);
-    assert_eq!(gaps(&events), [], "capture reports its own gaps");
-    assert!(completed(&events));
+    assert_eq!(finals(&events, MIC), ["16", "19"]);
+    let starts = starts(&events, MIC);
+    assert_eq!(starts[0], 0);
+    assert!(
+        starts[1].abs_diff(speech[0] - 3 * TENTH as u64) <= 512,
+        "{starts:?}"
+    );
+    assert!(speech[1] < meeting.at[0]);
+    assert_eq!(gaps(&events), []);
+}
+
+#[test]
+fn an_engine_that_fails_in_the_silence_of_a_loss_adds_no_empty_gap() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.hear(MIC, &[Quiet(16)]);
+    settle();
+    set(&meeting.script.broken, true);
+    after_loss(&mut meeting, MIC, 99 * MS, 0.0, 16);
+    settle();
+    after_loss(&mut meeting, MIC, SHORT_LOSS, 0.0, TENTH);
+    meeting.stop(&[MIC]);
+    // `rest` checks that every gap has a length.
+    assert!(completed(&meeting.rest()));
+}
+
+#[test]
+fn words_keep_their_time_through_many_short_losses() {
+    use turnlilt_core::transcript::SourceClock;
+    let mut meeting = Meeting::new(&[MIC]);
+    let mut clock = SourceClock::new(RATE);
+    let mut events = Vec::new();
+    let (mut now, mut spoken) = (0_i64, Vec::new());
+    let ms = 1_000_000;
+    // Ten minutes that lose more than four seconds.
+    for _ in 0..300 {
+        let frame = meeting.at[0];
+        clock.gap((frame, now), (frame, now + 14 * ms));
+        now += 14 * ms;
+        after_loss(&mut meeting, MIC, 14 * MS, 0.0, TENTH);
+        meeting.hear(MIC, &[Quiet(14)]);
+        spoken.push((meeting.at[0], now + 1500 * ms));
+        meeting.hear(MIC, &[Talk(5)]);
+        now += 2000 * ms;
+        clock.mark(meeting.at[0], now);
+        // Stay behind the queue.
+        let heard = |event: &SpeechEvent| match *event {
+            SpeechEvent::Heard { through_frame, .. } => through_frame,
+            SpeechEvent::Revised { end_frame, .. } => end_frame,
+            _ => 0,
+        };
+        while events.iter().rev().take(9).map(heard).max().unwrap_or(0) + 4 * u64::from(RATE)
+            < meeting.at[0]
+        {
+            events.push(meeting.events.recv_timeout(10 * SOON).expect("goes on"));
+        }
+    }
+    meeting.stop(&[MIC]);
+    events.extend(
+        meeting
+            .events
+            .iter()
+            .take_while(|event| !matches!(event, SpeechEvent::Ended { .. })),
+    );
+    let starts = starts(&events, MIC);
+    assert_eq!(starts.len(), spoken.len());
+    for (start, (frame, ns)) in starts.into_iter().zip(spoken) {
+        assert!(
+            start.abs_diff(frame - 3 * TENTH as u64) <= 512,
+            "{start} {frame}"
+        );
+        let time = clock.start_ns(start);
+        assert!((time - (ns - 300 * ms)).abs() <= 32 * ms, "{time} {ns}");
+    }
 }
 
 #[test]
@@ -1165,7 +1373,7 @@ fn frames_count_at_the_rate_of_the_source() {
     worker.begin(FIRST, &[(MIC, 48_000)], None, sink);
     let mut frame = 7_000; // a source need not begin at zero
     for level in [0.0, 0.5, 0.5, 0.0] {
-        worker.feed(FIRST, MIC, frame, false, &[level; 48_000]);
+        worker.feed(FIRST, MIC, frame, Duration::ZERO, &[level; 48_000]);
         frame += 48_000;
     }
     worker.stop(
@@ -1201,7 +1409,9 @@ fn the_next_meeting_does_not_mix_with_the_one_before() {
     meeting.stop(&[MIC]);
     let next = Generation(2);
     meeting.worker.begin(next, &[(MIC, RATE)], None, sink);
-    meeting.worker.feed(next, MIC, 0, false, &[0.5; 5 * TENTH]);
+    meeting
+        .worker
+        .feed(next, MIC, 0, Duration::ZERO, &[0.5; 5 * TENTH]);
     assert_eq!(finals(&meeting.rest(), MIC), ["10"]);
     // Late frames of the first meeting go nowhere.
     meeting.hear(MIC, &[Talk(10)]);

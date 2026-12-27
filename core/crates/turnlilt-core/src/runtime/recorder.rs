@@ -888,13 +888,14 @@ impl Track {
             && let Some(batch) = self.consumer.read(samples)
         {
             let start = batch.host_time.cast_signed() - began.cast_signed();
-            if batch.gap.is_some() {
-                self.gap(start, words);
-            }
+            let lost = match batch.gap {
+                Some(_) => self.gap(start, words),
+                None => Duration::ZERO,
+            };
             self.part.frame += samples.len() as u64;
             self.part.end_ns = start + self.length(samples.len() as u64);
             let (source, end) = (self.part.source, self.part.end_ns);
-            words.feed(source, batch.gap.is_some(), samples, end);
+            words.feed(source, lost, samples, end);
             if keeps_audio {
                 self.part.samples.extend_from_slice(samples);
             }
@@ -913,8 +914,9 @@ impl Track {
         loudest
     }
 
-    /// Records that nothing was accepted from the end of the last frame until `end`.
-    fn gap(&mut self, end: i64, words: &mut Words) {
+    /// Records that nothing was accepted from the end of the last frame until `end`. Returns how long
+    /// that was.
+    fn gap(&mut self, end: i64, words: &mut Words) -> Duration {
         let (frame, start) = (self.part.frame, self.part.end_ns);
         let end = end.max(start);
         self.part.overflows.push(Overflow {
@@ -925,6 +927,7 @@ impl Track {
         });
         self.part.end_ns = end;
         words.audio_lost(self.part.source, (frame, start), (frame, end));
+        Duration::from_nanos(end.abs_diff(start))
     }
 
     /// The frame and time from which the lost input gave nothing: its end, or earlier if it gave

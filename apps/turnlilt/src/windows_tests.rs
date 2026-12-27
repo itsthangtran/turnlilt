@@ -46,7 +46,7 @@ impl Speech for OneSentence {
         *self.0.lock().unwrap() = Some(sink);
     }
 
-    fn feed(&self, _: Generation, source: Source, frame: u64, _: bool, samples: &[f32]) {
+    fn feed(&self, _: Generation, source: Source, frame: u64, _: Duration, samples: &[f32]) {
         let mut begun = self.1.lock().unwrap();
         if source == Source::Microphone && !*begun {
             *begun = true;

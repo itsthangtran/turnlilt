@@ -232,6 +232,17 @@ impl Transcript {
         self.revision += 1;
     }
 
+    /// Where audio of the source was lost next after this frame.
+    pub(crate) fn next_loss(&self, source: Source, after: u64) -> Option<u64> {
+        let of_source = |gap: &&Gap| gap.source == source && gap.reason == GapReason::AudioLost;
+        let frames = self
+            .gaps
+            .iter()
+            .filter(of_source)
+            .map(|gap| gap.start_frame);
+        frames.filter(|frame| *frame > after).min()
+    }
+
     /// Takes what can be stored now, given the committed offset of each source. Text waits for an
     /// earlier segment of its source and for the commit of its audio, so the store always holds a
     /// complete beginning. Each result is given out once: a store that fails has to end the

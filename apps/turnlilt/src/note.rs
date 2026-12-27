@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rune::{HourCycle, LocalTime};
 use turnlilt_core::notes::{NoteSummary, SessionState};
 use turnlilt_core::session::{MeetingState, Outcome, Phase, Problem};
+use turnlilt_core::speech::SHORT_LOSS;
 use turnlilt_core::transcript::{Gap, GapReason, Segment, Source, TranscriptView};
 use turnlilt_core::{KeptAudio, UserText};
 
@@ -179,8 +180,8 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
 // Which gaps get a line
 
 /// A loss of less than this costs no word. A syllable takes about twice as long, and the voice
-/// detector needs 96 ms of speech to call anything speech. One lost buffer of an input is shorter.
-const WORD_NS: i64 = 100_000_000;
+/// detector needs 96 ms of speech to call anything speech. Speech goes on across it.
+const WORD_NS: i64 = SHORT_LOSS.as_nanos() as i64;
 /// Losses that begin within this time can hit the same words, so they count together.
 const NEAR_NS: i64 = 1_000_000_000;
 /// So much without a line in one source is a warning after all, however evenly it is spread. The
