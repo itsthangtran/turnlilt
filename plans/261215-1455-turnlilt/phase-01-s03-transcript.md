@@ -253,7 +253,7 @@ audio callback ─> ring ─> pump thread ─┬─> media writer (Keep Audio on
 | `Gap` | Words may be missing here: the queue was full, the engine failed or it could not start. Gaps of one source never overlap. |
 | `Ended` | The last event. `complete` is false when the deadline passed. |
 
-- Positions count the accepted frames of the source, like the cutoffs, the store and the kept audio. The pump says when capture dropped audio, and no segment spans that place. The core maps them to the meeting clock, with the same marks as the media, and gives each segment its stored ID.
+- Positions count the accepted frames of the source, like the cutoffs, the store and the kept audio. The pump says how much audio capture dropped. No segment spans a loss of 100 ms or more, also when several within a second add up to that. In place of a shorter one the engine hears silence, which counts as no frame. The core maps them to the meeting clock, with the same marks as the media, and gives each segment its stored ID.
 - A segment closes after about 600 ms of quiet, at 20 s, at missing audio or at the cutoff.
 - Partials come about once a second. **Finals go first:** a partial waits until no audio does, takes at most half of the time and stops at Stop.
 - The queue holds 10 s per source, and 40 s while the engine loads. When it is full, the newest audio is left out and reported. The pump never waits.
@@ -277,7 +277,7 @@ audio callback ─> ring ─> pump thread ─┬─> media writer (Keep Audio on
 5. Then `Ended` is not complete, and an open segment stays open. Its last partial was shown and is not stored. For each source the store writes one **incomplete tail**, from the last finished frame to the cutoff. The meeting becomes WordsMissing if all audio is saved, and Recoverable if audio is missing too. It is never Saved.
 6. The core keeps its own 10 s deadline too. If `Ended` never arrives, it does the same.
 
-A segment that failed twice is a gap in the transcript. If the gaps of one source add up to one second or more, the meeting is WordsMissing, also without any engine and also if the audio was kept. A smaller total stays Saved, with the gap listed in the note. Audio in which the voice detector heard no speech is no gap. If nobody knows, it counts. The audio of a gap is there if Keep Audio is on, and the result says so in the same line.
+A segment that failed twice is a gap in the transcript. If the gaps of one source add up to one second or more, the meeting is WordsMissing, also without any engine and also if the audio was kept. A smaller total stays Saved, and the note [marks each gap that can cost a word](../../docs/lld.md#showing-a-transcript). Audio in which the voice detector heard no speech is no gap. If nobody knows, it counts. The audio of a gap is there if Keep Audio is on, and the result says so in the same line.
 
 ### What the store needs (T2, a later schema version)
 

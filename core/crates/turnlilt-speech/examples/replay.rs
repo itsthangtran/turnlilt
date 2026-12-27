@@ -136,7 +136,7 @@ fn play(
                     generation,
                     *source,
                     (step * from.batch()) as u64,
-                    false,
+                    Duration::ZERO,
                     samples,
                 );
             }

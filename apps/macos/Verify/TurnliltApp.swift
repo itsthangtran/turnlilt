@@ -429,10 +429,10 @@ struct TurnliltApp {
 
     var isActive: Bool { NSRunningApplication(processIdentifier: pid)?.isActive ?? false }
 
-    /// Brings Turnlilt to the front without choosing anything in it, like a click on Settings.
-    func activate() throws {
-        let result = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        guard result == .success else { throw StepError.failed("activating Turnlilt returned \(result.rawValue)") }
+    /// Whether this window of Turnlilt has the keyboard.
+    func hasKeyboard(_ wanted: String) throws -> Bool {
+        guard isActive, let window = try attribute(application, kAXFocusedWindowAttribute) else { return false }
+        return try title(window as! AXUIElement) == wanted // The attribute's only type is an element.
     }
 
     func closeSettings() throws {

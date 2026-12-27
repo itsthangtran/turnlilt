@@ -267,7 +267,11 @@ impl Inner {
             NSWindowAnimationBehavior::UtilityWindow
         });
         if !window.isVisible() {
+            // With "Keyboard navigation" on, AppKit focuses the first button of a window that
+            // appears, also when it cannot have the keyboard. Only the user may do that here.
+            self.view.set_focusable(false);
             window.orderFrontRegardless();
+            self.view.set_focusable(true);
         }
     }
 

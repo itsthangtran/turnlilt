@@ -2,6 +2,7 @@
 //! sources, because a model computes one thing at a time.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ use std::{io, mem};
 
 use turnlilt_core::UserText;
 use turnlilt_core::session::{Cutoff, Generation, Source};
-use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink};
+use turnlilt_core::speech::{SHORT_LOSS, Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink};
 
 use crate::resample::Resampler;
 use crate::{DETECTOR_FRAME, Deadline, Engine, Failure, Limit, RATE};
@@ -96,7 +97,8 @@ struct Audio {
 struct Batch {
     frame: u64,
     frames: usize,
-    after_gap: bool,
+    /// How much capture lost right before.
+    lost: Duration,
     /// The frames from here to `frame` were left out.
     left_out: Option<u64>,
 }
@@ -198,7 +200,7 @@ impl Speech for SpeechWorker {
         generation: Generation,
         source: Source,
         frame: u64,
-        after_gap: bool,
+        lost: Duration,
         samples: &[f32],
     ) {
         self.with(generation, |session, loading| {
@@ -207,7 +209,7 @@ impl Speech for SpeechWorker {
                 None => QUEUE_SECONDS,
             };
             if let Some(input) = session.input(source) {
-                input.offer(frame, after_gap, samples, seconds);
+                input.offer(frame, lost, samples, seconds);
             }
         });
     }
@@ -264,7 +266,7 @@ impl SessionQueue {
 }
 
 impl InputQueue {
-    fn offer(&mut self, frame: u64, after_gap: bool, samples: &[f32], seconds: usize) {
+    fn offer(&mut self, frame: u64, lost: Duration, samples: &[f32], seconds: usize) {
         self.offered = frame + samples.len() as u64;
         if self.audio.samples.len() + samples.len() > self.rate as usize * seconds {
             self.left_out.get_or_insert(frame);
@@ -274,7 +276,7 @@ impl InputQueue {
         self.audio.batches.push(Batch {
             frame,
             frames: samples.len(),
-            after_gap,
+            lost,
             left_out: self.left_out.take(),
         });
     }
@@ -451,11 +453,16 @@ struct Input {
     left_out: Option<(u64, u64)>,
     ended: bool,
 
-    // Audio without anything missing is one run. Positions count its samples at 16 kHz.
+    // Audio with at most short losses is one run. Positions count its samples at 16 kHz.
     resampler: Resampler,
     first_frame: u64,
     /// After the last frame of the run. `None` before the first run.
     next_frame: Option<u64>,
+    /// Frames of the run, with the silence in place of lost ones.
+    length: u64,
+    fills: VecDeque<Fill>,
+    /// How long the forgotten fills were.
+    filled: u64,
     samples: Vec<f32>,
     /// Position of `samples[0]`.
     base: usize,
@@ -471,6 +478,13 @@ struct Input {
     segments: u32,
     /// Audio that the engine did not judge, reported in one piece.
     failed: Option<(u64, u64, SpeechGap)>,
+}
+
+/// Silence in the place of lost audio.
+struct Fill {
+    /// Frames of the run before it, with earlier fills.
+    at: u64,
+    frames: u64,
 }
 
 struct Open {
@@ -673,6 +687,9 @@ impl Input {
             resampler: Resampler::new(rate),
             first_frame: 0,
             next_frame: None,
+            length: 0,
+            fills: VecDeque::new(),
+            filled: 0,
             samples: Vec::new(),
             base: 0,
             judged: 0,
@@ -686,10 +703,59 @@ impl Input {
         }
     }
 
-    /// The frame at a position of the current run.
+    /// The accepted frame at a position of the current run. All of a fill is at the same one.
     fn frame(&self, position: usize) -> u64 {
-        let frame = self.first_frame + position as u64 * u64::from(self.rate) / u64::from(RATE);
+        let at = position as u64 * u64::from(self.rate) / u64::from(RATE);
+        let silence = |fill: &Fill| at.saturating_sub(fill.at).min(fill.frames);
+        let silence = self.filled + self.fills.iter().map(silence).sum::<u64>();
+        let frame = self.first_frame + at - silence;
         frame.min(self.next_frame.unwrap_or(frame))
+    }
+
+    /// Puts silence in the place of lost audio, so that the engine hears the words at their true
+    /// distance. False if so much was lost that a word may be gone: then the run has to end.
+    fn fill(&mut self, lost: Duration) -> bool {
+        let rate = u128::from(self.rate);
+        let frames = |time: Duration| (time.as_nanos() * rate / 1_000_000_000) as u64;
+        let second = u64::from(self.rate);
+        // Losses that begin within a second can hit the same words.
+        let near = self
+            .fills
+            .iter()
+            .filter(|fill| self.length - fill.at < second);
+        let near: u64 = near.map(|fill| fill.frames).sum();
+        let lost = frames(lost);
+        if lost == 0 {
+            return true;
+        }
+        if near + lost >= frames(SHORT_LOSS) {
+            return false;
+        }
+        let silence = [0.0; 256];
+        let mut left = lost as usize;
+        while left > 0 {
+            let count = left.min(silence.len());
+            self.resampler.push(&silence[..count], &mut self.samples);
+            left -= count;
+        }
+        self.fills.push_back(Fill {
+            at: self.length,
+            frames: lost,
+        });
+        self.length += lost;
+        true
+    }
+
+    /// Forgets the fills that no position can reach any more.
+    fn forget_fills(&mut self) {
+        let base = self.base as u64 * u64::from(self.rate) / u64::from(RATE);
+        while let Some(fill) = self.fills.front()
+            && fill.at + fill.frames <= base
+            && self.length - fill.at >= u64::from(self.rate)
+        {
+            self.filled += fill.frames;
+            self.fills.pop_front();
+        }
     }
 
     fn arrived(&self) -> usize {
@@ -703,7 +769,7 @@ impl Input {
         for batch in audio.batches.drain(..) {
             let (samples, rest) = waiting.split_at(batch.frames);
             waiting = rest;
-            if batch.after_gap || self.next_frame != Some(batch.frame) {
+            if self.next_frame != Some(batch.frame) || !self.fill(batch.lost) {
                 self.end_run(engine, link)?;
                 if let Some(from) = batch.left_out {
                     self.report(link, from, batch.frame, SpeechGap::QueueFull);
@@ -711,6 +777,7 @@ impl Input {
                 self.first_frame = batch.frame;
             }
             self.next_frame = Some(batch.frame + batch.frames as u64);
+            self.length += batch.frames as u64;
             self.resampler.push(samples, &mut self.samples);
         }
         audio.samples.clear();
@@ -749,6 +816,8 @@ impl Input {
         });
         self.resampler.reset();
         self.samples.clear();
+        self.fills.clear();
+        (self.length, self.filled) = (0, 0);
         (self.base, self.judged, self.settled) = (0, 0, 0);
         (self.loud, self.quiet, self.fresh) = (0, 0, true);
         Ok(())
@@ -800,6 +869,7 @@ impl Input {
         }
         self.samples.drain(..needed - self.base);
         self.base = needed;
+        self.forget_fills();
         Ok(())
     }
 
@@ -935,6 +1005,9 @@ impl Input {
     }
 
     fn report(&self, link: &Link, start_frame: u64, end_frame: u64, reason: SpeechGap) {
+        if start_frame == end_frame {
+            return; // only a fill, and capture reports what was lost there
+        }
         link.send(SpeechEvent::Gap {
             source: self.source,
             start_frame,

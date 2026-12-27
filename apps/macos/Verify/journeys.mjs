@@ -9,6 +9,7 @@ const SHOW = 'Show Suggestions';
 const SAMPLE_HEADER = 'Sample Data, Not Recording';
 const SAMPLE = 'Sample Data';
 const START = 'Start Meeting';
+const [SETTINGS_WINDOW, NOTE_WINDOW] = ['Turnlilt Settings', 'Meeting Note'];
 const NOTE = 'Open Note';
 const DISMISS = 'Dismiss';
 const SHARE_QUESTION = 'Show suggestions while you share your screen?';
@@ -70,7 +71,8 @@ const waitFor = (title) => ({ do: 'waitFor', title });
 const picture = (title) => ({ do: 'capture', title });
 const shortcut = (title) => ({ do: 'shortcut', title });
 const switchTo = (title) => ({ do: 'switchTo', title });
-const activate = { do: 'activate' };
+/** Whether this window is in front and has the keyboard. Nothing helps it there. */
+const inFront = (title) => ({ do: 'inFront', title });
 const closeSettings = { do: 'closeSettings' };
 const keyboard = (title) => ({ do: 'keyboard', title });
 
@@ -118,6 +120,7 @@ function checkInactive(t, { before, seen }) {
 }
 
 const hiddenThroughout = ({ samples }) => samples.every(({ state }) => !state.panel);
+const shownThroughout = ({ samples }) => samples.every(({ state }) => state.panel);
 
 /** Lets the app create a store, then plants SQL in it while the app is closed. */
 async function plantedStore(t, sql) {
@@ -519,7 +522,8 @@ export const JOURNEYS = {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
       await t.wait(7);
-      const live = await t.act(app, menu(NOTE), activate, { do: 'captureNote', title: 'live' });
+      const live = await t.act(app, menu(NOTE), inFront(NOTE_WINDOW), { do: 'captureNote', title: 'live' });
+      t.check('comes-forward', live.actions[1].reached, 'the note comes to the front and has the keyboard');
       const { note } = live.now;
       const shows = (texts) => TALK.every(({ text }) => texts.includes(text));
       t.check('speakers', ['You', 'Others'].every((name) => note?.texts.includes(name)), 'the note names both sides');
@@ -755,20 +759,22 @@ export const JOURNEYS = {
     unlocked: true,
     async run(t) {
       await t.whileOtherAppRuns(async () => {
-        // macOS does not bring Settings to the front for an accessibility press, so `activate` stands in for a click.
         const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
-          keyboard('here'), menu('End Sharing'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
-          switchTo('other'), menu(SETTINGS), activate, switchTo('call'), menu(SETTINGS), activate, closeSettings, keyboard('here'),
-          menu(HIDE), menu(SETTINGS), activate, closeSettings, keyboard('here'));
-        // The first `keyboard` that is not reached is the last action.
+          keyboard('here'), menu('End Sharing'), menu(SETTINGS), inFront(SETTINGS_WINDOW), closeSettings, keyboard('here'),
+          switchTo('other'), menu(SETTINGS), inFront(SETTINGS_WINDOW), switchTo('call'), menu(SETTINGS), inFront(SETTINGS_WINDOW), closeSettings, keyboard('here'),
+          menu(HIDE), menu(SETTINGS), inFront(SETTINGS_WINDOW), closeSettings, keyboard('here'));
+        // The first `keyboard` or `inFront` that is not reached is the last action.
         const reached = (index) => seen.actions[index]?.reached === true;
         t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
         t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
+        t.check('stays-in-call', seen.actions.filter((_, index) => [6, 7, 14, 15].includes(index)).every(({ inCall }) => inCall), 'Settings comes to the call and does not pull the user out of it');
+        t.check('comes-forward', reached(7), 'Settings comes to the front and has the keyboard when it opens');
         t.check('back-after-settings', reached(9), 'the call has the keyboard again after Settings');
-        t.check('stays-in-call', seen.actions.slice(14, 16).every(({ inCall }) => inCall), 'Settings comes to the call and does not pull the user out of it');
+        t.check('comes-forward-again', reached(12) && reached(15), 'so it does from another app, and when it is already open');
         t.check('back-to-last-app', reached(17), 'the call gets the keyboard, not the app from which Settings was opened');
         t.check('one-settings', Boolean(seen.after[15].settings) && !seen.after[16].settings, 'choosing Settings again uses the window that is open');
-        t.check('panel-stays', seen.after.slice(5, 18).every((state) => state.panel), 'the panel stays on the screen until Hide');
+        t.check('panel-stays', Boolean(seen.after[5].panel) && seen.actions.slice(6, 18).every(shownThroughout), 'the panel stays on the screen until Hide');
+        t.check('comes-forward-while-hidden', reached(20), 'Settings comes to the front when the panel is hidden');
         t.check('stays-hidden', seen.actions.slice(19).every(hiddenThroughout) && !seen.after[18].panel, 'closing Settings does not bring a hidden panel back');
         t.check('back-while-hidden', reached(22), 'the call has the keyboard again when the panel is hidden');
         await t.quit(seen.app);
@@ -822,6 +828,7 @@ export const FAULTS = {
   'note-only-now': { journey: 'transcript-kept', check: 'offered-later' },
   'unspoken-outage': { journey: 'transcript-gap', check: 'outage-told' },
   'unspoken-loss': { journey: 'transcript-gap', check: 'end-names-loss' },
+  'note-opens-behind': { journey: 'read-the-note', check: 'comes-forward' },
   'unnamed-speakers': { journey: 'read-the-note', check: 'speakers' },
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
   'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
@@ -843,6 +850,7 @@ export const FAULTS = {
   'setting-reveals': { journey: 'shortcut-change', check: 'stays-hidden' },
   'panel-hides-with-settings': { journey: 'focus-returns', check: 'panel-stays' },
   'settings-keep-keyboard': { journey: 'focus-returns', check: 'back-after-settings' },
+  'settings-open-behind': { journey: 'focus-returns', check: 'comes-forward' },
   'settings-stay-behind': { journey: 'focus-returns', check: 'stays-in-call' },
   'closing-reveals': { journey: 'focus-returns', check: 'stays-hidden' },
 };

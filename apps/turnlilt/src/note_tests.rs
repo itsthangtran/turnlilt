@@ -28,6 +28,7 @@ fn read(rows: &[Row]) -> Vec<String> {
         Content::Speaker { source, at } => format!("{} {}", clock(*at), speaker(*source)),
         Content::Speech { text, state } => format!("{state:?}: {}", text.as_str()),
         Content::Gap(gap) => gap_text(gap, &UTC),
+        Content::Unmarked(gaps) => unmarked_text(gaps.lost),
     };
     rows.iter().map(line).collect()
 }
@@ -92,6 +93,201 @@ fn gaps_stand_where_words_are_missing_and_the_speaker_is_named_again() {
         "Transcript incomplete from 10:09",
     ];
     assert_eq!(read(&of(&transcript, true)), expected);
+}
+
+/// A loss of audio, in milliseconds.
+fn lost(source: Source, at: i64, length: i64) -> Gap {
+    Gap {
+        start_ns: at * 1_000_000,
+        end: Some((0, (at + length) * 1_000_000)),
+        ..gap(source, 0, None, GapReason::AudioLost)
+    }
+}
+
+#[test]
+fn only_a_loss_that_can_cost_a_word_gets_a_line() {
+    let burst = |source, count: i64| (0..count).map(move |it| lost(source, 5000 + it * 120, 14));
+    type Lines = &'static [(Source, i64, i64)];
+    let failed = Gap {
+        reason: GapReason::EngineFailed,
+        ..lost(MIC, 5100, 60)
+    };
+    let table: [(&str, Vec<Gap>, Lines, i64); 15] = [
+        ("nothing", vec![], &[], 0),
+        ("one buffer", vec![lost(MIC, 5000, 14)], &[], 14),
+        ("just below", vec![lost(MIC, 5000, 99)], &[], 99),
+        (
+            "at the limit",
+            vec![lost(MIC, 5000, 100)],
+            &[(MIC, 5000, 100)],
+            0,
+        ),
+        (
+            "at the start",
+            vec![lost(MIC, 0, 14), lost(OTHERS, 0, 300)],
+            &[(OTHERS, 0, 300)],
+            14,
+        ),
+        (
+            "at the end",
+            vec![lost(MIC, 9700, 300), lost(OTHERS, 9986, 14)],
+            &[(MIC, 9700, 300)],
+            14,
+        ),
+        ("almost a burst", burst(MIC, 7).collect(), &[], 98),
+        ("a burst", burst(MIC, 8).collect(), &[(MIC, 5000, 112)], 0),
+        (
+            "a burst goes on",
+            burst(MIC, 20).collect(),
+            &[(MIC, 5000, 280)],
+            0,
+        ),
+        (
+            "near",
+            vec![lost(MIC, 5000, 50), lost(MIC, 5999, 50)],
+            &[(MIC, 5000, 100)],
+            0,
+        ),
+        (
+            "not near",
+            vec![lost(MIC, 5000, 50), lost(MIC, 6000, 50)],
+            &[],
+            100,
+        ),
+        (
+            "two sources never add up to a burst",
+            vec![lost(MIC, 5000, 60), lost(OTHERS, 5001, 60)],
+            &[],
+            61,
+        ),
+        (
+            "lost audio and lost words never add up to a burst",
+            vec![lost(MIC, 5000, 60), failed],
+            &[],
+            120,
+        ),
+        (
+            "a burst takes nothing from the other source",
+            vec![
+                lost(OTHERS, 4990, 14),
+                lost(MIC, 5000, 60),
+                lost(OTHERS, 5010, 14),
+                lost(MIC, 5100, 60),
+                lost(OTHERS, 5110, 14),
+            ],
+            &[(MIC, 5000, 120)],
+            42,
+        ),
+        (
+            "a short loss beside a long one",
+            vec![lost(MIC, 5000, 400), lost(MIC, 5500, 14)],
+            &[(MIC, 5000, 400)],
+            14,
+        ),
+    ];
+    for (name, gaps, lines, rest) in table {
+        let (marks, unmarked) = marks(&gaps);
+        let shown: Vec<_> = marks
+            .iter()
+            .map(|it| {
+                (
+                    it.gap.source,
+                    it.gap.start_ns / 1_000_000,
+                    it.lost_ns.unwrap() / 1_000_000,
+                )
+            })
+            .collect();
+        assert_eq!(
+            (shown.as_slice(), unmarked.lost.as_millis() as i64),
+            (lines, rest),
+            "{name}"
+        );
+        let mut before = 0;
+        for end in 0..=gaps.len() {
+            let shown = super::marks(&gaps[..end]).0.len();
+            assert!(
+                shown >= before,
+                "{name}: a line goes away while the meeting runs"
+            );
+            before = shown;
+        }
+    }
+}
+
+#[test]
+fn a_steady_loss_that_never_gets_a_line_becomes_a_warning() {
+    let steady = |source, count: i64| (0..count).map(move |it| lost(source, 5000 + it * 1000, 90));
+    let both = || {
+        let mut gaps: Vec<_> = steady(MIC, 11).chain(steady(OTHERS, 11)).collect();
+        gaps.sort_by_key(|it| it.start_ns);
+        gaps
+    };
+    for (name, gaps, total, warns) in [
+        ("just below a second", steady(MIC, 11).collect(), 990, false),
+        ("over a second", steady(MIC, 12).collect(), 1080, true),
+        ("an hour", steady(OTHERS, 3600).collect(), 324_000, true),
+        (
+            "two sources never add up, and shared time counts once",
+            both(),
+            990,
+            false,
+        ),
+    ] {
+        let (lines, unmarked) = marks(&gaps);
+        assert!(lines.is_empty(), "{name}");
+        let lost = Duration::from_millis(total);
+        assert_eq!(unmarked, Unmarked { lost, warns }, "{name}");
+        // The warning does not wait for the end of the meeting, or for words.
+        let said = !of(&view(1, Vec::new(), gaps), false).is_empty();
+        assert_eq!(said, warns, "{name}");
+    }
+}
+
+#[test]
+fn what_became_of_an_input_or_the_end_has_a_line_however_short() {
+    for reason in [
+        GapReason::InputLost,
+        GapReason::NotOpened,
+        GapReason::Incomplete,
+    ] {
+        let short = Gap {
+            reason,
+            ..lost(MIC, 5000, 14)
+        };
+        assert_eq!(marks(&[short]).0.len(), 1, "{reason:?}");
+    }
+    let goes_on = gap(MIC, 5, None, GapReason::AudioLost);
+    assert_eq!(
+        marks(&[goes_on]).0.len(),
+        1,
+        "nobody knows how long it gets"
+    );
+}
+
+#[test]
+fn short_losses_leave_the_talk_whole_and_are_told_once_at_its_end() {
+    let words = vec![
+        said(1, OTHERS, 4, "Thanks."),
+        said(2, OTHERS, 8, "That sounds good."),
+    ];
+    let gaps = vec![lost(MIC, 6000, 14), lost(OTHERS, 7500, 14)];
+    let transcript = view(1, words, gaps);
+    let live = [
+        "0:04 Others",
+        "Settled: Thanks.",
+        "Settled: That sounds good.",
+    ];
+    assert_eq!(read(&of(&transcript, false)), live);
+    let part = |started_at| Part {
+        started_at,
+        ended: true,
+        transcript: &transcript,
+    };
+    let saved = read(&rows(&[part(START), part(START + 3_600_000)]));
+    let total = "Short gaps aren’t marked above · under 1 s in all";
+    assert_eq!(saved, [&live[..], &live[..], &[total]].concat());
+    let quiet = view(1, Vec::new(), vec![lost(MIC, 6000, 14)]);
+    assert!(of(&quiet, true).is_empty(), "the note has no transcript");
 }
 
 #[test]

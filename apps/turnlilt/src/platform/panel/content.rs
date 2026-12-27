@@ -370,6 +370,13 @@ impl PanelView {
         self.ivars().hovered.get() || self.has_focus()
     }
 
+    /// Whether a button can get the keyboard focus.
+    pub fn set_focusable(&self, focusable: bool) {
+        for button in self.buttons() {
+            button.setRefusesFirstResponder(!focusable);
+        }
+    }
+
     fn has_focus(&self) -> bool {
         let mut buttons = self.buttons().into_iter();
         buttons.any(|button| button.ivars().focused.get())

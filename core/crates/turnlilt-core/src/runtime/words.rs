@@ -77,15 +77,15 @@ impl Words {
         words
     }
 
-    /// Takes the next accepted frames, which end at `end_ns`. `after_gap` as in [`Speech::feed`].
-    pub(super) fn feed(&mut self, source: Source, after_gap: bool, samples: &[f32], end_ns: i64) {
+    /// Takes the next accepted frames, which end at `end_ns`. `lost` as in [`Speech::feed`].
+    pub(super) fn feed(&mut self, source: Source, lost: Duration, samples: &[f32], end_ns: i64) {
         let generation = self.generation;
         if let Some(input) = self.inputs.iter_mut().find(|input| input.source == source) {
             let frame = input.fed;
             input.fed += samples.len() as u64;
             input.clock.mark(input.fed, end_ns);
             if let Some(speech) = &self.speech {
-                speech.feed(generation, source, frame, after_gap, samples);
+                speech.feed(generation, source, frame, lost, samples);
             }
         }
     }
@@ -177,15 +177,23 @@ impl Words {
                 end_frame,
                 reason,
             } => {
-                if let Some(input) = self.input(source) {
-                    let start = (start_frame, input.clock.start_ns(start_frame));
-                    let end = (end_frame, input.clock.end_ns(end_frame));
-                    let reason = match reason {
-                        SpeechGap::QueueFull => GapReason::QueueFull,
-                        SpeechGap::EngineFailed => GapReason::EngineFailed,
-                        SpeechGap::NoEngine => GapReason::NoEngine,
+                let reason = match reason {
+                    SpeechGap::QueueFull => GapReason::QueueFull,
+                    SpeechGap::EngineFailed => GapReason::EngineFailed,
+                    SpeechGap::NoEngine => GapReason::NoEngine,
+                };
+                // Lost audio is not missing words, so its time must not count as such.
+                let mut from = start_frame;
+                while from < end_frame {
+                    let loss = self.transcript.next_loss(source, from);
+                    let to = loss.map_or(end_frame, |loss| loss.min(end_frame));
+                    let Some(input) = self.input(source) else {
+                        return;
                     };
+                    let start = (from, input.clock.start_ns(from));
+                    let end = (to, input.clock.end_ns(to));
                     self.gap(source, start, Some(end), reason);
+                    from = to;
                 }
             }
             // Says nothing about words. The recorder shows it.

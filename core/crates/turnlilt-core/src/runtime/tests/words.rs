@@ -5,7 +5,9 @@ use super::super::words::Words;
 use super::*;
 use crate::notes::{self, SessionState};
 use crate::session::{Cutoff, Effect, EndReason, SWITCH_SPEECH_DEADLINE};
-use crate::speech::{SPEECH_DEADLINE, Speech, SpeechAnswer, SpeechEvent, SpeechSink, SpeechState};
+use crate::speech::{
+    SPEECH_DEADLINE, Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink, SpeechState,
+};
 use crate::transcript::{GapReason, TranscriptView};
 
 const MIC: Source = Source::Microphone;
@@ -15,8 +17,8 @@ const SYSTEM: Source = Source::SystemAudio;
 struct Heard {
     generation: Generation,
     sink: Option<SpeechSink>,
-    /// Source, first frame, frames and whether something was dropped before them.
-    fed: Vec<(Source, u64, u64, bool)>,
+    /// Source, first frame, frames and how much was lost before them.
+    fed: Vec<(Source, u64, u64, Duration)>,
     /// Inputs that ended while the meeting went on.
     ended: Vec<Cutoff>,
     stop: Option<(Vec<Cutoff>, Duration)>,
@@ -127,8 +129,15 @@ impl Speech for Engine {
         });
     }
 
-    fn feed(&self, generation: Generation, source: Source, frame: u64, gap: bool, audio: &[f32]) {
-        let fed = (source, frame, audio.len() as u64, gap);
+    fn feed(
+        &self,
+        generation: Generation,
+        source: Source,
+        frame: u64,
+        lost: Duration,
+        audio: &[f32],
+    ) {
+        let fed = (source, frame, audio.len() as u64, lost);
         self.with(generation, |heard| heard.fed.push(fed));
     }
 
@@ -516,7 +525,7 @@ fn dropped_audio_and_a_lost_input_show_as_gaps_and_the_engine_learns_them() {
             frames: accepted,
         };
         assert_eq!(heard.ended, [lost]);
-        assert!(heard.fed.iter().any(|(.., after_gap)| *after_gap));
+        assert!(heard.fed.iter().any(|(.., lost)| *lost > SECOND));
     });
     engine.busy.store(false, Ordering::SeqCst);
     assert_eq!(rig.stop().0, OutcomeKind::Saved);
@@ -782,4 +791,81 @@ fn live_words_show_at_most_four_times_a_second() {
     assert_eq!(shown(&rig.core.state()), [(1, "a".to_owned(), false)]);
     rig.advance(MS);
     rig.until("b", |s| shown(s) == [(1, "b".to_owned(), false)]);
+}
+
+#[test]
+fn a_short_loss_keeps_its_gap_and_a_segment_can_span_it() {
+    let profile = TempDir::new().unwrap();
+    let (rig, engine) = listening(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    rig.play(&[MIC], SECOND);
+    // One buffer is lost.
+    lock(&rig.device(MIC)).next += RATE * 14 / 1000;
+    rig.advance(14 * MS);
+    rig.play(&[MIC], SECOND);
+    engine.open(1, MIC, 1, 0);
+    engine.text(1, (MIC, 1, 1), 2 * RATE, "một câu", true);
+    engine.busy.store(false, Ordering::SeqCst);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    let lost = engine.with(Generation(1), |heard| {
+        let lost = heard.fed.iter().filter(|fed| !fed.3.is_zero());
+        lost.map(|fed| (fed.1, fed.3)).collect::<Vec<_>>()
+    });
+    let [(frame, lost)] = lost[..] else {
+        panic!("{lost:?}")
+    };
+    assert_eq!(frame, RATE);
+    assert_close(lost, 14 * MS);
+    let outcome = rig.core.state().meeting.outcome.clone().unwrap();
+    assert_close(outcome.missing[0].length, 14 * MS);
+    let note = rig.core.note(&outcome.saved.note).unwrap();
+    let view = &note.transcripts[0];
+    let [gap] = view.gaps[..] else {
+        panic!("{view:?}")
+    };
+    assert_eq!((gap.reason, gap.start_frame), (GapReason::AudioLost, RATE));
+    let segment = &view.segments[0];
+    let length = Duration::from_nanos((segment.end_ns - segment.start_ns).cast_unsigned());
+    assert_close(length, 2 * SECOND + 14 * MS);
+    drop(rig);
+    // The kept file has what was accepted, without the silence.
+    assert_eq!(kept(&profile, "mic").len() as u64, 2 * RATE);
+}
+
+#[test]
+fn lost_audio_inside_an_outage_does_not_count_as_missing_words() {
+    let profile = TempDir::new().unwrap();
+    let (rig, engine) = listening(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    let ms = RATE / 1000;
+    rig.play(&[MIC], SECOND);
+    lock(&rig.device(MIC)).next += 80 * ms;
+    rig.advance(80 * MS);
+    rig.play(&[MIC], SECOND);
+    // Less than a second of words, but more than a second passed.
+    let (from, to) = (RATE - 480 * ms, RATE + 464 * ms);
+    engine.open(1, MIC, 1, 0);
+    engine.text(1, (MIC, 1, 1), from, "một câu", true);
+    engine.say(
+        1,
+        SpeechEvent::Gap {
+            source: MIC,
+            start_frame: from,
+            end_frame: to,
+            reason: SpeechGap::EngineFailed,
+        },
+    );
+    engine.open(1, MIC, 2, to);
+    engine.text(1, (MIC, 2, 1), 2 * RATE, "câu sau", true);
+    engine.busy.store(false, Ordering::SeqCst);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    let note = rig.core.state().meeting.outcome.clone().unwrap().saved.note;
+    let view = &rig.core.note(&note).unwrap().transcripts[0];
+    let words = view.gaps.iter().filter(|gap| gap.reason.is_speech());
+    let lengths: Vec<_> = words
+        .map(|gap| (gap.end.unwrap().1 - gap.start_ns) / 1_000_000)
+        .collect();
+    assert_eq!(lengths, [480, 464]);
 }
