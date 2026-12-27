@@ -37,9 +37,12 @@ const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'scripts/check-app-depend
 
 const ALL_FAULTS = { ...SUITE_FAULTS, ...FAULTS };
 
-// How `faults` builds, also without a fault. Only `run` proves the app as it ships. The optimization
-// stays, because some faults show only with it.
+// How `faults` builds, also without a fault. Only `run` proves the app as it ships.
 const LIGHT_BUILD = { CARGO_INCREMENTAL: '1', CARGO_PROFILE_RELEASE_INCREMENTAL: 'true', CARGO_PROFILE_RELEASE_LTO: 'off' };
+
+/** The disposable copy of the source that `faults` patches, and its products. */
+const COPY = path.join(SESSION, 'source');
+const COPY_TARGET = path.join(ROOT, 'target/verify');
 
 const STORE = 'turnlilt.sqlite3';
 
@@ -134,7 +137,9 @@ async function runSuite(id, root, evidence, extraEnv, clean) {
   const startedAt = Date.now();
   if (clean) await removeProducts(root, extraEnv);
   if (id === 'build') fs.rmSync(path.join(root, APP, '.build'), { recursive: true, force: true });
-  const code = await logged(name.includes('/') ? path.join(root, name) : name, args, file, { ...CI_ENV, ...extraEnv }, root);
+  // The fault in the ring shows only with every optimization of a release.
+  const light = root === COPY && id !== 'ring-memory' ? LIGHT_BUILD : {};
+  const code = await logged(name.includes('/') ? path.join(root, name) : name, args, file, { ...CI_ENV, ...light, ...extraEnv }, root);
   const result = judge(id, code, fs.readFileSync(file, 'utf8'));
   const counts = result.passed === undefined ? ''
     : ` (${result.passed} passed, ${result.failed} failed, ${result.skipped} skipped)`;
@@ -177,9 +182,6 @@ async function buildApps(identity, evidence) {
   return result;
 }
 
-const COPY = path.join(SESSION, 'source');
-const COPY_TARGET = path.join(ROOT, 'target/verify');
-
 /** Makes the disposable copy equal to the source, whatever the last fault left. Returns the environment to build it in. */
 function prepareCopy(identity) {
   restoreCopy(ROOT, sourceFiles(), COPY);
@@ -188,7 +190,7 @@ function prepareCopy(identity) {
   // The tests leave files in the temporary directory if they are stopped, so that goes with the session too.
   const tmp = path.join(SESSION, 'tmp');
   fs.mkdirSync(tmp, { recursive: true });
-  return { ...LIGHT_BUILD, TURNLILT_SIGN_IDENTITY: identity, CARGO_TARGET_DIR: COPY_TARGET, TMPDIR: `${tmp}/` };
+  return { TURNLILT_SIGN_IDENTITY: identity, CARGO_TARGET_DIR: COPY_TARGET, TMPDIR: `${tmp}/` };
 }
 
 function patchCopy(patch) {
@@ -199,7 +201,7 @@ function patchCopy(patch) {
 
 /** Builds the copy and returns its app. */
 async function buildCopy(name, buildEnv, log) {
-  await build(name, path.join(COPY, APP, 'scripts/build.sh'), [], log, buildEnv);
+  await build(name, path.join(COPY, APP, 'scripts/build.sh'), [], log, { ...LIGHT_BUILD, ...buildEnv });
   const app = path.join(SESSION, 'apps', name, 'Turnlilt.app');
   fs.mkdirSync(path.dirname(app), { recursive: true });
   fs.renameSync(path.join(COPY, APP, '.build/Turnlilt.app'), app);
