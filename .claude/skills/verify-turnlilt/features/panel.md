@@ -70,6 +70,7 @@ Preconditions: the baseline in the [index](README.md).
 - `focus` sends letters to whichever window of the call has the keyboard. They are not real key presses, which need a
   permission that Turnlilt Verify does not have.
 - Return and Escape in the warning are pressed in an app test only.
+- An app test proves that Hide and Stop stay away with **Keyboard navigation** on. A journey cannot turn that on for one app.
 - A move is made through the Accessibility API, not with a mouse. A press is not a mouse click.
 - Not covered: a real screen share, unplugging a display, a camera display, VoiceOver itself, Full Keyboard Access, and
   Increase Contrast, Reduce Motion and Reduce Transparency switched on in the system.

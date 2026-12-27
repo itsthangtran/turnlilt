@@ -13,11 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, msg_send};
+use objc2::runtime::{AnyObject, Bool, Imp, Sel};
+use objc2::{ClassType, MainThreadMarker, ffi, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSMenuDelegate, NSMenuDidBeginTrackingNotification,
-    NSMenuDidEndTrackingNotification, NSView, NSWindow,
+    NSMenuDidEndTrackingNotification, NSPanel, NSView, NSWindow,
 };
 use objc2_foundation::{
     NSArray, NSDate, NSDistributedNotificationCenter, NSNotificationCenter, NSPoint, NSRunLoop,
@@ -33,10 +33,14 @@ use turnlilt_app::reply::Content;
 use turnlilt_app::sample;
 use turnlilt_core::{Core, Presentation};
 
-const TESTS: [(&str, fn()); 8] = [
+const TESTS: [(&str, fn()); 9] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
+    ),
+    (
+        "only_the_user_focuses_a_button_of_the_panel",
+        only_the_user_focuses_a_button_of_the_panel,
     ),
     (
         "the_first_click_counts_and_the_text_does_not_stop_a_drag",
@@ -192,6 +196,85 @@ fn the_panel_says_and_does_what_the_state_allows() {
     let children = self::children(&view);
     assert_eq!(names(&children, "AXButton"), ["Hide Suggestions"]);
     assert!(!window.isVisible(), "a reply never reveals the panel");
+}
+
+/// With "Keyboard navigation" on, buttons can take the focus, and AppKit gives it to the first one
+/// that accepts it when a window appears. No process can turn that on for itself alone, so this test
+/// does both in place of AppKit.
+fn only_the_user_focuses_a_button_of_the_panel() {
+    static IS_ON: AtomicBool = AtomicBool::new(true);
+    type Getter = extern "C-unwind" fn(&NSView, Sel) -> Bool;
+    type Action = extern "C-unwind" fn(&NSWindow, Sel);
+    extern "C-unwind" fn can_become_key_view(view: &NSView, _: Sel) -> Bool {
+        let shown = !view.isHiddenOrHasHiddenAncestor();
+        Bool::new(IS_ON.load(Ordering::Relaxed) && view.acceptsFirstResponder() && shown)
+    }
+    extern "C-unwind" fn order_front(window: &NSWindow, _: Sel) {
+        // SAFETY: the same method of the superclass.
+        unsafe {
+            let () = msg_send![super(window, NSPanel::class()), orderFrontRegardless];
+        }
+        if IS_ON.load(Ordering::Relaxed) {
+            window.selectNextKeyView(None);
+        }
+    }
+
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    let window = panel.window();
+    window.setAlphaValue(0.0); // nobody sees this test
+    let [first, ..] = sample::replies();
+    let reply = Content::from(first);
+    panel.show(reply.clone());
+    let hide = children(&window.contentView().unwrap())
+        .into_iter()
+        .find(|child| text(child, "label") == "Hide Suggestions")
+        .unwrap();
+    // SAFETY: the functions have the signatures of the methods that they override.
+    let added = unsafe {
+        let getter = std::mem::transmute::<Getter, Imp>(can_become_key_view);
+        let action = std::mem::transmute::<Action, Imp>(order_front);
+        let (button, panel) = (hide.class(), AnyObject::class(window));
+        [
+            ffi::class_addMethod(
+                ptr::from_ref(button).cast_mut(),
+                sel!(canBecomeKeyView),
+                getter,
+                c"B@:".as_ptr(),
+            ),
+            ffi::class_addMethod(
+                ptr::from_ref(panel).cast_mut(),
+                sel!(orderFrontRegardless),
+                action,
+                c"v@:".as_ptr(),
+            ),
+        ]
+    };
+    assert!(added.iter().all(|added| added.as_bool()));
+    let hide = hide.downcast::<NSView>().unwrap();
+
+    for appearance in 1..=2 {
+        panel.render(Presentation::Visible, reply.clone(), appearance);
+        assert!(window.isVisible());
+        assert!(!panel.has_attention(), "appearance {appearance}");
+        assert_eq!(hide.alphaValue(), 0.0);
+        window.selectNextKeyView(None);
+        assert!(panel.has_attention(), "the user reaches Hide");
+        panel.render(Presentation::HiddenByUser, reply.clone(), appearance);
+        assert!(!window.isVisible() && !panel.has_attention());
+    }
+    let saved = Content {
+        context: "Saved".to_owned(),
+        icon: Some(Icon::Done),
+        sentences: Vec::new(),
+        controls: Controls::Outcome,
+        microphone: false,
+    };
+    panel.render(Presentation::Visible, saved, 3);
+    assert!(!panel.has_attention(), "Saved leaves by itself");
+    window.selectNextKeyView(None);
+    assert!(panel.has_attention(), "and waits for a user on Dismiss");
+    IS_ON.store(false, Ordering::Relaxed);
 }
 
 fn the_first_click_counts_and_the_text_does_not_stop_a_drag() {

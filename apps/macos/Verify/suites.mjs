@@ -91,6 +91,7 @@ export const SUITE_FAULTS = {
   'no-app-tests': { suite: 'app', check: 'tests-ran' },
   'lint-in-app': { suite: 'app-lint', check: 'command-succeeded' },
   'real-inputs-by-default': { suite: 'app', check: 'none-failed' },
+  'panel-focuses-itself': { suite: 'app', check: 'none-failed' },
   'layout-unheard': { suite: 'app', check: 'none-failed' },
   'network-status-in-app': { suite: 'app-gate', check: 'command-succeeded' },
   'network-call-in-app': { suite: 'app-program', check: 'command-succeeded' },
