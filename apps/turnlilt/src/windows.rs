@@ -84,12 +84,12 @@ pub fn open(ui: &mut Ui, tx: &mut Tx, id: WindowId) {
     }
     let window = id.window(ui);
     // Closed without `on_close` when it could not open.
-    if window.as_ref().is_some_and(|window| !window.is_closed()) {
-        // Rune refuses to open it a second time, and does not bring it to the front then.
-        tx.focus_window(id.key());
-    } else {
+    if window.as_ref().is_none_or(WindowHandle::is_closed) {
         *window = Some(tx.open_shared_window(id.spec()));
     }
+    // Rune opens the window first. A new one would stay behind the app in front without this,
+    // because Rune does not activate the app for it.
+    tx.focus_window(id.key());
 }
 
 #[cfg(test)]

@@ -46,7 +46,7 @@ function testPatches(report) {
 /** Start Meeting in an ordinary launch would record whoever is near the Mac. */
 function testMicrophone(report) {
   const start = { do: 'menu', title: 'Start Meeting' };
-  report('Start in an ordinary launch is refused', opensMicrophone(false, [{ do: 'activate' }, start]));
+  report('Start in an ordinary launch is refused', opensMicrophone(false, [{ do: 'inFront' }, start]));
   report('Start in the sample meeting is allowed', !opensMicrophone(true, [start]));
   report('other items of an ordinary launch are allowed', !opensMicrophone(false, [{ do: 'menu', title: 'Open Note' }]));
 }

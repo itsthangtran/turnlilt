@@ -292,15 +292,6 @@ struct Step: Sendable {
         } ?? false
     }
 
-    /// An accessibility press is not a real click, so macOS can refuse to activate Turnlilt for it.
-    private func windowInFront(_ app: TurnliltApp, _ desk: TypingDesk?) throws {
-        // It has to last, because macOS can pick another app at the end of a change of Space.
-        // Only the focus step has a call that could still have the keyboard.
-        guard lasting(1, { app.isActive && !(desk.map { desk in onMain { desk.hasKeyboard } } ?? false) }) else {
-            throw StepError.environment("macOS did not let Turnlilt come to the front")
-        }
-    }
-
     private func act(_ app: TurnliltApp, _ result: inout StepResult, _ desk: TypingDesk? = nil) throws {
         result.display = firstDisplay()
         result.before = try app.settle().samples.last?.state
@@ -316,12 +307,9 @@ struct Step: Sendable {
             case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)
             case "answer": try app.answerWarning(title)
             case "closeSettings": try app.closeSettings()
-            case "activate":
-                try app.activate()
-                // At the end of a change of Space macOS can pick another app. The user then clicks the window.
-                _ = try app.settle()
-                if !app.isActive { try app.activate() }
-                try windowInFront(app, desk)
+            case "inFront": // `title` is the one of the window
+                // It has to last, because macOS can pick another app at the end of a change of Space.
+                done.reached = lasting(1) { (try? app.hasKeyboard(title)) ?? false }
             case "switchTo": // `title` is `call` or `other`
                 guard let desk else { throw StepError.environment("only the focus step has a call") }
                 if title == "call" {
