@@ -114,7 +114,7 @@ function testCiCommands(report, root) {
     ['another value in the environment', true, ['CARGO_INCREMENTAL: "0"', 'CARGO_INCREMENTAL: "1"']],
     ['a new variable in the environment', true, ['\nenv:\n', '\nenv:\n  RUSTFLAGS: -Dwarnings\n']],
     ['another shell', true, ['shell: bash', 'shell: sh']],
-    ['an environment for the Mac job', true, ['    runs-on: macos-15\n', '    runs-on: macos-15\n    env:\n      SDKROOT: x\n']],
+    ['an environment for the Mac job', true, ['    runs-on: macos-26\n', '    runs-on: macos-26\n    env:\n      SDKROOT: x\n']],
     ['a new step with cargo run', true, step('run: cargo run -p turnlilt-app')],
     ['a new step with node', true, step('run: node scripts/check.mjs')],
     ['a new step with swift build', true, step('run: swift build --package-path apps/other')],

@@ -45,7 +45,7 @@ if [ "$part" != build ] && pgrep -x Turnlilt >/dev/null; then
   exit 2
 fi
 
-export MACOSX_DEPLOYMENT_TARGET=15.0
+export MACOSX_DEPLOYMENT_TARGET=26.0
 cargo build --locked --release --manifest-path "$root/Cargo.toml" \
   -p turnlilt-capture-macos --features device-session --bin device-session
 rm -rf "$work"

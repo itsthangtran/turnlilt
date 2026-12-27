@@ -122,7 +122,7 @@ Record each of them as **not run** until someone checks it on a real Mac.
 
 ### Hosted macOS jobs
 
-For a change to documents only, these two jobs do not run and the gate does not ask for them. For every other change it reads both itself, because GitHub sometimes gives `Core (macos-15)` or `Mac build and tests` no runner:
+For a change to documents only, these two jobs do not run and the gate does not ask for them. For every other change it reads both itself, because GitHub sometimes gives `Core (macos-26)` or `Mac build and tests` no runner:
 
 | Job at the head commit | Merge |
 | --- | --- |

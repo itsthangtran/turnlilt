@@ -318,7 +318,7 @@ No test covers two small paths, because both need the real menu bar: the line ab
 | **T3** | The runtime feeds speech, applies the 10 s deadline and stores the events | P2, P4, T2, T4 |
 | **T4** | `Speech` and its events in the core, `turnlilt-speech` with its helper process, pinned models, network check | T1 |
 | **T5** | The transcript in the main window, live and reopened, with and without kept audio | P5, T3, T4, and the Rune app past its S01 journeys |
-| **T6** | Consented voices, real accents and macOS 15, then the final choice | T5, speakers, devices |
+| **T6** | Consented voices, real accents and macOS 26, then the final choice | T5, speakers, devices |
 
 P2 to P5 are the pull requests of [S02](phase-01-native-meeting.md). T3 also needs the second deadline in the session model, because the model has one drain deadline today.
 
@@ -326,6 +326,6 @@ P2 to P5 are the pull requests of [S02](phase-01-native-meeting.md). T3 also nee
 
 - Every timing limit on any Mac other than one M1 Max, and with a call and other apps running.
 - Real voices, real accents, real mixed speech, overlapping speakers in one source, and echo of the call in the microphone.
-- macOS 15, and a Mac with 8 GB.
+- macOS 26, and a Mac with 8 GB.
 - Meetings longer than 85 s, heat and battery use.
 - The timing of the Rust worker, and a load that takes longer than 6.5 s.

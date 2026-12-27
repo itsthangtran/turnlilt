@@ -292,13 +292,9 @@ struct TurnliltApp {
         })
     }
 
-    /// Call this while the menu is closed. Some macOS versions give the menu bar item a window of
-    /// its own, which is left out by its level and height.
+    /// Call this while the menu is closed.
     func windows() -> [Window] {
-        onScreen().compactMap {
-            let window = Window(layer: $0[kCGWindowLayer] as? Int ?? 0, box: box($0))
-            return window.layer == Int(CGWindowLevelForKey(.statusWindow)) && window.box.height <= 40 ? nil : window
-        }
+        onScreen().map { Window(layer: $0[kCGWindowLayer] as? Int ?? 0, box: box($0)) }
     }
 
     func windowTitles() throws -> [String] {
