@@ -2,7 +2,7 @@
 
 Turnlilt is a proposed macOS meeting prompter for people working in English as a second language. It follows a conversation and suggests a response the participant can say aloud. The transcript supports evidence and review, not the main live interface.
 
-**Status:** The app records a meeting and turns it into text on this Mac. The note shows the transcript while people speak and after a restart. It has the live panel, but no suggestions yet. Recording real people has not been tested. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer.
+**Status:** The app records a meeting and turns it into text on this Mac. The note shows the transcript while people speak and after a restart. The live panel shows what others in the call say as English captions. Vietnamese under them works only in the sample meeting so far, and there are no suggestions yet. Recording real people has not been tested. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer.
 
 ## Build the menu app
 
@@ -17,13 +17,13 @@ open -n apps/turnlilt/.build/Turnlilt.app --args --profile "$profile" --real-inp
 
 The menu bar shows **Turnlilt**. **Start Meeting** records your microphone and the sound of this Mac until you choose **Stop Meeting**. macOS asks for access to each the first time. A launch with `--profile` cannot record without `--real-inputs`. **Open Note** shows the transcript. Sound becomes text on this Mac, and nothing is sent anywhere. The text stays in the profile. The sound is not kept unless you turn on Keep Audio in Settings.
 
-To try the app without recording anyone, quit and open the sample meeting. It has made-up sound, words and replies, opens no microphone and needs a separate profile:
+To try the app without recording anyone, quit and open the sample meeting. It has made-up sound, words and translations, opens no microphone and needs a separate profile:
 
 ```sh
 open -n apps/turnlilt/.build/Turnlilt.app --args --profile "$profile" --sample-meeting
 ```
 
-Choose **Turnlilt > Sample Data > Next Reply** to change the reply, or **Break Transcript** to see what happens without a speech engine. Drag the panel, quit, and repeat the command with the same profile. The panel should return to the same place. Control-Shift-Command-H hides it from any app, and **Turnlilt > Show Suggestions** brings it back. Change the shortcut in Settings.
+The panel shows each line of the call in English while it is said, and then its Vietnamese. Point at the panel to change the text size, the opacity or **Show Vietnamese**, which are in Settings too. Choose **Turnlilt > Sample Data > Break Translation** to see captions without Vietnamese, or **Break Transcript** to see what happens without a speech engine. Drag the panel, quit, and repeat the command with the same profile. The panel should return to the same place. Control-Shift-Command-H hides it from any app, and **Turnlilt > Show Captions** brings it back. Change the shortcut in Settings.
 
 When this version opens a profile from an earlier one, it keeps a copy of the old data beside the new data, in a file such as `turnlilt.sqlite3.v2-backup`, named after the old version. An older profile gets one copy for each version it passes. It never replaces an existing file. If the name is taken, a number follows it, as in `turnlilt.sqlite3.v1-backup-2`.
 
