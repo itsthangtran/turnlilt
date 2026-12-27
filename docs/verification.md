@@ -87,7 +87,19 @@ Use synthetic code and documents with distinct markers for allowed spans, denied
 
 ## Merge verdict
 
-The verifying session runs `apps/macos/scripts/verify.sh run` at the pull request's head commit, then records the result with the `verdict` command of `scripts/merge-gate.mjs`. Its `merge` command accepts only that commit, with unchanged evidence and green required checks. Run the script from an up-to-date `main` checkout, with the pull request's worktree as the current directory. Use it instead of the GitHub merge button. Its `--help` explains the options, the first setup and what the status does not prove.
+What a pull request needs depends on its changed files. `scripts/merge-gate.mjs` decides that, and its `risk` command prints it:
+
+| Risk | Files | Needed before a merge |
+| --- | --- | --- |
+| High | Every file that the next two rows do not name. That includes a new file or folder, capture, sessions, the store, the runtime, speech, permissions, the panel, build scripts, dependencies, the harness, the gate, workflows and this document. | A separate session checks the exact commit: a complete `apps/macos/scripts/verify.sh run`, and every planted fault of what the change touches. For files that the app journeys cannot observe, it reviews the change instead. All CI jobs are green. |
+| Normal | The files listed one by one under `NORMAL` in the gate. They hold only texts, colors and layout. | A clean `verify.sh run` with at least the journeys that the list names for each file. All CI jobs are green, and a hosted macOS job without a runner needs a complete run. The author may record the verdict. |
+| Documents | `docs/` without this document, `plans/` and `README.md`. | The repository rules pass in CI. The other CI jobs do nothing for such a change. The author may record the verdict with `--no-app-change`. |
+
+One file of a higher risk decides for the whole pull request. When unsure, leave a file out of `NORMAL`: it is then high. The self-test of the gate fails when a listed file is gone, calls a system function or names an unknown journey, and when a new file or folder is not high.
+
+**Before a hand-over to the owner, and at the end of a milestone,** a separate session runs all journeys and all planted faults on the final commit, whatever the risk of the last changes was. Nothing may be merged between that check and the hand-over.
+
+Record the result with the gate's `verdict` command. Its `merge` command accepts only that commit, with unchanged evidence and green required checks. The public status names the risk. Run the script from an up-to-date `main` checkout, with the pull request's worktree as the current directory. Use it instead of the GitHub merge button. Its `--help` explains the options and what the status does not prove.
 
 ### Runs in a macOS guest
 
@@ -110,19 +122,19 @@ Record each of them as **not run** until someone checks it on a real Mac.
 
 ### Hosted macOS jobs
 
-GitHub sometimes gives `Core (macos-15)` or `Mac build and tests` no runner. The gate reads both jobs itself:
+For a change to documents only, these two jobs do not run and the gate does not ask for them. For every other change it reads both itself, because GitHub sometimes gives `Core (macos-15)` or `Mac build and tests` no runner:
 
 | Job at the head commit | Merge |
 | --- | --- |
 | Succeeded | Allowed |
-| Queued, or cancelled without a runner | Allowed only with passing core tests, app tests and app build in a version 3 manifest, or when a `--no-app-change` verdict covers only files the jobs do not use |
+| Queued, or cancelled without a runner | Allowed only with the version 3 manifest of a complete run, which repeats the build and the tests |
 | Running | Wait |
 | Failed, timed out, or cancelled on a runner | Refused |
-| Missing | Refused |
+| Missing or skipped | Refused |
 
 A later attempt without a runner does not hide an earlier failure. If the newest result of a job in the pull request's earlier runs is a failure, local results cannot excuse it at the head commit, even after a rebase or a force-push: it needs a hosted success. While the newest result on `main` is a failure, only a fix merges, with the check ID `fixes-main` and both jobs green. All other required checks must be green in every case.
 
-GitHub does not require these two jobs itself, so only the gate enforces this table. A complete `verify.sh run` writes the version 3 manifest. The gate refuses that manifest unless every suite that `apps/macos/Verify/suites.json` lists at the head commit passed, and every suite of the kind `test` ran tests. It prints each difference from the list on `main` and requires `checks-changed` for it. Only that review notices tests that are listed with the kind `command`.
+GitHub does not require these two jobs itself, so only the gate enforces this table. A complete `verify.sh run` writes the version 3 manifest. The gate refuses that manifest unless every suite that `apps/macos/Verify/suites.json` lists at the head commit passed, and every suite of the kind `test` ran tests. A change to that list needs `checks-changed`. Only that review notices a removed suite, or tests that are listed with the kind `command`.
 
 After a merge, run `node scripts/merge-gate.mjs rerun-main` to retry a job on `main` that got no runner. The M1 exit needs both hosted macOS jobs green on the final commit. Local results do not replace that run.
 
