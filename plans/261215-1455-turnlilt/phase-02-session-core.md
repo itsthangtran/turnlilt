@@ -40,7 +40,16 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 | D | Shortcut, input and sentence in the same panel | UX-30. Starts after the owner's own try and a rule for thoughts without a subject |
 
 - **Limits, fixed before measuring:** Vietnamese within 2.0 s after the end of the sentence for 95% of sentences, with speech from both sides and the app's other work running. Speech finals and saving no slower than their M1 limits. If memory pressure turns yellow with nothing else open, stop and decide again.
-- **Reached on 2026-12-28, below the limit of 95%.** 114 sentences of fluent synthetic speech with a second speaker, through the real speech engine. The caption rules were then run over its recorded texts, with translation times of the real translator while it worked beside the engine (median 0.51 s, p95 0.72 s). Times are from the spoken end of a sentence to its Vietnamese on screen.
+- **Reached on 2026-12-28: 89%. The limit of 95% is not met and stays.** The owner decides after using it. 114 sentences of fluent synthetic speech with a second speaker went through the real core, speech engine, translator and captions, without a window: `experiments/s04-captions/make-call.mjs` and the example `caption_times` of the app. Times are from the spoken end of a sentence to its published Vietnamese, one run each.
+
+  | Engine gives a text every | Median / p95 / most | Within 2 s | Never |
+  | --- | --- | --- | --- |
+  | 1 s | 1.61 / 2.91 / 8.17 s | 75% | 1 |
+  | **0.5 s** | 1.51 / 2.78 / 6.41 s | **89%** | 1 |
+
+  The missing one had joined the sentence before it when a wrong word linked the two. No sentence showed for less than 1 s. Of the late ones, many are sentences that the engine writes with a comma at the end or that a segment cuts in two.
+
+  The rule was chosen before that, by running each rule over the recorded texts of the engine with the times of the real translator:
 
   | A sentence is finished when | Engine gives a text every | Median / p95 | Within 2 s |
   | --- | --- | --- | --- |
@@ -50,7 +59,7 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
   | words follow in one text | 0.5 s after 5 s of a segment | 1.52 / 2.87 s | 86% |
   | words follow in one text | 0.5 s | 1.48 / 2.87 s | 90% |
 
-  The built rule translated 8 of 126 sentences from words that the final text did not keep in the same segment, against 8 of 122 when two texts must agree. Most are sentences that a segment cut in two. No number or negation changed its meaning. One common word was a wrong name at first. The rest of the delay is speech that the engine writes with a comma where the sentence ends. The text interval belongs to the speech crate and changes separately.
+  The built rule translated 8 of 126 sentences from words that the final text did not keep in the same segment, against 8 of 122 when two texts must agree. Most are sentences that a segment cut in two. No number or negation changed its meaning. One common word was a wrong name at first.
 - **Order:** A, B and C run in parallel, C against sample captions. D follows. A and B are high risk under the [verification guide](../../docs/verification.md).
 - **Not in S04:** Folder terms, stored translations, translating the participant, spoken output, remote models.
 - **Unverified until the owner tries it:** real voices, real calls, and whether reading helps him while he listens.
