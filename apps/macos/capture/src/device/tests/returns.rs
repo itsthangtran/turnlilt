@@ -287,7 +287,7 @@ fn a_microphone_that_fails_every_time_ends_after_twelve_attempts() {
 #[test]
 fn a_lost_device_is_released_before_the_pause() {
     let mac = Fake::new();
-    let (mut microphone, _opened) = recording(&mac);
+    let (mut microphone, mut opened) = recording(&mac);
     mac.set(|mac| mac.format.rate = 24_000.0);
     mac.notify(RATE_CHANGED);
     assert!(reopened(&mut microphone, clock::now(), 2));
@@ -300,9 +300,59 @@ fn a_lost_device_is_released_before_the_pause() {
     let now = clock::now();
     assert_eq!(microphone.ended_at(now), None);
     assert_eq!(microphone.away(), Some(EndCause::RateChanged));
-    assert_eq!(microphone.ended_at(now + 1), None);
-    assert_eq!(mac.take_calls(), MICROPHONE_CLOSE);
+    let mut stopped = false;
+    for step in 1..=9 {
+        assert_eq!(microphone.ended_at(now + step * SECOND / 50), None);
+        stopped |= count(&mac.take_calls(), "stop") > 0;
+        // The device calls back until it is stopped.
+        if !stopped {
+            play(&mac, 0.9, 480 * step);
+        }
+    }
+    let loud = |(_, samples): &(_, Vec<f32>)| samples.iter().any(|s| *s > 0.7);
+    assert!(!hear(&mut opened).iter().any(loud), "sound at a wrong rate");
     assert!(reopened(&mut microphone, now + SECOND, 2));
+}
+
+#[test]
+fn the_first_sound_after_a_long_absence_does_not_forgive_the_attempts() {
+    let mac = Fake::new();
+    let (mut microphone, _opened) = recording(&mac);
+    mac.set(|mac| (mac.alive, mac.connected) = (false, false));
+    mac.notify(ALIVE);
+    let start = clock::now();
+    assert!(!reopened(&mut microphone, start, 200));
+    mac.set(|mac| (mac.alive, mac.connected) = (true, true));
+    assert!(reopened(&mut microphone, start + 200 * SECOND, 2));
+    play(&mac, 0.5, 0);
+    let back = start + 202 * SECOND;
+    let input = microphone.parts.registration.as_ref().unwrap();
+    input.heard_at(back);
+    for later in 0..2 {
+        assert_eq!(microphone.ended_at(back + later), None);
+    }
+    assert_eq!((microphone.away(), microphone.attempts), (None, 1));
+}
+
+#[test]
+fn a_return_without_sound_does_not_extend_the_wait() {
+    let mac = Fake::new();
+    let (mut microphone, _opened) = recording(&mac);
+    let gone = |mac: &mut Mac| (mac.alive, mac.connected) = (false, false);
+    mac.set(gone);
+    mac.notify(ALIVE);
+    let start = clock::now();
+    assert!(!reopened(&mut microphone, start, 500));
+    mac.set(|mac| (mac.alive, mac.connected) = (true, true));
+    assert!(reopened(&mut microphone, start + 500 * SECOND, 2));
+    let input = microphone.parts.registration.as_ref().unwrap();
+    input.heard_at(start + 502 * SECOND);
+    mac.set(gone);
+    mac.notify(ALIVE);
+    let end = wait(&mut microphone, start + 502 * SECOND, 700);
+    let (after, cause) = end.expect("an end");
+    assert_eq!(cause, EndCause::DeviceGone);
+    assert!((97..=99).contains(&after), "{after}");
 }
 
 #[test]

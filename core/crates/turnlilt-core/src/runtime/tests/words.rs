@@ -872,6 +872,29 @@ fn lost_audio_inside_an_outage_does_not_count_as_missing_words() {
 }
 
 #[test]
+fn a_microphone_that_ends_before_the_user_was_told_is_one_gap() {
+    let profile = TempDir::new().unwrap();
+    let (rig, engine) = listening(&profile);
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, 2 * SECOND);
+    let cause = EndCause::DeviceGone;
+    let device = rig.device(MIC);
+    (lock(&device).report)(InputEvent::Away { cause: Some(cause) });
+    (lock(&device).report)(InputEvent::Ended(cause));
+    rig.wait("closed", || lock(&device).closed);
+    rig.play(&[SYSTEM], 3 * SECOND);
+    let lost = |s: &State| {
+        let gaps = s.transcript.as_deref().map_or(&[][..], |view| &view.gaps);
+        let lost = gaps.iter().filter(|gap| gap.reason == GapReason::InputLost);
+        lost.count()
+    };
+    let state = rig.after(SECOND, "the gap shows", |s| lost(s) > 0);
+    assert_eq!(lost(&state), 1);
+    engine.busy.store(false, Ordering::SeqCst);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+}
+
+#[test]
 fn a_microphone_that_is_away_is_one_gap_that_ends_when_it_is_back() {
     let profile = TempDir::new().unwrap();
     let (rig, engine) = listening(&profile);
