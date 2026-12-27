@@ -1,4 +1,4 @@
-//! Settings: the shortcut for Hide Suggestions, how long new recordings keep their audio, and how the
+//! Settings: the shortcut for Hide Captions, how long new recordings keep their audio, and how the
 //! captions look. The controls show what the core has saved, never what the user just asked for.
 
 use rune::{Cx, El, PopupMenu, Tx, col, el, row, text};
@@ -396,7 +396,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         .gap(18.0)
         .fill(colors.window)
         .child(setting(
-            "Hide Suggestions shortcut:",
+            "Hide Captions shortcut:",
             shortcut_controls,
             "Works in every app. It only hides, and never shows them again.",
             problem.as_deref(),

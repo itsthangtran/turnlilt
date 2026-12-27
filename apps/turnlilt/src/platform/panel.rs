@@ -333,7 +333,7 @@ fn window(main: MainThreadMarker, view: &PanelView) -> Retained<PanelWindow> {
             defer: true,
         ]
     };
-    window.setTitle(&NSString::from_str("Suggestions"));
+    window.setTitle(&NSString::from_str("Captions"));
     window.setLevel(NSFloatingWindowLevel);
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces

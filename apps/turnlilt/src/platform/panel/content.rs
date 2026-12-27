@@ -269,7 +269,7 @@ impl PanelView {
                 style("character.bubble", "", StyleChange::Vietnamese),
             ],
             meeting: [
-                PanelButton::new(main, "Hide", "Hide Suggestions", press(Command::Hide)),
+                PanelButton::new(main, "Hide", "Hide Captions", press(Command::Hide)),
                 PanelButton::new(main, "Stop", "Stop Meeting", press(Command::Stop)),
             ],
             dismiss: PanelButton::new(main, "Dismiss", "Dismiss", dismiss),
@@ -307,7 +307,7 @@ impl PanelView {
         unsafe {
             let () = msg_send![self, setAccessibilityElement: true];
             let () = msg_send![self, setAccessibilityRole: NSAccessibilityGroupRole];
-            let () = msg_send![self, setAccessibilityLabel: &*NSString::from_str("Suggestions")];
+            let () = msg_send![self, setAccessibilityLabel: &*NSString::from_str("Captions")];
         }
         state.context.setFont(Some(&font(theme::CONTEXT_SIZE)));
         state.context.setMaximumNumberOfLines(0);

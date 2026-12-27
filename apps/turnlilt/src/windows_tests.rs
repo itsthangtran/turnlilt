@@ -145,7 +145,7 @@ fn space_and_return_in_a_new_window_change_nothing() {
     ];
     let profile = tempfile::tempdir().unwrap();
     let mut app = recording_app(profile.path());
-    // During a share, with the suggestions hidden.
+    // During a share, with the captions hidden.
     app.update(|ui, tx| {
         let share = PanelEvent::SharingStarted {
             share: "screen".into(),

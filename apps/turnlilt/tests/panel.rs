@@ -150,7 +150,7 @@ fn sample_line(index: usize) -> Content {
     caption(english, Vietnamese::Text(vietnamese.into()))
 }
 
-const HIDE_AND_STOP: [&str; 2] = ["Hide Suggestions", "Stop Meeting"];
+const HIDE_AND_STOP: [&str; 2] = ["Hide Captions", "Stop Meeting"];
 const ALL_BUTTONS: [&str; 6] = [
     "Smaller Text",
     "Larger Text",
@@ -170,7 +170,7 @@ fn the_panel_says_and_does_what_the_state_allows() {
         !window.canHide(),
         "closing Settings hides the app, but never the panel"
     );
-    assert_eq!(window.title().to_string(), "Suggestions");
+    assert_eq!(window.title().to_string(), "Captions");
 
     let view = window.contentView().unwrap();
     // One row of English is 22 high and one of Vietnamese 29.
@@ -208,7 +208,7 @@ fn the_panel_says_and_does_what_the_state_allows() {
             .unwrap();
         Retained::clone(button).downcast::<NSView>().unwrap()
     };
-    let (hide, stop) = (button("Hide Suggestions"), button("Stop Meeting"));
+    let (hide, stop) = (button("Hide Captions"), button("Stop Meeting"));
     assert_eq!(
         hide.alphaValue(),
         0.0,
@@ -250,7 +250,7 @@ fn the_panel_says_and_does_what_the_state_allows() {
     // While it saves there is nothing left to stop.
     panel.show(message("Saving…", Icon::Busy, Controls::Saving));
     let children = self::children(&view);
-    assert_eq!(names(&children, "AXButton"), ["Hide Suggestions"]);
+    assert_eq!(names(&children, "AXButton"), ["Hide Captions"]);
     // A message needs the room of the other buttons, and captions go on below it.
     panel.show(Content {
         caption: sample_line(0).caption,
@@ -470,7 +470,7 @@ fn only_the_user_focuses_a_button_of_the_panel() {
     panel.show(shown.clone());
     let hide = children(&window.contentView().unwrap())
         .into_iter()
-        .find(|child| text(child, "label") == "Hide Suggestions")
+        .find(|child| text(child, "label") == "Hide Captions")
         .unwrap();
     // SAFETY: the functions have the signatures of the methods that they override.
     let added = unsafe {
@@ -836,7 +836,7 @@ fn a_late_command_does_the_same_as_its_usual_row() {
     open_menu(&item);
     show_menu(&item, &recording(), None);
     let items = item.menu().itemArray();
-    for title in ["Stop Meeting", "Hide Suggestions"] {
+    for title in ["Stop Meeting", "Hide Captions"] {
         let same = items.iter().filter(|it| it.title().to_string() == title);
         let (late, usual): (Vec<_>, Vec<_>) = same.partition(|it| !it.isHidden());
         let ([late], [usual]) = (&late[..], &usual[..]) else {
