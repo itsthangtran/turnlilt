@@ -2,7 +2,7 @@
 
 Part of [M1](phase-01-native-meeting.md). S03 must turn both live sources into text on this Mac, revise it while people speak, and settle one final value per segment. This file fixes how the engine is chosen, then records the result and the plan to connect it.
 
-**Status, 2026-12-26: implemented and merged, not accepted.** Live speech and the transcript came with [#22](https://github.com/itsthangtran/turnlilt/pull/22). The journeys pass on an unlocked screen. Still open: the owner's checks, which are permission prompts, a real recording and how much VoiceOver speaks, and what is under [Unverified](#unverified).
+**Status: accepted with [M1](phase-01-native-meeting.md#m1-acceptance) on 2026-12-27, device checks unverified.** Live speech and the transcript came with [#22](https://github.com/itsthangtran/turnlilt/pull/22). The journeys pass on an unlocked screen. Still unverified on a real Mac: permission prompts, a real recording and how much VoiceOver speaks, and what is under [Unverified](#unverified).
 
 ## Criteria
 
