@@ -31,6 +31,26 @@ export function hiddenChange(root, inputs) {
   return outside ? 'a Cargo configuration outside the commit changes the build; look for .cargo/config.toml in your home and parent directories' : null;
 }
 
+/**
+ * Makes `copy` hold exactly these files of `root`. Cargo compares file times, so only a file that differs
+ * is written, which gives it a new time: Cargo then rebuilds what it is in, and nothing else.
+ */
+export function restoreCopy(root, files, copy) {
+  fs.mkdirSync(copy, { recursive: true });
+  const wanted = new Set(files);
+  // Not readdir, which follows the link to the speech model.
+  for (const file of must('/usr/bin/find', [copy, '!', '-type', 'd', '-print0']).split('\0').filter(Boolean)) {
+    if (!wanted.has(path.relative(copy, file))) fs.rmSync(file);
+  }
+  for (const file of files) {
+    const [from, to] = [path.join(root, file), path.join(copy, file)];
+    const good = fs.readFileSync(from);
+    if (fs.existsSync(to) && good.equals(fs.readFileSync(to))) continue;
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, good, { mode: fs.statSync(from).mode });
+  }
+}
+
 const indentOf = (line) => line.search(/\S/);
 
 /** The lines of `key` at `indent` and everything below it, or null unless there is exactly one. */

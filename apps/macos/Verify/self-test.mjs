@@ -10,7 +10,7 @@ import { FAULTS, JOURNEYS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNERS, machineFrom } from './machine.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
-import { ciChange, hiddenChange } from './checkout.mjs';
+import { ciChange, hiddenChange, restoreCopy } from './checkout.mjs';
 import { hasContent } from './screenshot.mjs';
 import { SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
 
@@ -112,7 +112,7 @@ function testCiCommands(report, root) {
     ['another speech command', true, ['-p turnlilt-speech 2>&1', '-p turnlilt-speech --lib 2>&1']],
     ['another speech lint command', true, ['-p turnlilt-speech --all-targets', '-p turnlilt-speech']],
     ['another value in the environment', true, ['CARGO_INCREMENTAL: "0"', 'CARGO_INCREMENTAL: "1"']],
-    ['a new variable in the environment', true, ['env:\n', 'env:\n  RUSTFLAGS: -Dwarnings\n']],
+    ['a new variable in the environment', true, ['\nenv:\n', '\nenv:\n  RUSTFLAGS: -Dwarnings\n']],
     ['another shell', true, ['shell: bash', 'shell: sh']],
     ['an environment for the Mac job', true, ['    runs-on: macos-15\n', '    runs-on: macos-15\n    env:\n      SDKROOT: x\n']],
     ['a new step with cargo run', true, step('run: cargo run -p turnlilt-app')],
@@ -176,6 +176,36 @@ function testHiddenChanges(report) {
   check('a Cargo configuration outside the commit', /Cargo configuration/);
   git('add', '.cargo');
   check('a committed Cargo configuration', null);
+}
+
+/** What one fault leaves in the copy must not reach the next, and Cargo must see each file that changed. */
+function testRestoredCopy(report) {
+  const [root, copy, outside] = ['original', 'copy', 'outside'].map((name) => path.join(SESSION, name));
+  const write = (dir, file, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  const files = ['build.sh', 'src/changed.rs', 'src/removed.rs', 'src/same.rs'];
+  for (const file of files) write(root, file, file);
+  fs.chmodSync(path.join(root, 'build.sh'), 0o755);
+  restoreCopy(root, files, copy);
+  const old = new Date(1000);
+  for (const file of files) fs.utimesSync(path.join(copy, file), old, old);
+  write(copy, 'src/changed.rs', 'fault');
+  fs.utimesSync(path.join(copy, 'src/changed.rs'), old, old);
+  fs.rmSync(path.join(copy, 'src/removed.rs'));
+  write(copy, 'tests/planted.rs', 'fault');
+  write(outside, 'model', 'model');
+  fs.symlinkSync(outside, path.join(copy, '.tools'));
+  restoreCopy(root, files, copy);
+  const left = fs.readdirSync(copy, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory())
+    .map((entry) => path.relative(copy, path.join(entry.parentPath, entry.name)));
+  report('a restored copy has the files of the source and no others', left.toSorted().join() === files.join()
+    && files.every((file) => fs.readFileSync(path.join(copy, file), 'utf8') === file));
+  const written = files.filter((file) => fs.statSync(path.join(copy, file)).mtimeMs > 1000);
+  report('only a file that a fault changed gets a new time', written.join() === 'src/changed.rs,src/removed.rs');
+  report('a restored script can still run', (fs.statSync(path.join(copy, 'build.sh')).mode & 0o111) !== 0);
+  report('restoring a copy leaves the speech model alone', fs.existsSync(path.join(outside, 'model')));
 }
 
 function testPointer(report) {
@@ -293,6 +323,7 @@ export async function selfTest(turnlilt, root) {
   testCiCommands(report, root);
   testEnvironment(report);
   testHiddenChanges(report);
+  testRestoredCopy(report);
   testPointer(report);
   testCaptures(report);
   await testInterrupt(report);

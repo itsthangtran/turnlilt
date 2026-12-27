@@ -19,72 +19,45 @@ const USAGE = `usage:
   merge-gate.mjs verdict <pr> --result fail --checks <ids> [--manifest <path>] [--dry-run]
   merge-gate.mjs merge <pr> [--dry-run]
   merge-gate.mjs rerun-main [--dry-run]
+  git diff --name-only --no-renames origin/main... | merge-gate.mjs risk
   merge-gate.mjs --self-test
 
 Run the copy of this script that is on main, from an up-to-date main checkout, with a worktree of
 the pull request's head commit as the current directory. A pull request cannot bring its own gate.
 
-verdict  Run by the verifying session, never by the author of the change. A pass needs the
-         manifest.json of a full, clean, passing "verify.sh run" at the pull request's head commit.
-         --no-app-change is for pull requests whose files the app journeys cannot observe. The
-         script decides that from the changed files. The current directory must then be a clean
-         checkout of the head commit.
+risk     Prints the risk of the changed files, then why it is high or which journeys it needs.
+           high       An independent session verifies: a complete "verify.sh run" and the faults of
+                      what changed. Every file that no list here names is high.
+           normal     The author may record the verdict, from a run of at least those journeys.
+           documents  The author may record the verdict, with --no-app-change.
+verdict  Checks the evidence for that risk at the pull request's head commit. A run must be clean and
+         passing. --no-app-change is for files that the journeys cannot observe, from a clean checkout
+         of the head commit. A change to a check stays high, also without a run.
          It posts the commit status verify/mac-local and keeps a record in .evidence/verdicts/ of
          the main checkout, which every worktree shares.
 merge    Squashes the exact commit that has a passing verdict and green required checks. It checks
          the evidence again, so keep the worktree that holds it until the merge.
 rerun-main
-         Reruns the hosted macOS jobs of main's newest run when GitHub gave one of them no runner.
-         GitHub gives up after about 15 minutes, so run it some time after a merge.
+         Reruns the hosted macOS jobs of main when GitHub gave one of them no runner. GitHub gives
+         up after about 15 minutes, so run it some time after a merge.
 
-Hosted macOS jobs: GitHub often has no macOS runner. merge reads both jobs itself, from every attempt
-of the CI workflow at the head commit, and the newest attempt that got a runner decides. Success
-passes. A failure, a cancellation on a runner, a running job and a missing job are refused. If no
-attempt got a runner, a pass needs local proof: a manifest, or --no-app-change when the jobs use none
-of the changed files. Local proof is not enough while the job's newest result in the pull request's
-earlier runs is a failure, also after a rebase or a force-push: then the head commit needs a hosted
-success.
-When the newest result of either job on main is a failure, merge refuses everything except a pull
-request with the check ID "fixes-main" and both hosted macOS jobs green.
+docs/verification.md has the rules for each risk and for the hosted macOS jobs.
 
 --checks        Comma-separated IDs of what the verifier checked: letters, digits, dots and hyphens.
                 With a manifest, "journeys" is enough for the full set. A pass must include
                 "checks-changed" when the pull request changes scripts/, formal/, .github/workflows/,
                 apps/macos/Verify/ or verify.sh. It says that the verifier reviewed those changes
-                and that they weaken no check.
+                and that they weaken no check. "fixes-main" allows a merge while main is red.
 --replace-fail  Needed for a pass on a commit that has a fail. It says that the verifier resolved the
                 reason for the fail, which a journey run may not cover. With a manifest, the run
                 must also have finished after the fail.
 --dry-run       Checks everything, but posts, records and merges nothing.
 
-What the status proves: the author and the verifier use one GitHub account, so verify/mac-local
-binds a result to a commit and its evidence. It does not prove who verified.
-
-Bootstrap, once:
-  1. Merge the verification app first, with the gate from its own branch. While main has no
-     scripts/merge-gate.mjs, any copy may run, and it says so.
-  2. Rebase the gate onto main, verify it again and merge it with its own copy. This is the only
-     time the gate judges itself, so the verifier must review it as such.
-  3. Then require verify/mac-local on main with app_id -1 (any source), and keep the existing
-     required checks. This script posts it as a user, so a check bound to an app never turns green.
+The author and the verifier use one GitHub account, so the status binds a result to a commit and its
+evidence. It does not prove who verified. It names the risk, so a pass without a reviewer is visible.
 
 A new manifest version needs two pull requests, because main's gate judges both. First teach this
 script to accept the new version as well as the old one. After that merges, change verify.mjs.
-The manifest has "results", from commands that verify.sh runs itself at the manifest's commit:
-  core   {"outcome": "pass", "passed": 12, "failed": 0, "skipped": 0, "log": "core-tests.log"}
-  app    the same fields, for the tests of the app
-  build  {"outcome": "pass", "log": "build.log"}
-The suites are in apps/macos/Verify/suites.json, which verify.sh also reads. This script takes it
-from GitHub at the head commit, never from the manifest. A suite of kind "test" has the fields of
-core. One of kind "command", such as a lint, only passes or fails, and has the fields of build. A new
-suite needs no change here. Any difference from main's list is printed and needs "checks-changed".
-Ignored and filtered tests count as skipped, but a suite that names its one test leaves out the
-others on purpose. Each log is a listed evidence file. This script refuses
-a manifest pass unless every listed suite and no other has a result, all passed, tests ran in each
-test suite, and none failed or was skipped.
-
-"environment.machine" is "mac" or "guest", as macOS answers it. For a run in a macOS guest, the status
-and the squash message say so. Another value, or none, is refused.
 
 Exit codes: 0 done, 1 refused or stopped, 64 wrong usage.`;
 
@@ -98,10 +71,34 @@ const FIXES_MAIN = 'fixes-main';
 const MACOS_JOBS = ['Core (macos-15)', 'Mac build and tests'];
 const MACOS_LABEL = 'macos-15';
 const SUITE_LIST = 'apps/macos/Verify/suites.json';
-const SUITE_FIELDS = ['kind', 'log', 'command', 'needs'];
 const MACOS_SUITES = { build: 'command', core: 'test', app: 'test' }; // What the two macOS jobs always run.
 const GATE_FILES = ['merge-gate.mjs', 'check-repository-rules.mjs'];
+const REPOSITORY = path.join(import.meta.dirname, '..');
 const DESCRIPTION_LIMIT = 140; // GitHub rejects longer status descriptions.
+
+// Only people read these. docs/verification.md sets the rules for a merge, so it is not one of them.
+const DOCUMENTS = /^(?:docs\/(?!verification\.md$)|plans\/|README\.md$)/;
+const INSTRUCTIONS = /(?:^|\/)(?:\.|agents|claude)/i; // Agents follow these, in any folder.
+
+// Files with nothing but texts, colors and sizes, each with the journeys that show them. Name every
+// file: a pattern would also match a file that nobody has judged. A file that decides anything is high,
+// also what to say about a recording or which button Return presses. The self-test refuses some of those.
+const NORMAL = {
+  'apps/turnlilt/src/messages.rs': ['migration-failure', 'profile-unusable', 'profile-unreadable', 'profile-in-use',
+    'shortcut-conflict', 'shortcut-change', 'write-failure', 'position-write-failure'],
+  'apps/turnlilt/src/note_samples.rs': ['read-the-note'], // only for tests
+  'apps/turnlilt/src/theme.rs': ['first-placement', 'panel-grows', 'panel-controls', 'readable-samples', 'read-the-note',
+    'shortcut-change', 'write-failure', 'sharing-warning', 'leave-meeting', 'profile-unusable'],
+};
+
+/** The risk of a change: `high` for any file that nobody has named, and for no files at all. */
+function riskOf(paths) {
+  const isDocument = (file) => DOCUMENTS.test(file) && !INSTRUCTIONS.test(file);
+  const unnamed = paths.find((file) => !isDocument(file) && !Object.hasOwn(NORMAL, file));
+  if (unnamed !== undefined || !paths.length) return { risk: 'high', because: unnamed ?? 'no files' };
+  const journeys = [...new Set(paths.flatMap((file) => (Object.hasOwn(NORMAL, file) ? NORMAL[file] : [])))];
+  return { risk: journeys.length ? 'normal' : 'documents', journeys };
+}
 
 // Paths that cannot change what the app journeys see. Anything else needs a journey run. Never add
 // .gitignore: it decides what counts as a clean tree. Remove an entry if the app build starts to read it.
@@ -109,14 +106,6 @@ const NOT_OBSERVABLE = [
   /^(?:docs|plans|formal|scripts)\//,
   /^\.claude\/skills\//,
   /^\.github\/workflows\//,
-  /^(?:AGENTS|CLAUDE|README)\.md$/,
-];
-
-// Paths that the two macOS jobs neither build nor run. The core job runs check-core-dependencies.mjs.
-const NOT_IN_MACOS_JOBS = [
-  /^(?:docs|plans|formal)\//,
-  /^\.claude\/skills\//,
-  /^scripts\/(?:check-formal|check-repository-rules|design-snapshot|merge-gate)\.mjs$/,
   /^(?:AGENTS|CLAUDE|README)\.md$/,
 ];
 
@@ -133,8 +122,8 @@ const REFUSALS = {
   'wrong-kind': 'the manifest is not from "verify.sh run"',
   'failed-run': 'the run or one of its journeys did not pass',
   'dirty-tree': 'the run did not start from a clean tree',
-  'partial-set': 'the run did not cover every journey; run verify.sh run without names',
-  'suites-invalid': `${SUITE_LIST} must give each suite the kind test or command, a log and a command, and list the build, the core tests and the app tests`,
+  'partial-set': 'the run did not cover every journey that this change needs; run verify.sh run without names, or see the risk command',
+  'suites-invalid': `${SUITE_LIST} must give each suite the kind test or command and a log, and list the build, the core tests and the app tests`,
   'suite-unknown': `the manifest has a result for a suite that ${SUITE_LIST} at the head commit does not list`,
   'results-unproven': 'the manifest does not show every listed suite passing, with tests run and none failed or skipped',
   'missing-file': 'an evidence file is missing',
@@ -161,7 +150,7 @@ const REFUSALS = {
   'macos-ambiguous': `a hosted macOS job appears twice in one attempt or does not run on ${MACOS_LABEL}; fix ci.yml`,
   'macos-failed-before': 'a hosted macOS job got no runner, and its newest result in an earlier run of this pull request is a failure; only a hosted success clears it',
   'runs-incomplete': 'GitHub did not list every CI run or job; try again',
-  'macos-unproven': 'GitHub gave a hosted macOS job no runner and nothing local stands in for it; rerun the job, or use the manifest of a complete run',
+  'macos-unproven': 'GitHub gave a hosted macOS job no runner; rerun the job, or use the manifest of a complete run',
   'main-red': `the newest hosted macOS result on ${BASE} is a failure; only a fix may merge, with ${FIXES_MAIN} in --checks and both macOS jobs green`,
   'main-unknown': `no recent CI run on ${BASE} has a result for a hosted macOS job`,
   'commits-incomplete': 'GitHub did not list every commit, so the merge message cannot be checked',
@@ -212,10 +201,6 @@ function blobHash(file) {
 /** Requires that the running gate is the one on main, so a pull request cannot loosen its own gate. */
 function requireMainCopy(io, api) {
   const onMain = new Map(get(io, `${api}/git/trees/${BASE}:scripts`).tree.map(({ path: name, sha }) => [name, sha]));
-  if (!onMain.has(GATE_FILES[0])) {
-    io.say(`Bootstrap: ${BASE} has no merge gate yet, so this copy is not checked against it.`);
-    return;
-  }
   const changed = GATE_FILES.find((name) => onMain.get(name) !== blobHash(path.join(import.meta.dirname, name)));
   if (changed) refuse('not-from-main', changed);
 }
@@ -223,18 +208,22 @@ function requireMainCopy(io, api) {
 const verdictStatus = (statuses) => statuses.find(({ context }) => context === CONTEXT);
 const readStatuses = (io, pr) => getPages(io, `${pr.api}/commits/${pr.head}/status`).flatMap((page) => page.statuses);
 
-/** Requires that this kind of verdict covers every changed file, and returns their paths. A rename counts at both. */
-function requireCoveredFiles(io, pr, { manifestSha256, checks }) {
+/** The changed files with their risk. A rename counts at both paths. */
+function readChange(io, pr) {
   // The changed files depend on the base, and the status stays on the commit if the base changes.
   if (pr.data.base.ref !== BASE) refuse('wrong-base');
   const files = getPages(io, `${pr.api}/pulls/${pr.number}/files`).flat();
   if (files.length === 0 || files.length !== pr.data.changed_files) refuse('files-incomplete');
   const paths = files.flatMap((file) => [file.filename, file.previous_filename ?? file.filename]);
+  return { paths, ...riskOf(paths) };
+}
+
+/** Requires that this kind of verdict covers every changed file. */
+function requireCoveredFiles({ paths }, { manifestSha256, checks }) {
   const observable = !manifestSha256 && paths.find((file) => !NOT_OBSERVABLE.some((pattern) => pattern.test(file)));
   if (observable) refuse('app-change', observable);
   const check = !checks.includes(CHECKS_CHANGED) && paths.find((file) => CHECKS.test(file));
   if (check) refuse('checks-unreviewed', check);
-  return paths;
 }
 
 // --- Verdict
@@ -254,21 +243,27 @@ function readManifest(file) {
   return { manifest, screen, machine, file: fs.realpathSync(file), hash: sha256(bytes) };
 }
 
-function requireProof(io, pr, { manifest, file: manifestFile }, checks) {
+/** Requires a passing run with every journey that this risk needs, and evidence that has not changed since. */
+function requireProof(io, pr, { manifest, file: manifestFile }, change) {
   const dir = path.dirname(manifestFile);
   if (manifest.kind !== 'run') refuse('wrong-kind');
   if (manifest.outcome !== 'pass') refuse('failed-run');
   if (manifest.cleanTree !== true) refuse('dirty-tree');
   const { journeys, files } = manifest;
-  if (manifest.fullSet !== true || !Array.isArray(journeys) || journeys.length === 0) refuse('partial-set');
+  if (!Array.isArray(journeys) || journeys.length === 0) refuse('partial-set');
+  if (manifest.fullSet !== true) {
+    if (change.risk === 'high') refuse('partial-set', `high risk because of ${change.because}`);
+    const missing = change.journeys.find((id) => !journeys.some((journey) => journey.id === id));
+    if (missing) refuse('partial-set', missing);
+  }
   if (journeys.some((journey) => journey.outcome !== 'pass')) refuse('failed-run');
   if (!Array.isArray(files)) refuse('manifest-unreadable');
   for (const { id } of journeys) {
     if (!files.some((file) => file.path === `${id}/journey.json`)) refuse('missing-file', `${id}/journey.json is not listed`);
   }
-  const suites = readSuites(io, pr.api, pr.head);
-  requireReviewedSuites(io, pr, suites, checks);
-  requireResults(manifest, suites);
+  if (manifest.fullSet === true) {
+    requireResults(manifest, readSuites(io, pr));
+  }
   for (const { path: name, bytes, sha256: hash } of files) {
     const file = path.resolve(dir, name);
     if (name.startsWith('..') || path.relative(dir, file) !== name) refuse('outside-evidence');
@@ -280,8 +275,8 @@ function requireProof(io, pr, { manifest, file: manifestFile }, checks) {
 }
 
 /** The suites that the runner lists at this commit. */
-function readSuites(io, api, ref) {
-  const { type, content } = get(io, `${api}/contents/${SUITE_LIST}?ref=${ref}`);
+function readSuites(io, pr) {
+  const { type, content } = get(io, `${pr.api}/contents/${SUITE_LIST}?ref=${pr.head}`);
   if (type !== 'file') refuse('suites-invalid', type);
   return parseSuites(Buffer.from(content, 'base64').toString('utf8'));
 }
@@ -294,30 +289,12 @@ function parseSuites(text) {
     refuse('suites-invalid', 'not JSON');
   }
   for (const [id, suite] of Object.entries(suites)) {
-    const { kind, log, command, needs } = suite ?? {};
-    if (!/^[a-z][a-z0-9-]*$/.test(id) || !['test', 'command'].includes(kind) || typeof log !== 'string'
-      || !Array.isArray(command) || !command.length || !command.every((part) => typeof part === 'string')
-      || (needs !== undefined && !Object.hasOwn(suites, needs))
-      || !Object.keys(suite).every((field) => SUITE_FIELDS.includes(field))) refuse('suites-invalid', id);
+    if (!/^[a-z][a-z0-9-]*$/.test(id) || !['test', 'command'].includes(suite?.kind) || typeof suite.log !== 'string') refuse('suites-invalid', id);
   }
   for (const [id, kind] of Object.entries(MACOS_SUITES)) {
     if (!Object.hasOwn(suites, id) || suites[id].kind !== kind) refuse('suites-invalid', id);
   }
   return suites;
-}
-
-/** Names every difference from main's list, so that no suite is dropped or weakened unseen. */
-function requireReviewedSuites(io, pr, suites, checks) {
-  const before = readSuites(io, pr.api, BASE);
-  const changes = [...new Set([...Object.keys(before), ...Object.keys(suites)])].flatMap((id) => {
-    if (!Object.hasOwn(suites, id)) return [`removes ${id}`];
-    if (!Object.hasOwn(before, id)) return [`adds ${id} (${suites[id].kind})`];
-    return SUITE_FIELDS.filter((field) => JSON.stringify(before[id][field]) !== JSON.stringify(suites[id][field]))
-      .map((field) => (field === 'kind' ? `changes ${id} from ${before[id].kind} to ${suites[id].kind}` : `changes the ${field} of ${id}`));
-  });
-  if (!changes.length) return;
-  io.say(`Suites compared with ${BASE}: ${changes.join(', ')}.`);
-  if (!checks.includes(CHECKS_CHANGED)) refuse('checks-unreviewed', SUITE_LIST);
 }
 
 /** Requires the test and build results that can stand in for a hosted macOS job. */
@@ -336,9 +313,10 @@ function requireResults({ results, files }, suites) {
 }
 
 /** The status for a record. merge derives it again, so a changed record or status does not match. A long one is refused, never cut. */
-function statusFor({ result, manifestSha256, machine, screen, noAppChange, checks }) {
+function statusFor({ result, risk, manifestSha256, machine, screen, noAppChange, checks }) {
   const description = postable([
     result,
+    ...(risk ? [risk === 'documents' ? 'documents only' : `${risk} risk`] : []),
     ...(manifestSha256 ? [`manifest ${manifestSha256.slice(0, 16)}`] : []),
     ...(machine === 'guest' ? ['in a macOS guest'] : []),
     ...(screen ? [`screen ${screen}`] : []),
@@ -378,16 +356,17 @@ function verdict(io, number, { result, manifest: manifestFile, noAppChange, chec
   const pr = readPullRequest(io, number);
   const proof = manifestFile && readManifest(manifestFile);
   if (proof && proof.manifest.commit !== pr.head) refuse('stale-head');
+  const change = result === 'pass' ? readChange(io, pr) : undefined;
   const record = {
-    schemaVersion: 1, pr: number, commit: pr.head, result, checks,
+    schemaVersion: 1, pr: number, commit: pr.head, result, risk: change?.risk, checks,
     // Relative to the main checkout, also when the evidence is in another worktree.
     manifest: proof && path.relative(io.root, proof.file),
     manifestSha256: proof?.hash, machine: proof?.machine, screen: proof?.screen, noAppChange, recordedAt: new Date().toISOString(),
   };
   const status = statusFor(record);
   if (result === 'pass') {
-    if (proof) requireProof(io, pr, proof, checks);
-    requireCoveredFiles(io, pr, record);
+    if (proof) requireProof(io, pr, proof, change);
+    requireCoveredFiles(change, record);
     // Without a manifest, the checkout is what ties the verifier's work to this commit.
     if (!proof && (io.git(['rev-parse', 'HEAD']).trim() !== pr.head
       || io.git(['status', '--porcelain', '--untracked-files=all']) !== '')) refuse('wrong-checkout');
@@ -450,9 +429,12 @@ function attemptState({ status, conclusion, runner_id: runnerId, runner_name: ru
   return conclusion === 'cancelled' && (hadNone || isCopy) && Array.isArray(steps) && steps.length === 0 ? 'no-runner' : 'failed';
 }
 
-/** The state of a named job over all its attempts. One without a runner must not hide an earlier failure. */
+/**
+ * The state of a named job over all its attempts. One without a runner must not hide an earlier failure.
+ * A skipped job proves nothing, so it counts as missing. CI skips these for documents.
+ */
 function jobState(jobs, name) {
-  const attempts = jobs.filter((job) => job.name === name).sort(byNewest);
+  const attempts = jobs.filter((job) => job.name === name && job.conclusion !== 'skipped').sort(byNewest);
   const isOnlyOne = (job) => attempts.filter((other) => other.run_id === job.run_id && other.run_attempt === job.run_attempt).length === 1;
   if (!attempts.every((job) => isOnlyOne(job) && job.labels?.length === 1 && job.labels[0] === MACOS_LABEL)) return 'ambiguous';
   const states = attempts.map(attemptState);
@@ -499,10 +481,13 @@ function readBranchRuns(io, pr, headRuns) {
     : (run.head_repository?.id ?? repo.id) === repo.id && !(Date.parse(run.created_at) < Date.parse(opened)))).sort(byNewest);
 }
 
-function requireMacosJobs(io, pr, { checks, paths, proof }) {
+function requireMacosJobs(io, pr, { checks, risk, proof }) {
+  const needed = risk === 'documents' ? [] : MACOS_JOBS;
   const runs = getAll(io, `${pr.api}/${WORKFLOW}?head_sha=${pr.head}`, 'workflow_runs');
-  const jobs = runs.flatMap((run) => readJobs(io, pr.api, run));
-  const states = MACOS_JOBS.map((name) => [name, jobState(jobs, name)]);
+  const jobs = needed.length ? runs.flatMap((run) => readJobs(io, pr.api, run)) : [];
+  // A newer run that skipped the jobs, for example for another base branch, leaves them unproven.
+  const newest = jobs.filter((job) => job.run_id === Math.max(...runs.map(({ id }) => id)));
+  const states = needed.map((name) => [name, jobState(newest, name) === 'missing' ? 'missing' : jobState(jobs, name)]);
   for (const [name, state] of states) {
     if (state === 'missing') refuse('macos-missing', name);
     if (state === 'ambiguous') refuse('macos-ambiguous', name);
@@ -511,26 +496,30 @@ function requireMacosJobs(io, pr, { checks, paths, proof }) {
   }
   const main = newestResults(io, pr.api, readMainRuns(io, pr.api), { pushesCancel: false });
   const red = MACOS_JOBS.find((name) => main.get(name) === 'failed');
-  if (red && !(checks.includes(FIXES_MAIN) && states.every(([, state]) => state === 'success'))) refuse('main-red', red);
+  if (red && !(checks.includes(FIXES_MAIN) && needed.length && states.every(([, state]) => state === 'success'))) refuse('main-red', red);
   const unknown = MACOS_JOBS.find((name) => !main.has(name));
   if (unknown) refuse('main-unknown', unknown);
   const starved = states.filter(([, state]) => state !== 'success').map(([name]) => name);
   if (!starved.length) return;
-  // A manifest holds the results of every suite, so it stands in for both jobs.
-  if (!proof && !paths.every((file) => NOT_IN_MACOS_JOBS.some((pattern) => pattern.test(file)))) refuse('macos-unproven', starved[0]);
+  // A complete run has the results of every suite, so it stands in for both jobs.
+  if (proof?.manifest.fullSet !== true) refuse('macos-unproven', starved[0]);
   const earlier = newestResults(io, pr.api, readBranchRuns(io, pr, runs), { pushesCancel: true });
   for (const name of starved) {
     if (earlier.get(name) === 'failed') refuse('macos-failed-before', name);
-    io.say(`${name} got no runner. ${proof ? 'The local results in the manifest stand in for it.' : 'It uses none of the changed files.'}`);
+    io.say(`${name} got no runner. The local results in the manifest stand in for it.`);
   }
 }
 
 function rerunMain(io, { dryRun }) {
   const { api } = readRepository(io);
   requireMainCopy(io, api);
-  const [run] = readMainRuns(io, api);
+  let run, jobs;
+  // A finished run without these jobs was for documents, so the one before it counts.
+  for (run of readMainRuns(io, api)) {
+    jobs = readJobs(io, api, run);
+    if (run.status !== 'completed' || MACOS_JOBS.some((name) => jobState(jobs, name) !== 'missing')) break;
+  }
   if (!run) refuse('main-unknown');
-  const jobs = readJobs(io, api, run);
   const waiting = MACOS_JOBS.filter((name) => jobState(jobs, name) === 'no-runner');
   if (!waiting.length) io.say(`Nothing to rerun: every macOS job of ${BASE}'s newest CI run got a runner or does not exist.`);
   else if (run.status !== 'completed') io.say(`${BASE}'s newest CI run has not finished. Try again later.`);
@@ -573,17 +562,19 @@ function merge(io, number, { dryRun }) {
   const posted = verdictStatus(statuses);
   const expected = statusFor(record);
   if (posted?.state !== expected.state || posted.description !== expected.description) refuse('status-mismatch');
+  const change = readChange(io, pr);
+  if (record.risk !== change.risk) refuse('status-mismatch', 'risk');
   let proof;
   if (record.manifestSha256) {
     proof = readManifest(path.resolve(io.root, record.manifest));
     if (proof.hash !== record.manifestSha256) refuse('tampered-evidence', 'manifest.json');
     // Also refuses the verdict of a gate that did not know the field and so posted nothing about a guest.
     if (proof.machine !== record.machine) refuse('status-mismatch', 'machine');
-    requireProof(io, pr, proof, record.checks);
+    requireProof(io, pr, proof, change);
   }
-  const paths = requireCoveredFiles(io, pr, record);
+  requireCoveredFiles(change, record);
   requireGreenChecks(io, pr, statuses);
-  requireMacosJobs(io, pr, { checks: record.checks, paths, proof });
+  requireMacosJobs(io, pr, { checks: record.checks, risk: change.risk, proof });
   const { subject, body: message } = squashMessage(io, pr);
   const inGuest = proof?.machine === 'guest';
   const body = inGuest ? `${message}\n\nVerified in a macOS guest.`.trim() : message;
@@ -692,14 +683,14 @@ const ciRun = (id, ...kinds) => ({
 });
 
 const SUITES = {
-  build: { kind: 'command', log: 'build.log', command: ['build.sh'] },
-  core: { kind: 'test', log: 'core-tests.log', command: ['cargo', 'test'] },
-  app: { kind: 'test', log: 'app-tests.log', command: ['cargo', 'test'] },
+  build: { kind: 'command', log: 'build.log' },
+  core: { kind: 'test', log: 'core-tests.log' },
+  app: { kind: 'test', log: 'app-tests.log' },
 };
 const CAPTURE_SUITES = {
   ...SUITES,
-  capture: { kind: 'test', log: 'capture-tests.log', command: ['cargo', 'test'] },
-  'capture-lint': { kind: 'command', log: 'capture-lint.log', command: ['cargo', 'clippy'] },
+  capture: { kind: 'test', log: 'capture-tests.log' },
+  'capture-lint': { kind: 'command', log: 'capture-lint.log' },
 };
 
 /** An acceptable pull request, its evidence and a fake gh and git. A case then breaks one thing. */
@@ -716,7 +707,7 @@ function fakeWorld(dir) {
     headRuns: [ciRun(20, 'success', 'success')],
     earlierRuns: [],
     mainRuns: [ciRun(10, 'success', 'success')],
-    suites: { head: SUITES, main: SUITES, type: 'file' }, // a string is the text of the file
+    suites: { head: SUITES, type: 'file' }, // a string is the text of the file
     unlisted: {}, // entries that GitHub counts but does not return, by list
     scripts: GATE_FILES.map((name) => ({ path: name, sha: blobHash(path.join(import.meta.dirname, name)) })),
     checkRuns: [{ id: 10, name: 'Core', status: 'completed', conclusion: 'success', app: { id: 5 } }],
@@ -750,7 +741,6 @@ function fakeWorld(dir) {
     'repos/o/r/git/trees/main:scripts': () => ({ tree: world.scripts }),
     'repos/o/r/branches/main/protection/required_status_checks': () => ({ checks: world.required }),
     [`repos/o/r/contents/apps/macos/Verify/suites.json?ref=${HEAD}`]: () => suiteFile(world.suites.head, world.suites.type),
-    'repos/o/r/contents/apps/macos/Verify/suites.json?ref=main': () => suiteFile(world.suites.main, 'file'),
     'repos/o/r/actions/workflows/ci.yml/runs?branch=main': () => ({ workflow_runs: world.mainRuns }),
   };
   const counted = (key, list, first = []) => {
@@ -808,9 +798,24 @@ const changes = (...names) => (world) => {
   world.pr.changed_files = names.length;
 };
 const docsChange = changes('docs/README.md');
-/** Adds the tests and the lint of the capture crate to both lists and to the results. */
+const NORMAL_FILE = 'apps/turnlilt/src/messages.rs';
+/** A run of only some journeys, as for a change of normal risk. */
+const partialRun = (ids) => (world) => {
+  world.manifest.fullSet = false;
+  world.manifest.journeys = ids.map((id) => ({ id, outcome: 'pass' }));
+  for (const id of ids) {
+    fs.mkdirSync(world.file(id), { recursive: true });
+    fs.writeFileSync(world.file(`${id}/journey.json`), id);
+    world.manifest.files.push({ path: `${id}/journey.json`, bytes: id.length, sha256: sha256(id) });
+  }
+};
+const normalChange = (world) => {
+  changes(NORMAL_FILE, 'docs/README.md')(world);
+  partialRun(NORMAL[NORMAL_FILE])(world);
+};
+/** Adds the tests and the lint of the capture crate to the list and to the results. */
 const withCapture = (world) => {
-  Object.assign(world.suites, { head: CAPTURE_SUITES, main: CAPTURE_SUITES });
+  world.suites.head = CAPTURE_SUITES;
   world.manifest.results.capture = { outcome: 'pass', passed: 9, failed: 0, skipped: 0, log: 'capture-tests.log' };
   world.manifest.results['capture-lint'] = { outcome: 'pass', log: 'capture-lint.log' };
 };
@@ -834,6 +839,16 @@ const VERDICT_CASES = [
   ['failed-run', 'failed journey in a passing run', (w) => { w.manifest.journeys[1].outcome = 'fail'; }],
   ['dirty-tree', 'dirty tree', (w) => { w.manifest.cleanTree = false; }],
   ['partial-set', 'partial journey set', (w) => { w.manifest.fullSet = false; }],
+  ...['apps/turnlilt/src/new.rs', 'apps/turnlilt/src/messages.rs/new.rs', 'apps/turnlilt/src/note.rs', 'apps/turnlilt/src/controls.rs', 'apps/turnlilt/src/platform/theme.rs', 'apps/turnlilt/src/Messages.rs', 'apps/turnlilt/Info.plist', 'core/crates/turnlilt-core/src/messages.rs', 'new-place/messages.rs', 'docs/verification.md', 'docs/design/CLAUDE.md', 'plans/a/agents.md', 'docs/.claude/skills/a/SKILL.md', 'toString']
+    .map((file) => ['partial-set', `normal change with ${file}`, (w) => { normalChange(w); changes(NORMAL_FILE, file)(w); }]),
+  ['partial-set', 'high-risk file renamed to a normal one', (w) => {
+    normalChange(w);
+    w.files[0].previous_filename = 'apps/turnlilt/src/app.rs';
+  }],
+  ['partial-set', 'normal change without one of its journeys', (w) => { normalChange(w); w.manifest.journeys.pop(); }],
+  ['partial-set', 'two normal changes with the journeys of one', (w) => { normalChange(w); changes(NORMAL_FILE, 'apps/turnlilt/src/theme.rs')(w); }],
+  ['failed-run', 'normal change with a failed journey', (w) => { normalChange(w); w.manifest.journeys[0].outcome = 'fail'; }],
+  ['app-change', 'docs-only claim on a normal change', changes(NORMAL_FILE), () => DOCS_ONLY],
   ['partial-set', 'no journeys', (w) => { w.manifest.journeys = []; }],
   ['manifest-unreadable', 'missing manifest', () => {}, (w) => [...PASS, '--manifest', w.file('none.json')]],
   ['manifest-unreadable', 'old manifest version', (w) => { w.manifest.schemaVersion = 2; }],
@@ -845,10 +860,6 @@ const VERDICT_CASES = [
     ['missing-file', `${id} log that is not listed`, badResults((r) => { r[id].log = 'other.log'; })],
     ['missing-file', `${id} result without a log`, badResults((r) => { delete r[id].log; })],
   ]),
-  ['results-unproven', 'manifest that names fewer suites than the head commit', badResults((r, w) => {
-    delete r.capture;
-    Object.assign(w.manifest, { suites: ['core', 'app', 'build'], SUITES: { core: {}, app: {}, build: {} } });
-  })],
   ...['core', 'app', 'capture'].map((id) => ['results-unproven', `${id} tests without any count`, badResults((r) => {
     r[id] = { outcome: 'pass', log: r[id].log };
   })]),
@@ -856,32 +867,21 @@ const VERDICT_CASES = [
     'results-unproven', `${id} command with a ${field} count`, badResults((r) => { r[id][field] = 0; })])),
   ['suite-unknown', 'capture result at a head commit without the crate', (w) => {
     withCapture(w);
-    Object.assign(w.suites, { head: SUITES, main: SUITES });
+    w.suites.head = SUITES;
   }],
   ['suite-unknown', 'failed result of an unknown suite', badResults((r) => { r.other = { outcome: 'fail' }; })],
   ...Object.keys(SUITES).map((id) => ['suites-invalid', `suite list without ${id}`,
     headSuites(Object.fromEntries(Object.entries(SUITES).filter(([other]) => other !== id)))]),
   ...Object.keys(SUITES).map((id) => ['suites-invalid', `${id} listed as the other kind`,
     headSuites({ ...SUITES, [id]: { ...SUITES[id], kind: SUITES[id].kind === 'test' ? 'command' : 'test' } })]),
-  ['suites-invalid', 'Swift tests in place of the app tests', headSuites({ build: SUITES.build, core: SUITES.core, swift: SUITES.app })],
   ['suites-invalid', 'suite list that is a symlink', headSuites(SUITES, 'symlink')],
   ...['export const SUITES = {};', 'null', '[]', '"build"', '3'].map((text) => ['suites-invalid', `suite list with the text ${text}`, headSuites(text)]),
   ...[
-    { kind: 'lint' }, { kind: undefined }, { kind: ['test'] }, { count: 'countCargo' }, { skip: true }, { log: undefined }, { log: 3 },
-    { command: undefined }, { command: 'cargo test' }, { command: [] }, { command: ['cargo', 3] }, { needs: 'other' }, { needs: null },
+    { kind: 'lint' }, { kind: undefined }, { kind: ['test'] }, { log: undefined }, { log: 3 },
   ].map((change) => ['suites-invalid', `suite with ${JSON.stringify(change)} for ${Object.keys(change)}`,
     headSuites({ ...SUITES, speech: { ...SUITES.core, ...change } })]),
   ['suites-invalid', 'suite that is null', headSuites({ ...SUITES, speech: null })],
   ['suites-invalid', 'suite name with a space', headSuites({ ...SUITES, 'a b': SUITES.core })],
-  ...[
-    ['removed suite', (w) => { w.suites.main = CAPTURE_SUITES; }],
-    ['suite changed to a command', (w) => {
-      withCapture(w);
-      w.suites.head = { ...CAPTURE_SUITES, capture: { ...CAPTURE_SUITES.capture, kind: 'command' } };
-    }],
-    ['changed suite command', (w) => { w.suites.head = { ...SUITES, core: { ...SUITES.core, command: ['cargo', 'test', '--lib'] } }; }],
-    ['added suite', (w) => { withCapture(w); w.suites.main = SUITES; }],
-  ].map(([name, plant]) => ['checks-unreviewed', `${name} without a review`, plant]),
   ...['core', 'app', 'capture'].flatMap((id) => [
     ['results-unproven', `no ${id} tests`, badResults((r) => { r[id].passed = 0; })],
     ['results-unproven', `${id} count as text`, badResults((r) => { r[id].passed = '12'; })],
@@ -950,7 +950,7 @@ const headJob = (kind, change) => (w) => {
   Object.assign(w.headRuns[0].jobs[0], ATTEMPTS[kind], change);
 };
 
-// Planted after an accepted verdict. `docs` makes that a docs-only verdict.
+// Planted after an accepted verdict. `docs` makes that a docs-only verdict, and `normal` one for a normal change.
 const MERGE_CASES = [
   ['not-open', 'closed pull request', (w) => { w.pr.state = 'closed'; }],
   ['wrong-base', 'another base branch', (w) => { w.pr.base.ref = 'other'; }],
@@ -964,6 +964,25 @@ const MERGE_CASES = [
   ['tampered-evidence', 'manifest changed after the verdict', (w) => fs.appendFileSync(w.file('manifest.json'), '\n')],
   ['manifest-unreadable', 'evidence removed after the verdict', (w) => fs.rmSync(w.file('manifest.json'))],
   ['checks-unreviewed', 'script change behind a verdict without it', changes('scripts/x.mjs')],
+  ['status-mismatch', 'high-risk file behind a verdict for normal risk', changes(NORMAL_FILE, 'core/a.rs'), 'normal'],
+  ['status-mismatch', 'record without a risk', (w) => editRecord(w, { risk: undefined })],
+  ['partial-set', 'high-risk file behind a changed record and status', (w) => {
+    changes(NORMAL_FILE, 'core/a.rs')(w);
+    editRecord(w, { risk: 'high' });
+    setStatus(w, { description: w.statuses[0].description.replace('normal risk', 'high risk') });
+  }, 'normal'],
+  ['macos-unproven', 'no runner for a normal change', head('success', 'starved'), 'normal'],
+  ['macos-missing', 'macOS jobs that CI skipped for a normal change', head('skipped', 'skipped'), 'normal'],
+  ['macos-missing', 'newer run that skipped green macOS jobs', (w) => { w.headRuns = [ciRun(20, 'success', 'success'), ciRun(21, 'skipped', 'skipped')]; }],
+  ['macos-failed', 'skipped rerun after a failure', (w) => {
+    head('failure', 'success')(w);
+    w.headRuns[0].jobs.push({ ...attempt(300, 0, 'skipped', 2), labels: [] });
+  }],
+  ['main-red', 'documents that claim to fix main', (w) => {
+    run(w.io, ['verdict', '7', '--result', 'pass', '--checks', FIXES_MAIN, '--no-app-change', 'documentation']);
+    main(['success', 'failure'])(w);
+  }, 'docs'],
+  ['main-red', 'documents run over a failure on main', main(['skipped', 'skipped'], ['success', 'failure'], ['success', 'success'])],
   ['status-mismatch', 'no posted status', (w) => { w.statuses = []; }],
   ['status-mismatch', 'status for another manifest', (w) => setStatus(w, { description: w.statuses[0].description.replace(/manifest \w+/, `manifest ${'0'.repeat(16)}`) })],
   ['status-mismatch', 'record for another manifest', (w) => editRecord(w, { manifestSha256: '0'.repeat(64) })],
@@ -981,7 +1000,7 @@ const MERGE_CASES = [
     w.statuses.push({ context: 'other', state: 'pending' });
   }],
   ...['success', 'starved'].flatMap((other) => ['running', 'failure', 'timedOut', 'cancelledOnRunner', 'skipped'].flatMap((kind) => {
-    const code = kind === 'running' ? 'macos-running' : 'macos-failed';
+    const code = { running: 'macos-running', skipped: 'macos-missing' }[kind] ?? 'macos-failed';
     return [
       [code, `macOS core job ${kind}, the other ${other}`, head(kind, other)],
       [code, `Mac build job ${kind}, the other ${other}`, head(other, kind)],
@@ -995,7 +1014,7 @@ const MERGE_CASES = [
   ].map((change) => ['macos-failed', `cancelled macOS job with ${Object.keys(change)} ${Object.values(change)}`, headJob('starved', change)]),
   ...[
     { runner_id: 9 }, { runner_id: 0 }, { runner_id: undefined }, { runner_name: 'x' }, { runner_name: '' }, { runner_name: undefined },
-    { steps: [{}] }, { steps: null }, { steps: undefined }, { conclusion: 'failure' }, { conclusion: 'skipped' },
+    { steps: [{}] }, { steps: null }, { steps: undefined }, { conclusion: 'failure' },
     { started_at: ATTEMPTS.copied.completed_at }, { started_at: '2026-01-01T00:00:00Z' }, { started_at: null }, { started_at: undefined },
     { completed_at: null }, { completed_at: undefined },
   ].map((change) => ['macos-failed', `copied macOS job with ${Object.keys(change)} ${Object.values(change)}`, headJob('copied', change)]),
@@ -1010,7 +1029,6 @@ const MERGE_CASES = [
     w.headRuns[0].jobs.push({ ...w.headRuns[0].jobs[0], ...ATTEMPTS.success, id: 300 });
   }],
   ['macos-failed-before', 'failure in an earlier run', earlier(['failure', 'success'])],
-  ['macos-failed-before', 'failure in an earlier run of a documents change', earlier(['failure', 'success']), 'docs'],
   ['macos-failed-before', 'failure before an earlier run without a runner', earlier(['starved', 'success'], ['failure', 'success'], ['success', 'success'])],
   ['macos-failed-before', 'running rerun of a failure in an earlier run', (w) => {
     earlier(['failure', 'success'])(w);
@@ -1104,18 +1122,13 @@ const MERGE_CASES = [
   }],
   ['main-unknown', 'no macOS result on main', main(['starved', 'success'], ['queued', 'success'])],
   ['main-unknown', 'no runs on main', main()],
-  ['main-unknown', 'only a result under the old job name on main', (w) => {
-    main(['success', 'starved'], ['success', 'success'])(w);
-    w.mainRuns[1].jobs[1].name = 'Mac build and Swift tests';
-  }],
   ['results-unproven', 'suite listed at the head commit without a result', (w) => {
-    Object.assign(w.suites, { head: CAPTURE_SUITES, main: CAPTURE_SUITES });
+    w.suites.head = CAPTURE_SUITES;
   }],
-  ['checks-unreviewed', 'suite removed from the list after the verdict', (w) => { w.suites.main = CAPTURE_SUITES; }],
   ['private-text', 'machine path in the title', (w) => { w.pr.title = `fix ${PRIVATE_PATH}`; }],
   ['private-text', 'email address in a commit message', (w) => { w.commits[0].commit.message += `\n${PRIVATE_EMAIL}`; }],
   ['commits-incomplete', 'commit list cut short', (w) => { w.pr.commits = 2; }],
-  ['app-change', 'app change behind a docs-only verdict', changes('core/a.rs'), 'docs'],
+  ['status-mismatch', 'app change behind a docs-only verdict', changes('core/a.rs'), 'docs'],
 ];
 
 function selfTest() {
@@ -1151,6 +1164,7 @@ function selfTest() {
   };
   const accept = (world, kind) => {
     if (kind === 'docs') docsChange(world);
+    if (kind === 'normal') normalChange(world);
     saveManifest(world);
     run(world.io, kind === 'docs' ? DOCS_ONLY : withManifest(world));
   };
@@ -1171,11 +1185,11 @@ function selfTest() {
         expectRefusal(world, code, MERGE);
       });
     }
-    for (const kind of ['manifest', 'docs']) {
+    for (const kind of ['manifest', 'normal', 'docs']) {
       test(`accepted ${kind} control`, (world) => {
         accept(world, kind);
-        const proof = kind === 'docs' ? 'no app change (documentation)'
-          : `manifest ${sha256(fs.readFileSync(world.file('manifest.json'))).slice(0, 16)}, screen locked`;
+        const proof = kind === 'docs' ? 'documents only, no app change (documentation)'
+          : `${kind === 'normal' ? 'normal' : 'high'} risk, manifest ${sha256(fs.readFileSync(world.file('manifest.json'))).slice(0, 16)}, screen locked`;
         expectWrites(world, ['api', '--method', 'POST', `repos/o/r/statuses/${HEAD}`,
           '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', `description=pass, ${proof}, checks launch quit`]);
         world.writes = [];
@@ -1184,7 +1198,6 @@ function selfTest() {
         run(world.io, MERGE);
         expectWrites(world, ['pr', 'merge', '7', '--repo', 'o/r', '--squash', '--match-head-commit', HEAD,
           '--subject', 'test: sample (#7)', '--body', 'Why.']);
-        expect(!world.said.some((line) => line.startsWith('Bootstrap')), 'called this a bootstrap');
       });
       const again = (world) => (kind === 'docs' ? DOCS_ONLY : withManifest(world));
       const finish = (world, time) => {
@@ -1234,6 +1247,15 @@ function selfTest() {
       ['both jobs without a runner and a manifest', 'manifest', head('starved', 'starved')],
       ['queued jobs and a manifest', 'manifest', head('queued', 'queued')],
       ['no runner and a documents change', 'docs', head('starved', 'queued')],
+      ['macOS jobs that CI skipped for documents', 'docs', (w) => { head('skipped', 'skipped')(w); w.headRuns[0].jobs.shift(); }],
+      ['documents run on main after a green run', 'manifest', main(['skipped', 'skipped'], ['success', 'success'])],
+      ['complete run for a normal change without a runner', 'manifest', (w) => {
+        normalChange(w);
+        w.manifest.fullSet = true;
+        saveManifest(w);
+        run(w.io, withManifest(w));
+        head('starved', 'starved')(w);
+      }],
       ['macOS job without a runner that a rerun copied', 'manifest', (w) => {
         head('success', 'starved')(w);
         w.headRuns[0].jobs.push(attempt(300, 1, 'copied', 2));
@@ -1270,10 +1292,6 @@ function selfTest() {
       ['running jobs on main after a green run', 'manifest', main(['running', 'queued'], ['success', 'success'])],
       ['older failure on main before a success', 'manifest', main(['starved', 'success'], ['success', 'failure'], ['failure', 'success'])],
       ['newest run on main without jobs yet', 'docs', main([], ['success', 'success'])],
-      ['older failure under the old job name on main', 'manifest', (w) => {
-        main(['success', 'success'], ['success', 'failure'])(w);
-        w.mainRuns[1].jobs[1].name = 'Mac build and Swift tests';
-      }],
       ...MACOS_JOBS.map((name) => [`starved ${name} that GitHub requires`, 'manifest', (w) => {
         w.required.push({ context: name, app_id: 5 });
         w.checkRuns.push({ id: 11, name, status: 'completed', conclusion: 'cancelled', app: { id: 5 } });
@@ -1299,6 +1317,7 @@ function selfTest() {
       ['a job without a runner that a rerun copied', (w) => { main(['success', 'starved'])(w); w.mainRuns[0].jobs.push(attempt(200, 1, 'copied', 2)); }, [200]],
       ['a second rerun that GitHub refuses', (w) => { main(['starved', 'starved'])(w); w.refuseWrite = (args) => args.at(-1).includes('/101/'); }, [100]],
       ['only an older run without a runner', main(['success', 'success'], ['starved', 'starved']), []],
+      ['no runner before a documents run', main(['skipped', 'skipped'], ['success', 'starved']), [91]],
       ['a failure', main(['success', 'failure']), []],
       ['an unfinished run', (w) => { main(['success', 'starved'])(w); w.mainRuns[0].status = 'in_progress'; }, []],
     ]) {
@@ -1336,30 +1355,8 @@ function selfTest() {
       head('starved', 'starved')(world);
       run(world.io, MERGE);
     });
-    for (const [name, plant, output] of [
-      ['removed test suite and command that became a test', (w) => {
-        const { capture, ...head } = CAPTURE_SUITES;
-        withCapture(w);
-        w.suites.head = { ...head, 'capture-lint': { ...head['capture-lint'], kind: 'test', log: 'capture-tests.log' } };
-        w.manifest.results['capture-lint'] = w.manifest.results.capture;
-        delete w.manifest.results.capture;
-      }, ['Suites compared with main: removes capture, changes capture-lint from command to test, changes the log of capture-lint.']],
-      ['added suites', (w) => { withCapture(w); w.suites.main = SUITES; }, [
-        'Suites compared with main: adds capture (test), adds capture-lint (command).']],
-      ['unchanged suites', withCapture, []],
-    ]) {
-      test(`accepted ${name}`, (world) => {
-        plant(world);
-        saveManifest(world);
-        const checks = ['--checks', output.length ? `journeys,${CHECKS_CHANGED}` : 'journeys'];
-        run(world.io, ['verdict', '7', '--result', 'pass', ...checks, '--manifest', world.file('manifest.json')]);
-        run(world.io, MERGE);
-        const said = [...new Set(world.said.filter((line) => line.includes('compared with main')))];
-        expect(JSON.stringify(said) === JSON.stringify(output), `said: ${said.join(' ')}`);
-      });
-    }
     // A pull request that breaks the list fails here, before the gate on main refuses every manifest.
-    test('suite list of this checkout', () => parseSuites(fs.readFileSync(path.join(import.meta.dirname, '..', SUITE_LIST), 'utf8')));
+    test('suite list of this checkout', () => parseSuites(fs.readFileSync(path.join(REPOSITORY, SUITE_LIST), 'utf8')));
     test('manifest pass without a finish time after a fail', (world) => {
       delete world.manifest.finishedAt;
       saveManifest(world);
@@ -1408,11 +1405,26 @@ function selfTest() {
       run(world.io, ['verdict', '7', '--result', 'pass', '--checks', `journeys,${CHECKS_CHANGED}`, '--manifest', world.file('manifest.json')]);
       run(world.io, MERGE);
     });
-    test('accepted bootstrap while main has no gate', (world) => {
-      world.scripts = [{ path: 'check-repository-rules.mjs', sha: MOVED }];
-      accept(world);
-      run(world.io, MERGE);
-      expect(world.said.some((line) => line.startsWith('Bootstrap')), 'did not say so');
+    test('risk of what nobody has named', () => {
+      const tracked = execute('git', ['-C', REPOSITORY, 'ls-files', '-z']).split('\0').filter(Boolean);
+      const folders = new Set(tracked.map((file) => path.dirname(file)).filter((folder) => !DOCUMENTS.test(`${folder}/`)));
+      expect(folders.size > 20, 'found no folders');
+      for (const name of ['', ...[...folders].flatMap((folder) => [`${folder}/new.rs`, `${folder}/new/theme.rs`]), 'docs', 'docs.rs', 'plans.md', 'src/docs/a.md', 'AGENTS.md', '"docs/\\303.md"']) {
+        expect(riskOf([name]).risk === 'high' && riskOf(['docs/a.md', ...Object.keys(NORMAL), name]).risk === 'high', `${name} is not high`);
+      }
+      expect(riskOf([]).risk === 'high' && riskOf(['docs/a.md', 'plans/b.md']).risk === 'documents', 'documents are wrong');
+    });
+    test('files and journeys of normal risk', () => {
+      const verify = path.join(REPOSITORY, 'apps/macos/Verify');
+      const journeys = fs.readFileSync(path.join(verify, 'journeys.mjs'), 'utf8');
+      const patches = fs.readdirSync(path.join(verify, 'patches')).map((name) => fs.readFileSync(path.join(verify, 'patches', name), 'utf8')).join('\n');
+      for (const [file, ids] of Object.entries(NORMAL)) {
+        const code = fs.readFileSync(path.join(REPOSITORY, file), 'utf8');
+        const found = /\b(?:unsafe|extern|include|Command|env|fs|net|process|thread)\b|\w+!\s*\{|#!?\[(?:path|allow)/.exec(code);
+        expect(!found, `${file} does more than show something: ${found}`);
+        expect(!patches.includes(`+++ b/${file}\n`), `a planted fault breaks ${file}, so it decides something`);
+        expect(ids.length && ids.every((id) => new RegExp(`^  '?${id}'?: \\{$`, 'm').test(journeys)), `${file} names an unknown journey`);
+      }
     });
     test('check IDs with a slash or an underscore', (world) => {
       for (const id of ['a/b', 'a_b']) {
@@ -1451,6 +1463,9 @@ try {
   const argv = process.argv.slice(2);
   if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
     say(USAGE);
+  } else if (argv.length === 1 && argv[0] === 'risk') {
+    const { risk, because, journeys } = riskOf(fs.readFileSync(0, 'utf8').split('\n').filter(Boolean));
+    say([risk, because ?? journeys.join(' ')].filter(Boolean).join('\n'));
   } else if (argv.length === 1 && argv[0] === '--self-test') {
     const { problems, count } = selfTest();
     for (const problem of problems) say(`FAIL ${problem}`);

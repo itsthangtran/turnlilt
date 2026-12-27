@@ -35,10 +35,26 @@ jobs:
     name: Repository rules
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      documents: ${{ steps.scope.outputs.documents }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      # For a change to documents only, the other jobs do nothing and the Mac jobs do not start. Anything
+      # unclear, such as a push of several commits, is a full run. The merge gate classifies the change
+      # again, and refuses one that is more than documents when its Mac jobs did not run.
+      - name: Documents only
+        id: scope
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          documents=false
+          if files=$(git diff --name-only --no-renames "$BEFORE" HEAD) && [ "$(node scripts/merge-gate.mjs risk <<<"$files")" = documents ]; then
+            documents=true
+          fi
+          echo "documents=$documents" | tee -a "$GITHUB_OUTPUT"
       - name: Self-test
         run: node scripts/check-repository-rules.mjs --self-test
       - name: Check
@@ -52,34 +68,44 @@ jobs:
   # Checks the documented session rules with TLC. It does not check Rust code.
   session-model:
     name: Session model
+    needs: rules
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.rules.outputs.documents != 'true'
         with:
           persist-credentials: false
       # The script checks the jar's SHA-256 before every run, also when it comes from the cache.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.rules.outputs.documents != 'true'
         with:
           path: .tools/tla2tools.jar
           key: tla2tools-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
       - name: Check
+        if: needs.rules.outputs.documents != 'true'
         run: JAVA_HOME="$JAVA_HOME_17_X64" node scripts/check-formal.mjs
 
   core:
     name: Core (${{ matrix.os }})
+    needs: rules
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: ${{ fromJSON(needs.rules.outputs.documents == 'true' && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","windows-2025","macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.rules.outputs.documents != 'true'
         with:
           persist-credentials: false
 
       - name: Install pinned toolchain
+        id: toolchain
+        if: needs.rules.outputs.documents != 'true'
         run: |
           rustup toolchain install
           mkdir -p ci-logs
@@ -90,14 +116,29 @@ jobs:
             cargo -V
             node --version
           } | tee ci-logs/environment.txt
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+
+      # Cargo compares file times, so our own crates always build again. Only other crates are reused.
+      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.rules.outputs.documents != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}
 
       - name: Dependency gate
+        if: needs.rules.outputs.documents != 'true'
         run: node scripts/check-core-dependencies.mjs 2>&1 | tee ci-logs/dependency-gate.txt
 
       - name: Build core alone
+        if: needs.rules.outputs.documents != 'true'
         run: cargo build --locked -p turnlilt-core --all-targets 2>&1 | tee ci-logs/core-build.txt
 
       - name: Test core
+        if: needs.rules.outputs.documents != 'true'
         run: |
           cmd=(cargo test --locked --no-fail-fast -p turnlilt-core)
           set +e
@@ -126,6 +167,7 @@ jobs:
 
       # On macOS this also compiles the model runtime. No test needs a model.
       - name: Test speech
+        if: needs.rules.outputs.documents != 'true'
         run: |
           cargo test --locked --no-fail-fast -p turnlilt-speech 2>&1 | tee ci-logs/speech-test.txt
           if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/speech-test.txt; then
@@ -137,16 +179,16 @@ jobs:
 
       # The Rust lint job runs on Linux, where the helper with the model runtime is empty.
       - name: Lint speech
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && needs.rules.outputs.documents != 'true'
         run: cargo clippy --locked -p turnlilt-speech --all-targets --all-features -- -D warnings
 
       # The same faults on one system are enough: the coordinator has no platform code.
       - name: Planted session faults
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.rules.outputs.documents != 'true'
         run: node scripts/check-mutations.mjs 2>&1 | tee ci-logs/session-mutations.txt
 
       - name: Upload logs
-        if: always()
+        if: always() && needs.rules.outputs.documents != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: core-${{ matrix.os }}
@@ -155,25 +197,45 @@ jobs:
 
   lint:
     name: Rust lint
+    needs: rules
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.rules.outputs.documents != 'true'
         with:
           persist-credentials: false
       - name: Install pinned toolchain
-        run: rustup toolchain install && rustc -Vv
+        id: toolchain
+        if: needs.rules.outputs.documents != 'true'
+        run: rustup toolchain install && rustc -Vv && echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+      # Cargo compares file times, so our own crates always build again. Only other crates are reused.
+      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.rules.outputs.documents != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}
       - name: Format
+        if: needs.rules.outputs.documents != 'true'
         run: cargo fmt --all --check
       - name: Clippy
+        if: needs.rules.outputs.documents != 'true'
         # The Mac app builds only on a Mac. The macos-app job lints it.
         run: cargo clippy --locked --workspace --exclude turnlilt-app --all-targets --all-features -- -D warnings
       - name: Test the audio ring under loom
+        if: needs.rules.outputs.documents != 'true'
         run: |
           RUSTFLAGS="--cfg loom" cargo test --locked --release -p turnlilt-core --lib audio::
 
   macos-app:
     name: Mac build and tests
+    needs: rules
+    if: ${{ !cancelled() && needs.rules.outputs.documents != 'true' }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -182,10 +244,22 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned toolchain
+        id: toolchain
         run: |
           rustup toolchain install
           mkdir -p ci-logs
           { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+
+      # Cargo compares file times, so our own crates always build again. Only other crates are reused.
+      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}
 
       - name: App dependency gate
         run: node scripts/check-app-dependencies.mjs 2>&1 | tee ci-logs/app-gate.txt

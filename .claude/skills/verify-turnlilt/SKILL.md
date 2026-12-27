@@ -30,8 +30,8 @@ names skips these tests and proves nothing about them.
 
 Every build starts without earlier products of our own code, because Cargo would accept a restored file with an old time.
 Builds and tests get only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR` and `LANG` from your shell. Rust must have the version
-in `rust-toolchain.toml`. The manifest records the Xcode version, which the repository does not pin. A complete run also
-exits 2 when Git hides a change, an ignored file is among the sources, or a Cargo configuration outside the commit applies.
+in `rust-toolchain.toml`. The manifest records the Xcode version, which the repository does not pin. `run` also exits 2
+when Git hides a change, an ignored file is among the sources, or a Cargo configuration outside the commit applies.
 
 Local results do not cover ad hoc signing. The runner signs with the Apple Development identity and CI signs ad hoc, so a
 change that breaks only ad hoc signing shows up in the next hosted run.
@@ -164,9 +164,14 @@ apps/macos/scripts/verify.sh faults build core app        # every fault of the b
 apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
 
-`faults` first runs the journeys or tests on the unpatched source, where they must pass. It then makes a disposable copy per
-fault and requires the journey or suite to fail at the named check. A patch that no longer applies exits 2. Update that
-patch to break the same behavior in the new source.
+`faults` works in a disposable copy of the source. It first runs the journeys or tests there without a fault, and they must
+pass. Then it plants each fault in turn, requires the journey or suite to fail at the named check, and restores the copy. A
+patch that no longer applies exits 2. Update that patch to break the same behavior in the new source.
+
+To be fast, these builds leave out link-time optimization and reuse what earlier builds left, also the ones without a fault.
+Only `ring-memory` keeps the optimization of a release, because its fault does not show without it. So `faults` proves
+that the checks notice a fault, and only `run` proves the app as it ships. After the last fault, the restored source must
+give the same program as before the first one, or the command exits 2.
 
 `self-test` starts look-alike processes and requires cleanup to stop ours and leave the others. It also requires blank
 captures to be rejected, test output to be counted correctly and every fault to apply to the current source. Run it after

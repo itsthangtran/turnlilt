@@ -16,6 +16,7 @@ core:
             cargo -V
             node --version
           } | tee ci-logs/environment.txt
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
         run: node scripts/check-core-dependencies.mjs 2>&1 | tee ci-logs/dependency-gate.txt
         run: cargo build --locked -p turnlilt-core --all-targets 2>&1 | tee ci-logs/core-build.txt
         run: |
@@ -57,6 +58,7 @@ macos-app:
           rustup toolchain install
           mkdir -p ci-logs
           { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
         run: node scripts/check-app-dependencies.mjs 2>&1 | tee ci-logs/app-gate.txt
         run: |
           cargo test --locked --no-fail-fast -p turnlilt-capture-macos 2>&1 | tee ci-logs/capture-test.txt
