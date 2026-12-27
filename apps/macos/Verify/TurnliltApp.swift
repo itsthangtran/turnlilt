@@ -440,6 +440,7 @@ struct TurnliltApp {
     func chooseSetting(_ control: Int, _ value: String) throws {
         guard let window = try window(Self.settingsTitle) else { throw StepError.failed("Settings is not open") }
         let popUp = try elements(in: window, role: kAXPopUpButtonRole)[control]
+        let before = menuLevelWindows()
         nonisolated(unsafe) let target = popUp
         Thread.detachNewThread { _ = AXUIElementPerformAction(target, kAXPressAction as CFString) }
         // AppKit lists the open menu under its button. Rune opens it from the window, so macOS lists it
@@ -451,5 +452,9 @@ struct TurnliltApp {
         }
         guard let item else { throw StepError.failed("Settings offers no \(value)") }
         try perform(kAXPressAction, on: item, value)
+        // Turnlilt learns the choice only when the menu has closed, which can take longer than `quiet`.
+        guard poll(patience, { menuLevelWindows().subtracting(before).isEmpty ? true : nil }) != nil else {
+            throw StepError.failed("the menu of Settings did not close")
+        }
     }
 }

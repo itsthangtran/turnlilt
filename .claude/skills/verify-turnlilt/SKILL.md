@@ -45,6 +45,9 @@ who made it, so make it in the guest and never copy the owner's certificate ther
 it. The manifest says `environment.machine`: `guest` or `mac`, as macOS answers it. Name it with the result: a guest has no
 built-in display, camera, microphone or Apple signature, so its run proves nothing about them.
 
+**macOS must be in Dark**, on a Mac and in a guest: choose it in System Settings, Appearance. In Light, `panel-grows` fails
+at `dark-background`, and a run can stop because "the capture of a window is blank".
+
 **The lock matters.** Behind the lock macOS shows the driver the menu and the size of each window, but not what is in a
 window, and no app can have the keyboard. Journeys that need either are in the group `@unlocked`. If one of them is
 requested while the screen is locked, `run` exits 2 before the first journey. Never keep the Mac awake or change its lock
