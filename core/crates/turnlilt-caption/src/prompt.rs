@@ -4,6 +4,8 @@
 use turnlilt_core::caption::{CONTEXT_LINES, TranslationRequest};
 use turnlilt_core::session::Source;
 
+use crate::worker::LONGEST_LINE;
+
 const SYSTEM: &str = include_str!("../prompt/prompt.txt");
 const USER: &str = include_str!("../prompt/user.txt");
 /// Ends the thought block that the model may write before its answer.
@@ -29,7 +31,10 @@ pub(crate) fn user(request: &TranslationRequest) -> String {
         }
         context.push_str(speaker);
         context.push_str(": ");
-        context.push_str(&flat(text.as_str()));
+        // The end of a very long line, which is nearest to the line to translate.
+        let text = flat(text.as_str());
+        let from = text.ceil_char_boundary(text.len().saturating_sub(LONGEST_LINE));
+        context.push_str(&text[from..]);
     }
     if context.is_empty() {
         context.push_str("(nothing)");
@@ -97,6 +102,13 @@ mod tests {
         let lines = ["a", "b", "c", "d"].map(|text| (Source::Microphone, text));
         let message = user(&request("x", &lines));
         assert_eq!(message, "BEFORE:\nYou: b\nYou: c\nYou: d\nLINE: x");
+    }
+
+    #[test]
+    fn a_very_long_line_of_the_context_is_cut() {
+        let long = "đ".repeat(50_000);
+        let message = user(&request("x", &[(Source::SystemAudio, &long)]));
+        assert!(message.len() < LONGEST_LINE + 100, "{}", message.len());
     }
 
     #[test]

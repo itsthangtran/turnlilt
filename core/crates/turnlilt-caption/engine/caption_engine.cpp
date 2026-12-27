@@ -1,5 +1,6 @@
 // turnlilt-caption-engine: loads the model in its only argument, sends an empty answer, then answers
-// requests on standard input until the app closes it. It opens no device and no connection, writes
+// requests on standard input until the app closes it. After llama.cpp fails to compute, it ends: a GPU
+// error stays with the backend, and only a new process works again. It opens no device and no connection, writes
 // nothing but answers, and logs nothing, because a log could hold the words of a meeting.
 //
 // Numbers are 32 bits, little endian. A request is the length of the instructions, the length of the
@@ -97,8 +98,9 @@ struct Engine {
                 batch.seq_id[i][0] = sequence;
                 batch.logits[i] = last_logits && from + i + 1 == tokens.size();
             }
+            // The caller checked that the text fits, so this is the backend failing.
             if (llama_decode(context, batch) != 0) {
-                return false;
+                _exit(1);
             }
         }
         return true;
@@ -170,6 +172,8 @@ int main(int argc, char ** argv) {
     }
     llama_log_set(quiet, nullptr);
     ggml_log_set(quiet, nullptr);
+    // From here on the process ends with _exit: after the model is loaded, the static destructors of
+    // ggml abort, and macOS then writes a crash report.
     llama_backend_init();
 
     llama_model_params model_params = llama_model_default_params();
@@ -177,7 +181,7 @@ int main(int argc, char ** argv) {
     model_params.load_mode = LLAMA_LOAD_MODE_NONE;
     llama_model * model = llama_model_load_from_file(argv[1], model_params);
     if (model == nullptr) {
-        return 1;
+        _exit(1);
     }
     llama_context_params context_params = llama_context_default_params();
     context_params.n_ctx = CONTEXT;
@@ -190,21 +194,21 @@ int main(int argc, char ** argv) {
     engine.vocab = llama_model_get_vocab(model);
     engine.context = llama_init_from_model(model, context_params);
     if (engine.context == nullptr) {
-        return 1;
+        _exit(1);
     }
     engine.sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(engine.sampler, llama_sampler_init_greedy());
     engine.batch = llama_batch_init(BATCH, 0, 1);
 
     if (!answer(out, true, "")) {
-        return 0;
+        _exit(0);
     }
     std::string system, user;
     uint32_t lengths[2];
     // The system takes the memory back when the process ends, which is faster than freeing it.
     while (read_all(lengths, sizeof(lengths))) {
         if (lengths[0] > LONGEST_TEXT || lengths[1] > LONGEST_TEXT) {
-            return 1;
+            _exit(1);
         }
         system.resize(lengths[0]);
         user.resize(lengths[1]);

@@ -1,6 +1,6 @@
 //! The [`CaptionWorker`] with a made-up engine: which lines get translated, and what is said.
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,6 +22,9 @@ struct Seen {
     loads: usize,
     releases: usize,
     messages: Vec<String>,
+    /// What was left of the limit of the last load and of the last call.
+    load_limit: Duration,
+    call_limit: Duration,
 }
 
 /// Answers a line with "VI " and the line. The line says how it misbehaves: `wait` until the test
@@ -35,18 +38,23 @@ struct Fake {
 }
 
 impl Engine for Fake {
-    fn load(&mut self, _: &Limit) -> Result<(), Unavailable> {
+    fn load(&mut self, limit: &Limit) -> Result<(), Unavailable> {
         if !self.model {
             return Err(Unavailable::NoModel);
         }
-        self.seen.lock().unwrap().loads += 1;
+        let mut seen = self.seen.lock().unwrap();
+        seen.loads += 1;
+        seen.load_limit = limit.left();
         Ok(())
     }
 
     fn answer(&mut self, system: &str, user: &str, limit: &Limit) -> Result<UserText, Failure> {
         assert!(system.starts_with("You write Vietnamese captions"));
         let line = user.rsplit_once("\nLINE: ").unwrap().1.to_owned();
-        self.seen.lock().unwrap().messages.push(user.to_owned());
+        let mut seen = self.seen.lock().unwrap();
+        seen.messages.push(user.to_owned());
+        seen.call_limit = limit.left();
+        drop(seen);
         match line.split(' ').next().unwrap() {
             "wait" => {
                 let _ = self.entered.send(());
@@ -249,9 +257,14 @@ fn a_crash_costs_nothing_and_a_line_that_breaks_the_engine_costs_itself() {
     assert_eq!(captions.prepare(), Ready);
     captions.say(1, "crash once");
     assert_eq!(captions.next(), Captions::translated(1, "crash once"));
+    // A lost engine is loaded again.
+    assert_eq!(captions.seen.lock().unwrap().loads, 2);
 
+    let asked = captions.seen.lock().unwrap().messages.len();
     captions.say(2, "refuse");
     assert_eq!(captions.next(), Failed { line: line(2) });
+    // A refusal would be the same the second time.
+    assert_eq!(captions.seen.lock().unwrap().messages.len(), asked + 1);
     captions.say(3, "fine");
     assert_eq!(captions.next(), Captions::translated(3, "fine"));
 }
@@ -298,4 +311,35 @@ fn an_empty_or_endless_line_is_not_sent_to_the_model() {
     captions.say(2, &"a".repeat(5000));
     assert_eq!(captions.next(), Failed { line: line(2) });
     assert_eq!(captions.seen.lock().unwrap().messages.len(), 1);
+}
+
+#[test]
+fn a_load_may_take_minutes_and_a_line_only_seconds() {
+    let captions = Captions::new(true);
+    assert_eq!(captions.prepare(), Ready);
+    captions.say(1, "hello");
+    captions.next();
+    let seen = captions.seen.lock().unwrap();
+    assert!(
+        seen.load_limit > Duration::from_secs(60),
+        "{:?}",
+        seen.load_limit
+    );
+    assert!(
+        seen.call_limit <= Duration::from_secs(10),
+        "{:?}",
+        seen.call_limit
+    );
+}
+
+#[test]
+fn dropping_the_worker_ends_a_call_that_hangs_and_the_engine() {
+    let captions = Captions::new(true);
+    assert_eq!(captions.prepare(), Ready);
+    captions.say(1, "hang");
+    captions.entered.recv_timeout(SOON).unwrap();
+    drop(captions.worker);
+    // The engine holds the other end, so this ends when the engine is dropped.
+    let ended = captions.entered.recv_timeout(SOON);
+    assert_eq!(ended, Err(RecvTimeoutError::Disconnected));
 }

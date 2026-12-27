@@ -17,8 +17,9 @@ use crate::prompt;
 use crate::{Deadline, Engine, Failure, Limit};
 
 /// Loading reads about 5 GB from disk and compiles code for the GPU. It took 2 s on a warm M1 Max
-/// and 45 s the first time after a build.
-const LOAD_LIMIT: Duration = Duration::from_secs(120);
+/// and 8 to 45 s the first time the helper ran from a new folder. A load that is ended starts from
+/// zero the next time, so the limit is far above that.
+const LOAD_LIMIT: Duration = Duration::from_secs(300);
 /// A line takes about a second. After this long the caption is of no use and the engine stuck.
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 /// An engine that cannot start or keeps crashing is started again after this time, not for every
@@ -26,8 +27,8 @@ const CALL_LIMIT: Duration = Duration::from_secs(8);
 const RETRY_AFTER: Duration = Duration::from_secs(10);
 /// So many failed lines in a row mean that the engine does not work.
 const FAILURES: u8 = 2;
-/// A longer line is not one that was spoken.
-const LONGEST_LINE: usize = 4000;
+/// A longer line is not one that was spoken. Lines of the context are cut to this length.
+pub(crate) const LONGEST_LINE: usize = 4000;
 /// Translated once after each load, so that the first real line does not wait for the GPU code and
 /// the instructions.
 const FIRST_LINE: &str = "Hello.";
@@ -318,8 +319,8 @@ impl<E: Engine> Translator<'_, E> {
         self.send_about(meeting, event);
     }
 
-    /// The caption, or `None` if the engine did not give one. A call that failed at once gets a
-    /// second try, so a line is lost only if it fails twice or runs into its limit.
+    /// The caption, or `None` if the engine did not give one. An engine that was lost at once is
+    /// loaded again for a second try. A refusal stays, because the answer would be the same.
     fn attempt(&mut self, request: &TranslationRequest) -> Result<Option<UserText>, Cancelled> {
         let user = prompt::user(request);
         let mut tried = false;
@@ -336,7 +337,7 @@ impl<E: Engine> Translator<'_, E> {
                 return Err(Cancelled);
             }
             let timed_out = result.is_err() && limit.left().is_zero();
-            if result.is_err() && !timed_out && !mem::replace(&mut tried, true) {
+            if lost && !timed_out && !mem::replace(&mut tried, true) {
                 continue;
             }
             // An answer without a caption is like a refusal, but another try would give the same.

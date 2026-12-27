@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use turnlilt_caption::{CAPTION_MODEL, Deadline, Engine, EngineProcess, Failure, Limit};
@@ -78,6 +79,25 @@ fn a_call_ends_at_its_limit_even_if_the_helper_reads_nothing() {
         took >= Duration::from_millis(300) && took < Duration::from_secs(3),
         "{took:?}"
     );
+}
+
+#[test]
+fn a_limit_that_is_shortened_ends_a_running_call() {
+    let mut engine = loaded(helper("shortened", "ready; exec sleep 60"));
+    let deadline = Deadline::default();
+    let limit = Limit::new(Instant::now() + Duration::from_secs(30), deadline.clone());
+    let began = Instant::now();
+    let release = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        deadline.set(Instant::now());
+    });
+    assert_eq!(engine.answer("s", "u", &limit), Err(Failure::Lost));
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        began.elapsed()
+    );
+    release.join().unwrap();
 }
 
 #[test]

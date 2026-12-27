@@ -37,8 +37,9 @@ pub struct TranslationRequest {
 /// never holds up speech or recording.
 pub trait Translate: Send + Sync {
     /// Loads the model. From now on `sink` gets every event, instead of any sink before. It hears
-    /// [`TranslationEvent::Ready`] or [`TranslationEvent::Unavailable`] soon, also when the model
-    /// is already loaded, and then each change. The model stays loaded until [`Self::release`].
+    /// [`TranslationEvent::Ready`] or [`TranslationEvent::Unavailable`] and then each change: soon
+    /// when the model is already loaded or missing, otherwise after the load, which can take minutes
+    /// the first time. Until then it hears nothing, so captions are getting ready. The model stays loaded until [`Self::release`].
     fn prepare(&self, sink: TranslateSink);
     /// Ends whatever runs and gives the memory back. Waiting lines get no event.
     fn release(&self);
