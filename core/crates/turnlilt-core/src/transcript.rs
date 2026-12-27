@@ -82,7 +82,7 @@ pub struct Gap {
     pub source: Source,
     pub start_frame: u64,
     pub start_ns: i64,
-    /// End frame and time. `None` until the end of the session.
+    /// End frame and time. `None` while it goes on. A lost input that never returns keeps it that way.
     pub end: Option<(u64, i64)>,
     pub reason: GapReason,
 }

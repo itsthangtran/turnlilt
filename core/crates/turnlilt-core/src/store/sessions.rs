@@ -8,6 +8,7 @@
 //!
 //! Frames are offsets within one source. `session_ns` counts from the start of the recording.
 
+use std::collections::VecDeque;
 use std::io;
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use super::{Store, step};
 use crate::media::{self, AudioFile, Media};
 use crate::notes::KeptAudio;
 use crate::session::MissingAudio;
+use crate::speech::NEAR_LOSS;
 use crate::transcript::GapReason;
 use crate::{CoreError, ErrorCode, Preferences};
 
@@ -28,6 +30,7 @@ pub(crate) type UnixMillis = i64;
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 /// From this much speech without words in one source, a meeting is not simply saved.
 const UNHEARD_NS: i64 = 1_000_000_000;
+const NEAR_NS: i64 = NEAR_LOSS.as_nanos() as i64;
 
 /// A crash leaves at most one ring of uncommitted audio in a file. More than that means that the
 /// store is older than the file.
@@ -941,20 +944,28 @@ pub(super) fn missing_audio(
     let last = ends.fold(heard, i64::max);
     let mut missing = Vec::new();
     for source in [Source::Mic, Source::System] {
-        let (mut length, mut longest, mut counted, mut whole) = (0, 0, 0, false);
+        let (mut length, mut most_at_once, mut counted, mut whole) = (0, 0, 0, false);
+        // The losses that begin close to the last one.
+        let (mut near, mut at_once) = (VecDeque::new(), 0);
         for &(_, start, end, nothing) in gaps.iter().filter(|gap| gap.0 == source) {
             let end = end.unwrap_or(last);
             // Gaps can overlap, for example when a device ends while its last frames are lost.
-            length += (end - start.max(counted)).max(0);
-            longest = longest.max(end - start);
+            let more = (end - start.max(counted)).max(0);
+            length += more;
             counted = end.max(counted);
+            near.push_back((start, more));
+            at_once += more;
+            while let Some((_, old)) = near.pop_front_if(|it| start - it.0 >= NEAR_NS) {
+                at_once -= old;
+            }
+            most_at_once = most_at_once.max(at_once);
             whole |= nothing;
         }
         if length > 0 {
             missing.push(MissingAudio {
                 source: source.into(),
                 length: Duration::from_nanos(length.cast_unsigned()),
-                longest: Duration::from_nanos(longest.cast_unsigned()),
+                most_at_once: Duration::from_nanos(most_at_once.cast_unsigned()),
                 whole,
             });
         }

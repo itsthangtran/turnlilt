@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rune::{HourCycle, LocalTime};
 use turnlilt_core::notes::{NoteSummary, SessionState};
 use turnlilt_core::session::{MeetingState, Outcome, Phase, Problem};
-use turnlilt_core::speech::SHORT_LOSS;
+use turnlilt_core::speech::{NEAR_LOSS, SHORT_LOSS};
 use turnlilt_core::transcript::{Gap, GapReason, Segment, Source, TranscriptView};
 use turnlilt_core::{KeptAudio, UserText};
 
@@ -188,8 +188,7 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
 /// A loss of less than this costs no word. A syllable takes about twice as long, and the voice
 /// detector needs 96 ms of speech to call anything speech. Speech goes on across it.
 const WORD_NS: i64 = SHORT_LOSS.as_nanos() as i64;
-/// Losses that begin within this time can hit the same words, so they count together.
-const NEAR_NS: i64 = 1_000_000_000;
+const NEAR_NS: i64 = NEAR_LOSS.as_nanos() as i64;
 /// So much without a line in one source is a warning after all, however evenly it is spread. The
 /// same limit as for missing words and missing audio.
 const TOO_MUCH: Duration = Duration::from_secs(1);
@@ -421,8 +420,8 @@ pub fn unmarked_text(gaps: &Unmarked) -> String {
     for (lost, of) in [
         (mine, "of your voice"),
         (theirs, "of others"),
-        (my_words, "without text for you"),
-        (their_words, "without text for others"),
+        (my_words, "of your voice without text"),
+        (their_words, "of others without text"),
     ] {
         if !lost.is_zero() {
             text += &format!(" · {} {of}", lost_length(lost));

@@ -271,17 +271,31 @@ fn a_short_loss_has_the_same_length_everywhere() {
     gaps.insert(3, no_text);
     let (_, unmarked) = marks(&gaps);
     let line = "Short gaps aren’t marked above · 2 s of your voice · under 1 s of others · \
-                under 1 s without text for others";
+                under 1 s of others without text";
     assert_eq!(unmarked_text(&unmarked), line);
     let whole_meeting = MissingAudio {
         source: MIC,
         length: Duration::from_millis(1910),
-        longest: Duration::from_millis(20),
+        most_at_once: Duration::from_millis(20),
         whole: false,
     };
     assert_eq!(unmarked.audio[0], whole_meeting.length);
     let told = not_recorded(&[whole_meeting]).unwrap();
     assert_eq!(told, "Your voice has short gaps, 2 s in all.");
+}
+
+#[test]
+fn a_second_without_text_warns_like_a_second_without_audio() {
+    let steady = |count: i64| {
+        (0..count).map(|it| Gap {
+            reason: GapReason::EngineFailed,
+            ..lost(MIC, 5000 + it * 1000, 90)
+        })
+    };
+    for (count, warns) in [(11, false), (12, true)] {
+        let gaps: Vec<_> = steady(count).collect();
+        assert_eq!(marks(&gaps).1.warns, warns, "{count} gaps");
+    }
 }
 
 #[test]
@@ -555,7 +569,7 @@ fn an_outcome_names_the_state_only_when_nothing_is_missing() {
         note.sessions[0].missing = vec![MissingAudio {
             source: MIC,
             length: Duration::from_secs(750),
-            longest: Duration::from_secs(750),
+            most_at_once: Duration::from_secs(750),
             whole: false,
         }];
         let header = stored_header(&note, Some(&outcome), &UTC, now());

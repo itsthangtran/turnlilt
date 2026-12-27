@@ -352,7 +352,7 @@ const STATES: [Case; 27] = [
             session.missing = vec![MissingAudio {
                 source: Input::Microphone,
                 length: Duration::from_secs(658),
-                longest: Duration::from_secs(658),
+                most_at_once: Duration::from_secs(658),
                 whole: false,
             }];
             ui

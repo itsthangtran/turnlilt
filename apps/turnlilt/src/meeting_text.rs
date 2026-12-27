@@ -620,8 +620,8 @@ pub fn not_recorded(missing: &[MissingAudio]) -> Option<String> {
             return whole.to_owned();
         }
         let lost = lost_length(it.length);
-        // No sentence is missing, so this must not sound like it.
-        if it.longest < SHORT_LOSS {
+        // None of them is long enough to cost a word, so this must not sound like it.
+        if it.most_at_once < SHORT_LOSS {
             return format!("{pieces} short gaps, {lost} in all.");
         }
         format!("{part} missing for {lost}.")

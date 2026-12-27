@@ -11,9 +11,12 @@ use crate::session::{Cutoff, Generation, Source};
 /// How long speech usually may take after the cutoff. Then the transcript has an incomplete tail.
 pub const SPEECH_DEADLINE: Duration = Duration::from_secs(10);
 
-/// A loss of this much audio, or several that add up to it within a second, can cost a word. One lost
-/// buffer of an input is shorter, and speech goes on across it.
+/// A loss of this much audio, or several that add up to it within [`NEAR_LOSS`], can cost a word. One
+/// lost buffer of an input is shorter, and speech goes on across it.
 pub const SHORT_LOSS: Duration = Duration::from_millis(100);
+
+/// Losses that begin within this time can hit the same words, so they count together.
+pub const NEAR_LOSS: Duration = Duration::from_secs(1);
 
 /// Turns the audio of a meeting into text on its own thread. No method waits for the engine, and a
 /// slow or broken engine never holds up recording. Dropping it during a session sends no

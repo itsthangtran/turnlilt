@@ -156,7 +156,7 @@ fn part(source: Source, seconds: u64) -> MissingAudio {
     MissingAudio {
         source,
         length: Duration::from_secs(seconds),
-        longest: Duration::from_secs(seconds),
+        most_at_once: Duration::from_secs(seconds),
         whole: false,
     }
 }
@@ -165,7 +165,7 @@ fn part(source: Source, seconds: u64) -> MissingAudio {
 fn pieces(source: Source, millis: u64) -> MissingAudio {
     MissingAudio {
         length: Duration::from_millis(millis),
-        longest: Duration::from_millis(20),
+        most_at_once: Duration::from_millis(20),
         ..part(source, 0)
     }
 }
@@ -502,6 +502,17 @@ fn messages() -> Vec<(MeetingState, Icon, String)> {
             warning,
             "Saved · 42 min. Your voice has short gaps, 2 s in all. The audio of others has \
              short gaps, 1 s in all.",
+        ),
+        (
+            lacking(
+                Saved,
+                vec![MissingAudio {
+                    most_at_once: Duration::from_millis(100),
+                    ..pieces(MIC, 1900)
+                }],
+            ),
+            warning,
+            "Saved · 42 min. Your voice is missing for 2 s.",
         ),
         (
             lacking(Saved, vec![pieces(MIC, 999)]),
