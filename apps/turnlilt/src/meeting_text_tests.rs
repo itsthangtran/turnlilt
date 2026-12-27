@@ -156,7 +156,17 @@ fn part(source: Source, seconds: u64) -> MissingAudio {
     MissingAudio {
         source,
         length: Duration::from_secs(seconds),
+        longest: Duration::from_secs(seconds),
         whole: false,
+    }
+}
+
+/// Many losses that are too short for a word.
+fn pieces(source: Source, millis: u64) -> MissingAudio {
+    MissingAudio {
+        length: Duration::from_millis(millis),
+        longest: Duration::from_millis(20),
+        ..part(source, 0)
     }
 }
 
@@ -479,13 +489,24 @@ fn messages() -> Vec<(MeetingState, Icon, String)> {
         (
             lacking(Saved, vec![part(MIC, 750)]),
             warning,
-            "Saved · 42 min. Your voice is missing for 12 min.",
+            "Saved · 42 min. Your voice is missing for 12 min 30 s.",
         ),
         (
             lacking(Incomplete, vec![part(MIC, 1), whole(SYSTEM)]),
             warning,
             "Stopped at 42:00. Everything before that is saved. Your voice is missing for \
-             under 1 min. Others weren’t recorded.",
+             1 s. Others weren’t recorded.",
+        ),
+        (
+            lacking(Saved, vec![pieces(MIC, 1900), pieces(SYSTEM, 1000)]),
+            warning,
+            "Saved · 42 min. Your voice has short gaps, 2 s in all. The audio of others has \
+             short gaps, 1 s in all.",
+        ),
+        (
+            lacking(Saved, vec![pieces(MIC, 999)]),
+            Icon::Done,
+            "Saved · 42 min",
         ),
         (
             lacking(WordsMissing, vec![whole(MIC), part(SYSTEM, 60)]),
@@ -1065,4 +1086,27 @@ fn no_debug_output_names_a_meeting() {
         !printed.contains("Review") && !printed.contains("Sync"),
         "{printed}"
     );
+}
+
+#[test]
+fn a_loss_is_never_understated() {
+    for (millis, told) in [
+        (14, "under 1 s"),
+        (999, "under 1 s"),
+        (1_000, "1 s"),
+        (1_001, "2 s"),
+        (1_900, "2 s"),
+        (59_001, "1 min"),
+        (60_000, "1 min"),
+        (60_001, "1 min 1 s"),
+        (750_000, "12 min 30 s"),
+        (3_599_001, "1 h"),
+        (3_600_001, "1 h 1 min"),
+    ] {
+        assert_eq!(
+            lost_length(Duration::from_millis(millis)),
+            told,
+            "{millis} ms"
+        );
+    }
 }

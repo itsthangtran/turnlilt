@@ -28,7 +28,7 @@ fn read(rows: &[Row]) -> Vec<String> {
         Content::Speaker { source, at } => format!("{} {}", clock(*at), speaker(*source)),
         Content::Speech { text, state } => format!("{state:?}: {}", text.as_str()),
         Content::Gap(gap) => gap_text(gap, &UTC),
-        Content::Unmarked(gaps) => unmarked_text(gaps.lost),
+        Content::Unmarked(gaps) => unmarked_text(gaps),
     };
     rows.iter().map(line).collect()
 }
@@ -104,6 +104,12 @@ fn lost(source: Source, at: i64, length: i64) -> Gap {
     }
 }
 
+/// Everything that got no line, in milliseconds.
+fn rest_of(unmarked: &Unmarked) -> i64 {
+    let all = unmarked.audio.iter().chain(&unmarked.words);
+    all.sum::<Duration>().as_millis() as i64
+}
+
 #[test]
 fn only_a_loss_that_can_cost_a_word_gets_a_line() {
     let burst = |source, count: i64| (0..count).map(move |it| lost(source, 5000 + it * 120, 14));
@@ -158,7 +164,7 @@ fn only_a_loss_that_can_cost_a_word_gets_a_line() {
             "two sources never add up to a burst",
             vec![lost(MIC, 5000, 60), lost(OTHERS, 5001, 60)],
             &[],
-            61,
+            120,
         ),
         (
             "lost audio and lost words never add up to a burst",
@@ -198,7 +204,7 @@ fn only_a_loss_that_can_cost_a_word_gets_a_line() {
             })
             .collect();
         assert_eq!(
-            (shown.as_slice(), unmarked.lost.as_millis() as i64),
+            (shown.as_slice(), rest_of(&unmarked)),
             (lines, rest),
             "{name}"
         );
@@ -226,21 +232,56 @@ fn a_steady_loss_that_never_gets_a_line_becomes_a_warning() {
         ("just below a second", steady(MIC, 11).collect(), 990, false),
         ("over a second", steady(MIC, 12).collect(), 1080, true),
         ("an hour", steady(OTHERS, 3600).collect(), 324_000, true),
-        (
-            "two sources never add up, and shared time counts once",
-            both(),
-            990,
-            false,
-        ),
+        ("two sources never add up", both(), 2 * 990, false),
     ] {
         let (lines, unmarked) = marks(&gaps);
         assert!(lines.is_empty(), "{name}");
-        let lost = Duration::from_millis(total);
-        assert_eq!(unmarked, Unmarked { lost, warns }, "{name}");
+        assert_eq!(
+            (rest_of(&unmarked), unmarked.warns),
+            (total, warns),
+            "{name}"
+        );
         // The warning does not wait for the end of the meeting, or for words.
         let said = !of(&view(1, Vec::new(), gaps), false).is_empty();
         assert_eq!(said, warns, "{name}");
     }
+}
+
+#[test]
+fn an_input_that_returns_says_when_and_one_that_does_not_never_claims_it() {
+    let words = |end| {
+        let transcript = view(1, talk(), vec![gap(MIC, 420, end, GapReason::InputLost)]);
+        read(&of(&transcript, true)).pop().unwrap()
+    };
+    assert_eq!(words(None), "The microphone stopped at 10:07");
+    let returned = "The microphone stopped at 10:07 and returned at 10:10 · 3 min not recorded";
+    assert_eq!(words(Some(600)), returned);
+}
+
+/// The panel and the header of the note count in the store, this line counts by itself.
+#[test]
+fn a_short_loss_has_the_same_length_everywhere() {
+    let mut gaps: Vec<_> = (0..95).map(|it| lost(MIC, 5000 + it * 1000, 20)).collect();
+    gaps.insert(1, lost(MIC, 5010, 20));
+    gaps.insert(2, lost(OTHERS, 5010, 20));
+    let no_text = Gap {
+        reason: GapReason::QueueFull,
+        ..lost(OTHERS, 5015, 20)
+    };
+    gaps.insert(3, no_text);
+    let (_, unmarked) = marks(&gaps);
+    let line = "Short gaps aren’t marked above · 2 s of your voice · under 1 s of others · \
+                under 1 s without text for others";
+    assert_eq!(unmarked_text(&unmarked), line);
+    let whole_meeting = MissingAudio {
+        source: MIC,
+        length: Duration::from_millis(1910),
+        longest: Duration::from_millis(20),
+        whole: false,
+    };
+    assert_eq!(unmarked.audio[0], whole_meeting.length);
+    let told = not_recorded(&[whole_meeting]).unwrap();
+    assert_eq!(told, "Your voice has short gaps, 2 s in all.");
 }
 
 #[test]
@@ -284,7 +325,7 @@ fn short_losses_leave_the_talk_whole_and_are_told_once_at_its_end() {
         transcript: &transcript,
     };
     let saved = read(&rows(&[part(START), part(START + 3_600_000)]));
-    let total = "Short gaps aren’t marked above · under 1 s in all";
+    let total = "Short gaps aren’t marked above · under 1 s of your voice · under 1 s of others";
     assert_eq!(saved, [&live[..], &live[..], &[total]].concat());
     let quiet = view(1, Vec::new(), vec![lost(MIC, 6000, 14)]);
     assert!(of(&quiet, true).is_empty(), "the note has no transcript");
@@ -344,6 +385,10 @@ fn every_gap_has_its_words_and_missing_words_are_not_called_missing_audio() {
             assert_eq!(text(None), words);
             let ended = match reason {
                 Incomplete => words.to_owned(),
+                InputLost => {
+                    let briefly = words.replace("stopped", "stopped briefly");
+                    format!("{briefly} · 12 s not recorded")
+                }
                 QueueFull | EngineFailed | NoEngine => format!("{words} · 12 s"),
                 _ => format!("{words} · 12 s not recorded"),
             };
@@ -491,7 +536,7 @@ fn an_outcome_names_the_state_only_when_nothing_is_missing() {
     assert_eq!(message.sign, Icon::Warning);
     assert_eq!(nothing.empty, "");
 
-    let voice = "Your voice is missing for 12 min.";
+    let voice = "Your voice is missing for 12 min 30 s.";
     let rest = "The rest of the meeting isn’t in this note.";
     for (state, title, detail) in [
         (SessionState::Saved, voice, None),
@@ -510,6 +555,7 @@ fn an_outcome_names_the_state_only_when_nothing_is_missing() {
         note.sessions[0].missing = vec![MissingAudio {
             source: MIC,
             length: Duration::from_secs(750),
+            longest: Duration::from_secs(750),
             whole: false,
         }];
         let header = stored_header(&note, Some(&outcome), &UTC, now());

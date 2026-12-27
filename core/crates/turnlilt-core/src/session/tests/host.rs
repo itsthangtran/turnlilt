@@ -192,6 +192,7 @@ impl Host {
         let missing = MissingAudio {
             source,
             length,
+            longest: length,
             whole,
         };
         if let Some(row) = self.row(generation) {

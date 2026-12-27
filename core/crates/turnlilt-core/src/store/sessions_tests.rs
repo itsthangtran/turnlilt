@@ -1073,9 +1073,10 @@ fn missing_audio_names_each_source_and_counts_every_moment_once() {
         end_ns: end * MS,
         cause: LossCause::Dropped,
     };
-    let missing = |source, millis, whole| MissingAudio {
+    let missing = |source, millis, longest, whole| MissingAudio {
         source,
         length: std::time::Duration::from_millis(millis),
+        longest: std::time::Duration::from_millis(longest),
         whole,
     };
     // The note says the same as the outcome, also after a restart.
@@ -1108,7 +1109,11 @@ fn missing_audio_names_each_source_and_counts_every_moment_once() {
     let (finished, _) = store.finalize(&session, &end(&cutoffs), false).unwrap();
     assert_eq!(finished.outcome, Outcome::Saved);
     drop(store);
-    assert_missing(&profile, finished, &[missing(Input::Microphone, 33, false)]);
+    assert_missing(
+        &profile,
+        finished,
+        &[missing(Input::Microphone, 33, 28, false)],
+    );
 
     // The microphone never opened, and a crash cuts off system audio. The end is not counted.
     let profile = TempDir::new().unwrap();
@@ -1126,8 +1131,8 @@ fn missing_audio_names_each_source_and_counts_every_moment_once() {
     drop(store);
     let mut recovery = Store::open(profile.path()).unwrap().take_recovery();
     let expected = [
-        missing(Input::Microphone, 40, true),
-        missing(Input::SystemAudio, 2, false),
+        missing(Input::Microphone, 40, 40, true),
+        missing(Input::SystemAudio, 2, 2, false),
     ];
     assert_missing(&profile, recovery.sessions.remove(0), &expected);
 
@@ -1178,6 +1183,7 @@ fn an_input_that_gave_only_silence_is_missing_from_then_on() {
         let missing = MissingAudio {
             source: Input::SystemAudio,
             length: std::time::Duration::from_millis(length),
+            longest: std::time::Duration::from_millis(length),
             whole,
         };
         assert_eq!(finished.missing, [missing]);

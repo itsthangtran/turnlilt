@@ -154,7 +154,7 @@ const STATES: [Case; 27] = [
             });
             ui
         },
-        &["Short gaps aren’t marked above · under 1 s in all"],
+        &["Short gaps aren’t marked above · under 1 s of your voice"],
     ),
     (
         "live-silent",
@@ -306,7 +306,7 @@ const STATES: [Case; 27] = [
     (
         "reopened-gap",
         || stored(SessionState::Saved, talk(), Some(GapReason::AudioLost)),
-        &["Some of your audio was lost at 10:31 · 10 min not recorded"],
+        &["Some of your audio was lost at 10:31 · 10 min 58 s not recorded"],
     ),
     (
         "recoverable",
@@ -352,11 +352,12 @@ const STATES: [Case; 27] = [
             session.missing = vec![MissingAudio {
                 source: Input::Microphone,
                 length: Duration::from_secs(658),
+                longest: Duration::from_secs(658),
                 whole: false,
             }];
             ui
         },
-        &["Your voice is missing for 10 min."],
+        &["Your voice is missing for 10 min 58 s."],
     ),
     (
         "unfinished",

@@ -941,11 +941,12 @@ pub(super) fn missing_audio(
     let last = ends.fold(heard, i64::max);
     let mut missing = Vec::new();
     for source in [Source::Mic, Source::System] {
-        let (mut length, mut counted, mut whole) = (0, 0, false);
+        let (mut length, mut longest, mut counted, mut whole) = (0, 0, 0, false);
         for &(_, start, end, nothing) in gaps.iter().filter(|gap| gap.0 == source) {
             let end = end.unwrap_or(last);
             // Gaps can overlap, for example when a device ends while its last frames are lost.
             length += (end - start.max(counted)).max(0);
+            longest = longest.max(end - start);
             counted = end.max(counted);
             whole |= nothing;
         }
@@ -953,6 +954,7 @@ pub(super) fn missing_audio(
             missing.push(MissingAudio {
                 source: source.into(),
                 length: Duration::from_nanos(length.cast_unsigned()),
+                longest: Duration::from_nanos(longest.cast_unsigned()),
                 whole,
             });
         }

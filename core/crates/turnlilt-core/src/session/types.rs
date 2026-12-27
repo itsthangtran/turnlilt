@@ -312,6 +312,9 @@ pub struct Cutoff {
 pub struct MissingAudio {
     pub source: Source,
     pub length: Duration,
+    /// The longest loss in one piece. Below [`SHORT_LOSS`](crate::speech::SHORT_LOSS), no sentence
+    /// is missing.
+    pub longest: Duration,
     /// There is nothing at all of this source.
     pub whole: bool,
 }

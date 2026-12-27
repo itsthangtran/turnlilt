@@ -9,7 +9,7 @@ use turnlilt_core::session::{
     Access, Blocker, InputCause, InputState, KeptAudio as Audio, MeetingState, MissingAudio,
     Outcome, OutcomeKind, Phase, Problem, Source,
 };
-use turnlilt_core::speech::SpeechState;
+use turnlilt_core::speech::{SHORT_LOSS, SpeechState};
 use turnlilt_core::{KeepAudio, KeptAudio, Recovered, State};
 
 use crate::controls::Icon;
@@ -604,14 +604,27 @@ pub const NOTHING_KEPT: &str = "There is no transcript, and Keep Audio was off."
 /// What the inputs did not record, or nothing if that is less than a second for each.
 pub fn not_recorded(missing: &[MissingAudio]) -> Option<String> {
     let sentence = |it: &MissingAudio| {
-        let (whole, part) = match it.source {
-            Source::Microphone => ("Your voice wasn’t recorded.", "Your voice is"),
-            Source::SystemAudio => ("Others weren’t recorded.", "Others are"),
+        let (whole, part, pieces) = match it.source {
+            Source::Microphone => (
+                "Your voice wasn’t recorded.",
+                "Your voice is",
+                "Your voice has",
+            ),
+            Source::SystemAudio => (
+                "Others weren’t recorded.",
+                "Others are",
+                "The audio of others has",
+            ),
         };
         if it.whole {
             return whole.to_owned();
         }
-        format!("{part} missing for {}.", length(it.length))
+        let lost = lost_length(it.length);
+        // No sentence is missing, so this must not sound like it.
+        if it.longest < SHORT_LOSS {
+            return format!("{pieces} short gaps, {lost} in all.");
+        }
+        format!("{part} missing for {lost}.")
     };
     let told = missing
         .iter()
@@ -859,6 +872,17 @@ pub fn length(length: Duration) -> String {
         (0, minutes) => format!("{minutes} min"),
         (hours, 0) => format!("{hours} h"),
         (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+/// How much is missing: "under 1 s", "12 s", "12 min 30 s" or "1 h 5 min". Never says less than it is.
+pub fn lost_length(lost: Duration) -> String {
+    let seconds = lost.as_secs() + u64::from(lost.subsec_nanos() > 0);
+    match (seconds / 60, seconds % 60) {
+        _ if lost < Duration::from_secs(1) => "under 1 s".to_owned(),
+        (0, seconds) => format!("{seconds} s"),
+        (minutes @ 1..60, 1..) => format!("{minutes} min {} s", seconds % 60),
+        _ => length(Duration::from_secs(seconds.next_multiple_of(60))),
     }
 }
 
