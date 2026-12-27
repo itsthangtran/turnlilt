@@ -120,6 +120,7 @@ function checkInactive(t, { before, seen }) {
 }
 
 const hiddenThroughout = ({ samples }) => samples.every(({ state }) => !state.panel);
+const shownThroughout = ({ samples }) => samples.every(({ state }) => state.panel);
 
 /** Lets the app create a store, then plants SQL in it while the app is closed. */
 async function plantedStore(t, sql) {
@@ -772,7 +773,7 @@ export const JOURNEYS = {
         t.check('comes-forward-again', reached(12) && reached(15), 'so it does from another app, and when it is already open');
         t.check('back-to-last-app', reached(17), 'the call gets the keyboard, not the app from which Settings was opened');
         t.check('one-settings', Boolean(seen.after[15].settings) && !seen.after[16].settings, 'choosing Settings again uses the window that is open');
-        t.check('panel-stays', seen.after.slice(5, 18).every((state) => state.panel), 'the panel stays on the screen until Hide');
+        t.check('panel-stays', Boolean(seen.after[5].panel) && seen.actions.slice(6, 18).every(shownThroughout), 'the panel stays on the screen until Hide');
         t.check('comes-forward-while-hidden', reached(20), 'Settings comes to the front when the panel is hidden');
         t.check('stays-hidden', seen.actions.slice(19).every(hiddenThroughout) && !seen.after[18].panel, 'closing Settings does not bring a hidden panel back');
         t.check('back-while-hidden', reached(22), 'the call has the keyboard again when the panel is hidden');
