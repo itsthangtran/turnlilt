@@ -83,7 +83,7 @@ At the cutoffs, speech recognition still has words to finish. It answers once, c
 - Speech can also leave out a part in the middle: it fell behind, the engine failed or there was none. Add up these parts for each source. From one second in total for one source, the meeting is WordsMissing, also if the audio was kept. The total counts, not each part, so that many short failures do not hide. Count time that two parts share once, and never add up two sources. A part that is still open at the end counts up to the cutoff. A left-out part that reaches the cutoff counts like one in the middle. It is not a missing end, because speech did get there.
 - Lost audio, an input that did not open and a lost input are missing audio, not missing words. A missing end of the transcript is always WordsMissing, however short.
 - The order is: Recoverable or Failed if audio is missing at the end or the save failed, then NothingTranscribed, then WordsMissing, then Saved. Recovery after a crash follows the same order. NothingTranscribed needs no length: no kept audio, no word and any left-out part are enough.
-- With a smaller total it stays Saved, and the note lists the gap.
+- With a smaller total it stays Saved. The note [marks each gap that can cost a word](../lld.md#showing-a-transcript).
 - A part in which the voice detector heard no speech is no missing word. If nobody knows, count it.
 - Always say with the result whether the audio was kept, because then the words are not lost for good. Take that from the files, not from the setting. If the file of only one source is there, name the source that is missing.
 

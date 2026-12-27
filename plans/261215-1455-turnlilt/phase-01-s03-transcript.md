@@ -277,7 +277,7 @@ audio callback ─> ring ─> pump thread ─┬─> media writer (Keep Audio on
 5. Then `Ended` is not complete, and an open segment stays open. Its last partial was shown and is not stored. For each source the store writes one **incomplete tail**, from the last finished frame to the cutoff. The meeting becomes WordsMissing if all audio is saved, and Recoverable if audio is missing too. It is never Saved.
 6. The core keeps its own 10 s deadline too. If `Ended` never arrives, it does the same.
 
-A segment that failed twice is a gap in the transcript. If the gaps of one source add up to one second or more, the meeting is WordsMissing, also without any engine and also if the audio was kept. A smaller total stays Saved, with the gap listed in the note. Audio in which the voice detector heard no speech is no gap. If nobody knows, it counts. The audio of a gap is there if Keep Audio is on, and the result says so in the same line.
+A segment that failed twice is a gap in the transcript. If the gaps of one source add up to one second or more, the meeting is WordsMissing, also without any engine and also if the audio was kept. A smaller total stays Saved, and the note [marks each gap that can cost a word](../../docs/lld.md#showing-a-transcript). Audio in which the voice detector heard no speech is no gap. If nobody knows, it counts. The audio of a gap is there if Keep Audio is on, and the result says so in the same line.
 
 ### What the store needs (T2, a later schema version)
 

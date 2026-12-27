@@ -412,6 +412,13 @@ fn line(row_: &Row, clock: &Clock, colors: &Colors) -> El {
             ),
         Content::Speech { text: words, state } => speech(words.as_str(), *state, colors),
         Content::Gap(gap) => missing(gap, clock, colors),
+        // No warning sign, because no word is missing.
+        Content::Unmarked(lost) => row().w_full().pt(10.0).pl(TIMES + 12.0).child(
+            text(note::unmarked_text(*lost))
+                .font(HELP)
+                .color(colors.base.text_secondary)
+                .wrap(),
+        ),
     }
 }
 

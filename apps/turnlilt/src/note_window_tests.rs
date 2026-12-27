@@ -118,7 +118,7 @@ fn talking() -> Vec<Segment> {
 /// A name, the state and the words it shows.
 type Case = (&'static str, fn() -> Ui, &'static [&'static str]);
 
-const STATES: [Case; 26] = [
+const STATES: [Case; 27] = [
     (
         "none",
         || ui(Path::new("none")),
@@ -140,6 +140,20 @@ const STATES: [Case; 26] = [
             "Starting…",
             "Turnlilt can’t hear this Mac yet. Allow access if macOS asks, or turn it on in System Settings.",
         ],
+    ),
+    (
+        "stored-short-gaps",
+        || {
+            let mut ui = during(Phase::Idle, None);
+            let mut lost = gap(MIC, 6, None, GapReason::AudioLost);
+            lost.end = Some((0, lost.start_ns + 14_000_000));
+            ui.note.open(Note {
+                summary: summary(SessionState::Saved),
+                transcripts: vec![transcript(u64::MAX, talk(), vec![lost])],
+            });
+            ui
+        },
+        &["Short gaps aren’t marked above · under 1 s in all"],
     ),
     (
         "live-silent",

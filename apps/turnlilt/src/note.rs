@@ -111,6 +111,8 @@ pub enum Content {
         state: SpeechState,
     },
     Gap(Missing),
+    /// All losses together that are too short for a line. Once, below everything.
+    Unmarked(Duration),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,10 +149,94 @@ pub struct Missing {
 /// The missing end of a recording is one row after all words, whichever source it is from.
 pub fn rows(parts: &[Part]) -> Vec<Row> {
     let mut rows = Vec::new();
+    let mut unmarked = 0;
     for (index, part) in parts.iter().enumerate() {
-        part_rows(index, part, &mut rows);
+        unmarked += part_rows(index, part, &mut rows);
+    }
+    if unmarked > 0 && !rows.is_empty() {
+        rows.push(Row {
+            key: "unmarked".to_owned(),
+            content: Content::Unmarked(from_start(unmarked)),
+        });
     }
     rows
+}
+
+// Which gaps get a line
+
+/// A loss of less than this costs no word. A syllable takes about twice as long, and the voice
+/// detector needs 96 ms of speech to call anything speech. One lost buffer of an input is shorter.
+const WORD_NS: i64 = 100_000_000;
+/// Losses that begin within this time can hit the same words, so they count together.
+const NEAR_NS: i64 = 1_000_000_000;
+
+/// A gap with a line of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Mark<'a> {
+    /// The first one of a burst.
+    gap: &'a Gap,
+    /// How much is missing, without what was heard in between. `None` while it goes on.
+    lost_ns: Option<i64>,
+    /// Start of the last loss of a burst.
+    burst: Option<i64>,
+}
+
+/// Decides for a running and for a saved meeting which gaps the reader sees. Returns them in order,
+/// and how much is missing in all the others. A later gap never takes a line away.
+fn marks(gaps: &[Gap]) -> (Vec<Mark<'_>>, i64) {
+    let mut marks: Vec<Mark> = Vec::new();
+    let mut short: Vec<(&Gap, i64)> = Vec::new();
+    for gap in gaps {
+        let lost_ns = gap.end.map(|(_, end)| (end - gap.start_ns).max(0));
+        let Some(lost) = lost_ns.filter(|lost| *lost < WORD_NS && is_loss(gap.reason)) else {
+            marks.push(Mark {
+                gap,
+                lost_ns,
+                burst: None,
+            });
+            continue;
+        };
+        let alike = |it: &Gap| (it.source, it.reason) == (gap.source, gap.reason);
+        let near = |start| gap.start_ns - start < NEAR_NS;
+        let burst = marks
+            .iter_mut()
+            .rev()
+            .find(|it| alike(it.gap) && it.burst.is_some_and(near));
+        if let Some(burst) = burst {
+            burst.lost_ns = burst.lost_ns.map(|it| it + lost);
+            burst.burst = Some(gap.start_ns);
+            continue;
+        }
+        short.push((gap, lost));
+        let first_near = short.partition_point(|(it, _)| !near(it.start_ns));
+        let together = short[first_near..].iter().filter(|(it, _)| alike(it));
+        let lost: i64 = together.map(|(_, lost)| lost).sum();
+        if lost >= WORD_NS {
+            let recent = short.split_off(first_near);
+            let (burst, others): (Vec<_>, Vec<_>) =
+                recent.into_iter().partition(|(it, _)| alike(it));
+            short.extend(others);
+            marks.push(Mark {
+                gap: burst[0].0,
+                lost_ns: Some(lost),
+                burst: Some(gap.start_ns),
+            });
+        }
+    }
+    marks.sort_by_key(|it| it.gap.start_ns);
+    (marks, short.iter().map(|(_, lost)| lost).sum())
+}
+
+/// Something is missing in between. The others say what became of an input or of the end, and that
+/// matters however short it is.
+const fn is_loss(reason: GapReason) -> bool {
+    match reason {
+        GapReason::AudioLost
+        | GapReason::QueueFull
+        | GapReason::EngineFailed
+        | GapReason::NoEngine => true,
+        GapReason::InputLost | GapReason::NotOpened | GapReason::Incomplete => false,
+    }
 }
 
 /// Whether any words could become text. If not, the window says it once instead of in rows.
@@ -161,28 +247,29 @@ fn hears(transcript: &TranscriptView) -> bool {
         || gaps.any(|gap| gap.reason != GapReason::NoEngine)
 }
 
-fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) {
+/// Returns how much is missing without a line. A running meeting has no end yet to say it at.
+fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> i64 {
     if !hears(part.transcript) {
-        return;
+        return 0;
     }
     let mut segments = part.transcript.segments.iter().peekable();
-    let gaps = part.transcript.gaps.iter();
+    let (marks, unmarked) = marks(&part.transcript.gaps);
     let mut speaker = None;
-    for gap in gaps.filter(|gap| gap.reason != GapReason::Incomplete) {
-        while let Some(segment) = segments.next_if(|it| it.start_ns < gap.start_ns) {
+    let is_end = |mark: &&Mark| mark.gap.reason == GapReason::Incomplete;
+    for mark in marks.iter().filter(|mark| !is_end(mark)) {
+        while let Some(segment) = segments.next_if(|it| it.start_ns < mark.gap.start_ns) {
             speech(index, part, segment, &mut speaker, rows);
         }
-        rows.push(gap_row(index, part, gap));
+        rows.push(gap_row(index, part, mark));
         speaker = None;
     }
     for segment in segments {
         speech(index, part, segment, &mut speaker, rows);
     }
-    let ends = part.transcript.gaps.iter();
-    let ends = ends.filter(|gap| gap.reason == GapReason::Incomplete);
-    if let Some(first) = ends.min_by_key(|gap| gap.start_ns) {
+    if let Some(first) = marks.iter().find(is_end) {
         rows.push(gap_row(index, part, first));
     }
+    if part.ended { unmarked } else { 0 }
 }
 
 fn speech(
@@ -215,7 +302,8 @@ fn speech(
     });
 }
 
-fn gap_row(index: usize, part: &Part, gap: &Gap) -> Row {
+fn gap_row(index: usize, part: &Part, mark: &Mark) -> Row {
+    let gap = mark.gap;
     Row {
         key: format!(
             "gap-{index}-{:?}-{:?}-{}",
@@ -225,7 +313,7 @@ fn gap_row(index: usize, part: &Part, gap: &Gap) -> Row {
             source: gap.source,
             reason: gap.reason,
             at: part.started_at + gap.start_ns / 1_000_000,
-            length: gap.end.map(|(_, end)| from_start(end - gap.start_ns)),
+            length: mark.lost_ns.map(from_start),
         }),
     }
 }
@@ -263,6 +351,13 @@ pub fn gap_text(gap: &Missing, clock: &Clock) -> String {
         Some(length) => format!("{what} · {}", short_length(length)),
         None => what,
     }
+}
+
+pub fn unmarked_text(lost: Duration) -> String {
+    format!(
+        "Short gaps aren’t marked above · {} in all",
+        short_length(lost)
+    )
 }
 
 /// "12 s" under a minute. A gap is never shown as nothing.
