@@ -14,6 +14,7 @@ Below, “native app” means that app and its adapters. The core depends on no 
 | --- | --- |
 | `core/crates/turnlilt-core` | Shared domain and application logic, persistence and platform-neutral requests. Builds and tests without a UI runtime, device or production provider. |
 | `core/crates/turnlilt-speech` | Local speech recognition behind the core's `Speech` operation. The model runs in a helper process, `turnlilt-speech-engine`, so that native code cannot crash the app. Depend on the core, never the reverse. No policy or storage. |
+| `core/crates/turnlilt-caption` | Local translation of one line behind the core's `Translate` operation. llama.cpp runs in a helper process, `turnlilt-caption-engine`, written in C++ and reached only through its pipes. Depend on the core, never the reverse. No policy or storage. |
 | `apps/turnlilt` | The Mac app. Rune windows, and in `src/platform` the live panel, the menu bar item, the shortcut and every other call to macOS. No session rules or storage. |
 | `apps/macos/capture` | Rust adapter for the microphone and system audio. It writes frames straight into the core's audio ring. |
 | `apps/macos` | Scripts and Turnlilt Verify, the small Swift app that drives the Mac app from outside for the [journeys](../../.claude/skills/verify-turnlilt/SKILL.md). It is never shipped. |

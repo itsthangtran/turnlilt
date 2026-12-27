@@ -52,6 +52,15 @@ core:
             echo "::error::Speech tests ran no cases"; exit 1
           fi
         run: cargo clippy --locked -p turnlilt-speech --all-targets --all-features -- -D warnings
+        run: |
+          cargo test --locked --no-fail-fast -p turnlilt-caption 2>&1 | tee ci-logs/caption-test.txt
+          if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/caption-test.txt; then
+            echo "::error::Caption tests reported skipped cases"; exit 1
+          fi
+          if ! grep -Eq '^test result: ok\. [1-9]' ci-logs/caption-test.txt; then
+            echo "::error::Caption tests ran no cases"; exit 1
+          fi
+        run: cargo clippy --locked -p turnlilt-caption --all-targets --all-features -- -D warnings
         run: node scripts/check-mutations.mjs 2>&1 | tee ci-logs/session-mutations.txt
 macos-app:
         run: |

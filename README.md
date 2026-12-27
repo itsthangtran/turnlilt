@@ -6,7 +6,7 @@ Turnlilt is a proposed macOS meeting prompter for people working in English as a
 
 ## Build the menu app
 
-On an Apple Silicon Mac with Xcode, Rustup, CMake and Node.js, run these commands from the repository root. Cargo uses the pinned toolchain and lockfile. The first build downloads the speech model, 530 MB, into `.tools/speech` and checks its SHA-256. The app itself never downloads anything. Leave `TURNLILT_SIGN_IDENTITY` unset for ad hoc signing, or set it locally to the SHA-1 of your Apple Development identity for signed verification.
+On an Apple Silicon Mac with Xcode, Rustup, CMake and Node.js, run these commands from the repository root. Cargo uses the pinned toolchain and lockfile. The first build downloads the speech model, 530 MB, into `.tools/speech` and checks its SHA-256. The first build also fetches the source of llama.cpp. The caption model is 5.2 GB: a build signed with a certificate downloads it into `.tools/caption` and requires it, and an ad hoc build without it succeeds, says so, and has no captions. To add it to an ad hoc build, run `node scripts/fetch-models.mjs caption` first. The app itself never downloads anything. Leave `TURNLILT_SIGN_IDENTITY` unset for ad hoc signing, or set it locally to the SHA-1 of your Apple Development identity for signed verification.
 
 ```sh
 apps/turnlilt/scripts/build.sh

@@ -34,6 +34,16 @@
     "log": "speech-lint.log",
     "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-speech", "--all-targets", "--all-features", "--", "-D", "warnings"]
   },
+  "caption": {
+    "kind": "test",
+    "log": "caption-tests.log",
+    "command": ["cargo", "test", "--locked", "--no-fail-fast", "-p", "turnlilt-caption"]
+  },
+  "caption-lint": {
+    "kind": "command",
+    "log": "caption-lint.log",
+    "command": ["cargo", "clippy", "--locked", "-p", "turnlilt-caption", "--all-targets", "--all-features", "--", "-D", "warnings"]
+  },
   "app": {
     "kind": "test",
     "log": "app-tests.log",

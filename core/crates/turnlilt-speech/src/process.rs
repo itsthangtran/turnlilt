@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::{DETECTOR_FRAME, Engine, Failure, Limit, Words};
 
-/// Names in the model folder. `scripts/fetch-speech-model.mjs` decides which model has which name.
+/// Names in the model folder. `scripts/fetch-models.mjs` decides which model has which name.
 pub const SPEECH_MODEL: &str = "speech.gguf";
 pub const VOICE_MODEL: &str = "voice.gguf";
 
