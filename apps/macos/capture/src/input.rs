@@ -104,12 +104,14 @@ fn run(mut work: impl Work, mut report: Report, commands: &Receiver<Command>) {
     let mut asked_for_access = false;
     let mut is_silent = false;
     let mut away = None;
+    let mut at_once = false;
     // An `open` that came during the check.
     let mut open_next = false;
     loop {
         let waits = matches!(state, State::Checking | State::Open | State::Closing);
         let command = if waits {
-            commands.recv_timeout(work.tick())
+            let tick = if at_once { Duration::ZERO } else { work.tick() };
+            commands.recv_timeout(tick)
         } else {
             commands.recv().map_err(RecvTimeoutError::from)
         };
@@ -189,7 +191,9 @@ fn run(mut work: impl Work, mut report: Report, commands: &Receiver<Command>) {
             }
             report(InputEvent::Ended(cause));
         }
-        if state == State::Open && work.away() != away {
+        at_once = state == State::Open && work.away() != away;
+        if at_once {
+            // The next look then releases the device, before more of its frames come.
             away = work.away();
             report(InputEvent::Away { cause: away });
         }

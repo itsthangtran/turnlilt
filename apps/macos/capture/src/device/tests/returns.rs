@@ -282,6 +282,29 @@ fn a_microphone_that_fails_every_time_ends_after_twelve_attempts() {
     }
 }
 
+/// A headset can change its rate twice in a row. The second time there is a pause before the next
+/// attempt, and until then the device goes on with a rate that its ring does not have.
+#[test]
+fn a_lost_device_is_released_before_the_pause() {
+    let mac = Fake::new();
+    let (mut microphone, _opened) = recording(&mac);
+    mac.set(|mac| mac.format.rate = 24_000.0);
+    mac.notify(RATE_CHANGED);
+    assert!(reopened(&mut microphone, clock::now(), 2));
+    play(&mac, 0.5, 0);
+    assert_eq!((microphone.ended(), microphone.away()), (None, None));
+    mac.take_calls();
+
+    mac.set(|mac| mac.format.rate = 48_000.0);
+    mac.notify(RATE_CHANGED);
+    let now = clock::now();
+    assert_eq!(microphone.ended_at(now), None);
+    assert_eq!(microphone.away(), Some(EndCause::RateChanged));
+    assert_eq!(microphone.ended_at(now + 1), None);
+    assert_eq!(mac.take_calls(), MICROPHONE_CLOSE);
+    assert!(reopened(&mut microphone, now + SECOND, 2));
+}
+
 #[test]
 fn a_microphone_that_works_for_a_minute_may_be_lost_again_and_again() {
     let mac = Fake::new();

@@ -586,7 +586,7 @@ impl<H: Hal> Device<H> {
                 next: now.saturating_add(pause(self.attempts)),
                 is_open: false,
             });
-            // The next tick opens it, which can block. This one says that it is away.
+            // The next tick releases it, which can block. This one says that it is away.
             return None;
         }
 
@@ -594,7 +594,8 @@ impl<H: Hal> Device<H> {
         if passed(AWAY_LIMIT, lost.since, now) || self.attempts >= ATTEMPTS {
             return Some(lost.cause);
         }
-        if now < lost.next {
+        // Before the pause: until then a device that has another rate now fills the ring.
+        if !self.parts.disconnect(&self.hal) || now < lost.next {
             return None;
         }
         if self.hal.microphone_access() != Access::Allowed {
@@ -602,10 +603,6 @@ impl<H: Hal> Device<H> {
             return Some(EndCause::AccessLost { since });
         }
         self.allowed = now;
-        if !self.parts.disconnect(&self.hal) {
-            lost.next = now.saturating_add(RETRY.as_nanos() as u64);
-            return None;
-        }
         let Some(Pinned::Microphone(uid)) = &self.pinned else {
             return Some(lost.cause);
         };
