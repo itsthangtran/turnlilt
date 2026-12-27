@@ -1,6 +1,6 @@
 //! Translates lines through the worker and the real helper, one after the other.
 //!
-//!     cargo run --release -p turnlilt-caption --example replay -- <helper> <model folder> <lines.tsv>
+//!     cargo run --release -p turnlilt-caption --example captions -- <helper> <model folder> <lines.tsv>
 //!
 //! Each line of the input is an ID, the line to translate and up to three earlier lines of the
 //! others, separated by tabs. Each line of the output is the ID, the translation and the seconds from
