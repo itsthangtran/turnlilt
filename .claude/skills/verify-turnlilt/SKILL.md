@@ -169,8 +169,9 @@ pass. Then it plants each fault in turn, requires the journey or suite to fail a
 patch that no longer applies exits 2. Update that patch to break the same behavior in the new source.
 
 To be fast, these builds leave out link-time optimization and reuse what earlier builds left, also the ones without a fault.
-Only `ring-memory` keeps the optimization of a release, because its fault does not show without it. So `faults` proves that the checks notice a fault, and only `run` proves the app as it ships. After the last fault, the
-restored source must give the same program as before the first one, or the command exits 2.
+Only `ring-memory` keeps the optimization of a release, because its fault does not show without it. So `faults` proves
+that the checks notice a fault, and only `run` proves the app as it ships. After the last fault, the restored source must
+give the same program as before the first one, or the command exits 2.
 
 `self-test` starts look-alike processes and requires cleanup to stop ours and leave the others. It also requires blank
 captures to be rejected, test output to be counted correctly and every fault to apply to the current source. Run it after
