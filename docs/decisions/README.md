@@ -102,3 +102,25 @@ Known limits at the pinned commit:
 - **macOS 15.** The minimum is 15.0 since the owner’s decision of 2026-12-27; before, it was 14.0. The program declares 15.0 and links nothing newer. The oldest hosted run is a later update of macOS 15, so 15.0 itself has static evidence only.
 - **Accessibility.** Rune removes a control with an opacity of 0.01 or less from the accessibility tree. Never hide a control that VoiceOver must reach by making it transparent.
 - **Size.** The program is many times larger than the Swift one.
+
+## ADR-013: Translated captions instead of unrequested replies
+
+**Accepted by owner decision of 2026-12-28.** The live panel shows [captions with a Vietnamese translation](../product-design.md#captions-and-your-own-words) and, on request, turns the participant's own short thought into an English sentence. Replies that nobody asked for are deferred.
+
+The reasons are measured. On synthetic calls, the best on-device model wrote 3 of 14 replies that could be said as they were, and kept silent in 3 of 6 cases that needed it.
+
+**Translator: Gemma 4 E4B through llama.cpp, on this Mac.** Named before one run on 40 held-out lines, half with recognition mistakes, and scored by two blind judges:
+
+| Engine | Meaning right | Terms right | Number, negation or name lost | Time, median / p95 | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| **Gemma 4 E4B** | 39 of 40 | 40 of 40 | 0 | 0.37 / 0.90 s | 5.8 GB |
+| Gemma 4 12B, reference | 38 of 40 | 40 of 40 | 1 | 0.95 / 2.00 s | 8.6 GB |
+| Apple Translation, reference | 15 of 40 | 12 of 40 | 3 | 0.08 / 0.13 s | not measured |
+
+- The lines are synthetic and the judges are models. Real calls stay unverified.
+- The model runs in a helper process of its own, `turnlilt-caption-engine`, for the same reasons as the [speech engine](../../plans/261215-1455-turnlilt/phase-01-s03-transcript.md#where-it-runs): it may crash or hang without harm to the recording, opens no connection and writes no meeting text. Pipes only, no local server.
+- The model is a build input pinned by revision and SHA-256. It makes the app about 5.7 GB. How to deliver it to other people is decided before a release.
+- It loads when a meeting starts and its memory is returned after Stop. Finished lines go first; if several wait, only the newest is translated.
+- [Luna Translator](../references.md#luna-translator-one-panel-across-displays) is the model for the caption behavior. It translates through a remote service, which Turnlilt does not do.
+
+**Reconsider** if translated captions arrive later than 2 seconds after a line ends for more than 5% of lines in a real call, or if the model and the speech engine do not fit beside the participant's other apps.

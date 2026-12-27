@@ -24,7 +24,7 @@ created: 2026-12-15
 | Milestone | Entry | Proposed sprints | Decision at review |
 | --- | --- | --- | --- |
 | [M1: native meeting](phase-01-native-meeting.md) | [M1 run](#approved-m1-run) approved | S00, Sprint 0, S01–S03 | Can I keep the call focused, record, stop and reopen a local transcript? |
-| [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL, K01 | Can I start in the right context from the menu or calendar and say a grounded response aloud? |
+| [M2: first contextual suggestion](phase-02-session-core.md) | M1 accepted | S04–S06, CAL, K01 | Can I follow a call in Vietnamese, say my own thought in English, and start in the right context? |
 | [M3: live help](phase-03-live-recommendations.md) | M2 accepted | S07–S09, K02 | Does a safe candidate meet participant limits on replay and live input? |
 | [M4: review](phase-04-meeting-review.md) | M2 accepted. S12 needs S07 | S10–S12, RES, ASK1, ASK2 | Can I review a call as notes and reuse only confirmed decisions in the same project? |
 | [M5: rehearsal](phase-05-signed-rehearsal.md) | M3 and M4 accepted | S13–S14 | Does the integrated experience pass UX-01 through UX-24 on a signed build? |
@@ -38,6 +38,8 @@ Each K item needs its own approval and review. K01 follows S05. K02 follows K01 
 Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks) at each K review. Accept capabilities on evidence, not adoption of a named tool. No new sprint, user setting or installation requirement follows from an experiment.
 
 ## Validation log
+
+**2026-12-28:** The owner approved S04 with a new scope: [translated captions and his own words](../../docs/decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies) instead of unrequested replies. Evidence: the [suggestion trial](../reports/261227-2355-research-suggestion-trial-decision.md) and the [research](../reports/261227-2348-research-live-help-directions.md) after it. He also raised the minimum to macOS 26. This does not authorize S05 or a release.
 
 **2026-12-25:** The owner decided to replace the Swift interface with Rune within M1, in [ADR-012](../../docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune). S01 is repeated for the Rune app and M1 ends later. S01's evidence for the Swift app stays valid for that app only. The audio transport comparison is cancelled and its limits stay as [acceptance limits](phase-01-s02-recording.md#audio-path-limits).
 
@@ -63,7 +65,7 @@ Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks
 
 The design review selected [personal speaking preferences](../../docs/product-design.md#speaking-preferences), project overrides and an optional confirmation step for [project decisions](../../docs/architecture/project-sources.md#project-decisions). S04 must work with defaults before settings exist. S05 uses approved references, not prior meeting transcripts. S12 adds confirmed decisions to the same evidence path. No gate depends on a new provider or on access to earlier calls.
 
-**Separate product decision, not a sprint:** Evaluate “Phrase my thought” against the existing proactive response using a participant's own short Vietnamese thought. Compare meaning preservation, time to speak and focus disruption. The input would be user-initiated, never automatic speech. Do not add an input surface or backlog commitment without a separate decision.
+**Decided on 2026-12-28:** “Phrase my thought”, until now a separate product decision, is part D of [S04](phase-02-session-core.md#s04-plan).
 
 Timing limits, acceptable interruptions and misses remain calibration decisions before held-out evaluation. Design agreement and plan validation do not authorize implementation.
 
