@@ -9,6 +9,8 @@ use crate::input::tests::{WAIT, events, next};
 use crate::synthetic::deliver;
 use turnlilt_core::audio::InputEvent;
 
+mod returns;
+
 /// What the made-up Mac looks like, and every call that changed it.
 struct Mac {
     version: (isize, isize),
@@ -18,6 +20,8 @@ struct Mac {
     connected: bool,
     alive: bool,
     format: Format,
+    /// The rate that another app sets right before the listener works.
+    rate_at_listen: Option<f64>,
     /// How long a start takes.
     start_time: Duration,
     /// The calls that fail, and how.
@@ -52,6 +56,7 @@ impl Fake {
                 rate: 48_000.0,
                 is_float: true,
             },
+            rate_at_listen: None,
             start_time: Duration::ZERO,
             fails: Vec::new(),
             calls: Vec::new(),
@@ -201,7 +206,12 @@ impl Hal for Fake {
         })
     }
     fn listen(&self, _: AudioObjectID, input: &Registration) -> Result<(), Refusal> {
-        self.set(|mac| mac.client = input.client() as usize);
+        self.set(|mac| {
+            mac.client = input.client() as usize;
+            if let Some(rate) = mac.rate_at_listen.take() {
+                mac.format.rate = rate;
+            }
+        });
         self.call("listen")
     }
     fn unlisten(&self, _: AudioObjectID, _: &Registration) {
@@ -502,34 +512,36 @@ fn a_device_that_is_gone_counts_as_closed() {
 }
 
 #[test]
-fn loss_signals_end_an_input_once_they_are_confirmed() {
+fn loss_signals_count_once_they_are_confirmed() {
     use objc2_core_audio::*;
     let mac = Fake::new();
     let mut microphone = device(&mac, Kind::Microphone);
     assert_eq!(check(&mut microphone), Ok(InputAccess::Works));
     let _opened = microphone.open().unwrap();
-    assert_eq!(microphone.ended(), None);
+    let now = clock::now();
+    let mut lost = || microphone.lost(now);
+    assert_eq!(lost(), None);
 
     mac.notify(kAudioDevicePropertyDeviceIsAlive);
-    assert_eq!(microphone.ended(), None, "it is still alive");
+    assert_eq!(lost(), None, "it is still alive");
     mac.set(|mac| mac.alive = false);
     mac.notify(kAudioDevicePropertyDeviceIsAlive);
-    assert_eq!(microphone.ended(), Some(EndCause::DeviceGone));
+    assert_eq!(lost(), Some(EndCause::DeviceGone));
 
     mac.notify(kAudioDevicePropertyNominalSampleRate);
-    assert_eq!(microphone.ended(), None, "the rate is the same");
+    assert_eq!(lost(), None, "the rate is the same");
     mac.set(|mac| mac.format.rate = 44_100.0);
     mac.notify(kAudioDevicePropertyNominalSampleRate);
-    assert_eq!(microphone.ended(), Some(EndCause::RateChanged));
+    assert_eq!(lost(), Some(EndCause::RateChanged));
 
     mac.notify(kAudioDevicePropertyIOStoppedAbnormally);
-    assert_eq!(microphone.ended(), Some(EndCause::Stopped));
+    assert_eq!(lost(), Some(EndCause::Stopped));
     mac.notify(kAudioHardwarePropertyServiceRestarted);
-    assert_eq!(microphone.ended(), Some(EndCause::ServiceRestarted));
+    assert_eq!(lost(), Some(EndCause::ServiceRestarted));
 
     mac.notify(kAudioDeviceProcessorOverload);
     mac.notify(kAudioDeviceProcessorOverload);
-    assert_eq!(microphone.ended(), None, "an overload is only counted");
+    assert_eq!(lost(), None, "an overload is only counted");
     assert_eq!(close(&mut microphone), Some(2));
 }
 
@@ -548,9 +560,9 @@ fn only_a_microphone_is_lost_without_callbacks_and_its_first_may_take_longer() {
     let limit = 5 * SECOND;
     let last = |input: &Device<Fake>| input.parts.registration.as_ref().unwrap().last_callback();
     let opened = last(&microphone);
-    assert_eq!(microphone.ended_at(opened + limit), None);
+    assert_eq!(microphone.lost(opened + limit), None);
     let lost = Some(EndCause::NoCallbacks);
-    assert_eq!(microphone.ended_at(opened + limit + 1), lost);
+    assert_eq!(microphone.lost(opened + limit + 1), lost);
     assert_eq!(system.ended_at(opened + 10 * limit), None);
 
     // Zeros are silence, not a loss.
@@ -558,9 +570,9 @@ fn only_a_microphone_is_lost_without_callbacks_and_its_first_may_take_longer() {
     let input = microphone.parts.registration.as_ref().unwrap();
     deliver(input.client(), &mut [0.0; 64], 0, clock::host_time());
     assert!(last(&microphone) >= before);
-    assert_eq!(microphone.ended_at(before + 2 * SECOND), None);
+    assert_eq!(microphone.lost(before + 2 * SECOND), None);
     let last = last(&microphone);
-    assert_eq!(microphone.ended_at(last + 2 * SECOND + 1), lost);
+    assert_eq!(microphone.lost(last + 2 * SECOND + 1), lost);
 }
 
 #[test]
@@ -573,10 +585,9 @@ fn the_worker_reports_a_loss_once_and_closes_late() {
     assert_eq!(next(&received), "Checked(Ok(Works))");
     // Holds the ring, like the runtime.
     let opened = received.recv_timeout(WAIT).unwrap();
-    mac.set(|mac| mac.alive = false);
-    mac.notify(objc2_core_audio::kAudioDevicePropertyDeviceIsAlive);
-    assert_eq!(next(&received), "Ended(DeviceGone)");
-    mac.notify(objc2_core_audio::kAudioDevicePropertyDeviceIsAlive);
+    mac.set(|mac| mac.access = Access::Denied);
+    assert!(next(&received).starts_with("Ended(AccessLost"));
+    mac.notify(objc2_core_audio::kAudioDevicePropertyIOStoppedAbnormally);
     mac.set(|mac| mac.fails = vec![("destroy callback", Refusal::Other)]);
     input.close();
     assert!(received.recv_timeout(Duration::from_millis(400)).is_err());
@@ -602,10 +613,8 @@ fn no_frame_counts_after_the_end_of_an_input() {
         deliver(client, &mut [0.5; 64], frame, clock::host_time());
     };
     play(1_000);
-    // The device counts from zero again.
-    play(0);
-    play(64);
-    assert_eq!(next(&received), "Ended(FramesRestarted)");
+    mac.set(|mac| mac.access = Access::Denied);
+    assert!(next(&received).starts_with("Ended(AccessLost"));
     play(1_064);
     assert_eq!(gate.close().accepted, 64);
 }
@@ -620,9 +629,9 @@ fn a_microphone_that_starts_slowly_is_not_lost() {
     let _opened = microphone.open().unwrap();
     // The five seconds begin after the start, not before it.
     let late = before + 5 * SECOND + SECOND / 5;
-    assert_eq!(microphone.ended_at(late), None);
+    assert_eq!(microphone.lost(late), None);
     let lost = Some(EndCause::NoCallbacks);
-    assert_eq!(microphone.ended_at(clock::now() + 5 * SECOND), lost);
+    assert_eq!(microphone.lost(clock::now() + 5 * SECOND), lost);
 }
 
 /// Whoever hears of the end may close the gate at once, so no frame may count between the two.
@@ -636,7 +645,7 @@ fn the_gate_is_closed_before_the_end_is_reported() {
         InputEvent::Opened { gate, consumer, .. } => {
             gate.open();
             opened = Some((gate, consumer));
-            fake.notify(objc2_core_audio::kAudioDevicePropertyIOStoppedAbnormally);
+            fake.set(|mac| mac.access = Access::Denied);
         }
         InputEvent::Ended(_) => {
             let client = fake.0.lock().unwrap().client as *mut _;
