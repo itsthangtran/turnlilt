@@ -602,7 +602,7 @@ fn messages() -> Vec<(MeetingState, Icon, String)> {
     table.into_iter().map(words).collect()
 }
 
-const BLOCKERS: [(Blocker, &str, Option<Fix>); 13] = [
+const BLOCKERS: [(Blocker, &str, Option<Fix>); 12] = [
     (
         Blocker::PermissionDenied { source: MIC },
         "Microphone access is off.",
@@ -622,11 +622,6 @@ const BLOCKERS: [(Blocker, &str, Option<Fix>); 13] = [
         Blocker::NotConnected { source: SYSTEM },
         "System audio isn’t available.",
         Some(Fix::Sound),
-    ),
-    (
-        Blocker::Unsupported { source: SYSTEM },
-        "Turnlilt needs macOS 14.2 or later to record a meeting.",
-        Some(Fix::SoftwareUpdate),
     ),
     (
         Blocker::CheckTimedOut,
@@ -729,7 +724,6 @@ fn a_circle_in_the_menu_bar_means_an_open_input_and_nothing_else() {
 #[test]
 fn the_menu_bar_item_speaks_its_state() {
     let denied = Blocker::PermissionDenied { source: MIC };
-    let old = Blocker::Unsupported { source: SYSTEM };
     let triangle = Some("exclamationmark.triangle");
     let trouble = Some("exclamationmark.circle");
     for (state, symbol, label) in [
@@ -764,11 +758,6 @@ fn the_menu_bar_item_speaks_its_state() {
             blocked(denied),
             triangle,
             "Turnlilt, microphone access is off",
-        ),
-        (
-            blocked(old),
-            triangle,
-            "Turnlilt, recording needs macOS 14.2 or later",
         ),
         (
             next_failed("Design Review", denied, OutcomeKind::Saved, 60),

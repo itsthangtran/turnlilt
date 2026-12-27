@@ -75,7 +75,6 @@ pub enum Fix {
     MicrophoneAccess,
     SystemAudioAccess,
     Sound,
-    SoftwareUpdate,
 }
 
 impl Fix {
@@ -89,9 +88,6 @@ impl Fix {
                 "Couldn’t open System Settings. Go to Privacy & Security > Screen & System Audio Recording there."
             }
             Self::Sound => "Couldn’t open System Settings. Go to Sound there.",
-            Self::SoftwareUpdate => {
-                "Couldn’t open System Settings. Go to General > Software Update there."
-            }
         }
     }
 
@@ -102,7 +98,6 @@ impl Fix {
                 Source::SystemAudio => Self::SystemAudioAccess,
             }),
             Blocker::NotConnected { .. } => Some(Self::Sound),
-            Blocker::Unsupported { .. } => Some(Self::SoftwareUpdate),
             Blocker::CheckTimedOut
             | Blocker::PlaceMissing
             | Blocker::SetupNotSaved
@@ -162,12 +157,6 @@ pub fn glyph(state: &MeetingState) -> Glyph {
     }
     let outcome = state.outcome.as_ref().filter(|it| !is_complete(it));
     let attention = match (&state.problem, outcome.map(|it| it.kind)) {
-        (
-            Some(Problem::NotStarted {
-                blocker: Blocker::Unsupported { .. },
-            }),
-            _,
-        ) => "recording needs macOS 14.2 or later".to_owned(),
         (Some(Problem::NotStarted { blocker }), _) => spoken(reason(*blocker)),
         (Some(Problem::NextNotStarted { .. }), _) => "the next meeting did not start".to_owned(),
         (_, Some(OutcomeKind::Saved)) => "part of a meeting wasn’t recorded".to_owned(),
@@ -829,7 +818,6 @@ pub const fn reason(blocker: Blocker) -> &'static str {
         Blocker::NotConnected {
             source: SystemAudio,
         } => "System audio isn’t available.",
-        Blocker::Unsupported { .. } => "Turnlilt needs macOS 14.2 or later to record a meeting.",
         Blocker::CheckTimedOut => "The permission check took too long.",
         Blocker::PlaceMissing => "The folder for this meeting is missing.",
         Blocker::SetupNotSaved => "The new meeting couldn’t be saved, so recording didn’t start.",

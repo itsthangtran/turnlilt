@@ -1,6 +1,6 @@
 # Runs the Rust app on the oldest macOS that GitHub hosts. Runs only by hand or on a probe branch.
-# GitHub removed its macOS 14 image, so this cannot prove the minimum of 14.0. A run here proves
-# macOS 15; for 14 there are only static checks (scripts/check-app-dependencies.mjs --bundle).
+# That is macOS 15, the oldest one that Turnlilt supports. The image has a later update than 15.0,
+# so for 15.0 itself there are only static checks (scripts/check-app-dependencies.mjs --bundle).
 name: Oldest macOS
 
 on:
@@ -43,7 +43,7 @@ jobs:
       - name: Panel probe
         if: always()
         run: |
-          export MACOSX_DEPLOYMENT_TARGET=14.0
+          export MACOSX_DEPLOYMENT_TARGET=15.0
           status=0
           for mode in --window "--window --release-gpu" "" --faint "--faint --described"; do
             echo "== panel_probe $mode"

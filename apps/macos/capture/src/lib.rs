@@ -33,7 +33,7 @@ pub fn microphone(report: Report) -> Box<dyn CaptureInput> {
     Box::new(input::Input::start(device, report))
 }
 
-/// Everything the Mac plays, without Turnlilt itself. Needs macOS 14.2.
+/// Everything the Mac plays, without Turnlilt itself.
 ///
 /// macOS does not tell whether the user allows this, and a denied tap delivers only zeros. So the
 /// check plays a signal that nobody else can hear and passes once Turnlilt has heard it. If the

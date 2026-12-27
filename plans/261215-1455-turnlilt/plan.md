@@ -78,7 +78,7 @@ Approved 2026-12-24. [Sprint 0](phase-00-self-verification.md) builds the self-v
 - **Missing devices.** Build and verify with synthetic input first, and record each remaining device check as unverified. Display and consented-speaker checks move to the M1 exit checklist. S02 is the exception: it pauses before its real-microphone check until one is connected. Settle consent and measurement limits before the affected check runs.
 - **Stop at the M1 exit.** Both hosted macOS jobs must be green on the final commit. M1 cannot close until a separate session has seen each planted S01 fault caught. The [S01 review](phase-01-native-meeting.md#s01-review) names the 19 that were open on 2026-12-25. The user runs the real-device checklist and accepts M1. Synthetic input is never evidence for real voices or devices.
 - **Approved tools.** Rune at one pinned commit, without network features. Adapted pstack skills for verification, formal verification and correction, pinned to a revision with the MIT notice. A repository-local, pinned TLA+ checker. Local ASR candidates for the S03 comparison.
-- **Ask first.** Raising the minimum macOS version above 14, an irreversible action, spending money, or work outside this scope.
+- **Ask first.** Raising the minimum macOS version above 15.0, an irreversible action, spending money, or work outside this scope.
 
 ## Sprint working agreement
 

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use rune::{Env, QuitReason, Runtime};
 use turnlilt_capture_macos::{Report, Script};
-use turnlilt_core::audio::CaptureInput;
+use turnlilt_core::audio::{CaptureInput, InputProblem};
 use turnlilt_core::session::{Cutoff, Source};
 use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechSink, SpeechState};
 use turnlilt_core::{Core, Platform};
@@ -139,6 +139,23 @@ fn keep_recording_gives_up_the_switch() {
     assert_eq!((kept.phase, kept.generation), (Phase::Recording, from));
 }
 
+/// The user allowed no input, so that Start fails.
+struct NoAccess;
+
+impl Platform for NoAccess {
+    fn input(&self, _: Source, report: Report) -> Box<dyn CaptureInput> {
+        let script = Script {
+            check: Err(InputProblem::Denied),
+            ..Script::default()
+        };
+        turnlilt_capture_macos::synthetic(script, report)
+    }
+
+    fn now(&self) -> u64 {
+        turnlilt_capture_macos::now()
+    }
+}
+
 #[test]
 fn a_problem_goes_once_its_page_of_system_settings_is_open() {
     let profile = tempfile::tempdir().unwrap();
@@ -148,10 +165,9 @@ fn a_problem_goes_once_its_page_of_system_settings_is_open() {
         (100.0, 100.0),
         Env::default(),
     );
-    // This core cannot record, so that Start fails.
-    let core = Core::open(profile.path()).map(OpenCore::from);
+    let core = Core::open_with(profile.path(), Arc::new(NoAccess)).map(OpenCore::from);
     app.update(|ui, tx| {
-        ui.options.sound = Sound::Real; // the core below has no inputs at all
+        ui.options.sound = Sound::Real; // the core has made-up ones
         ui.opened(core, tx);
         ui.run(Command::Start, tx);
     });
@@ -169,7 +185,7 @@ fn a_problem_goes_once_its_page_of_system_settings_is_open() {
         ui.open_settings_page = |_| false;
         ui.run(Command::Fix, tx);
     });
-    assert!(problem(&app).is_some() && app.state.refused == Some(Fix::SoftwareUpdate));
+    assert!(problem(&app).is_some() && app.state.refused == Some(Fix::MicrophoneAccess));
     app.update(|ui, tx| {
         ui.open_settings_page = |_| true;
         ui.run(Command::Fix, tx);

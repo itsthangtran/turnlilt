@@ -14,7 +14,7 @@ process.chdir(path.resolve(import.meta.dirname, '..'));
 
 const APP = 'turnlilt-app';
 const RUNE_REV = 'fe9b5cfd5409a32d66958d3ecad4645197ae2c75';
-const MIN_MACOS = '14.0';
+const MIN_MACOS = '15.0';
 
 // Reviewed graph. Adding a name is a review decision: no network client, server, transport or TLS.
 const REVIEWED = new Set([
@@ -125,7 +125,7 @@ function selfTest() {
     engine({ libraries: program.libraries }),
     ...['_connect', '_getaddrinfo', '_nw_path_monitor_start'].map((name) => engine({ imports: `_write\n${name}\n` })),
     engine({ libraries: `${helper.libraries} ${NETWORK_FRAMEWORK} (v)\n` }),
-    engine({ loads: 'minos 15.0' }),
+    engine({ loads: 'minos 14.0' }),
     ...['reqwest', 'hyper', 'ureq', 'rustls', 'tungstenite', 'quinn'].map((name) => inspectGraph(`${graph}${name} v1.0.0|MIT|\n`)),
     inspectGraph(graph.replace('|MIT|aat', '|MIT|aat,devtools')),
     inspectGraph(graph.replace('|MIT|aat', '|MIT|default')),
@@ -137,7 +137,7 @@ function selfTest() {
     ...['_connect', '_getaddrinfo', '_nw_connection_create', '_OBJC_CLASS_$_NSURLSession'].map((name) => inspectBinary(add('imports', `${name}\n`))),
     ...['cx.network_status()', 'app.on_network_change(f)'].map((text) => inspectSource([{ path: 'x.rs', text }])),
     inspectSource([]),
-    inspectBinary({ ...program, loads: 'minos 15.0' }),
+    inspectBinary({ ...program, loads: 'minos 14.0' }),
   ];
   const clean = [inspectGraph(graph), engine({}), inspectBinary(program), inspectBinary(add('imports', '_nw_path_monitor_start\n')),
     inspectSource([{ path: 'x.rs', text: 'fn main() {}' }])];

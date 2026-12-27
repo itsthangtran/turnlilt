@@ -13,7 +13,6 @@ mod returns;
 
 /// What the made-up Mac looks like, and every call that changed it.
 struct Mac {
-    version: (isize, isize),
     access: Access,
     grants: bool,
     default_input: Option<String>,
@@ -46,7 +45,6 @@ struct Fake(Arc<Mutex<Mac>>);
 impl Fake {
     fn new() -> Self {
         Self(Arc::new(Mutex::new(Mac {
-            version: (14, 2),
             access: Access::Allowed,
             grants: false,
             default_input: Some("mic-1".into()),
@@ -139,9 +137,6 @@ const TEST_AGGREGATE: AudioObjectID = 51;
 const TEST_TAP: AudioObjectID = 52;
 
 impl Hal for Fake {
-    fn version(&self) -> (isize, isize) {
-        self.0.lock().unwrap().version
-    }
     fn microphone_access(&self) -> Access {
         self.0.lock().unwrap().access
     }
@@ -345,29 +340,6 @@ fn system_audio_opens_a_tap_and_removes_it_last() {
         "destroy tap",
     ];
     assert_eq!(mac.take_calls(), closed);
-}
-
-#[test]
-fn system_audio_needs_macos_14_2() {
-    for (version, expected) in [
-        ((14, 0), Err(InputProblem::Unsupported)),
-        ((14, 1), Err(InputProblem::Unsupported)),
-        ((14, 2), Ok(InputAccess::Works)),
-        ((15, 0), Ok(InputAccess::Works)),
-        ((26, 1), Ok(InputAccess::Works)),
-    ] {
-        let mac = Fake::new();
-        mac.set(|mac| mac.version = version);
-        let mut system = device(&mac, Kind::SystemAudio);
-        assert_eq!(check(&mut system), expected, "{version:?}");
-        assert_eq!(system.open().is_ok(), expected.is_ok(), "{version:?}");
-        assert_eq!(
-            mac.take_calls().is_empty(),
-            expected.is_err(),
-            "{version:?}"
-        );
-        assert_eq!(close(&mut system), Some(0));
-    }
 }
 
 #[test]
@@ -685,9 +657,6 @@ fn a_look_plays_taps_and_opens_nothing() {
     assert_eq!(mac.take_calls(), [""; 0]);
     // It pins no device, so nothing can open after it.
     assert!(microphone.open().is_err() && system.open().is_err());
-
-    mac.0.lock().unwrap().version = (14, 1);
-    assert_eq!(system.look(), Err(InputProblem::Unsupported));
 }
 
 const TEST: [&str; 12] = [

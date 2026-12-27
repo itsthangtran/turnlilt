@@ -96,7 +96,7 @@ pub enum InputProblem {
     /// The user or an administrator does not allow it.
     Denied,
     NotConnected,
-    /// This version of the system, or this device, cannot be recorded.
+    /// The device has a format that cannot be recorded.
     Unsupported,
     /// The system refused for another reason.
     Failed,

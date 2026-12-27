@@ -15,9 +15,6 @@ const fn address(page: Fix) -> &'static str {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
         }
         Fix::Sound => "x-apple.systempreferences:com.apple.Sound-Settings.extension",
-        Fix::SoftwareUpdate => {
-            "x-apple.systempreferences:com.apple.Software-Update-Settings.extension"
-        }
     }
 }
 

@@ -218,7 +218,7 @@ Read from primary sources on 2026-12-25. Published word error rates are for the 
 
 - **Indian English:** only Apple lists it as a locale of its own. The open models take plain English.
 - **Not run:** [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) and [Voxtral Realtime](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602) do not list Vietnamese. NVIDIA's separate Vietnamese Parakeet would mean two models. [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), the 2B sibling, needs 2.35 GB and is the first thing to try if mixed speech stays poor.
-- **macOS 14 and 15** get the same open model as macOS 26. The runtime and runner are built for 14.0 but have run on 27.3 only, so older systems are **unverified**. Recording itself needs 14.2. Apple's engine offers nothing local that Turnlilt may use there, since the older recognizer may send audio to a server.
+- **macOS 15** gets the same open model as macOS 26. The comparison ran on 27.3 only, so older systems are **unverified**. Apple's engine offers nothing local that Turnlilt may use there, since the older recognizer may send audio to a server.
 - **Permission:** Apple's documentation limits the speech recognition permission to the older recognizer, and no prompt appeared here.
 - **Maintenance:** the runtime, [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (MIT), began in April 2026. It released 0.6.0 in December, still changes its interface between versions, and has mainly one author. Pin it. `whisper.cpp` is the older fallback for Whisper only.
 
@@ -318,7 +318,7 @@ No test covers two small paths, because both need the real menu bar: the line ab
 | **T3** | The runtime feeds speech, applies the 10 s deadline and stores the events | P2, P4, T2, T4 |
 | **T4** | `Speech` and its events in the core, `turnlilt-speech` with its helper process, pinned models, network check | T1 |
 | **T5** | The transcript in the main window, live and reopened, with and without kept audio | P5, T3, T4, and the Rune app past its S01 journeys |
-| **T6** | Consented voices, real accents and macOS 14, then the final choice | T5, speakers, devices |
+| **T6** | Consented voices, real accents and macOS 15, then the final choice | T5, speakers, devices |
 
 P2 to P5 are the pull requests of [S02](phase-01-native-meeting.md). T3 also needs the second deadline in the session model, because the model has one drain deadline today.
 
@@ -326,6 +326,6 @@ P2 to P5 are the pull requests of [S02](phase-01-native-meeting.md). T3 also nee
 
 - Every timing limit on any Mac other than one M1 Max, and with a call and other apps running.
 - Real voices, real accents, real mixed speech, overlapping speakers in one source, and echo of the call in the microphone.
-- macOS 14 and 15, and a Mac with 8 GB.
+- macOS 15, and a Mac with 8 GB.
 - Meetings longer than 85 s, heat and battery use.
 - The timing of the Rust worker, and a load that takes longer than 6.5 s.

@@ -56,9 +56,6 @@ const TEST_RESTART: Duration = Duration::from_secs(5);
 /// How long the output and the test tap may take to call back. Then the test says nothing.
 const START_LIMIT: Duration = Duration::from_secs(5);
 
-/// Process taps are new in this version. Older systems open the app but cannot record.
-const TAP_VERSION: (isize, isize) = (14, 2);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     Microphone,
@@ -103,7 +100,6 @@ pub(crate) enum Tapped {
 
 /// The parts of macOS that capture needs. Tests replace it, so that they open no device.
 pub(crate) trait Hal: Send + 'static {
-    fn version(&self) -> (isize, isize);
     fn microphone_access(&self) -> Access;
     /// Shows the system's prompt and waits for the answer.
     fn ask_for_microphone(&self) -> bool;
@@ -395,9 +391,6 @@ impl<H: Hal> Device<H> {
     }
 
     fn check_system_audio(&mut self, now: u64) -> Option<Result<InputAccess, InputProblem>> {
-        if self.hal.version() < TAP_VERSION {
-            return Some(Err(InputProblem::Unsupported));
-        }
         if self.answer.is_none() {
             self.answer = self.test_access(now);
         }
@@ -732,7 +725,6 @@ impl<H: Hal> Work for Device<H> {
                 self.pinned = None;
                 answer
             }
-            Kind::SystemAudio if self.hal.version() < TAP_VERSION => Err(InputProblem::Unsupported),
             Kind::SystemAudio => Ok(InputAccess::Unknown),
         }
     }

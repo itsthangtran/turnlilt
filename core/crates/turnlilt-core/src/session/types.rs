@@ -105,10 +105,6 @@ pub enum Blocker {
     NotConnected {
         source: Source,
     },
-    /// This version of the system cannot record the input.
-    Unsupported {
-        source: Source,
-    },
     /// Nobody answered the permission prompt, or a check did not finish.
     CheckTimedOut,
     /// The note, Space or Folder is gone or no longer matches what was displayed.
@@ -132,8 +128,7 @@ impl Blocker {
         match problem {
             InputProblem::Denied => Self::PermissionDenied { source },
             InputProblem::NotConnected => Self::NotConnected { source },
-            InputProblem::Unsupported => Self::Unsupported { source },
-            InputProblem::Failed => Self::DidNotOpen { source },
+            InputProblem::Unsupported | InputProblem::Failed => Self::DidNotOpen { source },
         }
     }
 }

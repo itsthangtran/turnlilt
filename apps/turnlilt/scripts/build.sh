@@ -8,7 +8,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 cargo_out="${CARGO_TARGET_DIR:-$root/target}"
-export MACOSX_DEPLOYMENT_TARGET=14.0
+export MACOSX_DEPLOYMENT_TARGET=15.0
 
 cargo build --locked --release --manifest-path "$root/Cargo.toml" \
   -p turnlilt-app --bin Turnlilt -p turnlilt-speech --bin turnlilt-speech-engine
