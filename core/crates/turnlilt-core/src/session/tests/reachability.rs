@@ -57,6 +57,7 @@ pub const SITUATIONS: &[&str] = &[
     "NeverRepeatedReply",
     "NeverAccessNeeded",
     "NeverSoundAfterSilence",
+    "NeverBackAfterAway",
 ];
 
 fn audio_saved(result: SaveResult) -> bool {
@@ -255,6 +256,15 @@ pub fn count(c: &Change, reached: &mut BTreeMap<&'static str, u64>) {
     seen(
         "NeverSoundAfterSilence",
         recording && before.silent_since.is_some() && after.silent_since.is_none(),
+    );
+    let back = |i: &InputSeen| i.usable() && !i.away;
+    seen(
+        "NeverBackAfterAway",
+        recording
+            && matches!(c.event, Event::InputAway { cause: None, .. })
+            && before.problem.is_some()
+            && after.problem.is_none()
+            && session.any(back),
     );
     let settled = !session.any(InputSeen::in_use);
     seen(

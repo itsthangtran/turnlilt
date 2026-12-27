@@ -19,6 +19,7 @@ use super::{Store, step};
 use crate::media::{self, AudioFile, Media};
 use crate::notes::KeptAudio;
 use crate::session::MissingAudio;
+use crate::transcript::GapReason;
 use crate::{CoreError, ErrorCode, Preferences};
 
 /// Milliseconds since 1970. The caller owns the clock.
@@ -147,6 +148,17 @@ pub(crate) struct Attempt {
     pub(crate) keep_audio: KeepAudio,
 }
 
+/// Why no frames were accepted for a while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LossCause {
+    /// Frames were dropped.
+    Dropped,
+    /// The input was away and came back.
+    InputBack,
+    /// The input was still away when the recording stopped. Stored without an end.
+    InputAway,
+}
+
 /// Frames that were dropped between two accepted ones, or after the last one.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Overflow {
@@ -154,6 +166,7 @@ pub(crate) struct Overflow {
     pub(crate) end_frame: u64,
     pub(crate) start_ns: i64,
     pub(crate) end_ns: i64,
+    pub(crate) cause: LossCause,
 }
 
 /// What one source delivered since its last commit.
@@ -664,18 +677,26 @@ fn commit_part(
     )?;
     for lost in part.overflows {
         let (start, end) = (frames(lost.start_frame)?, frames(lost.end_frame)?);
+        let (reason, has_end) = match lost.cause {
+            LossCause::Dropped => (GapReason::AudioLost, true),
+            LossCause::InputBack => (GapReason::InputLost, true),
+            LossCause::InputAway => (GapReason::InputLost, false),
+        };
+        let stored_end = has_end.then_some(end);
+        let stored_ns = has_end.then_some(lost.end_ns);
         let known = tx
             .prepare_cached(
                 "SELECT 1 FROM gaps WHERE session_id = ?1 AND source = ?2 AND start_frame = ?3
-                     AND end_frame = ?4 AND start_ns = ?5 AND end_ns = ?6 AND reason = 'overflow'",
+                     AND end_frame IS ?4 AND start_ns = ?5 AND end_ns IS ?6 AND reason = ?7",
             )?
             .exists(params![
                 session.0,
                 part.source,
                 start,
-                end,
+                stored_end,
                 lost.start_ns,
-                lost.end_ns
+                stored_ns,
+                reason
             ])?;
         if known {
             continue;
@@ -686,14 +707,15 @@ fn commit_part(
         tx.execute(
             "INSERT INTO gaps
                  (session_id, source, start_frame, end_frame, start_ns, end_ns, reason)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'overflow')",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 session.0,
                 part.source,
                 start,
-                end,
+                stored_end,
                 lost.start_ns,
-                lost.end_ns
+                stored_ns,
+                reason
             ],
         )?;
         mark.execute(params![session.0, part.source, end, lost.end_ns])?;

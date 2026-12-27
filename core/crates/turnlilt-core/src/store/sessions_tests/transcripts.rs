@@ -583,6 +583,7 @@ fn a_second_without_words_in_one_source_is_missing_words() {
             end_frame: 200,
             start_ns: 0,
             end_ns: 2000 * MS,
+            cause: LossCause::Dropped,
         }],
         ..part(Source::Mic, 200, 2000, &[])
     };

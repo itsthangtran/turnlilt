@@ -42,6 +42,7 @@ pub enum Step {
     /// The check reports, or the open input is silent or not any more.
     Access(Source, Access),
     Silent(Source, bool),
+    Away(Source, bool),
     DeviceReplies(Source),
     Frame(Source),
     CommitBegins(Inputs),
@@ -325,6 +326,15 @@ impl World {
                 });
                 true
             }
+            Step::Away(source, away) => {
+                let generation = self.state().generation;
+                self.send(Event::InputAway {
+                    generation,
+                    source,
+                    cause: away.then_some(EndCause::DeviceGone),
+                });
+                true
+            }
             Step::DeviceReplies(source) => {
                 let replies = self.host.device_replies.get_mut(&source);
                 let Some(event) = replies.and_then(|replies| replies.pop_front()) else {
@@ -409,6 +419,11 @@ impl World {
                         generation,
                         source,
                         since: Some(SystemTime::UNIX_EPOCH),
+                    });
+                    self.send(Event::InputAway {
+                        generation,
+                        source,
+                        cause: Some(EndCause::DeviceGone),
                     });
                     self.send(Event::WriteFailed { generation });
                     self.send(Event::SpeechEnded { generation });

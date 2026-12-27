@@ -11,4 +11,4 @@ The Mac still counts as silent after a sound.
 +                    input.silent_since = since.or(input.silent_since);
                  }
              }
-             Event::InputEnded {
+             Event::InputAway {

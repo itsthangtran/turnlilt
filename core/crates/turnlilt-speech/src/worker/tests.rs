@@ -1216,6 +1216,29 @@ fn short_losses_that_add_up_within_a_second_end_the_segment() {
     assert_eq!(finals(&meeting.rest(), MIC), ["105"]);
 }
 
+/// The core says so when a microphone is away, and says how long it was once it is back.
+#[test]
+fn a_loss_without_audio_ends_the_segment_at_once() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.hear(MIC, &[Talk(10)]);
+    after_loss(&mut meeting, MIC, SHORT_LOSS, 0.0, 0);
+    let mut events = Vec::new();
+    while finals(&events, MIC).is_empty() {
+        let limit = Duration::from_secs(30);
+        events.push(meeting.events.recv_timeout(limit).expect("a final"));
+    }
+    assert_eq!(finals(&events, MIC), ["10"]);
+    after_loss(&mut meeting, MIC, Duration::from_secs(300), 0.0, 0);
+    meeting.hear(MIC, &[Talk(10)]);
+    meeting.stop(&[MIC]);
+    while !matches!(events.last(), Some(SpeechEvent::Ended { .. })) {
+        let limit = SPEECH_DEADLINE + Duration::from_secs(5);
+        events.push(meeting.events.recv_timeout(limit).expect("no end"));
+    }
+    check(&events);
+    assert_eq!(finals(&events, MIC), ["10", "10"]);
+}
+
 #[test]
 fn a_loss_that_ended_a_segment_does_not_count_for_the_next_one() {
     let mut meeting = Meeting::new(&[MIC]);

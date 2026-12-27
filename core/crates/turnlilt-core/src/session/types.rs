@@ -227,6 +227,13 @@ pub enum Event {
         source: Source,
         since: Option<SystemTime>,
     },
+    /// An open input gives nothing for now and may come back. `None` when it is back. Send it only after
+    /// the `OpenAnswered` of the same input.
+    InputAway {
+        generation: Generation,
+        source: Source,
+        cause: Option<EndCause>,
+    },
     /// An input ended by itself. Send it after the `OpenAnswered` of the same input. The input
     /// still needs its `CloseInput`. Silence is not an end.
     InputEnded {
@@ -464,7 +471,7 @@ pub enum InputState {
     Open,
     /// It did not open. The meeting has a gap from the start.
     Missing,
-    /// It ended by itself. The meeting has a gap from there.
+    /// It ended by itself, or it is away and may come back. The meeting has a gap from there.
     Lost,
     /// It is closing or closed as asked.
     Closed,

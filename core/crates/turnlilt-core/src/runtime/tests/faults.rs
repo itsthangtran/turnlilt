@@ -484,3 +484,170 @@ fn an_older_panel_never_replaces_a_newer_one() {
     state.show_panel(panel(8, Presentation::HiddenByUser));
     assert_eq!(state.panel, newer);
 }
+
+/// The microphone says that it is away and gives nothing for this long.
+fn away(rig: &Rig, time: Duration) {
+    let cause = Some(EndCause::DeviceGone);
+    (lock(&rig.device(MIC)).report)(InputEvent::Away { cause });
+    rig.advance(time);
+    lock(&rig.device(MIC)).next += RATE * u64::try_from(time.as_millis()).unwrap() / 1000;
+}
+
+fn back(rig: &Rig) {
+    (lock(&rig.device(MIC)).report)(InputEvent::Away { cause: None });
+}
+
+const GAPS: &str = "SELECT source || ' ' || reason || ' ' || start_frame || '-'
+    || coalesce(end_frame, '') || ' ' || (start_ns / 1000000) || '-'
+    || coalesce(end_ns / 1000000, '') FROM gaps ORDER BY start_ns, source";
+
+#[test]
+fn a_microphone_that_is_away_is_told_and_goes_on_after_a_gap_of_its_true_size() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, 2 * SECOND);
+    for round in 1..=2 {
+        away(&rig, 90 * SECOND);
+        let state = rig.until("told", |s| s.meeting.problem.is_some());
+        let missing = Problem::InputMissing { source: MIC };
+        assert_eq!(state.meeting.problem, Some(missing), "{round}");
+        let microphone = &state.meeting.inputs[0];
+        assert_eq!(microphone.state, InputState::Lost);
+        let cause = InputCause::Ended(EndCause::DeviceGone);
+        assert_eq!(microphone.cause, Some(cause));
+        assert_eq!(state.meeting.phase, Phase::Recording);
+        assert_eq!(rig.core.microphone_level(), None);
+
+        rig.play(&BOTH, SECOND);
+        back(&rig);
+        let state = rig.until("back", |s| s.meeting.problem.is_none());
+        let microphone = &state.meeting.inputs[0];
+        assert_eq!(
+            (microphone.state, microphone.cause),
+            (InputState::Open, None)
+        );
+    }
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    let missing = rig.core.state().meeting.outcome.clone().unwrap().missing;
+    assert_eq!((missing.len(), missing[0].source), (1, MIC));
+    assert!(!missing[0].whole);
+    assert_close(missing[0].length, 180 * SECOND);
+    drop(rig);
+    let gaps = sql(&profile, GAPS);
+    assert_eq!(
+        gaps,
+        [
+            "mic device 96000-96000 2000-92000",
+            "mic device 144000-144000 93000-183000"
+        ]
+    );
+    assert_eq!(kept(&profile, "mic").len() as u64, 4 * RATE);
+}
+
+/// A headset that only changes its rate, for example.
+#[test]
+fn a_microphone_that_is_back_within_a_second_leaves_only_a_gap() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, 2 * SECOND);
+    let before = rig.core.state().meeting.revision;
+    away(&rig, 800 * MS);
+    rig.play(&BOTH, SECOND);
+    back(&rig);
+    rig.commit(&[MIC]);
+    assert_eq!(rig.core.state().meeting.revision, before);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    drop(rig);
+    assert_eq!(sql(&profile, GAPS), ["mic overflow 96000-96000 2000-2800"]);
+}
+
+/// The meeting is whole as far as it goes, and says what is missing. An end would mean that the
+/// microphone came back.
+#[test]
+fn stop_while_the_microphone_is_away_keeps_what_is_missing() {
+    for inputs in [Inputs::Both, Inputs::Microphone] {
+        let profile = TempDir::new().unwrap();
+        let rig = Rig::open(&profile);
+        rig.keep_audio();
+        rig.record(inputs);
+        let sources = if inputs == Inputs::Both {
+            &BOTH[..]
+        } else {
+            &[MIC]
+        };
+        rig.play(sources, 2 * SECOND);
+        let at = rig.sim.now();
+        rig.commit(&[MIC]);
+        away(&rig, 5 * SECOND);
+        rig.until("told", |s| s.meeting.problem.is_some());
+        let expected = Duration::from_nanos(rig.sim.now() - at);
+        assert_eq!(rig.stop().0, OutcomeKind::Saved);
+        let missing = rig.core.state().meeting.outcome.clone().unwrap().missing;
+        assert_eq!((missing.len(), missing[0].source), (1, MIC));
+        assert!(missing[0].length >= expected, "{missing:?}");
+        assert!(missing[0].length < expected + 2 * SECOND, "{missing:?}");
+        drop(rig);
+        assert_eq!(sql(&profile, GAPS), ["mic device 96000- 2000-"]);
+    }
+}
+
+#[test]
+fn a_microphone_that_never_comes_back_is_lost_from_its_last_sound() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Both);
+    rig.play(&BOTH, 2 * SECOND);
+    away(&rig, 600 * SECOND);
+    rig.until("told", |s| s.meeting.problem.is_some());
+    let cause = EndCause::DeviceGone;
+    (lock(&rig.device(MIC)).report)(InputEvent::Ended(cause));
+    rig.wait("closed", || lock(&rig.device(MIC)).closed);
+    rig.play(&[SYSTEM], SECOND);
+    let state = rig.core.state();
+    assert_eq!(state.meeting.phase, Phase::Recording);
+    assert_eq!(state.meeting.inputs[0].state, InputState::Lost);
+    assert_eq!(rig.stop().0, OutcomeKind::Saved);
+    let missing = rig.core.state().meeting.outcome.clone().unwrap().missing;
+    assert_close(missing[0].length, 601 * SECOND);
+    drop(rig);
+    assert_eq!(sql(&profile, GAPS), ["mic device 96000- 2000-"]);
+}
+
+/// Its ring knows no gap before the first batch.
+#[test]
+fn a_microphone_that_is_away_before_the_recording_begins_is_missing_from_the_start() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    // The recording begins only once this one is given up.
+    rig.script(
+        SYSTEM,
+        Script {
+            opens: None,
+            ..WORKS
+        },
+    );
+    rig.core.start_meeting(setup("Weekly Sync", Inputs::Both));
+    rig.wait("the microphone is open", || rig.opened() >= 1);
+    let cause = Some(EndCause::RateChanged);
+    (lock(&rig.device(MIC)).report)(InputEvent::Away { cause });
+    rig.after(SECOND, "recording", |s| s.meeting.phase == Phase::Recording);
+    rig.after(SECOND, "told", |s| {
+        s.meeting.inputs[0].state == InputState::Lost
+    });
+    rig.play(&[MIC], SECOND);
+    back(&rig);
+    rig.until("back", |s| s.meeting.inputs[0].state == InputState::Open);
+    rig.stop();
+    drop(rig);
+    let found = sql(&profile, GAPS);
+    let gap = found
+        .iter()
+        .find(|gap| gap.starts_with("mic device"))
+        .unwrap();
+    let end = gap.strip_prefix("mic device 0-0 0-").expect(gap);
+    assert!(end.parse::<u64>().unwrap() >= 1_000, "{found:?}");
+}

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::session::{Cutoff, Generation, Source};
-use crate::speech::{Speech, SpeechEvent, SpeechGap, SpeechSink};
+use crate::speech::{SHORT_LOSS, Speech, SpeechEvent, SpeechGap, SpeechSink};
 use crate::transcript::{
     Gap, GapReason, Language, SegmentId, SourceClock, Transcript, TranscriptPart, TranscriptView,
     Update,
@@ -98,11 +98,30 @@ impl Words {
         self.gap(source, start, Some(end), GapReason::AudioLost);
     }
 
+    /// The input gives nothing since `start`, a frame and a time, and may come back.
+    pub(super) fn input_away(&mut self, source: Source, start: (u64, i64)) {
+        // Ends the sentence. Otherwise its words would stay open until the input is back.
+        if let Some(speech) = &self.speech {
+            speech.feed(self.generation, source, start.0, SHORT_LOSS, &[]);
+        }
+        self.gap(source, start, None, GapReason::InputLost);
+    }
+
+    /// The input that was away gives audio again.
+    pub(super) fn input_back(&mut self, source: Source, start: (u64, i64), end: (u64, i64)) {
+        if let Some(input) = self.input(source) {
+            input.clock.gap(start, end);
+        }
+        self.transcript.drop_open_loss(source);
+        self.gap(source, start, Some(end), GapReason::InputLost);
+    }
+
     /// `start` is the frame and time from which it gave nothing.
     pub(super) fn input_lost(&mut self, cutoff: Cutoff, start: (u64, i64)) {
         if let Some(speech) = &self.speech {
             speech.end_input(self.generation, cutoff);
         }
+        self.transcript.drop_open_loss(cutoff.source);
         self.gap(cutoff.source, start, None, GapReason::InputLost);
     }
 

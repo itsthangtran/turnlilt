@@ -52,6 +52,12 @@ pub enum InputEvent {
     Silent {
         since: Option<u64>,
     },
+    /// The microphone was lost, and the input tries to reach the same device again. Sent at once with
+    /// the cause, again when the cause changes, and with `None` when its audio has come again. The
+    /// same `Consumer` goes on, with a gap. It may take minutes and end in [`InputEvent::Ended`].
+    Away {
+        cause: Option<EndCause>,
+    },
     /// No more frames will count. The input still has to be closed.
     Ended(EndCause),
     /// The device is released and no callback runs. Not sent while either is unknown.
@@ -69,6 +75,7 @@ impl fmt::Debug for InputEvent {
             Self::Opened { rate, .. } => write!(f, "Opened({rate})"),
             Self::NotOpened(problem) => write!(f, "NotOpened({problem:?})"),
             Self::Silent { since } => write!(f, "Silent({since:?})"),
+            Self::Away { cause } => write!(f, "Away({cause:?})"),
             Self::Ended(cause) => write!(f, "Ended({cause:?})"),
             Self::Closed { overloads } => write!(f, "Closed({overloads})"),
         }
@@ -95,7 +102,7 @@ pub enum InputProblem {
     Failed,
 }
 
-/// Why an input ended by itself. Silence is never a reason.
+/// Why an input ended by itself or is away. Silence is never a reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EndCause {
     DeviceGone,

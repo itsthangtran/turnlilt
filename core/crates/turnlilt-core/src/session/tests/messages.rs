@@ -146,7 +146,7 @@ pub fn shown(history: &History) -> bool {
     }
     let missing = history.newest().filter(|_| recording).and_then(|session| {
         let mut inputs = session.inputs.iter();
-        inputs.find(|(_, input)| !input.usable())
+        inputs.find(|(_, input)| !input.usable() || input.away)
     });
     match missing {
         Some((source, _)) => shown == Some(&Problem::InputMissing { source: *source }),

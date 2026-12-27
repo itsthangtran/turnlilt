@@ -176,6 +176,7 @@ fn operation(
                 end_frame: 180,
                 start_ns: 15 * MS,
                 end_ns: 18 * MS,
+                cause: LossCause::Dropped,
             }];
             let part = Progress {
                 overflows: &lost,
@@ -500,6 +501,7 @@ fn repeating_a_successful_commit_changes_nothing() {
             end_frame,
             start_ns: 5 * MS,
             end_ns: 8 * MS,
+            cause: LossCause::Dropped,
         }]
     };
     let with_gap = Progress {
@@ -1069,6 +1071,7 @@ fn missing_audio_names_each_source_and_counts_every_moment_once() {
         end_frame,
         start_ns: start * MS,
         end_ns: end * MS,
+        cause: LossCause::Dropped,
     };
     let missing = |source, millis, whole| MissingAudio {
         source,
@@ -1253,6 +1256,7 @@ fn requests_that_do_not_fit_the_session_are_refused() {
             end_frame,
             start_ns: 11 * MS,
             end_ns: 12 * MS,
+            cause: LossCause::Dropped,
         }]
     };
     let refused = |result: Result<(), CoreError>, what: &str| {

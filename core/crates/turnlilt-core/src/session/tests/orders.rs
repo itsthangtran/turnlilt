@@ -131,6 +131,8 @@ fn possible(world: &World, random: &mut Random) -> Vec<(usize, Step)> {
             steps.push((2, Step::Ends(source)));
             steps.push((2, Step::Silent(source, true)));
             steps.push((1, Step::Silent(source, false)));
+            steps.push((2, Step::Away(source, true)));
+            steps.push((2, Step::Away(source, false)));
         }
         if has(|device| matches!(device, Device::Open | Device::Closing(_))) {
             steps.push((6, Step::Frame(source)));
