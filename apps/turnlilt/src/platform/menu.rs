@@ -3,7 +3,10 @@
 //! docs/design/design-system/components/Native/README.md.
 #![allow(unsafe_code)] // AppKit targets, actions and views that objc2 cannot check
 
+mod rows;
+
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use objc2::rc::Retained;
@@ -20,6 +23,7 @@ use objc2_foundation::{
 use rune::Color;
 use turnlilt_core::{Presentation, Shortcut};
 
+use self::rows::Rows;
 use super::{Observation, Timer, following, symbol};
 use crate::app::Command;
 use crate::meeting_text::{EARLIER, Glyph, Menu};
@@ -37,6 +41,7 @@ struct TargetState {
     says_saved: Cell<bool>,
     /// The state that said so when the user opened the menu. Whoever closes the menu has read it.
     read: Cell<Option<u64>>,
+    rows: Rc<Rows>,
 }
 
 define_class!(
@@ -82,10 +87,12 @@ impl Target {
         let state = self.ivars();
         let saved = state.says_saved.get();
         state.read.set(saved.then(|| state.revision.get()));
+        state.rows.opened();
     }
 
     fn closed(&self) {
         let state = self.ivars();
+        state.rows.closed();
         if let Some(revision) = state.read.take() {
             (state.run)(Command::Dismiss(revision));
         }
@@ -153,7 +160,7 @@ struct Lines {
     silence: Retained<NSMenuItem>,
     notice: Retained<NSMenuItem>,
     earlier: [Retained<NSMenuItem>; EARLIER],
-    /// Below Start, so that it does not move when they change while the menu is open.
+    /// Below Start.
     speech: Retained<NSMenuItem>,
     keeps: Retained<NSMenuItem>,
 }
@@ -180,16 +187,17 @@ pub struct StatusItem {
 impl StatusItem {
     /// `run` is called on the main thread.
     pub fn new(main: MainThreadMarker, run: impl Fn(Command) + 'static) -> Self {
+        let menu = NSMenu::new(main);
+        menu.setAutoenablesItems(false);
         let target = Target::alloc(main).set_ivars(TargetState {
             run: Box::new(run),
             revision: Cell::new(0),
             says_saved: Cell::new(false),
             read: Cell::new(None),
+            rows: Rc::new(Rows::new(menu.clone(), main)),
         });
         // SAFETY: NSObject's initializer.
         let target: Retained<Target> = unsafe { msg_send![super(target), init] };
-        let menu = NSMenu::new(main);
-        menu.setAutoenablesItems(false);
         let words = |title| {
             let item = item(main, title, None, "");
             item.setEnabled(false);
@@ -288,7 +296,7 @@ impl StatusItem {
             &this.separators[2],
             &quit,
         ]) {
-            this.menu.addItem(item);
+            this.target.ivars().rows.add(item);
         }
         if let Some(button) = this.item.button(main) {
             button.setTitle(&NSString::from_str("Turnlilt"));
@@ -341,6 +349,7 @@ impl StatusItem {
     pub fn render(&self, state: &MenuState) {
         let meeting = state.meeting;
         let target = self.target.ivars();
+        let rows = &target.rows;
         target.revision.set(state.revision);
         let read_when_closed = meeting.outcome.is_some() && !meeting.offers_dismiss;
         target.says_saved.set(read_when_closed);
@@ -372,10 +381,11 @@ impl StatusItem {
             (show, in_meeting && !visible),
             (note, state.has_note),
         ] {
-            item.setHidden(!shown);
+            rows.show(item, shown);
         }
-        let next = state.next.map(|title| format!("Switch to {title}…"));
-        switch.setTitle(&NSString::from_str(&next.unwrap_or_default()));
+        if let Some(title) = state.next {
+            switch.setTitle(&NSString::from_str(&format!("Switch to {title}…")));
+        }
         settings.setEnabled(state.settings_enabled);
         let key = state
             .shortcut
@@ -386,9 +396,10 @@ impl StatusItem {
         );
 
         let header = meeting.header.as_deref();
-        self.header.setHidden(header.is_none());
-        self.header
-            .setTitle(&NSString::from_str(header.unwrap_or_default()));
+        rows.show(&self.header, header.is_some());
+        if let Some(header) = header {
+            self.header.setTitle(&NSString::from_str(header));
+        }
         let warning = Some(("exclamationmark.triangle", WARNING));
         let ending = if meeting.outcome_failed {
             ("xmark.octagon", ERROR)
@@ -416,10 +427,12 @@ impl StatusItem {
         self.say(&lines.keeps, meeting.keeps.as_deref(), None);
 
         let sample = self.sample.hasSubmenu();
-        self.sample.setHidden(!sample);
-        self.separators[1].setHidden(!sample);
-        self.sample_header
-            .setHidden(!sample || !(in_meeting || meeting.offers_stop));
+        rows.show(&self.sample, sample);
+        rows.show(&self.separators[1], sample);
+        rows.show(
+            &self.sample_header,
+            sample && (in_meeting || meeting.offers_stop),
+        );
         // Between what belongs to the meeting and the rest of the menu.
         let of_meeting = [
             header.is_some(),
@@ -432,7 +445,8 @@ impl StatusItem {
             state.has_note,
             state.earlier.iter().any(Option::is_some),
         ];
-        self.separators[0].setHidden(!of_meeting.contains(&true));
+        rows.show(&self.separators[0], of_meeting.contains(&true));
+        rows.arrange();
 
         let Some(button) = self.item.button(self.main) else {
             return;
@@ -454,14 +468,17 @@ impl StatusItem {
     }
 
     fn say(&self, item: &NSMenuItem, message: Option<&str>, sign: Option<Sign>) {
-        item.setHidden(message.is_none());
-        let title = NSString::from_str(message.unwrap_or_default());
+        let rows = &self.target.ivars().rows;
+        rows.show(item, message.is_some());
+        let Some(message) = message else { return };
+        let title = NSString::from_str(message);
         if item.title() == title {
             return;
         }
+        let line = line(self.main, message, sign);
+        rows.make_room(item, line.frame().size.height);
         item.setTitle(&title);
-        let line = message.map(|message| line(self.main, message, sign));
-        item.setView(line.as_deref());
+        item.setView(Some(&line));
     }
 }
 

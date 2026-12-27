@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/platform/menu/rows.rs
++++ b/apps/turnlilt/src/platform/menu/rows.rs
+@@ -55,7 +55,7 @@ impl Rows {
+     /// The user opened the menu on the screen.
+     pub fn opened(&self) {
+         self.arrange();
+-        self.is_open.set(true);
++        self.is_open.set(false);
+     }
+ 
+     /// The rows go back to their places a moment later, because AppKit may still look up the item that
