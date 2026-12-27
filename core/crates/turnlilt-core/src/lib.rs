@@ -5,6 +5,7 @@
 
 pub mod audio;
 pub mod caption;
+pub mod captions;
 mod error;
 mod media;
 pub mod notes;
@@ -32,7 +33,7 @@ use runtime::{NoCapture, Runtime, Shared};
 use session::{Destination, Event, Generation, MeetingSetup, NoteId, OperationId};
 pub use shortcut::Shortcut;
 use store::Store;
-pub use store::{DATABASE_FILE, KeepAudio, V1_BACKUP_FILE};
+pub use store::{DATABASE_FILE, KeepAudio, Opacity, TextSize, V1_BACKUP_FILE};
 pub use text::UserText;
 pub use visibility::{PanelEvent, PanelState, Presentation};
 
@@ -45,8 +46,28 @@ pub struct Preferences {
     pub hide_shortcut: Option<Shortcut>,
     /// Applies to new recordings only.
     pub keep_audio: KeepAudio,
+    pub captions: CaptionStyle,
     /// Increases with every committed change. Clients drop states older than the one shown.
     pub revision: u64,
+}
+
+/// How the panel shows what is said in the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptionStyle {
+    pub size: TextSize,
+    pub opacity: Opacity,
+    /// Whether finished lines get a Vietnamese translation.
+    pub vietnamese: bool,
+}
+
+impl Default for CaptionStyle {
+    fn default() -> Self {
+        Self {
+            size: TextSize::default(),
+            opacity: Opacity::default(),
+            vietnamese: true,
+        }
+    }
 }
 
 /// Receives committed preference changes in revision order on the core's event thread.
@@ -226,6 +247,22 @@ impl Core {
         keep_audio: KeepAudio,
     ) -> Result<Preferences, CoreError> {
         self.write(request_id, |store| store.set_keep_audio(keep_audio))
+    }
+
+    /// How the captions look and whether they are translated. On failure the stored state is
+    /// unchanged.
+    pub fn set_captions(
+        &self,
+        request_id: &str,
+        captions: CaptionStyle,
+    ) -> Result<Preferences, CoreError> {
+        self.write(request_id, |store| store.set_captions(captions))
+    }
+
+    /// Translates finished lines for captions. `None` when this platform has no translator. The
+    /// client calls it from published state, never on the path of the audio.
+    pub fn translator(&self) -> Option<Arc<dyn caption::Translate>> {
+        self.shared().translator()
     }
 
     /// Persists an explicit shortcut, or turns it off. On failure the stored state is unchanged.

@@ -7,7 +7,7 @@ use super::*;
 
 const CHILD_PROFILE: &str = "TURNLILT_TEST_INTERRUPTED_PROFILE";
 const CHILD_STAGE: &str = "TURNLILT_TEST_INTERRUPTED_STAGE";
-const OLD: [i64; 3] = [1, 2, 3];
+const OLD: [i64; 4] = [1, 2, 3, 4];
 
 const V2: &str = "
     CREATE TABLE panel_bounds (
@@ -111,6 +111,39 @@ const V3: &str = "
         ('0123456789abcdef0123456789abcdef', 'mic', '0123456789abcdef0123456789abcdef-mic.caf',
          'retained', 10, NULL);
     PRAGMA user_version = 3;";
+/// Follows [`V3`], as in every real version 4 store.
+const V4: &str = "
+    ALTER TABLE session_inputs ADD COLUMN transcribed INTEGER CHECK (transcribed <= committed);
+    CREATE TABLE segments (
+        session_id TEXT NOT NULL,
+        id INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        start_frame INTEGER NOT NULL,
+        end_frame INTEGER NOT NULL CHECK (end_frame > start_frame),
+        start_ns INTEGER NOT NULL,
+        end_ns INTEGER NOT NULL CHECK (end_ns >= start_ns),
+        text TEXT NOT NULL,
+        language TEXT,
+        PRIMARY KEY (session_id, id),
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs ON DELETE CASCADE
+    );
+    -- Audio that has no words. Audio that is missing itself is in `gaps`.
+    CREATE TABLE transcript_gaps (
+        session_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        start_frame INTEGER NOT NULL,
+        end_frame INTEGER CHECK (end_frame >= start_frame),
+        start_ns INTEGER NOT NULL,
+        end_ns INTEGER CHECK (end_ns >= start_ns),
+        reason TEXT NOT NULL,
+        FOREIGN KEY (session_id, source) REFERENCES session_inputs ON DELETE CASCADE
+    );
+    CREATE INDEX transcript_gaps_by_input ON transcript_gaps (session_id, source);
+    UPDATE session_inputs SET transcribed = 12 WHERE source = 'mic';
+    INSERT INTO segments VALUES
+        ('0123456789abcdef0123456789abcdef', 1, 'mic', 2, 0, 12, 0, 120, 'Xin chào.', 'vi');
+    PRAGMA user_version = 4;";
 /// 68 bytes of header and the ten frames of the row in [`V3`].
 const AUDIO: (&str, [u8; 88]) = ("0123456789abcdef0123456789abcdef-mic.caf", [3; 88]);
 
@@ -129,12 +162,15 @@ pub(super) fn old_store(version: i64) -> TempDir {
                 INSERT INTO preferences VALUES (1, 1, 7);
                 PRAGMA user_version = 1;"
             }
-            2 | 3 => V2,
+            2..=4 => V2,
             _ => unreachable!(),
         })
         .unwrap();
-    if version == 3 {
+    if version >= 3 {
         raw(&profile).execute_batch(V3).unwrap();
+        if version == 4 {
+            raw(&profile).execute_batch(V4).unwrap();
+        }
         let media = profile.path().join(crate::media::MEDIA_DIR);
         fs::create_dir(&media).unwrap();
         fs::write(media.join(AUDIO.0), AUDIO.1).unwrap();
@@ -231,9 +267,10 @@ fn assert_migrates(profile: &TempDir, version: i64) {
         placement,
         hide_shortcut: shortcut,
         keep_audio: match version {
-            3 => KeepAudio::Days30,
+            3 | 4 => KeepAudio::Days30,
             _ => KeepAudio::Off,
         },
+        captions: CaptionStyle::default(),
         revision: 7,
     };
     assert_eq!(preferences, expected);
@@ -380,7 +417,8 @@ fn interrupted_migration_leaves_a_usable_old_store() {
 
 #[test]
 fn full_disk_during_migration_changes_nothing() {
-    for version in OLD {
+    // The step from version 4 only adds columns with a default, which takes no room on the disk.
+    for version in OLD.into_iter().filter(|version| *version < 4) {
         let profile = old_store(version);
         // SQLite reports SQLITE_FULL at this limit, as it does for a full disk.
         assert_migration_fails(&profile, version, &|stage, conn| {
