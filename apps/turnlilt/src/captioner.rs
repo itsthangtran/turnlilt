@@ -100,11 +100,15 @@ impl Captioner {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::time::Duration;
 
-    use turnlilt_core::Core;
-    use turnlilt_core::caption::TranslationRequest;
+    use turnlilt_caption::{CaptionWorker, Engine, Failure, Limit};
+    use turnlilt_core::caption::{TranslationRequest, Unavailable};
+    use turnlilt_core::captions::Vietnamese;
     use turnlilt_core::session::Source;
     use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
+    use turnlilt_core::{Core, UserText};
 
     use super::*;
 
@@ -223,5 +227,116 @@ mod tests {
         let view = captioner.view(true, now).0;
         assert!(view.says_unavailable);
         assert_eq!(view.caption.unwrap().english.as_str(), "One.");
+    }
+
+    /// A model that loads when the test says so, and writes down the lines it translates.
+    struct Scripted {
+        gate: Receiver<Result<(), Unavailable>>,
+        done: Sender<String>,
+    }
+
+    impl Engine for Scripted {
+        fn load(&mut self, limit: &Limit) -> Result<(), Unavailable> {
+            let answer = self.gate.recv_timeout(limit.left());
+            answer.unwrap_or(Err(Unavailable::NotWorking))
+        }
+
+        fn answer(&mut self, _: &str, user: &str, _: &Limit) -> Result<UserText, Failure> {
+            let line = user.rsplit_once("\nLINE: ").unwrap().1;
+            self.done.send(line.into()).unwrap();
+            Ok(format!("VI {line}").into())
+        }
+
+        fn release(&mut self) {
+            self.done.send("release".into()).unwrap();
+        }
+    }
+
+    struct Rig {
+        captioner: Captioner,
+        state: State,
+        events: (Sender<TranslationEvent>, Receiver<TranslationEvent>),
+        load: Sender<Result<(), Unavailable>>,
+        done: Receiver<String>,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let ((load, gate), (done, lines)) = (mpsc::channel(), mpsc::channel());
+            let worker = CaptionWorker::new(Scripted { gate, done }).unwrap();
+            Self {
+                captioner: Captioner::new(Some(Arc::new(worker))),
+                state: state(),
+                events: mpsc::channel(),
+                load,
+                done: lines,
+            }
+        }
+
+        fn enter(&mut self, phase: Phase, line: Option<&str>) {
+            enter(&mut self.state, phase, 1, line);
+            let events = self.events.0.clone();
+            let sink = || -> TranslateSink { Box::new(move |event| drop(events.send(event))) };
+            self.captioner.follow(&self.state, sink, Instant::now());
+        }
+
+        /// Passes the next event of the translator on, like the main thread of the app.
+        fn hear(&mut self) -> TranslationEvent {
+            let event = self.events.1.recv_timeout(SOON).unwrap();
+            self.captioner.hear(event.clone(), Instant::now());
+            event
+        }
+
+        fn view(&mut self) -> CaptionView {
+            self.captioner.view(true, Instant::now()).0
+        }
+    }
+
+    const SOON: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn a_slow_load_is_told_and_the_newest_two_sentences_of_a_burst_are_translated() {
+        let mut rig = Rig::new();
+        rig.enter(Phase::Preparing, None);
+        rig.enter(
+            Phase::Recording,
+            Some("We ship it on Monday. Then we test it all. Nobody works on Friday."),
+        );
+        let view = rig.view();
+        assert!(view.prepares && !view.says_unavailable);
+        assert!(view.caption.is_some(), "English does not wait");
+
+        rig.load.send(Ok(())).unwrap();
+        assert_eq!(rig.hear(), TranslationEvent::Ready);
+        assert!(!rig.view().prepares);
+        for (index, text) in [(1, "Then we test it all."), (2, "Nobody works on Friday.")] {
+            let TranslationEvent::Translated { line, text: answer } = rig.hear() else {
+                panic!("not translated: {text}");
+            };
+            assert_eq!(line.sentence, index);
+            assert_eq!(answer.as_str(), format!("VI {text}"));
+        }
+        rig.enter(Phase::Stopping, None);
+        rig.enter(Phase::Idle, None);
+        let mut done = Vec::new();
+        while done.last().map(String::as_str) != Some("release") {
+            done.push(rig.done.recv_timeout(SOON).unwrap());
+        }
+        assert_eq!(done.len(), 4, "the warm-up, two sentences, the release");
+    }
+
+    #[test]
+    fn a_missing_model_is_told_and_english_goes_on() {
+        let mut rig = Rig::new();
+        rig.load.send(Err(Unavailable::NoModel)).unwrap();
+        rig.enter(Phase::Recording, None);
+        let missing = TranslationEvent::Unavailable(Unavailable::NoModel);
+        assert_eq!(rig.hear(), missing);
+        rig.enter(Phase::Recording, Some("We ship it on Monday."));
+        let view = rig.view();
+        assert!(view.says_unavailable && !view.prepares);
+        let caption = view.caption.unwrap();
+        assert_eq!(caption.english.as_str(), "We ship it on Monday.");
+        assert_eq!(caption.vietnamese, Vietnamese::None);
     }
 }
