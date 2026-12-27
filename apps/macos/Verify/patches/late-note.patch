@@ -1,0 +1,10 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -625,7 +625,6 @@ impl Ui {
+         saver.save(read, move |note| {
+             app.update(move |ui, _| {
+                 ui.note.opened(note);
+-                ui.render(); // the menu has Open Note
+             });
+         });
+     }

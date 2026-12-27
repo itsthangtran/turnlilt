@@ -208,6 +208,19 @@ struct Step: Sendable {
         if name == "focus" { return try focus(&result) }
         guard let pid else { throw StepError.environment("missing --pid") }
         let app = TurnliltApp(pid: pid)
+        if name == "firstMenu" {
+            // Reading the closed menu makes the app build it again, which would hide a menu that is
+            // out of date. So nothing reads it before it opens, and only time tells that the app is ready.
+            guard try poll(patience, { try app.statusTitle() == nil ? nil : true }) != nil else {
+                throw StepError.failed("Turnlilt shows no status item")
+            }
+            Thread.sleep(forTimeInterval: 5)
+            let window = try app.openMenu()
+            Thread.sleep(forTimeInterval: 1) // for what comes late
+            result.menu = try app.items()
+            try capture(window, "first-menu")
+            return try app.closeMenu(window)
+        }
         result.settled = try app.waitForStart()
         switch name {
         case "inspect", "quit":

@@ -11,7 +11,8 @@ Any screen:
 
 - `speech-ready` proves that the engine and the model in the app start before a meeting, in a process of their own, and end
   with the app.
-- `transcript-kept` proves that the note opens during a meeting and after a restart, and that the store holds the words of
+- `transcript-kept` proves that the note opens during a meeting and after a restart, that the first menu after
+  a launch has every row once, and that the store holds the words of
   both sides.
 - `transcript-gap` proves that the menu says when there is no transcript, that the meeting goes on, that the message leaves
   once the engine works, and that the end names the missing words.
@@ -32,7 +33,7 @@ Preconditions: the baseline in the [index](README.md).
 
 - **Transcript.** Run `apps/macos/scripts/verify.sh run speech-ready transcript-kept transcript-gap`. Each one prints `ok`.
 - **In the window.** On an unlocked screen, run `apps/macos/scripts/verify.sh run read-the-note`.
-- **Faults.** Run `apps/macos/scripts/verify.sh faults missing-model note-only-now unspoken-outage unspoken-loss`. Each one
+- **Faults.** Run `apps/macos/scripts/verify.sh faults missing-model late-note note-only-now unspoken-outage unspoken-loss`. Each one
   is caught. On an unlocked screen, do the same with `read-the-note`.
 - **Outages.** In the sample meeting, **Sample Data > Break Transcript** and **Repair Transcript** stop and start the
   engine.

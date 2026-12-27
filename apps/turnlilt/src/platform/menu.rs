@@ -298,6 +298,7 @@ impl StatusItem {
         ]) {
             this.target.ivars().rows.add(item);
         }
+        this.target.ivars().rows.add_spares();
         if let Some(button) = this.item.button(main) {
             button.setTitle(&NSString::from_str("Turnlilt"));
         }
@@ -396,10 +397,7 @@ impl StatusItem {
         );
 
         let header = meeting.header.as_deref();
-        rows.show(&self.header, header.is_some());
-        if let Some(header) = header {
-            self.header.setTitle(&NSString::from_str(header));
-        }
+        rows.say(&self.header, header);
         let warning = Some(("exclamationmark.triangle", WARNING));
         let ending = if meeting.outcome_failed {
             ("xmark.octagon", ERROR)
@@ -412,19 +410,19 @@ impl StatusItem {
         let app_problem = state.problem.filter(|_| meeting.problem.is_none());
         let notice = state.fix_path.or(app_problem);
         let lines = &self.lines;
-        self.say(&lines.outcome, meeting.outcome.as_deref(), Some(ending));
-        self.say(&lines.problem, meeting.problem.as_deref(), warning);
-        self.say(&lines.detail, meeting.detail, None);
-        self.say(&lines.lost, meeting.lost, warning);
-        self.say(&lines.silence, meeting.silence.as_deref(), None);
-        self.say(&lines.notice, notice, warning);
+        rows.say_line(&lines.outcome, meeting.outcome.as_deref(), Some(ending));
+        rows.say_line(&lines.problem, meeting.problem.as_deref(), warning);
+        rows.say_line(&lines.detail, meeting.detail, None);
+        rows.say_line(&lines.lost, meeting.lost, warning);
+        rows.say_line(&lines.silence, meeting.silence.as_deref(), None);
+        rows.say_line(&lines.notice, notice, warning);
         for (line, words) in lines.earlier.iter().zip(state.earlier) {
-            self.say(line, words.as_deref(), warning);
+            rows.say_line(line, words.as_deref(), warning);
         }
         let speech = meeting.speech.as_ref();
         let sign = warning.filter(|_| speech.is_some_and(|speech| speech.is_warning));
-        self.say(&lines.speech, speech.map(|it| it.words.as_str()), sign);
-        self.say(&lines.keeps, meeting.keeps.as_deref(), None);
+        rows.say_line(&lines.speech, speech.map(|it| it.words.as_str()), sign);
+        rows.say_line(&lines.keeps, meeting.keeps.as_deref(), None);
 
         let sample = self.sample.hasSubmenu();
         rows.show(&self.sample, sample);
@@ -465,20 +463,6 @@ impl StatusItem {
         unsafe {
             let () = msg_send![&*button, setAccessibilityLabel: &*NSString::from_str(&glyph.label)];
         }
-    }
-
-    fn say(&self, item: &NSMenuItem, message: Option<&str>, sign: Option<Sign>) {
-        let rows = &self.target.ivars().rows;
-        rows.show(item, message.is_some());
-        let Some(message) = message else { return };
-        let title = NSString::from_str(message);
-        if item.title() == title {
-            return;
-        }
-        let line = line(self.main, message, sign);
-        rows.make_room(item, line.frame().size.height);
-        item.setTitle(&title);
-        item.setView(Some(&line));
     }
 }
 

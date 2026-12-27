@@ -577,6 +577,7 @@ fn no_command_moves_while_the_menu_is_open() {
         run_loop(0.05);
         open_menu(&item);
         let mut before = menu_rows(&item);
+        let items = item.menu().itemArray();
         for state in states.by_ref() {
             let (says, stops) = (state.speech.clone(), state.offers_stop);
             show(state, None);
@@ -586,14 +587,16 @@ fn no_command_moves_while_the_menu_is_open() {
                 assert!(
                     row.0 == was.0
                         || was.0.starts_with("Recording")
-                        || was.0 == " "
-                        || row.0 == " ",
+                        || was.0.is_empty()
+                        || row.0.is_empty(),
                     "{name}: {} became {}",
                     was.0,
                     row.0
                 );
             }
             assert!(now.len() >= before.len(), "{name}: the rows below moved up");
+            // AppKit draws wrong titles when the open menu gains, loses or moves an item.
+            assert_eq!(item.menu().itemArray(), items, "{name}");
             for words in [loading, long] {
                 let expected = says.as_ref().is_some_and(|it| it.words == words);
                 assert_eq!(find(words).is_some(), expected, "{name}: {words}");
@@ -608,7 +611,12 @@ fn no_command_moves_while_the_menu_is_open() {
         run_loop(0.05);
         let closed = titles();
         assert_eq!(closed.last().unwrap(), "Quit Turnlilt", "{name}");
-        assert!(!closed.contains(&" ".to_owned()), "{name}: {closed:?}");
+        let is_empty = closed.iter().filter(|it| it.is_empty());
+        assert_eq!(
+            is_empty.count(),
+            2,
+            "{name}: only the separators: {closed:?}"
+        );
     }
 
     // Closed again, the menu has what the last state says, in the usual order.
