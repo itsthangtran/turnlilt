@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { deflateSync } from 'node:zlib';
 
 import { FAULTS, JOURNEYS, opensMicrophone } from './journeys.mjs';
+import { MACHINE, SIGNERS, machineFrom } from './machine.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
 import { ciChange, hiddenChange } from './checkout.mjs';
@@ -48,6 +49,17 @@ function testMicrophone(report) {
   report('Start in an ordinary launch is refused', opensMicrophone(false, [{ do: 'activate' }, start]));
   report('Start in the sample meeting is allowed', !opensMicrophone(true, [start]));
   report('other items of an ordinary launch are allowed', !opensMicrophone(false, [{ do: 'menu', title: 'Open Note' }]));
+}
+
+/** A manifest must never call a guest a Mac, and neither may accept the other's signature. */
+function testMachine(report, turnlilt) {
+  const unclear = (answer) => { try { machineFrom(answer); return false; } catch { return true; } };
+  report('macOS decides what the manifest calls this machine', machineFrom('0\n') === 'mac' && machineFrom('1\n') === 'guest');
+  report('any other answer stops the run', ['', '2', 'unknown oid'].every(unclear));
+  for (const [machine, { rule }] of Object.entries(SIGNERS)) {
+    const accepted = capture('/usr/bin/codesign', ['--verify', `-R=${rule}`, turnlilt]) !== null;
+    report(`the signature for a ${machine} is ${machine === MACHINE ? 'accepted' : 'refused'} here`, accepted === (machine === MACHINE));
+  }
 }
 
 function testCounts(report) {
@@ -276,6 +288,7 @@ export async function selfTest(turnlilt, root) {
   }
   testPatches(report);
   testMicrophone(report);
+  testMachine(report, turnlilt);
   testCounts(report);
   testCiCommands(report, root);
   testEnvironment(report);
