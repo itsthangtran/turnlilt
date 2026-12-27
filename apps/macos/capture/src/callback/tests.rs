@@ -174,14 +174,18 @@ fn a_callback_never_uses_the_heap() {
 
 #[test]
 fn a_late_callback_never_reaches_a_later_input() {
-    let (old, _old_consumer, _old_gate) = input();
-    let stale = old.client();
-    drop(old);
-    // Other tests use the table too, so this may take several attempts.
-    let reused = (0..10_000)
-        .map(|_| input())
-        .find(|(input, ..)| input.client() as usize % SLOTS == stale as usize % SLOTS);
-    let (input, _consumer, gate) = reused.expect("the slot is used again");
+    // Another test can take the slot in between and keep it. Then this begins again with another slot.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let (stale, (input, _consumer, gate)) = loop {
+        let (old, _old_consumer, _old_gate) = input();
+        let stale = old.client();
+        drop(old);
+        let later = input();
+        if later.0.client() as usize % SLOTS == stale as usize % SLOTS {
+            break (stale, later);
+        }
+        assert!(std::time::Instant::now() < end, "the slot is used again");
+    };
     for client in [stale, ptr::null_mut(), usize::MAX as *mut c_void] {
         call(client, &[(1, &[0.5; 8])], |_| {});
     }

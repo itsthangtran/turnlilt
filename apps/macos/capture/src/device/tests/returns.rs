@@ -29,11 +29,31 @@ fn last_batch(microphone: &Device<Fake>) -> u64 {
     input.last_callback()
 }
 
+/// One tick at a made-up time. That time stands still while a late callback of another test is in the
+/// same slot. Otherwise the worker would lose as many ticks as fit into the real time of the callback.
+fn tick(microphone: &mut Device<Fake>, now: u64) -> Option<EndCause> {
+    let limit = std::time::Instant::now() + WAIT;
+    let next = |microphone: &Device<Fake>| microphone.returning.as_ref().map(|lost| lost.next);
+    // Only a late callback moves the next attempt by this much.
+    let refused = Some(now + RETRY.as_nanos() as u64);
+    loop {
+        let before = next(microphone);
+        let end = microphone.ended_at(now);
+        if before == refused || next(microphone) != refused {
+            return end;
+        }
+        if let Some(lost) = &mut microphone.returning {
+            lost.next = now;
+        }
+        assert!(std::time::Instant::now() < limit, "a callback never left");
+        thread::yield_now();
+    }
+}
+
 /// Ticks until the microphone is open again, but not for longer than this.
 fn reopened(microphone: &mut Device<Fake>, from: u64, seconds: u64) -> bool {
     (0..seconds * 10).any(|tenths| {
-        thread::sleep(Duration::from_micros(200));
-        assert_eq!(microphone.ended_at(from + tenths * SECOND / 10), None);
+        assert_eq!(tick(microphone, from + tenths * SECOND / 10), None);
         microphone
             .returning
             .as_ref()
@@ -258,12 +278,12 @@ fn a_microphone_that_fails_every_time_ends_after_twelve_attempts() {
         let mut opened = Vec::new();
         let end = (0..6_000).find_map(|tenths| {
             let now = start + tenths * SECOND / 10;
-            let end = microphone.ended_at(now);
+            let end = tick(&mut microphone, now);
             if count(&mac.take_calls(), "start") > 0 {
                 opened.push(tenths);
                 if works == Some(true) {
                     play(&mac, 0.5, 0);
-                    assert_eq!(microphone.ended_at(now), None);
+                    assert_eq!(tick(&mut microphone, now), None);
                     assert_eq!(microphone.away(), None);
                     mac.notify(STOPPED);
                 }
@@ -280,6 +300,24 @@ fn a_microphone_that_fails_every_time_ends_after_twelve_attempts() {
         );
         assert_eq!(close(&mut microphone), Some(0));
     }
+}
+
+#[test]
+fn a_release_that_fails_is_tried_again_before_anything_opens() {
+    let mac = Fake::new();
+    let (mut microphone, _opened) = recording(&mac);
+    mac.set(|mac| mac.fails = vec![("destroy callback", Refusal::Other)]);
+    mac.notify(STOPPED);
+    let start = clock::now();
+    assert!(!reopened(&mut microphone, start, 5));
+    let calls = mac.take_calls();
+    assert!(count(&calls, "destroy callback") > 1);
+    for step in ["listen", "create callback", "start"] {
+        assert_eq!(count(&calls, step), 0, "{step}");
+    }
+    mac.set(|mac| mac.fails.clear());
+    assert!(reopened(&mut microphone, start + 5 * SECOND, 2));
+    assert_eq!(count(&mac.take_calls(), "start"), 1);
 }
 
 /// A headset can change its rate twice in a row. The second time there is a pause before the next
@@ -425,7 +463,9 @@ fn a_late_callback_delays_the_return_and_the_overloads_of_every_device_count() {
     mac.notify(RATE_CHANGED);
     let start = clock::now();
     during_callback(first, || {
-        assert!(!reopened(&mut microphone, start, 1));
+        for tenths in 0..10 {
+            assert_eq!(microphone.ended_at(start + tenths * SECOND / 10), None);
+        }
         assert_eq!(count(&mac.take_calls(), "start"), 0);
     });
     assert!(reopened(&mut microphone, start + SECOND, 10));
