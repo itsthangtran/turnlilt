@@ -30,7 +30,7 @@ Use the [platform contract](architecture/platform-boundary.md) for boundary fail
 
 ## Meeting journey checks
 
-Use [UX-01 through UX-24](product-design.md#acceptance-scenarios) for the signed rehearsal. UX-28 to UX-30 cover captions. UX-25 to UX-27 are deferred, and so is the K03 half of UX-22. If remote help is out of scope for the release, UX-23, UX-24 and the remote half of UX-09 reduce to one check: no text leaves the Mac. Record that check instead of marking them passed. Run these cases in the owning backlog item first. A missing device, permission or provider is not a pass.
+Use [UX-01 through UX-24](product-design.md#acceptance-scenarios) for the signed rehearsal. UX-25 to UX-27 are deferred, and so is the K03 half of UX-22. If remote help is out of scope for the release, UX-23, UX-24 and the remote half of UX-09 reduce to one check: no text leaves the Mac. Record that check instead of marking them passed. Run these cases in the owning backlog item first. A missing device, permission or provider is not a pass.
 
 | Boundary | Exercise | Required evidence |
 | --- | --- | --- |
