@@ -83,6 +83,10 @@ others on purpose. Each log is a listed evidence file. This script refuses
 a manifest pass unless every listed suite and no other has a result, all passed, tests ran in each
 test suite, and none failed or was skipped.
 
+"environment.machine" is "mac" or "guest", as macOS answers it. For a run in a macOS guest, the status
+and the squash message say so. Another value is refused. A manifest without it is accepted for now,
+and this script then says that the machine is not named.
+
 Exit codes: 0 done, 1 refused or stopped, 64 wrong usage.`;
 
 const CONTEXT = 'verify/mac-local';
@@ -125,6 +129,7 @@ const REFUSALS = {
   'wrong-base': `the pull request does not target ${BASE}; retarget it first`,
   'not-from-main': `this script or check-repository-rules.mjs differs from ${BASE}; run the copy in an up-to-date ${BASE} checkout`,
   'manifest-unreadable': 'the manifest is missing or is not a version 3 verify.sh manifest',
+  'machine-unknown': 'the manifest names a machine other than mac or guest',
   'stale-head': 'the manifest is for another commit; run verify.sh at the pull request head',
   'wrong-kind': 'the manifest is not from "verify.sh run"',
   'failed-run': 'the run or one of its journeys did not pass',
@@ -244,12 +249,14 @@ function readManifest(file) {
   } catch {
     // Refused below, like a manifest of another version.
   }
-  const screen = manifest?.environment?.screen;
+  const { screen, machine } = manifest?.environment ?? {};
   if (manifest?.schemaVersion !== 3 || (screen !== undefined && !/^[a-z]{1,10}$/.test(screen))) refuse('manifest-unreadable');
-  return { manifest, screen, file: fs.realpathSync(file), hash: sha256(bytes) };
+  if (![undefined, 'mac', 'guest'].includes(machine)) refuse('machine-unknown');
+  return { manifest, screen, machine, file: fs.realpathSync(file), hash: sha256(bytes) };
 }
 
-function requireProof(io, pr, { manifest, file: manifestFile }, checks) {
+function requireProof(io, pr, { manifest, machine, file: manifestFile }, checks) {
+  if (!machine) io.say('The manifest does not name its machine. The run may have been in a macOS guest.');
   const dir = path.dirname(manifestFile);
   if (manifest.kind !== 'run') refuse('wrong-kind');
   if (manifest.outcome !== 'pass') refuse('failed-run');
@@ -330,11 +337,12 @@ function requireResults({ results, files }, suites) {
   }
 }
 
-/** The status for a record. merge derives it again, so a changed record or status does not match. */
-function statusFor({ result, manifestSha256, screen, noAppChange, checks }) {
+/** The status for a record. merge derives it again, so a changed record or status does not match. A long one is refused, never cut. */
+function statusFor({ result, manifestSha256, machine, screen, noAppChange, checks }) {
   const description = postable([
     result,
     ...(manifestSha256 ? [`manifest ${manifestSha256.slice(0, 16)}`] : []),
+    ...(machine === 'guest' ? ['in a macOS guest'] : []),
     ...(screen ? [`screen ${screen}`] : []),
     ...(noAppChange ? [`no app change (${noAppChange})`] : []),
     `checks ${checks.join(' ')}`,
@@ -376,7 +384,7 @@ function verdict(io, number, { result, manifest: manifestFile, noAppChange, chec
     schemaVersion: 1, pr: number, commit: pr.head, result, checks,
     // Relative to the main checkout, also when the evidence is in another worktree.
     manifest: proof && path.relative(io.root, proof.file),
-    manifestSha256: proof?.hash, screen: proof?.screen, noAppChange, recordedAt: new Date().toISOString(),
+    manifestSha256: proof?.hash, machine: proof?.machine, screen: proof?.screen, noAppChange, recordedAt: new Date().toISOString(),
   };
   const status = statusFor(record);
   if (result === 'pass') {
@@ -571,19 +579,24 @@ function merge(io, number, { dryRun }) {
   if (record.manifestSha256) {
     proof = readManifest(path.resolve(io.root, record.manifest));
     if (proof.hash !== record.manifestSha256) refuse('tampered-evidence', 'manifest.json');
+    // Also refuses the verdict of a gate that did not know the field and so posted nothing about a guest.
+    if (proof.machine !== record.machine) refuse('status-mismatch', 'machine');
     requireProof(io, pr, proof, record.checks);
   }
   const paths = requireCoveredFiles(io, pr, record);
   requireGreenChecks(io, pr, statuses);
   requireMacosJobs(io, pr, { checks: record.checks, paths, proof });
-  const { subject, body } = squashMessage(io, pr);
+  const { subject, body: message } = squashMessage(io, pr);
+  const inGuest = proof?.machine === 'guest';
+  const body = inGuest ? `${message}\n\nVerified in a macOS guest.`.trim() : message;
+  const where = inGuest ? ', verified in a macOS guest' : '';
   if (dryRun) {
-    io.say(`Dry run: would squash #${number} at ${pr.head}: ${subject}`);
+    io.say(`Dry run: would squash #${number} at ${pr.head}${where}: ${subject}`);
     return;
   }
   io.gh(['pr', 'merge', String(number), '--repo', pr.repo, '--squash', '--match-head-commit', pr.head,
     '--subject', subject, '--body', body]);
-  io.say(`Merged #${number} at ${pr.head}. In about 20 minutes, run: merge-gate.mjs rerun-main`);
+  io.say(`Merged #${number} at ${pr.head}${where}. In about 20 minutes, run: merge-gate.mjs rerun-main`);
 }
 
 // --- Commands
@@ -722,7 +735,7 @@ function fakeWorld(dir) {
   });
   world.manifest = {
     schemaVersion: 3, kind: 'run', commit: HEAD, cleanTree: true, fullSet: true, outcome: 'pass',
-    environment: { screen: 'locked' }, finishedAt: '2020-01-01T00:00:00.000Z',
+    environment: { machine: 'mac', screen: 'locked' }, finishedAt: '2020-01-01T00:00:00.000Z',
     journeys: JOURNEY_IDS.map((id) => ({ id, outcome: 'pass' })), files,
     results: {
       core: { outcome: 'pass', passed: 12, failed: 0, skipped: 0, log: 'core-tests.log' },
@@ -883,6 +896,8 @@ const VERDICT_CASES = [
     Object.assign(w.manifest.files.find((file) => file.path === 'core-tests.log'), { bytes: 0, sha256: sha256('') });
   })],
   ['manifest-unreadable', 'free text as the screen state', (w) => { w.manifest.environment.screen = 'free text'; }],
+  ...['vm', 'Guest', 'guest ', '', null, true, ['guest']].map((machine) => [
+    'machine-unknown', `machine ${JSON.stringify(machine)}`, (w) => { w.manifest.environment.machine = machine; }]),
   ['manifest-unreadable', 'manifest without files', (w) => { delete w.manifest.files; }],
   ['missing-file', 'deleted evidence', (w) => fs.rmSync(w.file('build.log'))],
   ['missing-file', 'journey without evidence', (w) => { w.manifest.files.pop(); }],
@@ -1351,6 +1366,50 @@ function selfTest() {
       saveManifest(world);
       run(world.io, FAIL);
       expectRefusal(world, 'fail-stands', [...withManifest(world), '--replace-fail']);
+    });
+    const inGuest = (world, checks = 'launch,quit') => {
+      world.manifest.environment.machine = 'guest';
+      saveManifest(world);
+      return ['verdict', '7', '--result', 'pass', '--checks', checks, '--manifest', world.file('manifest.json')];
+    };
+    test('accepted run in a guest, which every public text names', (world) => {
+      run(world.io, inGuest(world));
+      expect(world.statuses[0].description.endsWith(', in a macOS guest, screen locked, checks launch quit'), `posted ${world.statuses[0].description}`);
+      world.writes = [];
+      run(world.io, [...MERGE, '--dry-run']);
+      run(world.io, MERGE);
+      expect(world.writes[0].at(-1) === 'Why.\n\nVerified in a macOS guest.', `wrote ${world.writes[0].at(-1)}`);
+      expect(world.said.filter((line) => line.includes(', verified in a macOS guest')).length === 2, 'did not say so');
+      expect(!world.said.some((line) => line.includes('does not name its machine')), 'called the machine unknown');
+    });
+    test('failed run in a guest', (world) => {
+      inGuest(world);
+      run(world.io, [...FAIL, '--manifest', world.file('manifest.json')]);
+      expect(world.statuses[0].description.includes(', in a macOS guest,'), 'did not say so');
+    });
+    test('guest status of the longest length, and one character more', (world) => {
+      run(world.io, inGuest(world, 'a'));
+      const checks = 'a'.repeat(DESCRIPTION_LIMIT - world.statuses[0].description.length + 1);
+      run(world.io, inGuest(world, checks));
+      const { description } = world.statuses[0];
+      expect(description.length === DESCRIPTION_LIMIT && description.includes('in a macOS guest') && description.endsWith(checks), `posted ${description}`);
+      run(world.io, MERGE);
+      expectRefusal(world, 'long-text', inGuest(world, `${checks}a`));
+    });
+    for (const [name, recorded] of [['a Mac', 'mac'], ['no machine, as from an older gate', undefined]]) {
+      test(`guest run with a record and status for ${name}`, (world) => {
+        run(world.io, inGuest(world));
+        editRecord(world, { machine: recorded });
+        setStatus(world, { description: world.statuses[0].description.replace(', in a macOS guest', '') });
+        expectRefusal(world, 'status-mismatch', MERGE);
+      });
+    }
+    test('accepted manifest that names no machine, said aloud', (world) => {
+      delete world.manifest.environment.machine;
+      accept(world);
+      run(world.io, MERGE);
+      expect(world.said.filter((line) => line.includes('does not name its machine')).length === 2, 'did not say so twice');
+      expect(!world.statuses[0].description.includes('guest'), 'named a guest');
     });
     test('accepted reviewed change to a check', (world) => {
       changes('core/a.rs', 'scripts/x.mjs')(world);

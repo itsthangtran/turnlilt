@@ -89,6 +89,20 @@ Use synthetic code and documents with distinct markers for allowed spans, denied
 
 The verifying session runs `apps/macos/scripts/verify.sh run` at the pull request's head commit, then records the result with the `verdict` command of `scripts/merge-gate.mjs`. Its `merge` command accepts only that commit, with unchanged evidence and green required checks. Run the script from an up-to-date `main` checkout, with the pull request's worktree as the current directory. Use it instead of the GitHub merge button. Its `--help` explains the options, the first setup and what the status does not prove.
 
+### Runs in a macOS guest
+
+A complete run may take place in a macOS virtual machine, so that it does not need the owner's screen. Its manifest has `guest` as `environment.machine`. The public status and the squash message then say "in a macOS guest".
+
+Such a run proves that the app still builds, passes its tests and behaves as the journeys describe, with made-up sound. It never proves any of these, which need a real Mac:
+
+- a real microphone or a headset
+- permissions under the Apple signature
+- real displays
+- sleep and wake
+- a real call
+
+Record each of them as **not run** until someone checks it on a real Mac.
+
 ### Hosted macOS jobs
 
 GitHub sometimes gives `Core (macos-15)` or `Mac build and tests` no runner. The gate reads both jobs itself:
