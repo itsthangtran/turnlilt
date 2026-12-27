@@ -119,6 +119,7 @@ jobs:
           echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
 
       # Cargo compares file times, so our own crates always build again. Only other crates are reused.
+      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: needs.rules.outputs.documents != 'true'
         with:
@@ -126,7 +127,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}
 
       - name: Dependency gate
         if: needs.rules.outputs.documents != 'true'
@@ -210,6 +211,7 @@ jobs:
         if: needs.rules.outputs.documents != 'true'
         run: rustup toolchain install && rustc -Vv && echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
       # Cargo compares file times, so our own crates always build again. Only other crates are reused.
+      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: needs.rules.outputs.documents != 'true'
         with:
@@ -217,7 +219,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}
       - name: Format
         if: needs.rules.outputs.documents != 'true'
         run: cargo fmt --all --check
@@ -250,13 +252,14 @@ jobs:
           echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
 
       # Cargo compares file times, so our own crates always build again. Only other crates are reused.
+      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}
 
       - name: App dependency gate
         run: node scripts/check-app-dependencies.mjs 2>&1 | tee ci-logs/app-gate.txt
