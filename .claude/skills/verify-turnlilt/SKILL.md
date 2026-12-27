@@ -30,8 +30,8 @@ names skips these tests and proves nothing about them.
 
 Every build starts without earlier products of our own code, because Cargo would accept a restored file with an old time.
 Builds and tests get only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR` and `LANG` from your shell. Rust must have the version
-in `rust-toolchain.toml`. The manifest records the Xcode version, which the repository does not pin. A complete run also
-exits 2 when Git hides a change, an ignored file is among the sources, or a Cargo configuration outside the commit applies.
+in `rust-toolchain.toml`. The manifest records the Xcode version, which the repository does not pin. `run` also exits 2
+when Git hides a change, an ignored file is among the sources, or a Cargo configuration outside the commit applies.
 
 Local results do not cover ad hoc signing. The runner signs with the Apple Development identity and CI signs ad hoc, so a
 change that breaks only ad hoc signing shows up in the next hosted run.

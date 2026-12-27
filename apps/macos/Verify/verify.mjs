@@ -208,8 +208,8 @@ async function buildCopy(name, buildEnv, log) {
   return app;
 }
 
-/** The program as Cargo left it, before it is signed. */
-const copyHash = () => sha256(fs.readFileSync(path.join(COPY_TARGET, 'release/Turnlilt')));
+/** The programs as Cargo left them, before they are signed. */
+const copyHash = () => ['Turnlilt', 'turnlilt-speech-engine'].map((name) => sha256(fs.readFileSync(path.join(COPY_TARGET, 'release', name)))).join();
 
 // --- Driving
 
@@ -647,10 +647,9 @@ const workflow = () => fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml
 
 const run = (ids) => recorded('run', async (manifest, evidence) => {
   manifest.fullSet = ids.length === Object.keys(JOURNEYS).length;
-  if (manifest.fullSet) {
-    const problem = hiddenChange(ROOT, INPUTS) ?? ciChange(workflow(), fs.readFileSync(path.join(VERIFY, 'ci-commands.txt'), 'utf8'));
-    if (problem) throw new EnvironmentProblem(problem);
-  }
+  const problem = hiddenChange(ROOT, INPUTS)
+    ?? (manifest.fullSet ? ciChange(workflow(), fs.readFileSync(path.join(VERIFY, 'ci-commands.txt'), 'utf8')) : null);
+  if (problem) throw new EnvironmentProblem(problem);
   checkOtherCopies();
   const identity = signingIdentity();
   const results = { build: await buildApps(identity, evidence) };

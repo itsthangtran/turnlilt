@@ -92,10 +92,10 @@ What a pull request needs depends on its changed files. `scripts/merge-gate.mjs`
 | Risk | Files | Needed before a merge |
 | --- | --- | --- |
 | High | Every file that the next two rows do not name. That includes a new file or folder, capture, sessions, the store, the runtime, speech, permissions, the panel, build scripts, dependencies, the harness, the gate, workflows and this document. | A separate session checks the exact commit: a complete `apps/macos/scripts/verify.sh run`, and every planted fault of what the change touches. For files that the app journeys cannot observe, it reviews the change instead. All CI jobs are green. |
-| Normal | The files listed one by one under `NORMAL` in the gate. They hold only texts, colors and layout. | A clean `verify.sh run` with at least the journeys that the list names for each file. All CI jobs are green, and a hosted macOS job without a runner needs a complete run. The author may record the verdict. |
-| Documents | `docs/` without this document, `plans/` and `README.md`. | The repository rules pass in CI. The other CI jobs do nothing for such a change. The author may record the verdict with `--no-app-change`. |
+| Normal | The files listed one by one under `NORMAL` in the gate. They hold only texts, colors and sizes, and decide nothing. | A clean `verify.sh run` with at least the journeys that the list names for each file. All CI jobs are green, and a hosted macOS job without a runner needs a complete run. The author may record the verdict. |
+| Documents | `docs/` without this document, `plans/` and `README.md`. Not a file that instructs agents, such as `AGENTS.md` or `CLAUDE.md` in any folder. | The repository rules pass in CI. The other CI jobs do nothing for such a change. The author may record the verdict with `--no-app-change`. |
 
-One file of a higher risk decides for the whole pull request. When unsure, leave a file out of `NORMAL`: it is then high. The self-test of the gate fails when a listed file is gone, calls a system function or names an unknown journey, and when a new file or folder is not high.
+One file of a higher risk decides for the whole pull request. When unsure, leave a file out of `NORMAL`: it is then high. A file is high when it decides anything, such as what to say about lost audio or which button Return presses. The self-test of the gate fails when a listed file is gone, calls a system function, is one that a planted fault breaks or names an unknown journey, and when a new file or folder is not high.
 
 **Before a hand-over to the owner, and at the end of a milestone,** a separate session runs all journeys and all planted faults on the final commit, whatever the risk of the last changes was. Nothing may be merged between that check and the hand-over.
 

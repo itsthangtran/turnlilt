@@ -69,6 +69,7 @@ jobs:
   session-model:
     name: Session model
     needs: rules
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -89,6 +90,7 @@ jobs:
   core:
     name: Core (${{ matrix.os }})
     needs: rules
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -101,17 +103,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # Cargo compares file times, so our own crates always build again. Only other crates are reused.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: needs.rules.outputs.documents != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: rust-${{ github.job }}-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-
       - name: Install pinned toolchain
+        id: toolchain
         if: needs.rules.outputs.documents != 'true'
         run: |
           rustup toolchain install
@@ -123,6 +116,17 @@ jobs:
             cargo -V
             node --version
           } | tee ci-logs/environment.txt
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+
+      # Cargo compares file times, so our own crates always build again. Only other crates are reused.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.rules.outputs.documents != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
       - name: Dependency gate
         if: needs.rules.outputs.documents != 'true'
@@ -193,6 +197,7 @@ jobs:
   lint:
     name: Rust lint
     needs: rules
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -200,6 +205,10 @@ jobs:
         if: needs.rules.outputs.documents != 'true'
         with:
           persist-credentials: false
+      - name: Install pinned toolchain
+        id: toolchain
+        if: needs.rules.outputs.documents != 'true'
+        run: rustup toolchain install && rustc -Vv && echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
       # Cargo compares file times, so our own crates always build again. Only other crates are reused.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: needs.rules.outputs.documents != 'true'
@@ -208,11 +217,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ github.job }}-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-
-      - name: Install pinned toolchain
-        if: needs.rules.outputs.documents != 'true'
-        run: rustup toolchain install && rustc -Vv
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - name: Format
         if: needs.rules.outputs.documents != 'true'
         run: cargo fmt --all --check
@@ -228,13 +233,21 @@ jobs:
   macos-app:
     name: Mac build and tests
     needs: rules
-    if: needs.rules.outputs.documents != 'true'
+    if: ${{ !cancelled() && needs.rules.outputs.documents != 'true' }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Install pinned toolchain
+        id: toolchain
+        run: |
+          rustup toolchain install
+          mkdir -p ci-logs
+          { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
+          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
 
       # Cargo compares file times, so our own crates always build again. Only other crates are reused.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -243,13 +256,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ github.job }}-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-
-      - name: Install pinned toolchain
-        run: |
-          rustup toolchain install
-          mkdir -p ci-logs
-          { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
       - name: App dependency gate
         run: node scripts/check-app-dependencies.mjs 2>&1 | tee ci-logs/app-gate.txt

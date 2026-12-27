@@ -78,25 +78,23 @@ const DESCRIPTION_LIMIT = 140; // GitHub rejects longer status descriptions.
 
 // Only people read these. docs/verification.md sets the rules for a merge, so it is not one of them.
 const DOCUMENTS = /^(?:docs\/(?!verification\.md$)|plans\/|README\.md$)/;
+const INSTRUCTIONS = /(?:^|\/)(?:\.|agents|claude)/i; // Agents follow these, in any folder.
 
-// Files with nothing but texts, colors and layout, each with the journeys that show them. Name every
-// file: a pattern would also match a file that nobody has judged. Leave out a file that decides
-// anything, holds a control of the panel, touches the disk or uses `unsafe`. The self-test checks this.
-const NOTE = ['read-the-note', 'transcript-kept', 'transcript-gap'];
-const WINDOWS = ['read-the-note', 'shortcut-change', 'write-failure', 'sharing-warning', 'leave-meeting', 'focus-returns'];
+// Files with nothing but texts, colors and sizes, each with the journeys that show them. Name every
+// file: a pattern would also match a file that nobody has judged. A file that decides anything is high,
+// also what to say about a recording or which button Return presses. The self-test refuses some of those.
 const NORMAL = {
-  'apps/turnlilt/src/controls.rs': [...WINDOWS, 'saved-goes-away', 'transcript-gap'],
   'apps/turnlilt/src/messages.rs': ['migration-failure', 'profile-unusable', 'profile-unreadable', 'profile-in-use',
     'shortcut-conflict', 'shortcut-change', 'write-failure', 'position-write-failure'],
-  'apps/turnlilt/src/note.rs': NOTE,
-  'apps/turnlilt/src/note_samples.rs': NOTE,
-  'apps/turnlilt/src/note_tests.rs': NOTE,
-  'apps/turnlilt/src/theme.rs': [...WINDOWS, 'first-placement', 'panel-grows', 'panel-controls', 'readable-samples'],
+  'apps/turnlilt/src/note_samples.rs': ['read-the-note'], // only for tests
+  'apps/turnlilt/src/theme.rs': ['first-placement', 'panel-grows', 'panel-controls', 'readable-samples', 'read-the-note',
+    'shortcut-change', 'write-failure', 'sharing-warning', 'leave-meeting', 'profile-unusable'],
 };
 
 /** The risk of a change: `high` for any file that nobody has named, and for no files at all. */
 function riskOf(paths) {
-  const unnamed = paths.find((file) => !DOCUMENTS.test(file) && !Object.hasOwn(NORMAL, file));
+  const isDocument = (file) => DOCUMENTS.test(file) && !INSTRUCTIONS.test(file);
+  const unnamed = paths.find((file) => !isDocument(file) && !Object.hasOwn(NORMAL, file));
   if (unnamed !== undefined || !paths.length) return { risk: 'high', because: unnamed ?? 'no files' };
   const journeys = [...new Set(paths.flatMap((file) => (Object.hasOwn(NORMAL, file) ? NORMAL[file] : [])))];
   return { risk: journeys.length ? 'normal' : 'documents', journeys };
@@ -487,7 +485,9 @@ function requireMacosJobs(io, pr, { checks, risk, proof }) {
   const needed = risk === 'documents' ? [] : MACOS_JOBS;
   const runs = getAll(io, `${pr.api}/${WORKFLOW}?head_sha=${pr.head}`, 'workflow_runs');
   const jobs = needed.length ? runs.flatMap((run) => readJobs(io, pr.api, run)) : [];
-  const states = needed.map((name) => [name, jobState(jobs, name)]);
+  // A newer run that skipped the jobs, for example for another base branch, leaves them unproven.
+  const newest = jobs.filter((job) => job.run_id === Math.max(...runs.map(({ id }) => id)));
+  const states = needed.map((name) => [name, jobState(newest, name) === 'missing' ? 'missing' : jobState(jobs, name)]);
   for (const [name, state] of states) {
     if (state === 'missing') refuse('macos-missing', name);
     if (state === 'ambiguous') refuse('macos-ambiguous', name);
@@ -798,7 +798,7 @@ const changes = (...names) => (world) => {
   world.pr.changed_files = names.length;
 };
 const docsChange = changes('docs/README.md');
-const NOTE_FILE = 'apps/turnlilt/src/note.rs';
+const NORMAL_FILE = 'apps/turnlilt/src/messages.rs';
 /** A run of only some journeys, as for a change of normal risk. */
 const partialRun = (ids) => (world) => {
   world.manifest.fullSet = false;
@@ -809,9 +809,9 @@ const partialRun = (ids) => (world) => {
     world.manifest.files.push({ path: `${id}/journey.json`, bytes: id.length, sha256: sha256(id) });
   }
 };
-const noteChange = (world) => {
-  changes(NOTE_FILE, 'docs/README.md')(world);
-  partialRun(NOTE)(world);
+const normalChange = (world) => {
+  changes(NORMAL_FILE, 'docs/README.md')(world);
+  partialRun(NORMAL[NORMAL_FILE])(world);
 };
 /** Adds the tests and the lint of the capture crate to the list and to the results. */
 const withCapture = (world) => {
@@ -839,16 +839,16 @@ const VERDICT_CASES = [
   ['failed-run', 'failed journey in a passing run', (w) => { w.manifest.journeys[1].outcome = 'fail'; }],
   ['dirty-tree', 'dirty tree', (w) => { w.manifest.cleanTree = false; }],
   ['partial-set', 'partial journey set', (w) => { w.manifest.fullSet = false; }],
-  ...['apps/turnlilt/src/new.rs', 'apps/turnlilt/src/note.rs/new.rs', 'apps/turnlilt/src/platform/theme.rs', 'apps/turnlilt/src/Note.rs', 'apps/turnlilt/Info.plist', 'core/crates/turnlilt-core/src/note.rs', 'new-place/note.rs', 'docs/verification.md', 'toString']
-    .map((file) => ['partial-set', `normal change with ${file}`, (w) => { noteChange(w); changes(NOTE_FILE, file)(w); }]),
+  ...['apps/turnlilt/src/new.rs', 'apps/turnlilt/src/messages.rs/new.rs', 'apps/turnlilt/src/note.rs', 'apps/turnlilt/src/controls.rs', 'apps/turnlilt/src/platform/theme.rs', 'apps/turnlilt/src/Messages.rs', 'apps/turnlilt/Info.plist', 'core/crates/turnlilt-core/src/messages.rs', 'new-place/messages.rs', 'docs/verification.md', 'docs/design/CLAUDE.md', 'plans/a/agents.md', 'docs/.claude/skills/a/SKILL.md', 'toString']
+    .map((file) => ['partial-set', `normal change with ${file}`, (w) => { normalChange(w); changes(NORMAL_FILE, file)(w); }]),
   ['partial-set', 'high-risk file renamed to a normal one', (w) => {
-    noteChange(w);
+    normalChange(w);
     w.files[0].previous_filename = 'apps/turnlilt/src/app.rs';
   }],
-  ['partial-set', 'normal change without one of its journeys', (w) => { noteChange(w); w.manifest.journeys.pop(); }],
-  ['partial-set', 'two normal changes with the journeys of one', (w) => { noteChange(w); changes(NOTE_FILE, 'apps/turnlilt/src/theme.rs')(w); }],
-  ['failed-run', 'normal change with a failed journey', (w) => { noteChange(w); w.manifest.journeys[0].outcome = 'fail'; }],
-  ['app-change', 'docs-only claim on a normal change', changes(NOTE_FILE), () => DOCS_ONLY],
+  ['partial-set', 'normal change without one of its journeys', (w) => { normalChange(w); w.manifest.journeys.pop(); }],
+  ['partial-set', 'two normal changes with the journeys of one', (w) => { normalChange(w); changes(NORMAL_FILE, 'apps/turnlilt/src/theme.rs')(w); }],
+  ['failed-run', 'normal change with a failed journey', (w) => { normalChange(w); w.manifest.journeys[0].outcome = 'fail'; }],
+  ['app-change', 'docs-only claim on a normal change', changes(NORMAL_FILE), () => DOCS_ONLY],
   ['partial-set', 'no journeys', (w) => { w.manifest.journeys = []; }],
   ['manifest-unreadable', 'missing manifest', () => {}, (w) => [...PASS, '--manifest', w.file('none.json')]],
   ['manifest-unreadable', 'old manifest version', (w) => { w.manifest.schemaVersion = 2; }],
@@ -964,15 +964,16 @@ const MERGE_CASES = [
   ['tampered-evidence', 'manifest changed after the verdict', (w) => fs.appendFileSync(w.file('manifest.json'), '\n')],
   ['manifest-unreadable', 'evidence removed after the verdict', (w) => fs.rmSync(w.file('manifest.json'))],
   ['checks-unreviewed', 'script change behind a verdict without it', changes('scripts/x.mjs')],
-  ['status-mismatch', 'high-risk file behind a verdict for normal risk', changes(NOTE_FILE, 'core/a.rs'), 'normal'],
+  ['status-mismatch', 'high-risk file behind a verdict for normal risk', changes(NORMAL_FILE, 'core/a.rs'), 'normal'],
   ['status-mismatch', 'record without a risk', (w) => editRecord(w, { risk: undefined })],
   ['partial-set', 'high-risk file behind a changed record and status', (w) => {
-    changes(NOTE_FILE, 'core/a.rs')(w);
+    changes(NORMAL_FILE, 'core/a.rs')(w);
     editRecord(w, { risk: 'high' });
     setStatus(w, { description: w.statuses[0].description.replace('normal risk', 'high risk') });
   }, 'normal'],
   ['macos-unproven', 'no runner for a normal change', head('success', 'starved'), 'normal'],
   ['macos-missing', 'macOS jobs that CI skipped for a normal change', head('skipped', 'skipped'), 'normal'],
+  ['macos-missing', 'newer run that skipped green macOS jobs', (w) => { w.headRuns = [ciRun(20, 'success', 'success'), ciRun(21, 'skipped', 'skipped')]; }],
   ['macos-failed', 'skipped rerun after a failure', (w) => {
     head('failure', 'success')(w);
     w.headRuns[0].jobs.push({ ...attempt(300, 0, 'skipped', 2), labels: [] });
@@ -1163,7 +1164,7 @@ function selfTest() {
   };
   const accept = (world, kind) => {
     if (kind === 'docs') docsChange(world);
-    if (kind === 'normal') noteChange(world);
+    if (kind === 'normal') normalChange(world);
     saveManifest(world);
     run(world.io, kind === 'docs' ? DOCS_ONLY : withManifest(world));
   };
@@ -1249,7 +1250,7 @@ function selfTest() {
       ['macOS jobs that CI skipped for documents', 'docs', (w) => { head('skipped', 'skipped')(w); w.headRuns[0].jobs.shift(); }],
       ['documents run on main after a green run', 'manifest', main(['skipped', 'skipped'], ['success', 'success'])],
       ['complete run for a normal change without a runner', 'manifest', (w) => {
-        noteChange(w);
+        normalChange(w);
         w.manifest.fullSet = true;
         saveManifest(w);
         run(w.io, withManifest(w));
@@ -1414,12 +1415,14 @@ function selfTest() {
       expect(riskOf([]).risk === 'high' && riskOf(['docs/a.md', 'plans/b.md']).risk === 'documents', 'documents are wrong');
     });
     test('files and journeys of normal risk', () => {
-      const journeys = fs.readFileSync(path.join(REPOSITORY, 'apps/macos/Verify/journeys.mjs'), 'utf8');
+      const verify = path.join(REPOSITORY, 'apps/macos/Verify');
+      const journeys = fs.readFileSync(path.join(verify, 'journeys.mjs'), 'utf8');
+      const patches = fs.readdirSync(path.join(verify, 'patches')).map((name) => fs.readFileSync(path.join(verify, 'patches', name), 'utf8')).join('\n');
       for (const [file, ids] of Object.entries(NORMAL)) {
-        // The font of the system for headings is the one file that such a file may read.
-        const code = fs.readFileSync(path.join(REPOSITORY, file), 'utf8').replace('std::fs::read("/System/Library/Fonts/NewYork.ttf")', '');
-        const found = /\b(?:unsafe|extern|include|Command|env|fs|net|process|thread)\b|\w+!\s*\{|#!?\[(?:path(?! = "note_tests\.rs")|allow)/.exec(code);
+        const code = fs.readFileSync(path.join(REPOSITORY, file), 'utf8');
+        const found = /\b(?:unsafe|extern|include|Command|env|fs|net|process|thread)\b|\w+!\s*\{|#!?\[(?:path|allow)/.exec(code);
         expect(!found, `${file} does more than show something: ${found}`);
+        expect(!patches.includes(`+++ b/${file}\n`), `a planted fault breaks ${file}, so it decides something`);
         expect(ids.length && ids.every((id) => new RegExp(`^  '?${id}'?: \\{$`, 'm').test(journeys)), `${file} names an unknown journey`);
       }
     });
