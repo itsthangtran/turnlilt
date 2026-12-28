@@ -366,13 +366,15 @@ fn play(options: &Options) -> Result<Vec<Shown>, Box<dyn Error>> {
             trace.write("view", now, &fields);
             seen.clone_from(&read_now);
         }
-        let pair = read_now.and_then(|caption| match &caption.vietnamese {
-            Vietnamese::Text(text) => Some((
-                caption.english.as_str().to_owned(),
-                text.as_str().to_owned(),
-            )),
-            _ => None,
-        });
+        let pair = read_now
+            .as_ref()
+            .and_then(|caption| match &caption.vietnamese {
+                Vietnamese::Text(text) => Some((
+                    caption.english.as_str().to_owned(),
+                    text.as_str().to_owned(),
+                )),
+                _ => None,
+            });
         let last = shown.last_mut().filter(|_| is_shown);
         match (pair, last) {
             (Some(pair), Some(last)) if last.3 == pair.1 => last.1 = now,
@@ -385,7 +387,10 @@ fn play(options: &Options) -> Result<Vec<Shown>, Box<dyn Error>> {
             }
             (None, Some(last)) => {
                 last.1 = now;
-                is_shown = false;
+                // It stays while a second part is written after it.
+                is_shown = read_now.is_some_and(|caption| {
+                    words(caption.english.as_str()).starts_with(&words(&last.2))
+                });
             }
             (None, None) => {}
         }

@@ -49,10 +49,13 @@ const recognized = of('recognize');
 const views = of('view');
 /** When this Vietnamese came on the screen after a time, and for how long it stayed. */
 function onScreen(vietnamese, after) {
-  const i = views.findIndex((it) => it.vietnamese === vietnamese && it.at >= after - 0.05);
+  // It can be a part of a paragraph, without its full stop.
+  const line = words(vietnamese).join(' ');
+  const has = (it) => ` ${words(it.vietnamese).join(' ')} `.includes(` ${line} `);
+  const i = line ? views.findIndex((it) => has(it) && it.at >= after - 0.05) : -1;
   if (i < 0) return null;
   let j = i;
-  while (j < views.length && views[j].vietnamese === vietnamese) j++;
+  while (j < views.length && has(views[j])) j++;
   return { from: views[i].at, stays: (views[j]?.at ?? views[i].at) - views[i].at };
 }
 for (const s of spoken) {
