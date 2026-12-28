@@ -44,14 +44,14 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 - A sentence is finished when more words follow it, or at a pause. Sentences of up to three words join the next one. Without punctuation, the text up to the next pause counts as one sentence.
 - If the final text has other words than a finished sentence, that sentence is translated again. A changed case or sign is not enough. A translation never shows under other words.
 - A finished sentence shows whole, over as many rows as it needs. A new one pushes it up when its Vietnamese begins. The one before that leaves the live view.
-- Every finished sentence is translated, the newest first and older ones when the translator is free. If the newest waits longer than 3 seconds, it takes its place in English, and the Vietnamese replaces it there.
+- While Show Vietnamese is on, every finished sentence is translated, the newest first and older ones when the translator is free. If the newest waits longer than 3 seconds, it takes its place in English, and the Vietnamese replaces it there.
 - The panel grows down to 14 rows of Vietnamese or 60% of the display, whichever is less. What does not fit goes at the top. At the bottom edge of the display the panel grows up.
 - The live view empties 15 seconds after its last change, but not while a sentence in it waits for its Vietnamese. The recording indicator stays.
-- **Scroll back.** Scrolling up over the panel shows every sentence since the start of the meeting, Vietnamese with its English under it. A sentence without Vietnamese yet shows in English and is filled in where it stands. Nothing else moves, and the meeting goes on. “Back to now · 2 new sentences” or scrolling to the end returns.
+- **Scroll back.** Scrolling up over the panel shows every sentence since the start of the meeting, Vietnamese with its English under it. A sentence without Vietnamese yet shows in English and is filled in where it stands. The topmost visible sentence keeps its place, and the meeting goes on. Only a visible sentence whose Vietnamese needs more rows than its English moves the ones below it. “Back to now · 2 new sentences” or scrolling to the end returns.
 - The buttons Earlier Sentences and Later Sentences do the same for the keyboard and VoiceOver. They and Back to now never take the focus from the call.
 - Hide, sharing and Stop end the reading back. A panel that returns shows what is said then. A fullscreen app changes nothing.
 - The history is in memory only and is gone after Stop. It keeps the newest 5,000 sentences, which is hours of talk without a pause and a few megabytes.
-- Without Show Vietnamese, both views show only English.
+- Without Show Vietnamese, both views show only English. Turned on again, Vietnamese starts with the sentence on the screen. Older ones stay in English.
 - Text size, panel opacity and Show Vietnamese are user choices. Controls appear on hover and keyboard focus and are always exposed to VoiceOver.
 - If translation is not available, English captions go on and the panel says so once. Recording never depends on it.
 - Translations are only shown. The note does not store them.
