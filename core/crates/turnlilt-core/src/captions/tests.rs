@@ -258,6 +258,27 @@ fn every_sentence_is_translated_the_newest_first() {
     );
 }
 
+/// A client that was held up sees several finished segments at once.
+#[test]
+fn segments_that_come_together_are_all_there() {
+    let mut rig = Rig::new();
+    for id in 1..=6 {
+        rig.say(Source::SystemAudio, id, &format!("Number {id}."), true);
+    }
+    let mut late = Rig::new();
+    late.transcript.segments = rig.transcript.segments[..1].to_vec();
+    let mut request = late.follow();
+    late.transcript = rig.transcript.clone();
+    late.follow();
+    while let Some(asked) = request {
+        request = late.answer(&asked);
+    }
+    let expected: Vec<_> = (1..=6).map(|id| format!("vi Number {id}.")).collect();
+    assert_eq!(late.history(), expected);
+    late.follow();
+    assert_eq!(late.history(), expected, "and only once");
+}
+
 #[test]
 fn an_older_translation_fills_its_place_and_does_not_come_back() {
     let mut rig = Rig::new();
@@ -269,8 +290,11 @@ fn an_older_translation_fills_its_place_and_does_not_come_back() {
     let first = rig.answer(&second).unwrap();
     let shows = format!("vi Line number two is here. | {three}");
     assert_eq!(rig.shows(), shows);
+    rig.wait(14_000);
     rig.answer(&first);
     assert_eq!(rig.shows(), shows, "only the history has it");
+    rig.wait(1000);
+    assert_eq!(rig.shows(), "", "it does not keep the live view open");
     assert_eq!(rig.history()[0], "vi Line number one is here.");
 }
 
@@ -285,6 +309,7 @@ fn a_sentence_that_waits_long_takes_its_place_in_english() {
         after(&[(0, "Một. | ~Two."), (3000, "Một. | [Two.]")]),
         "and it stays until its Vietnamese came"
     );
+    assert_eq!(rig.shows(), "Một. | [Two.]");
     rig.translate(2, "Hai.");
     assert_eq!(rig.shows(), "Một. | Hai.");
 }
@@ -527,6 +552,9 @@ fn a_very_long_meeting_keeps_the_newest_sentences() {
     assert_eq!(view.sentences.len(), HISTORY);
     assert_eq!(view.sentences[0].id.segment, SegmentId(4));
     assert_eq!(view.live, HISTORY - 2..HISTORY);
+    rig.finish(last + 1, "The next one.");
+    let view = rig.view();
+    assert_eq!(view.live, HISTORY - 3..HISTORY - 1, "the same two");
 }
 
 #[test]

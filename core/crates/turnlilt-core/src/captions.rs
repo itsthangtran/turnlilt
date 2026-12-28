@@ -177,8 +177,10 @@ pub struct Captions {
     generation: Option<Generation>,
     /// The lines of the call, oldest first. Only the last one can be unfinished.
     lines: Vec<Line>,
-    /// The newest two segments of the call, oldest first.
+    /// The segments of the call that can still change, oldest first.
     readings: Vec<Reading>,
+    /// The highest number of a segment that was read.
+    read: Option<u64>,
     /// The line that the translator works on. It gets one at a time.
     asked: Option<CaptionId>,
     wants_vietnamese: bool,
@@ -256,16 +258,21 @@ impl Captions {
             (self.reached, self.cleared) = (0, 0);
             return;
         };
-        let mut of_call = (segments.iter().enumerate().rev())
+        let of_call = (segments.iter().enumerate().rev())
             .filter(|(_, segment)| segment.source == Source::SystemAudio);
-        let (newest, before) = (of_call.next(), of_call.next());
+        // The newest two can still change. More of them are new if the client was held up.
+        let read = self.read;
+        let current = of_call.enumerate();
+        let current = current.take_while(|(back, (_, it))| *back < 2 || Some(it.id.0) > read);
+        let current: Vec<_> = current.map(|(_, segment)| segment).collect();
         // The engine can take an unfinished segment back.
-        let is_left = |id| [newest, before].iter().flatten().any(|it| it.1.id == id);
+        let is_left = |id| current.iter().any(|it| it.1.id == id);
         self.readings.retain(|it| is_left(it.segment));
         self.lines
             .pop_if(|line| !line.is_finished() && !is_left(line.caption.id.segment));
-        for (index, segment) in before.into_iter().chain(newest) {
+        for (index, segment) in current.into_iter().rev() {
             self.read(segment, &segments[..index], now);
+            self.read = self.read.max(Some(segment.id.0));
         }
         let old = self.lines.len().saturating_sub(HISTORY);
         self.lines.drain(..old);
