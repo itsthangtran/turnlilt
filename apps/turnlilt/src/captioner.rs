@@ -305,7 +305,13 @@ mod tests {
             answer.unwrap_or(Err(Unavailable::NotWorking))
         }
 
-        fn answer(&mut self, _: &str, user: &str, _: &Limit) -> Result<UserText, Failure> {
+        fn answer(
+            &mut self,
+            _: &str,
+            user: &str,
+            _: &Limit,
+            _: &mut dyn FnMut(&str),
+        ) -> Result<UserText, Failure> {
             let line = user.rsplit_once("\nLINE: ").unwrap().1;
             self.done.send(line.into()).unwrap();
             Ok(format!("VI {line}").into())

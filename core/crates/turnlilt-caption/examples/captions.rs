@@ -3,8 +3,8 @@
 //!     cargo run --release -p turnlilt-caption --example captions -- <helper> <model folder> <lines.tsv>
 //!
 //! Each line of the input is an ID, the line to translate and up to three earlier lines of the
-//! others, separated by tabs. Each line of the output is the ID, the translation and the seconds from
-//! the request to the answer. Then it releases the model and waits for a line on standard input.
+//! others, separated by tabs. Each line of the output is the ID, the translation, the seconds from
+//! the request to the answer and the seconds to its first words. Then it releases the model and waits for a line on standard input.
 
 use std::error::Error;
 use std::io::{self, BufRead};
@@ -60,14 +60,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .map(|line| (Source::SystemAudio, line.into()))
                 .collect(),
         });
+        let mut first = None;
+        let mut shown = String::new();
         let answer = loop {
             match events.recv()? {
+                TranslationEvent::Partial { text, .. } => {
+                    first.get_or_insert_with(|| began.elapsed());
+                    assert!(text.as_str().starts_with(&shown), "a caption lost words");
+                    shown = text.as_str().to_owned();
+                }
                 TranslationEvent::Translated { text, .. } => break text.as_str().to_owned(),
                 TranslationEvent::Failed { .. } => break String::from("<failed>"),
                 other => eprintln!("{other:?}"),
             }
         };
-        println!("{id}\t{answer}\t{:.3}", began.elapsed().as_secs_f64());
+        assert!(answer.starts_with(&shown), "a caption lost words");
+        let took = began.elapsed();
+        let first = first.unwrap_or(took).as_secs_f64();
+        println!("{id}\t{answer}\t{:.3}\t{first:.3}", took.as_secs_f64());
     }
     wait("translated")?;
     worker.release();

@@ -1,0 +1,13 @@
+--- a/core/crates/turnlilt-caption/src/prompt.rs
++++ b/core/crates/turnlilt-caption/src/prompt.rs
+@@ -69,9 +69,7 @@
+ /// What can be shown of an answer while it is written: its words so far, without the last one,
+ /// which may not be complete. Empty while there is none.
+ pub(crate) fn so_far(answer: &str) -> &str {
+-    answer
+-        .rfind(char::is_whitespace)
+-        .map_or("", |end| caption(&answer[..end]))
++    caption(answer)
+ }
+ 
+ #[cfg(test)]

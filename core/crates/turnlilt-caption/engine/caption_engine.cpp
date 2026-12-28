@@ -4,7 +4,9 @@
 // nothing but answers, and logs nothing, because a log could hold the words of a meeting.
 //
 // Numbers are 32 bits, little endian. A request is the length of the instructions, the length of the
-// message and both texts. An answer is one byte, 1 for success, the length of the rest and the rest.
+// message and both texts. An answer is a series of messages, each one byte, a length and so many
+// bytes. 2 is the next part of the text, sent as soon as it is written. The answer ends with 1 for
+// success and the whole text, or with 0 and nothing: then the parts before are no answer.
 
 #include <algorithm>
 #include <cstdint>
@@ -59,10 +61,14 @@ bool write_all(int out, const void * from, size_t length) {
     return true;
 }
 
-bool answer(int out, bool succeeded, const std::string & text) {
-    const uint8_t flag = succeeded ? 1 : 0;
-    const uint32_t length = succeeded ? static_cast<uint32_t>(text.size()) : 0;
-    return write_all(out, &flag, 1) && write_all(out, &length, 4) && write_all(out, text.data(), length);
+// What a message is.
+constexpr uint8_t REFUSED = 0;
+constexpr uint8_t DONE = 1;
+constexpr uint8_t PART = 2;
+
+bool message(int out, uint8_t kind, const char * text, size_t size) {
+    const uint32_t length = static_cast<uint32_t>(size);
+    return write_all(out, &kind, 1) && write_all(out, &length, 4) && write_all(out, text, length);
 }
 
 struct Engine {
@@ -107,7 +113,8 @@ struct Engine {
     }
 
     // The turns of Gemma 4, as its chat template writes them without a thought block.
-    bool translate(const std::string & system, const std::string & user, std::string & text) {
+    // Each part of the answer goes out before the next one is computed.
+    bool translate(const std::string & system, const std::string & user, std::string & text, int out) {
         llama_memory_t memory = llama_get_memory(context);
         if (instruction_tokens == 0 || system != instructions) {
             llama_memory_clear(memory, true);
@@ -149,6 +156,10 @@ struct Engine {
                 }
             }
             text.append(piece.data(), static_cast<size_t>(length));
+            // Without the app nobody waits for the rest.
+            if (!message(out, PART, piece.data(), static_cast<size_t>(length))) {
+                _exit(0);
+            }
             if (!decode({token}, position++, ANSWER, true)) {
                 return false;
             }
@@ -200,7 +211,7 @@ int main(int argc, char ** argv) {
     llama_sampler_chain_add(engine.sampler, llama_sampler_init_greedy());
     engine.batch = llama_batch_init(BATCH, 0, 1);
 
-    if (!answer(out, true, "")) {
+    if (!message(out, DONE, nullptr, 0)) {
         _exit(0);
     }
     std::string system, user;
@@ -216,8 +227,8 @@ int main(int argc, char ** argv) {
             break;
         }
         std::string text;
-        const bool succeeded = engine.translate(system, user, text);
-        if (!answer(out, succeeded, text)) {
+        const bool succeeded = engine.translate(system, user, text, out);
+        if (!message(out, succeeded ? DONE : REFUSED, text.data(), succeeded ? text.size() : 0)) {
             break;
         }
     }
