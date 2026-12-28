@@ -157,13 +157,7 @@ impl Engine for EngineProcess {
             audio: audio.into(),
         };
         let answer = self.call(&request, limit)?;
-        let answer = String::from_utf8(answer).map_err(|_| Failure::Refused)?;
-        // The language is before the first line break.
-        let (language, text) = answer.split_once('\n').ok_or(Failure::Refused)?;
-        Ok(Words {
-            text: text.trim().into(),
-            language: (!language.is_empty()).then(|| language.to_owned()),
-        })
+        protocol::read_words(&answer).ok_or(Failure::Refused)
     }
 
     fn release(&mut self) {
@@ -179,6 +173,7 @@ pub mod protocol {
     use std::io::{Read, Write};
 
     use super::{ErrorKind, io};
+    use crate::Words;
 
     pub enum Request<'a> {
         Detect {
@@ -274,6 +269,33 @@ pub mod protocol {
         let length = read_number(input)? as usize;
         let body = read_bytes(input, length)?;
         Ok((succeeded[0] == 1).then_some(body))
+    }
+
+    /// The language, the times and the text, each after a line break.
+    pub fn words(words: &Words) -> Vec<u8> {
+        let mut answer = words.language.clone().unwrap_or_default();
+        answer.push('\n');
+        for (start, end) in &words.times {
+            answer.push_str(&format!("{start}-{end} "));
+        }
+        answer.push('\n');
+        answer.push_str(words.text.as_str());
+        answer.into_bytes()
+    }
+
+    /// `None` if this is no such answer.
+    pub fn read_words(answer: &[u8]) -> Option<Words> {
+        let (language, rest) = str::from_utf8(answer).ok()?.split_once('\n')?;
+        let (times, text) = rest.split_once('\n')?;
+        let time = |time: &str| {
+            let (start, end) = time.split_once('-')?;
+            Some((start.parse().ok()?, end.parse().ok()?))
+        };
+        Some(Words {
+            text: text.trim().into(),
+            language: (!language.is_empty()).then(|| language.to_owned()),
+            times: times.split_whitespace().map(time).collect::<Option<_>>()?,
+        })
     }
 
     fn read_number(input: &mut impl Read) -> io::Result<u32> {

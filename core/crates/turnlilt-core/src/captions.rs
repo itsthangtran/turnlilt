@@ -1,7 +1,7 @@
 //! Which line of the call the captions show, with its translation, and for how long.
 //!
-//! A line is a sentence. The speech engine closes a segment only at a pause, which can take many
-//! seconds, so a sentence counts as finished before that, once more words follow it. A full stop
+//! A line is a sentence. A segment can stay open until a pause, which can take many seconds, so a
+//! sentence counts as finished before that, once more words follow it. A full stop
 //! alone means nothing, because the engine ends every text with one. The final text of the segment
 //! settles the rest and can correct what came before.
 //!
@@ -18,7 +18,8 @@ use crate::UserText;
 use crate::caption::{CONTEXT_LINES, LineId, TranslationEvent, TranslationRequest};
 use crate::session::{Generation, Source};
 use crate::transcript::{Segment, SegmentId, TranscriptView};
-use sentences::{after, split, words};
+pub use sentences::split;
+use sentences::{after, words};
 
 /// How long a translated line stays while the next one has no translation yet.
 pub const HOLD: Duration = Duration::from_millis(2500);

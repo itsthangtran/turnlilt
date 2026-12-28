@@ -44,7 +44,25 @@ struct Script {
     loads_slowly: AtomicBool,
     loads: AtomicU32,
     released: AtomicU32,
+    /// What [`Meeting::say`] says. While there is any, the engine hears these words, and not the
+    /// length of the audio.
+    said: Mutex<Vec<String>>,
+    /// It gives this much too many times, or none.
+    times: Mutex<Times>,
 }
+
+#[derive(Default, Clone, Copy)]
+enum Times {
+    #[default]
+    Right,
+    Late(u32),
+    OneTooMany,
+    Missing,
+}
+
+/// The level of a word says which one it is.
+const FIRST_WORD: f32 = 0.2;
+const NEXT_WORD: f32 = 0.001;
 
 fn set(flag: &AtomicBool, value: bool) {
     flag.store(value, Ordering::Relaxed);
@@ -136,18 +154,44 @@ impl Engine for Scripted {
         if self.0.dies_of_speech.load(Ordering::Relaxed) {
             return Err(Failure::Lost);
         }
-        self.answer(
-            limit,
-            Words {
-                text: tenths.to_string().into(),
-                language: language.map(str::to_owned),
-            },
-        )
+        let said = self.0.said.lock().unwrap();
+        let mut words = Words {
+            text: tenths.to_string().into(),
+            language: language.map(str::to_owned),
+            times: Vec::new(),
+        };
+        if !said.is_empty() {
+            (words.text, words.times) = hear_words(audio, &said);
+        }
+        drop(said);
+        match *self.0.times.lock().unwrap() {
+            Times::Right => {}
+            Times::Late(by) => (words.times.iter_mut()).for_each(|it| *it = (it.0 + by, it.1 + by)),
+            Times::OneTooMany => words.times.push((0, 0)),
+            Times::Missing => words.times.clear(),
+        }
+        self.answer(limit, words)
     }
 
     fn release(&mut self) {
         self.0.released.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// The words in the audio, also those of which only a part is there, and their times.
+fn hear_words(audio: &[f32], said: &[String]) -> (UserText, Vec<(u32, u32)>) {
+    let (mut text, mut times) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    for part in audio.chunk_by(|a, b| a == b) {
+        let from = at;
+        at += part.len();
+        if part[0] > 0.1 {
+            let index = ((part[0] - FIRST_WORD) / NEXT_WORD).round();
+            text.push(said[index as usize].as_str());
+            times.push(((from / 16) as u32, (at / 16) as u32));
+        }
+    }
+    (text.join(" ").into(), times)
 }
 
 struct Meeting {
@@ -271,6 +315,22 @@ impl Meeting {
                 *at += TENTH as u64;
             }
         }
+    }
+
+    /// The microphone hears these words, 0.3 s each. The engine keeps up.
+    fn say(&mut self, words: &str) {
+        for word in words.split_whitespace() {
+            let index = {
+                let mut said = self.script.said.lock().unwrap();
+                said.push(word.into());
+                said.len() - 1
+            };
+            let samples = [FIRST_WORD + index as f32 * NEXT_WORD; 3 * TENTH];
+            (self.worker).feed(FIRST, MIC, self.at[0], Duration::ZERO, &samples);
+            self.at[0] += samples.len() as u64;
+            thread::sleep(20 * MS);
+        }
+        settle();
     }
 
     /// The next statement about the engine, while the meeting runs.
@@ -628,6 +688,131 @@ fn assert_whole(parts: &[(u64, u64)], end: u64) {
         "{parts:?}"
     );
     assert_eq!(parts[parts.len() - 1].1, end, "{parts:?}");
+}
+
+/// Texts of the microphone that are not final.
+fn partial_texts(events: &[SpeechEvent]) -> Vec<&str> {
+    let text = |event| match event {
+        &SpeechEvent::Revised {
+            source: MIC,
+            ref text,
+            is_final: false,
+            ..
+        } => Some(text.as_str()),
+        _ => None,
+    };
+    events.iter().filter_map(text).collect()
+}
+
+#[test]
+fn a_finished_sentence_ends_the_segment_while_the_speaker_goes_on() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say("The budget is too high. And then");
+    let events: Vec<_> = meeting.events.try_iter().collect();
+    assert_eq!(finals(&events, MIC), ["The budget is too high."]);
+    let word = 3 * TENTH as u64;
+    let starts = starts(&events, MIC);
+    assert_eq!(starts, [0, 5 * word], "{events:?}");
+    let settled = events.iter().any(|event| {
+        matches!(event, SpeechEvent::Heard { through_frame, .. } if *through_frame == 5 * word)
+    });
+    assert!(settled, "the core stores only what is settled: {events:?}");
+    // The next words are there at once, from the same answer.
+    let after = events
+        .iter()
+        .skip_while(|event| !matches!(event, SpeechEvent::Revised { is_final: true, .. }));
+    let after: Vec<_> = after.cloned().collect();
+    assert_eq!(partial_texts(&after)[0], "And");
+    let asked = meeting.script.asked.load(Ordering::Relaxed) as usize;
+    assert_eq!(
+        asked,
+        partials(&events),
+        "the final needs no call of its own"
+    );
+    meeting.stop(&[MIC]);
+    let events = meeting.rest_after(events);
+    assert_eq!(
+        finals(&events, MIC),
+        ["The budget is too high.", "And then"]
+    );
+}
+
+#[test]
+fn sentences_without_a_pause_lose_and_double_no_word() {
+    let speech = "I want to go first. Yes. Okay. We have three open points! \
+        Did you ask Dr. Smith about version 1.2 of it? He said that it is late. No. \
+        The rest of it can wait until the week after that one";
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say(speech);
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    let finals = finals(&events, MIC);
+    let words: Vec<_> = speech.split_whitespace().collect();
+    assert_eq!(finals.join(" "), words.join(" "));
+    assert!(finals.len() >= 5, "{finals:?}");
+    assert_whole(&parts(&events), meeting.at[0]);
+    assert_eq!(gaps(&events), []);
+}
+
+#[test]
+fn a_full_stop_that_no_word_follows_ends_nothing() {
+    // The engine ends every text with one.
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say("We should move the date.");
+    meeting.hear(MIC, &[Quiet(3)]);
+    settle();
+    let events: Vec<_> = meeting.events.try_iter().collect();
+    assert_eq!(finals(&events, MIC), [""; 0], "{events:?}");
+    meeting.stop(&[MIC]);
+    meeting.rest_after(events);
+}
+
+#[test]
+fn without_usable_times_only_a_pause_ends_the_segment() {
+    for times in [Times::Missing, Times::OneTooMany, Times::Late(60_000)] {
+        let mut meeting = Meeting::new(&[MIC]);
+        *meeting.script.times.lock().unwrap() = times;
+        meeting.say("The budget is too high. And then we wait");
+        meeting.stop(&[MIC]);
+        let events = meeting.rest();
+        let whole = "The budget is too high. And then we wait";
+        assert_eq!(finals(&events, MIC), [whole]);
+    }
+}
+
+#[test]
+fn after_a_finished_sentence_a_slow_engine_still_gets_its_pause() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say("We talk about");
+    meeting.script.takes.store(300, Ordering::Relaxed);
+    let samples = |meeting: &Meeting, words: &str| {
+        let mut said = meeting.script.said.lock().unwrap();
+        let first = said.len();
+        said.extend(words.split_whitespace().map(str::to_owned));
+        (first..said.len())
+            .flat_map(|i| [FIRST_WORD + i as f32 * NEXT_WORD; 3 * TENTH])
+            .collect::<Vec<_>>()
+    };
+    // One answer finishes the sentence. Four times 0.3 s of new audio have to come after it. This is
+    // less, and only more with the words that the answer had already.
+    let first = samples(&meeting, "it. And then");
+    (meeting.worker).feed(FIRST, MIC, meeting.at[0], Duration::ZERO, &first);
+    meeting.at[0] += first.len() as u64;
+    thread::sleep(500 * MS);
+    let asked = meeting.script.asked.load(Ordering::Relaxed);
+    let next = samples(&meeting, "we go on");
+    (meeting.worker).feed(FIRST, MIC, meeting.at[0], Duration::ZERO, &next);
+    meeting.at[0] += next.len() as u64;
+    thread::sleep(500 * MS);
+    let events: Vec<_> = meeting.events.try_iter().collect();
+    assert_eq!(finals(&events, MIC), ["We talk about it."]);
+    assert_eq!(meeting.script.asked.load(Ordering::Relaxed), asked);
+    meeting.stop(&[MIC]);
+    let events = meeting.rest_after(events);
+    assert_eq!(
+        finals(&events, MIC),
+        ["We talk about it.", "And then we go on"]
+    );
 }
 
 #[test]
