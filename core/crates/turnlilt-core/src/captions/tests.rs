@@ -1,3 +1,5 @@
+mod joined;
+
 use super::*;
 use crate::caption::Unavailable;
 
@@ -237,7 +239,7 @@ fn every_sentence_is_translated_the_newest_first() {
     let text = "Line number one is here. Line number two is here. Line number three is here. \
                 Line number four is here.";
     let mut request = rig.say(Source::SystemAudio, 1, text, true);
-    let newer = rig.say(Source::SystemAudio, 2, "And a new one comes.", true);
+    let newer = rig.say(Source::SystemAudio, 2, "A new one comes too.", true);
     assert_eq!(newer, None, "one at a time");
     let mut order = Vec::new();
     while let Some(asked) = request {
@@ -254,7 +256,7 @@ fn every_sentence_is_translated_the_newest_first() {
     );
     assert_eq!(
         rig.shows(),
-        "vi Line number four is here. | vi And a new one comes."
+        "vi Line number four is here. | vi A new one comes too."
     );
 }
 
@@ -417,7 +419,7 @@ fn a_failed_line_gets_one_more_try_after_the_others() {
     }
     // Not two of them in a row, because that would look like an outage.
     assert_eq!(order, [3, 2, 1, 0, 3]);
-    let request = rig.finish(2, "And a new one comes.");
+    let request = rig.finish(2, "A new one comes too.");
     let again = rig.answer(&request).unwrap();
     assert_eq!(again.line.sentence, 2);
     assert_eq!(rig.answer(&again), None, "line 3 had its second try");

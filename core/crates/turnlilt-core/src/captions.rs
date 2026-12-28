@@ -10,6 +10,8 @@
 //! translator says and the time, and shows what [`Captions::view`] answers. English and Vietnamese
 //! of one [`Caption`] always belong together. All of it is in memory only and goes with the meeting.
 
+mod joining;
+mod joints;
 mod sentences;
 
 use std::ops::Range;
@@ -21,6 +23,7 @@ use crate::UserText;
 use crate::caption::{CONTEXT_LINES, LineId, TranslationEvent, TranslationRequest};
 use crate::session::{Generation, Source};
 use crate::transcript::{Segment, SegmentId, TranscriptView};
+use joints::{Entry, Joint};
 use sentences::{after, split, words};
 
 /// The newest sentence waits this long for its Vietnamese before it takes its place in English.
@@ -46,10 +49,12 @@ pub struct CaptionId {
     pub sentence: u32,
 }
 
-/// One sentence of the call.
+/// One sentence of the call, also if a pause cut it, or two that show as one paragraph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caption {
     pub id: CaptionId,
+    /// The numbers of the parts after the first one. They had places of their own before.
+    pub joined: Vec<CaptionId>,
     pub english: UserText,
     pub vietnamese: Vietnamese,
 }
@@ -78,7 +83,7 @@ pub enum Vietnamese {
 /// What there is to show now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CaptionView {
-    /// Every finished sentence of the meeting, oldest first.
+    /// Every finished sentence of the meeting, oldest first. Its parts are one if a pause cut it.
     pub sentences: Vec<Arc<Caption>>,
     /// Those of the live view: the one to read now, and the one before it. Empty after a pause.
     pub live: Range<usize>,
@@ -111,11 +116,15 @@ struct Line {
     /// Shared with the views, so that a long meeting is not copied for each of them.
     caption: Arc<Caption>,
     finished: Option<Instant>,
-    /// The finished lines before it, from both sides, until it has its translation.
+    /// The finished lines before it, from both sides.
     context: Vec<(Source, UserText)>,
     translation: Translation,
     /// How often it failed, without the failures during an outage.
     tries: u8,
+    /// How it goes with the line that was before it when this was found out.
+    joint: Option<(CaptionId, Joint)>,
+    /// The translation that its place had is gone, so it does not change again if that can be avoided.
+    has_changed: bool,
 }
 
 impl Line {
@@ -199,6 +208,8 @@ pub struct Captions {
     asked: Option<CaptionId>,
     /// The translator was not known to work when it got that line.
     asked_in_outage: bool,
+    /// That line goes on from other words now, so the answer to it is wrong.
+    ignores_answer: bool,
     wants_vietnamese: bool,
     /// The translator said that it cannot work.
     unavailable: bool,
@@ -211,6 +222,10 @@ pub struct Captions {
     reached: usize,
     /// So many lines left the live view at a pause.
     cleared: usize,
+    /// What the views show for the finished lines.
+    entries: Vec<Entry>,
+    /// The first line that changed since they were made.
+    stale_from: usize,
 }
 
 impl Captions {
@@ -220,6 +235,7 @@ impl Captions {
             return;
         }
         self.wants_vietnamese = wanted;
+        self.stale_from = 0;
         if wanted {
             // The user did not want what was said before the sentence on the screen. To translate all of a
             // long meeting at once would also heat the Mac for minutes.
@@ -228,13 +244,12 @@ impl Captions {
             for line in &mut self.lines[..start] {
                 if line.translation != Translation::Done {
                     line.tries = MOST_TRIES;
-                    line.context = Vec::new();
                     line.set(Translation::Missing, Vietnamese::None);
                 }
             }
         } else {
             // The client releases the translator, so no answer comes.
-            self.asked = None;
+            (self.asked, self.ignores_answer) = (None, false);
             let asked = |line: &&mut Line| line.translation == Translation::Asked;
             self.lines
                 .iter_mut()
@@ -269,8 +284,9 @@ impl Captions {
         let Some(TranscriptView { segments, .. }) = transcript else {
             // Nothing records, so nothing is left to show or to translate.
             self.lines = Vec::new();
+            self.entries = Vec::new();
             self.readings.clear();
-            self.asked = None;
+            (self.asked, self.ignores_answer) = (None, false);
             (self.reached, self.cleared) = (0, 0);
             return;
         };
@@ -295,7 +311,15 @@ impl Captions {
             self.read(segment, &segments[..index], now);
             self.read = self.read.max(Some(segment.id.0));
         }
-        let old = self.lines.len().saturating_sub(HISTORY);
+        self.join_lines(self.stale_from, segments);
+        let mut old = self.lines.len().saturating_sub(HISTORY);
+        if old > 0 {
+            // A sentence goes as a whole, because its translation is for all of it.
+            while self.sentence_until(old).start < old {
+                old += 1;
+            }
+            self.entries.clear();
+        }
         self.lines.drain(..old);
         self.reached = self.reached.saturating_sub(old);
         self.cleared = self.cleared.saturating_sub(old);
@@ -338,6 +362,7 @@ impl Captions {
                 new.go_on(segment.text.as_str(), &mut old);
             }
             if !old.iter().map(state).eq(before) {
+                self.stale_from = self.stale_from.min(start);
                 self.changed = Some(now);
             }
             self.lines.extend(old);
@@ -353,9 +378,16 @@ impl Captions {
         if !self.wants_vietnamese || self.asked.is_some() {
             return None;
         }
-        let waits = |line: &&mut Line| line.is_finished() && line.translation == Translation::Open;
-        let newest_first = self.lines.iter_mut().rev();
-        let line = newest_first.filter(waits).min_by_key(|line| line.tries)?;
+        let waits = |index: &usize| {
+            let line = &self.lines[*index];
+            line.is_finished() && line.translation == Translation::Open && !self.is_covered(*index)
+        };
+        let newest_first = (0..self.lines.len()).rev().filter(waits);
+        let index = newest_first.min_by_key(|index| self.lines[*index].tries)?;
+        let sentence = self.sentence_until(index);
+        let context = self.lines[sentence.start].context.clone();
+        let text = self.english(sentence);
+        let line = &mut self.lines[index];
         line.translation = Translation::Asked;
         let id = line.caption.id;
         self.asked = Some(id);
@@ -367,8 +399,8 @@ impl Captions {
                 segment: id.segment,
                 sentence: id.sentence,
             },
-            text: line.caption.english.clone(),
-            context: line.context.clone(),
+            text,
+            context,
         })
     }
 
@@ -393,19 +425,28 @@ impl Captions {
         if !is_known || self.asked != Some(id) {
             return;
         }
+        let is_wrong = self.ignores_answer;
         if is_over {
-            self.asked = None;
+            (self.asked, self.ignores_answer) = (None, false);
+        }
+        if is_wrong {
+            return;
         }
         let Some(index) = self.lines.iter().rposition(|line| line.caption.id == id) else {
             return; // it has other words now, and another number
         };
+        let sentence = self.sentence_until(index);
+        let is_replacement = self.is_replacement(index);
+        self.stale_from = self.stale_from.min(sentence.start);
         let line = &mut self.lines[index];
         match text.filter(|text| !text.as_str().trim().is_empty()) {
             Some(text) if is_over => {
                 line.set(Translation::Done, Vietnamese::Text(text));
-                line.context = Vec::new();
+                self.lines[sentence.start].has_changed |= is_replacement;
                 self.retry_one();
             }
+            // The old one is not written over word by word.
+            Some(_) if is_replacement => return,
             Some(text) => line.set(Translation::Asked, Vietnamese::Partial(text)),
             None if is_over => {
                 // In an outage the translator can refuse a line without a try.
@@ -417,6 +458,7 @@ impl Captions {
                     Translation::Missing
                 };
                 line.set(translation, Vietnamese::None);
+                self.split_sentence(index);
             }
             None => return,
         }
@@ -430,16 +472,20 @@ impl Captions {
     /// because two failures in a row look like an outage.
     fn retry_one(&mut self) {
         let is_retry = |line: &Line| line.translation == Translation::Open && line.tries > 0;
-        if self.lines.iter().any(is_retry) {
+        let mut newest_first = (0..self.lines.len())
+            .rev()
+            .filter(|it| !self.is_covered(*it));
+        if newest_first.clone().any(|it| is_retry(&self.lines[it])) {
             return;
         }
-        let mut newest_first = self.lines.iter_mut().rev();
-        if let Some(line) = newest_first.find(|line| line.is_worth_a_retry()) {
-            line.reopen();
+        if let Some(index) = newest_first.find(|it| self.lines[*it].is_worth_a_retry()) {
+            self.lines[index].reopen();
+            self.stale_from = self.stale_from.min(index);
         }
     }
 
     fn set_ready(&mut self) {
+        self.stale_from = 0;
         self.prepares = false;
         if matches!(self.notice, Notice::Due) {
             self.notice = Notice::NotNeeded;
@@ -463,6 +509,7 @@ impl Captions {
 
     /// There is no translator, or it stopped working.
     pub fn set_unavailable(&mut self) {
+        self.stale_from = 0;
         self.unavailable = true;
         self.prepares = false;
         if matches!(self.notice, Notice::NotNeeded) {
@@ -475,11 +522,9 @@ impl Captions {
     pub fn view(&mut self, visible: bool, now: Instant) -> (CaptionView, Option<Instant>) {
         let (live, speaking, change) = self.live(now);
         let (says_unavailable, notice_ends) = self.notice(visible, now);
-        let finished = &self.lines[..self.finished()];
         let view = CaptionView {
-            sentences: finished
-                .iter()
-                .map(|line| Arc::clone(&line.caption))
+            sentences: (self.entries.iter())
+                .map(|it| Arc::clone(&it.caption))
                 .collect(),
             live,
             speaking,
@@ -503,10 +548,14 @@ impl Captions {
 
     /// The lines of the live view, what was said after them, and when that changes by itself.
     fn live(&mut self, now: Instant) -> (Range<usize>, UserText, Option<Instant>) {
+        self.refresh();
         let (finished, translates) = (self.finished(), self.translates());
         self.cleared = self.cleared.min(finished);
         // What the reader waits for does not leave before it came.
-        let waits = translates && self.lines[self.cleared..].iter().any(Line::is_waiting);
+        let waits = translates && {
+            let mut left = self.cleared..self.lines.len();
+            left.any(|it| self.lines[it].is_waiting() && !self.is_covered(it))
+        };
         let clears = self.changed.map(|changed| changed + CLEAR);
         if !waits && clears.is_none_or(|clears| now >= clears) {
             self.cleared = finished;
@@ -521,17 +570,20 @@ impl Captions {
         let newest = self.lines[..finished].iter().rposition(is_readable);
         let newest = newest.map_or(0, |index| index + 1);
         self.reached = self.reached.min(finished).max(newest);
-        let spoken = &self.lines[self.reached.max(self.cleared)..];
+        // An entry shows whole, also if its first line alone has come so far.
+        let last = (self.entries.iter()).rposition(|it| it.lines.start < self.reached);
+        let last = last.filter(|_| self.reached > self.cleared);
+        let live = last.map_or(0..0, |last| {
+            let is_left = |it: &usize| self.entries[*it].lines.end > self.cleared;
+            last.checked_sub(1).filter(is_left).unwrap_or(last)..last + 1
+        });
+        let shown = last.map_or(0, |last| self.entries[last].lines.end);
+        let spoken = &self.lines[shown.max(self.reached).max(self.cleared)..];
         let next = spoken.iter().find_map(patience);
         let clears = clears.filter(|_| !waits);
         let spoken = &spoken[spoken.len().saturating_sub(SPOKEN_LINES)..];
         let spoken = spoken.iter().map(|line| line.caption.english.as_str());
         let spoken = spoken.collect::<Vec<_>>().join("\n");
-        let live = if self.reached > self.cleared {
-            self.reached.saturating_sub(2).max(self.cleared)..self.reached
-        } else {
-            0..0
-        };
         (live, spoken.into(), clears.into_iter().chain(next).min())
     }
 
@@ -603,7 +655,9 @@ impl Fresh<'_> {
                 }
                 lines.push(line);
             } else {
-                let line = open.take().unwrap_or_else(|| self.begin());
+                let mut line = open.take().unwrap_or_else(|| self.begin());
+                let gone = old.as_slice().first();
+                line.has_changed = gone.is_some_and(|it| it.caption.translation().is_some());
                 self.finish(line, piece, lines);
             }
         }
@@ -618,6 +672,7 @@ impl Fresh<'_> {
                     segment: self.reading.segment,
                     sentence,
                 },
+                joined: Vec::new(),
                 english: UserText::default(),
                 vietnamese: Vietnamese::Awaited,
             }),
@@ -625,6 +680,8 @@ impl Fresh<'_> {
             context: Vec::new(),
             translation: Translation::Open,
             tries: 0,
+            joint: None,
+            has_changed: false,
         }
     }
 

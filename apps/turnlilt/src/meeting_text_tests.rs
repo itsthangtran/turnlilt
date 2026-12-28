@@ -1084,6 +1084,7 @@ fn no_debug_output_names_a_meeting() {
                 segment: SegmentId(1),
                 sentence: 0,
             },
+            joined: Vec::new(),
             english: "Weekly Sync".into(),
             vietnamese: Vietnamese::Text("Design Review".into()),
         })],

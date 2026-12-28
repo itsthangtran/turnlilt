@@ -224,6 +224,22 @@ struct Room {
     small: f64,
 }
 
+impl Room {
+    fn height(&self) -> f64 {
+        entry_height(self.main, self.small)
+    }
+}
+
+/// The height of a sentence in the list, with the space below it.
+fn entry_height(main: f64, small: f64) -> f64 {
+    let small = if small > 0.0 {
+        LANGUAGE_GAP + small
+    } else {
+        0.0
+    };
+    main + small + GAP
+}
+
 pub struct ViewState {
     /// Smaller, larger, opacity and Vietnamese.
     style: [Retained<PanelButton>; 4],
@@ -651,7 +667,11 @@ impl PanelView {
             if shown.captions.sentences.is_empty() {
                 *scroll = None; // the meeting is over
             } else if let Some(scroll) = scroll.as_mut() {
-                scroll.follow(&shown.captions.sentences);
+                let old = state.rooms.borrow().get(&scroll.anchor()).map(Room::height);
+                let joined = scroll.follow(&shown.captions.sentences);
+                if let (Some(old), Some(index)) = (old, joined) {
+                    scroll.shift(old - self.entry_height(&shown, index));
+                }
             }
         }
         self.replace();
@@ -836,7 +856,10 @@ impl PanelView {
             if down != 0.0 {
                 scroll.move_edge(sentences, down, &mut heights);
             }
-            (scroll.rows(count, room, &mut heights), scroll.unseen(count))
+            (
+                scroll.rows(sentences, room, &mut heights),
+                scroll.unseen(count),
+            )
         };
         let mut pairs = state.pairs.borrow_mut();
         while pairs.len() < rows.len() {
@@ -954,24 +977,32 @@ impl PanelView {
         if let Some(known) = known {
             (main, small) = (main.max(known.main), small.max(known.small));
         }
-        let room = Room {
+        let old = known.map(Room::height);
+        let mut room = Room {
             caption: Arc::clone(caption),
             translates: captions.translates,
             main,
             small,
         };
+        // Its parts had places of their own, and nothing below them moves.
+        let parts = caption.joined.iter().filter_map(|id| rooms.remove(id));
+        let parts: f64 = parts.map(|it| it.height()).sum();
+        if let Some(old) = old.filter(|_| lists && parts > 0.0) {
+            let left = (old + parts - room.height()).max(0.0);
+            if sentence.small.is_some() {
+                room.small += left;
+            } else {
+                room.main += left;
+            }
+        }
+        let places = (room.main, room.small);
         rooms.insert(caption.id, room);
-        (main, small)
+        places
     }
 
     fn entry_height(&self, shown: &Content, index: usize) -> f64 {
         let (main, small) = self.room(shown, index, true);
-        let small = if small > 0.0 {
-            LANGUAGE_GAP + small
-        } else {
-            0.0
-        };
-        main + small + GAP
+        entry_height(main, small)
     }
 
     // Reading back

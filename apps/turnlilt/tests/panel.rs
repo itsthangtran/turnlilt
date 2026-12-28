@@ -39,7 +39,7 @@ use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 22] = [
+const TESTS: [(&str, fn()); 23] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -59,6 +59,10 @@ const TESTS: [(&str, fn()); 22] = [
     (
         "scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile",
         scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile,
+    ),
+    (
+        "a_sentence_that_a_pause_cut_joins_without_a_jump",
+        a_sentence_that_a_pause_cut_joins_without_a_jump,
     ),
     (
         "a_message_moves_nothing_while_the_user_reads_back",
@@ -165,6 +169,7 @@ fn said(lines: &[(&str, Vietnamese)], speaking: &str) -> Content {
                 segment: SegmentId(id),
                 sentence: 0,
             },
+            joined: Vec::new(),
             english: (*english).into(),
             vietnamese: vietnamese.clone(),
         })
@@ -505,8 +510,8 @@ fn a_translation_is_written_in_its_place_word_by_word() {
             revision: 1 + u32::from(is_final),
             start_frame: id,
             end_frame: id + 1,
-            start_ns: 0,
-            end_ns: 1,
+            start_ns: id.cast_signed() * 5_000_000_000, // a long pause between them
+            end_ns: id.cast_signed() * 5_000_000_000,
             text: text.into(),
             language: None,
             is_final,
@@ -685,6 +690,65 @@ fn scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile() {
         picture(&panel, &format!("history-{size:?}"));
         press(&panel, "Back to now");
     }
+}
+
+/// The same meeting after this sentence became the end of the one before it.
+fn joined(content: &Content, index: usize) -> Content {
+    let mut content = content.clone();
+    let sentences = &mut content.captions.sentences;
+    let end = sentences.remove(index);
+    let first = Arc::make_mut(&mut sentences[index - 1]);
+    first.joined.push(end.id);
+    first.english = format!("{} {}", first.english.as_str(), end.english.as_str()).into();
+    let vietnamese = [&*first, &end].map(|it| it.translation().unwrap().as_str().to_owned());
+    first.vietnamese = whole(&vietnamese.join(" "));
+    let count = sentences.len();
+    content.captions.live = count - 2..count;
+    content
+}
+
+fn a_sentence_that_a_pause_cut_joins_without_a_jump() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    // Each pair above, on and across the upper edge of the list.
+    for (end, up) in (1..8).flat_map(|end| [60, 130, 200].map(|up| (end, up))) {
+        let meeting = talk(9);
+        panel.show(meeting.clone());
+        wheel(&panel, up, false);
+        let height = panel.height();
+        let before = on_screen(&panel);
+        panel.show(joined(&meeting, end));
+        let after = on_screen(&panel);
+        assert_eq!(after.last(), before.last(), "{end} {up}");
+        assert_eq!(panel.height(), height);
+        assert!(button(&panel, "Back to now").is_some());
+        press(&panel, "Back to now");
+    }
+
+    // The live view: the first part stands until the translation of both is there.
+    let first = (
+        "We need one more person.",
+        whole("Mình cần thêm một người nữa."),
+    );
+    let earlier = (LINES[1].0, whole(LINES[1].1));
+    let rest = "Who knows both the old system and the new one.";
+    let waits = said(&[earlier, first], rest);
+    panel.show(waits.clone());
+    picture(&panel, "joined-before");
+    let mut both = waits;
+    both.captions.speaking = "".into();
+    let sentence = Arc::make_mut(&mut both.captions.sentences[1]);
+    sentence.english =
+        "We need one more person who knows both the old system and the new one.".into();
+    sentence.vietnamese =
+        whole("Mình cần thêm một người nữa biết cả hệ thống cũ lẫn hệ thống mới.");
+    panel.show(both.clone());
+    let shown = on_screen(&panel);
+    assert_eq!(shown.len(), 2);
+    assert!(shown[1].0.ends_with("hệ thống mới."));
+    picture(&panel, "joined");
+    wheel(&panel, 60, false);
+    picture(&panel, "joined-history");
 }
 
 fn a_message_moves_nothing_while_the_user_reads_back() {

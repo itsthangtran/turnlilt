@@ -21,6 +21,7 @@ pub struct Scroll {
     top: f64,
     /// So many sentences were there when the user began to read back, or have been on the screen since.
     seen: usize,
+    last_seen: CaptionId,
 }
 
 /// The height of a sentence, with the space below it.
@@ -40,26 +41,37 @@ impl Scroll {
             index,
             top: room - heights(index),
             seen: sentences.len(),
+            last_seen: sentences[index].id,
         };
         scroll.scroll(sentences, 0.0, room, heights);
         Some(scroll)
     }
 
-    /// Finds the anchor again after sentences came, went or changed.
-    pub fn follow(&mut self, sentences: &[Arc<Caption>]) {
-        let is_anchor = |it: &Arc<Caption>| it.id == self.anchor;
-        if sentences.get(self.index).is_some_and(is_anchor) {
-            return;
+    /// Finds the anchor again after sentences came, went or changed. Tells whether it is now the end of
+    /// a longer one that starts above it. Then [`Self::shift`] keeps what is below it where it is.
+    pub fn follow(&mut self, sentences: &[Arc<Caption>]) -> Option<usize> {
+        let last = sentences.len().checked_sub(1)?;
+        let seen = (sentences.iter()).rposition(|it| has(it, self.last_seen));
+        self.seen = seen.map_or(self.seen.min(last + 1), |index| index + 1);
+        let is_same = |it: &Arc<Caption>| it.id == self.anchor;
+        if sentences.get(self.index).is_some_and(is_same) {
+            return None;
         }
-        let Some(last) = sentences.len().checked_sub(1) else {
-            return;
-        };
         // The oldest ones went, or this one has other words now and its place is the same.
-        let index = sentences.iter().rposition(is_anchor);
-        let index = index.unwrap_or(self.index).min(last);
-        self.seen = self.seen.saturating_sub(self.index.saturating_sub(index));
-        self.index = index;
-        self.anchor = sentences[index].id;
+        let index = sentences.iter().rposition(|it| has(it, self.anchor));
+        let is_joined = index.is_some_and(|index| !is_same(&sentences[index]));
+        self.index = index.unwrap_or(self.index).min(last);
+        self.anchor = sentences[self.index].id;
+        is_joined.then_some(self.index)
+    }
+
+    pub const fn anchor(&self) -> CaptionId {
+        self.anchor
+    }
+
+    /// Moves the start of the anchor, which has another height now.
+    pub fn shift(&mut self, by: f64) {
+        self.top += by;
     }
 
     /// Moves the sentences down by `by`, or up if that is negative, within a view that is `room`
@@ -85,7 +97,7 @@ impl Scroll {
             self.index += 1;
         }
         self.anchor = sentences[self.index].id;
-        self.rows(sentences.len(), room, heights);
+        self.rows(sentences, room, heights);
         bottom <= room + 0.5
     }
 
@@ -139,7 +151,7 @@ impl Scroll {
     /// The sentences on the screen, from the top, and where each of them starts.
     pub fn rows(
         &mut self,
-        count: usize,
+        sentences: &[Arc<Caption>],
         room: f64,
         heights: &mut impl Heights,
     ) -> Vec<(usize, f64)> {
@@ -149,7 +161,7 @@ impl Scroll {
             y -= heights(index);
         }
         let mut rows = Vec::new();
-        while index < count && y < room {
+        while index < sentences.len() && y < room {
             let bottom = y + heights(index);
             if bottom > 0.0 {
                 rows.push((index, y));
@@ -157,7 +169,10 @@ impl Scroll {
             y = bottom;
             index += 1;
         }
-        self.seen = self.seen.max(index);
+        if index > self.seen {
+            self.seen = index;
+            self.last_seen = sentences[index - 1].id;
+        }
         rows
     }
 
@@ -165,6 +180,11 @@ impl Scroll {
     pub const fn unseen(&self, count: usize) -> usize {
         count.saturating_sub(self.seen)
     }
+}
+
+/// Whether this is the sentence with that number, or it is a part of it.
+fn has(sentence: &Caption, id: CaptionId) -> bool {
+    sentence.id == id || sentence.joined.contains(&id)
 }
 
 /// The height of all sentences together, but not more than `most`.
@@ -204,6 +224,7 @@ mod tests {
                     segment: SegmentId(id),
                     sentence: 0,
                 },
+                joined: Vec::new(),
                 english: "One.".into(),
                 vietnamese: Vietnamese::Awaited,
             })
@@ -217,17 +238,17 @@ mod tests {
         let mut heights = |_| 40.0;
         let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
         let end = [(7, -20.0), (8, 20.0), (9, 60.0)];
-        assert_eq!(scroll.rows(10, ROOM, &mut heights), end);
+        assert_eq!(scroll.rows(&all, ROOM, &mut heights), end);
         assert!(!scroll.scroll(&all, 30.0, ROOM, &mut heights));
-        let rows = scroll.rows(10, ROOM, &mut heights);
+        let rows = scroll.rows(&all, ROOM, &mut heights);
         assert_eq!(rows, [(6, -30.0), (7, 10.0), (8, 50.0), (9, 90.0)]);
         assert!(!scroll.scroll(&all, 5000.0, ROOM, &mut heights));
         let start = [(0, 0.0), (1, 40.0), (2, 80.0)];
-        assert_eq!(scroll.rows(10, ROOM, &mut heights), start);
+        assert_eq!(scroll.rows(&all, ROOM, &mut heights), start);
         assert!(!scroll.scroll(&all, -299.0, ROOM, &mut heights));
         assert!(scroll.scroll(&all, -1.0, ROOM, &mut heights));
         assert!(scroll.scroll(&all, -5000.0, ROOM, &mut heights));
-        assert_eq!(scroll.rows(10, ROOM, &mut heights), end);
+        assert_eq!(scroll.rows(&all, ROOM, &mut heights), end);
     }
 
     #[test]
@@ -236,24 +257,24 @@ mod tests {
         let mut heights = |_| 40.0;
         let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
         scroll.scroll(&all, 130.0, ROOM, &mut heights);
-        let rows = scroll.rows(10, ROOM, &mut heights);
+        let rows = scroll.rows(&all, ROOM, &mut heights);
         assert_eq!(rows, [(4, -10.0), (5, 30.0), (6, 70.0)]);
         // Two new ones, and one above gets higher.
         all.extend(sentences(10..12));
         scroll.follow(&all);
         let mut heights = |index| if index < 4 { 55.0 } else { 40.0 };
-        let rows = scroll.rows(12, ROOM, &mut heights);
+        let rows = scroll.rows(&all, ROOM, &mut heights);
         assert_eq!(rows, [(4, -10.0), (5, 30.0), (6, 70.0)]);
         // The topmost one itself gets higher and moves only what is below it.
         let mut heights = |index| if index == 4 { 60.0 } else { 40.0 };
-        let rows = scroll.rows(12, ROOM, &mut heights);
+        let rows = scroll.rows(&all, ROOM, &mut heights);
         assert_eq!(rows, [(4, -10.0), (5, 50.0), (6, 90.0)]);
         assert_eq!(scroll.unseen(12), 2);
         // The oldest ones went.
         let left = &all[3..];
         scroll.follow(left);
         let mut heights = |_| 40.0;
-        let rows = scroll.rows(9, ROOM, &mut heights);
+        let rows = scroll.rows(left, ROOM, &mut heights);
         assert_eq!(rows, [(1, -10.0), (2, 30.0), (3, 70.0)]);
         assert_eq!(scroll.unseen(9), 2);
         // Scrolling down to one of the new ones.
@@ -268,10 +289,10 @@ mod tests {
         let mut heights = |_| 40.0;
         let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
         scroll.scroll(&all, 110.0, ROOM, &mut heights);
-        let rows = scroll.rows(10, ROOM, &mut heights);
+        let rows = scroll.rows(&all, ROOM, &mut heights);
         assert_eq!(rows, [(4, -30.0), (5, 10.0), (6, 50.0), (7, 90.0)]);
         let mut heights = |index| if index == 4 { 70.0 } else { 40.0 };
-        let rows = scroll.rows(10, ROOM, &mut heights);
+        let rows = scroll.rows(&all, ROOM, &mut heights);
         assert_eq!(rows, [(4, -60.0), (5, 10.0), (6, 50.0), (7, 90.0)]);
     }
 
@@ -281,12 +302,12 @@ mod tests {
         let mut heights = |_| 40.0;
         let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
         scroll.scroll(&all, 110.0, ROOM, &mut heights);
-        let before = scroll.rows(10, ROOM, &mut heights);
+        let before = scroll.rows(&all, ROOM, &mut heights);
         scroll.move_edge(&all, 36.0, &mut heights);
-        let rows = scroll.rows(10, ROOM - 36.0, &mut heights);
+        let rows = scroll.rows(&all, ROOM - 36.0, &mut heights);
         assert_eq!(rows, [(5, -26.0), (6, 14.0), (7, 54.0)]);
         scroll.move_edge(&all, -36.0, &mut heights);
-        assert_eq!(scroll.rows(10, ROOM, &mut heights), before);
+        assert_eq!(scroll.rows(&all, ROOM, &mut heights), before);
     }
 
     #[test]
@@ -294,12 +315,39 @@ mod tests {
         let mut all = sentences(0..3);
         let mut heights = |_| 80.0;
         let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
-        let rows = scroll.rows(3, ROOM, &mut heights);
+        let rows = scroll.rows(&all, ROOM, &mut heights);
         all[2] = Arc::clone(&sentences(7..8)[0]);
         scroll.follow(&all);
-        assert_eq!(scroll.rows(3, ROOM, &mut heights), rows);
+        assert_eq!(scroll.rows(&all, ROOM, &mut heights), rows);
         scroll.follow(&all[..1]);
-        assert_eq!(scroll.rows(1, ROOM, &mut heights)[0].0, 0);
+        assert_eq!(scroll.rows(&all[..1], ROOM, &mut heights)[0].0, 0);
+    }
+
+    /// Sentence 5 is the end of 4 now, and 7 the end of 6.
+    #[test]
+    fn a_sentence_that_joins_the_one_above_moves_nothing_below_it() {
+        let mut all = sentences(0..10);
+        let mut heights = |_| 40.0;
+        let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
+        scroll.scroll(&all, 90.0, ROOM, &mut heights);
+        assert_eq!(
+            scroll.rows(&all, ROOM, &mut heights)[..2],
+            [(5, -10.0), (6, 30.0)]
+        );
+        for index in [6, 4] {
+            let end = all.remove(index + 1).id;
+            Arc::make_mut(&mut all[index]).joined.push(end);
+        }
+        assert_eq!(scroll.follow(&all), Some(4));
+        let mut heights = |index| if index == 4 || index == 5 { 70.0 } else { 40.0 };
+        scroll.shift(40.0 - heights(4));
+        assert_eq!(
+            scroll.rows(&all, ROOM, &mut heights),
+            [(4, -40.0), (5, 30.0)]
+        );
+        all.extend(sentences(10..11));
+        assert_eq!(scroll.follow(&all), None);
+        assert_eq!(scroll.unseen(all.len()), 1);
     }
 
     #[test]
@@ -311,7 +359,7 @@ mod tests {
         let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
         for by in [0.0, 50.0, -50.0] {
             assert!(scroll.scroll(&all, by, ROOM, &mut heights));
-            let rows = scroll.rows(2, ROOM, &mut heights);
+            let rows = scroll.rows(&all, ROOM, &mut heights);
             assert_eq!(rows, [(0, 0.0), (1, 30.0)]);
         }
         assert_eq!(Scroll::at_end(&[], ROOM, &mut heights), None);
@@ -323,11 +371,14 @@ mod tests {
         let all = sentences(0..2);
         let mut heights = |index| [30.0, 250.0][index];
         let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
-        assert_eq!(scroll.rows(2, ROOM, &mut heights), [(1, -150.0)]);
+        assert_eq!(scroll.rows(&all, ROOM, &mut heights), [(1, -150.0)]);
         scroll.scroll(&all, 100.0, ROOM, &mut heights);
-        assert_eq!(scroll.rows(2, ROOM, &mut heights), [(1, -50.0)]);
+        assert_eq!(scroll.rows(&all, ROOM, &mut heights), [(1, -50.0)]);
         scroll.scroll(&all, 60.0, ROOM, &mut heights);
-        assert_eq!(scroll.rows(2, ROOM, &mut heights), [(0, -20.0), (1, 10.0)]);
+        assert_eq!(
+            scroll.rows(&all, ROOM, &mut heights),
+            [(0, -20.0), (1, 10.0)]
+        );
     }
 
     #[test]

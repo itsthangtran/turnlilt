@@ -171,6 +171,7 @@ mod tests {
                     segment: SegmentId(1),
                     sentence: 0,
                 },
+                joined: Vec::new(),
                 english: "One.".into(),
                 vietnamese: Vietnamese::Text("Một.".into()),
             })],
