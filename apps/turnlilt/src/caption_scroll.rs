@@ -89,6 +89,25 @@ impl Scroll {
         bottom <= room + 0.5
     }
 
+    /// Follows an upper edge of the view that moved by `down`. The sentences stay on the display where
+    /// they are.
+    pub fn move_edge(&mut self, sentences: &[Arc<Caption>], down: f64, heights: &mut impl Heights) {
+        self.top -= down;
+        while self.top > 0.0 && self.index > 0 {
+            self.index -= 1;
+            self.top -= heights(self.index);
+        }
+        while self.index + 1 < sentences.len() {
+            let bottom = self.top + heights(self.index);
+            if bottom > GAP {
+                break;
+            }
+            self.top = bottom;
+            self.index += 1;
+        }
+        self.anchor = sentences[self.index].id;
+    }
+
     /// Goes to the first sentence on the screen. Returns where the last sentence ends, or somewhere
     /// below the screen.
     fn find_first(&mut self, count: usize, room: f64, heights: &mut impl Heights) -> f64 {
@@ -254,6 +273,20 @@ mod tests {
         let mut heights = |index| if index == 4 { 70.0 } else { 40.0 };
         let rows = scroll.rows(10, ROOM, &mut heights);
         assert_eq!(rows, [(4, -60.0), (5, 10.0), (6, 50.0), (7, 90.0)]);
+    }
+
+    #[test]
+    fn the_upper_edge_moves_without_the_sentences() {
+        let all = sentences(0..10);
+        let mut heights = |_| 40.0;
+        let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
+        scroll.scroll(&all, 110.0, ROOM, &mut heights);
+        let before = scroll.rows(10, ROOM, &mut heights);
+        scroll.move_edge(&all, 36.0, &mut heights);
+        let rows = scroll.rows(10, ROOM - 36.0, &mut heights);
+        assert_eq!(rows, [(5, -26.0), (6, 14.0), (7, 54.0)]);
+        scroll.move_edge(&all, -36.0, &mut heights);
+        assert_eq!(scroll.rows(10, ROOM, &mut heights), before);
     }
 
     #[test]

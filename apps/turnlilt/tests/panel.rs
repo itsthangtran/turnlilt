@@ -28,7 +28,9 @@ use turnlilt_app::app::{self, Command, Ui};
 use turnlilt_app::controls::Icon;
 use turnlilt_app::launch::LaunchOptions;
 use turnlilt_app::meeting_text::{Controls, Glyph, Menu, Panel, Speech};
-use turnlilt_app::panel_content::{Content, LISTENING, PREPARES, SIZES, StyleChange, WAITS};
+use turnlilt_app::panel_content::{
+    Content, LISTENING, NO_VIETNAMESE, PREPARES, SIZES, StyleChange, WAITS,
+};
 use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem, Timer};
 use turnlilt_app::sample_translation::LINES;
 use turnlilt_core::caption::TranslationEvent;
@@ -37,7 +39,7 @@ use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 21] = [
+const TESTS: [(&str, fn()); 22] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -57,6 +59,10 @@ const TESTS: [(&str, fn()); 21] = [
     (
         "scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile",
         scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile,
+    ),
+    (
+        "a_message_moves_nothing_while_the_user_reads_back",
+        a_message_moves_nothing_while_the_user_reads_back,
     ),
     (
         "the_history_works_without_a_pointer_and_ends_when_the_panel_hides",
@@ -468,6 +474,12 @@ fn the_panel_keeps_room_for_the_translation_and_has_a_limit() {
     panel.show(said(&[(english, whole(vietnamese))], ""));
     assert!((height..=height + 29.0).contains(&panel.height()));
 
+    // Vietnamese that is shorter than its English leaves room, but moves nothing.
+    panel.show(sample_line(0));
+    panel.show(said(&[(english, Vietnamese::Awaited)], ""));
+    panel.show(said(&[(english, whole("Ngắn."))], ""));
+    assert_eq!(panel.height(), height);
+
     let endless = "This never ends and ".repeat(60);
     panel.show(said(&[(&endless, whole(&endless))], "Newest words."));
     assert_eq!(panel.height(), 50.0 + 8.0 + 14.0 * 29.0);
@@ -672,6 +684,46 @@ fn scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile() {
         panel.show(sized(size, talk(11)));
         picture(&panel, &format!("history-{size:?}"));
         press(&panel, "Back to now");
+    }
+}
+
+fn a_message_moves_nothing_while_the_user_reads_back() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    // Where each text is in the panel.
+    let places = || -> Vec<(String, f64)> {
+        let mut fields = text_fields(&panel);
+        // The message itself is not in the part with the captions.
+        let view = panel.window().contentView().unwrap();
+        fields.retain(|it| stage_of(it) != view);
+        let place = |it: &Retained<NSTextField>| {
+            let y = it.frame().origin.y + stage_of(it).frame().origin.y;
+            (it.stringValue().to_string(), y)
+        };
+        fields.iter().map(place).collect()
+    };
+    panel.show(talk(9));
+    wheel(&panel, 60, false);
+    let (before, height) = (places(), panel.height());
+    let long = "Vietnamese isn’t available. Captions go on in English. ".repeat(2);
+    for words in ["Lost.", NO_VIETNAMESE, &long] {
+        panel.show(Content {
+            captions: talk(9).captions,
+            ..message(words, Icon::Warning, Controls::Meeting)
+        });
+        let shown = places();
+        assert!(
+            shown.len() > 2 && shown.iter().all(|it| before.contains(it)),
+            "{words}"
+        );
+        assert_eq!(panel.height(), height);
+        picture(&panel, "history-message");
+        panel.show(talk(9));
+        assert_eq!(
+            (places(), panel.height()),
+            (before.clone(), height),
+            "{words}"
+        );
     }
 }
 

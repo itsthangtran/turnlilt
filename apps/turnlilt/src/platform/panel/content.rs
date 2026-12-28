@@ -254,8 +254,10 @@ pub struct ViewState {
     rooms: RefCell<HashMap<CaptionId, Room>>,
     /// Where the user reads back. `None` in the live view.
     scroll: RefCell<Option<Scroll>>,
-    /// How much of the history shows. It changes only when the user scrolls.
+    /// How much of the history shows, and where it starts in the panel. Its end stays in place until
+    /// the user scrolls.
     viewport: Cell<f64>,
+    history_top: Cell<f64>,
     /// How far the user has pulled in the live view.
     pull: Cell<f64>,
     display_height: Cell<f64>,
@@ -434,6 +436,7 @@ impl PanelView {
             rooms: RefCell::default(),
             scroll: RefCell::default(),
             viewport: Cell::new(0.0),
+            history_top: Cell::new(0.0),
             pull: Cell::new(0.0),
             display_height: Cell::new(f64::INFINITY),
             shown: RefCell::default(),
@@ -818,13 +821,20 @@ impl PanelView {
             view.setHidden(true);
         }
         state.speaking_clip.setHidden(true);
-        let (count, room) = (shown.captions.sentences.len(), state.viewport.get());
+        let sentences = &shown.captions.sentences;
+        // A message of several rows covers what is under it and moves nothing.
+        let down = top - state.history_top.replace(top);
+        let (count, room) = (sentences.len(), (state.viewport.get() - down).max(0.0));
+        state.viewport.set(room);
         let mut heights = |index| self.entry_height(shown, index);
         let (rows, unseen) = {
             let mut scroll = state.scroll.borrow_mut();
             let Some(scroll) = scroll.as_mut() else {
                 return top;
             };
+            if down != 0.0 {
+                scroll.move_edge(sentences, down, &mut heights);
+            }
             (scroll.rows(count, room, &mut heights), scroll.unseen(count))
         };
         let mut pairs = state.pairs.borrow_mut();
@@ -989,6 +999,7 @@ impl PanelView {
             let most = self.most_room(&reading, top, BACK_LINE);
             let room = total(sentences.len(), most, &mut heights);
             state.viewport.set(room);
+            state.history_top.set(top);
             let mut scroll = state.scroll.borrow_mut();
             if is_new {
                 *scroll = Scroll::at_end(sentences, room, &mut heights);
