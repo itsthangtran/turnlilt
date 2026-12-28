@@ -79,15 +79,17 @@ Every end that lost something shows a warning until the user dismisses it. If a 
 
 ### Showing captions
 
-The core decides which caption shows, for how long and what is translated next. It publishes no caption itself: the app follows the published transcript, asks the translator and draws the answer. So nothing here can hold up sound, speech or saving.
+The core decides which sentences the live view shows and what is translated next. Where the user reads back is up to the panel. It publishes no caption itself: the app follows the published transcript, asks the translator and draws the answer. So nothing here can hold up sound, speech or saving.
 
 | Step | Where | Rule |
 | --- | --- | --- |
 | Text of the call | `turnlilt-speech` | A new text of the open segment about every half second. The microphone gets no captions. |
 | Sentences | `turnlilt_core::captions` | A sentence is finished once more words follow it, or with the final text of its segment. Each has its own ID: session, source, segment and a number. A sentence that the final text changes gets a new number, so an answer never lands under other words. |
-| Requests | `turnlilt_core::captions` | One at a time, with up to three sentences before it as context. When more than two wait, the oldest are left out. |
-| Translation | `turnlilt-caption` | On its own thread, in a helper process. Exactly one answer for each request, unless the meeting stops. |
-| What shows | `turnlilt_core::captions` | The [caption rules](product-design.md#captions-and-your-own-words). The clock is given by the app, so tests use made-up times. |
+| Requests | `turnlilt_core::captions` | One at a time, with up to three sentences before it as context. The newest waiting sentence comes first, older ones after it, and none is left out. A sentence that failed while the translator was out of order is asked again once it works, up to three times. |
+| Translation | `turnlilt-caption` | On its own thread, in a helper process. It sends the text as it grows, and then exactly one end for each request, unless the meeting stops. |
+| What shows live | `turnlilt_core::captions` | The [caption rules](product-design.md#captions-and-your-own-words). The clock is given by the app, so tests use made-up times. |
+| History | `turnlilt_core::captions` | Every finished sentence of the meeting with its Vietnamese, in memory only, at most 5,000. Views share the sentences and do not copy them. |
+| Reading back | `caption_scroll` in `apps/turnlilt` | The position hangs on a sentence on the screen, so nothing moves when others come or change. Only sentences near the screen are measured. |
 | Model in memory | `Captioner` in `apps/turnlilt` | Loaded from Start to the end of Stop while Show Vietnamese is on. Also loaded once after the launch and given back at once, because macOS needs most of a minute for the first load of a new build. A meeting that starts meanwhile takes that load over. |
 
 | Translator | Panel |
@@ -96,7 +98,7 @@ The core decides which caption shows, for how long and what is translated next. 
 | Ready | English and Vietnamese |
 | Not working | “Vietnamese isn’t available. Captions go on in English.” for 10 seconds, once for each meeting, counted from when the panel is on the screen. Each start of a meeting tries again. |
 
-Translations are never stored. Texts of the call never appear in debug output or logs.
+Translations and the history are never stored. Texts of the call never appear in debug output or logs.
 
 ### Ordering live decisions
 

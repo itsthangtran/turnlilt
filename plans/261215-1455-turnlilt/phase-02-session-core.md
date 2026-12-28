@@ -36,7 +36,7 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 | --- | --- | --- |
 | A | Cut long speech at a quiet moment ([#34](https://github.com/itsthangtran/turnlilt/issues/34)) | No cut inside a word where a pause exists nearby, no word lost or doubled |
 | B | Helper `turnlilt-caption-engine`, its worker, packaging and licences | The held-out lines give the same text as in the trial. Crash, hang, missing model, Stop and a full queue leave speech and saving untouched |
-| C | Caption panel, one sentence at a time: hold, clear, two rows, size, opacity, Show Vietnamese | UX-28 and UX-29 on the signed app with sample speech, including fullscreen, sharing, Hide and VoiceOver |
+| C | Caption panel: whole sentences, scroll back, size, opacity, Show Vietnamese | UX-28 and UX-29 on the signed app with sample speech, including fullscreen, sharing, Hide and VoiceOver |
 | D | Shortcut, input and sentence in the same panel | UX-30. Starts after the owner's own try and a rule for thoughts without a subject |
 
 - **State on 2026-12-28:** A, B and C are built. C works in real meetings with the translator of B. The journeys of the panel passed on a signed app in a macOS guest with sample speech. Open: the owner's trial with real calls, and part D.
@@ -64,6 +64,7 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
   | words follow in one text | 0.5 s | 1.48 / 2.87 s | 90% |
 
   The built rule translated 8 of 126 sentences from words that the final text did not keep in the same segment, against 8 of 122 when two texts must agree. Most are sentences that a segment cut in two. No number or negation changed its meaning. One common word was a wrong name at first.
+- **Follow-up of the owner's trial ([#52](https://github.com/itsthangtran/turnlilt/issues/52)).** On a MacBook Air, sentences lost their beginning, were skipped or left before he had read them. Part C therefore changes: whole sentences, the one before stays above, every sentence is translated with the newest first, and the user can scroll back to the start of the meeting. The one-line display and the rule that skipped sentences are gone. The issue also covers streamed translation, sentences that a short pause cuts in two, and the delay and heat on the Air. Its limits there are 50% within 2 s and 95% within 3 s. The goal of 95% within 2 s stays recorded as not met.
 - **Order:** A, B and C run in parallel, C against sample captions. D follows. A and B are high risk under the [verification guide](../../docs/verification.md).
 - **Not in S04:** Folder terms, stored translations, translating the participant, spoken output, remote models.
 - **Unverified until the owner tries it:** real voices, real calls, and whether reading helps him while he listens.
