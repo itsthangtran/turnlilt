@@ -76,6 +76,7 @@ export const SUITE_FAULTS = {
   'stale-core-in-tests': { suite: 'core', check: 'tests-ran', patch: 'broken-core', stale: true },
   'failing-core-test': { suite: 'core', check: 'none-failed' },
   'caption-joins-wrong-neighbor': { suite: 'core', check: 'none-failed' },
+  'caption-joins-without-quiet': { suite: 'core', check: 'none-failed' },
   'caption-joined-twice': { suite: 'core', check: 'none-failed' },
   'caption-joined-words-doubled': { suite: 'core', check: 'none-failed' },
   'caption-joined-words-lost': { suite: 'core', check: 'none-failed' },
