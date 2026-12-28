@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-core/src/captions.rs
++++ b/core/crates/turnlilt-core/src/captions.rs
+@@ -384,7 +384,7 @@ impl Captions {
+         if mem::take(&mut self.unavailable) {
+             // What failed meanwhile was not the fault of the lines.
+             for line in &mut self.lines {
+-                if line.translation == Translation::Missing && line.tries < MOST_TRIES {
++                if false && line.tries < MOST_TRIES {
+                     line.reopen();
+                 }
+             }

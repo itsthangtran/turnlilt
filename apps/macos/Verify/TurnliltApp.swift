@@ -419,6 +419,20 @@ struct TurnliltApp {
         guard result == .success else { throw StepError.failed("moving the panel returned \(result.rawValue)") }
     }
 
+    /// Scrolls with the pointer over the panel, and puts the pointer back.
+    func scrollPanel(by points: Double) throws {
+        guard let info = panelWindow() else { throw StepError.failed("there is no panel to scroll") }
+        let (box, before) = (box(info), CGEvent(source: nil)?.location)
+        // Below the top line, where no button is.
+        CGWarpMouseCursorPosition(CGPoint(x: box.x + 30, y: box.y + min(box.height - 6, 70)))
+        Thread.sleep(forTimeInterval: 0.1)
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(points), wheel2: 0, wheel3: 0)
+        guard let event else { throw StepError.environment("macOS made no scroll event") }
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.1)
+        if let before { CGWarpMouseCursorPosition(before) }
+    }
+
     func answerWarning(_ button: String) throws {
         guard let window = try question(),
               let target = try elements(in: window, role: kAXButtonRole).first(where: { try name($0) == button }) else {

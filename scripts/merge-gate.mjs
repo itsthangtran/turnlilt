@@ -87,7 +87,7 @@ const NORMAL = {
   'apps/turnlilt/src/messages.rs': ['migration-failure', 'profile-unusable', 'profile-unreadable', 'profile-in-use',
     'shortcut-conflict', 'shortcut-change', 'write-failure', 'position-write-failure'],
   'apps/turnlilt/src/note_samples.rs': ['read-the-note'], // only for tests
-  'apps/turnlilt/src/theme.rs': ['first-placement', 'panel-grows', 'panel-controls', 'captions-readable', 'captions-look', 'read-the-note',
+  'apps/turnlilt/src/theme.rs': ['first-placement', 'panel-grows', 'panel-controls', 'captions-readable', 'captions-history', 'captions-look', 'read-the-note',
     'shortcut-change', 'write-failure', 'sharing-warning', 'leave-meeting', 'profile-unusable'],
 };
 

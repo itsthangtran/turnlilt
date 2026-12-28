@@ -313,12 +313,13 @@ struct Step: Sendable {
             var done = ActionResult(action: action, startedAt: Int(Date().timeIntervalSince1970 * 1000), settled: true, samples: [])
             let title = action.title ?? ""
             var awaited: ((Snapshot) -> Bool)?
-            // The sample talk repeats after 36 seconds, so a caption can take longer than a reaction.
+            // The sample talk repeats after 44 seconds, so a caption can take longer than a reaction.
             var limit: Double?
             switch action.do {
             case "menu": try app.choose(title)
             case "button": try app.pressPanelButton(title)
             case "focusButton": try app.focusPanelButton(title)
+            case "scroll": try app.scrollPanel(by: action.y ?? 0)
             case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)
             case "answer": try app.answerWarning(title)
             case "closeSettings": try app.closeSettings()
@@ -347,6 +348,7 @@ struct Step: Sendable {
             case "waitForNoPanel": awaited = { $0.panel == nil }
             case "waitForHeight": (awaited, limit) = ({ $0.panel?.box.height == action.y }, patience)
             case "waitForText": (awaited, limit) = ({ $0.panel?.texts?.contains(title) == true }, patience)
+            case "waitForButton": (awaited, limit) = ({ $0.panel?.buttons?.contains(title) == true }, patience)
             case "waitForSeconds": (awaited, limit) = ({ _ in false }, action.y ?? 0)
             case "capture":
                 try capture(app.panelID, title)
