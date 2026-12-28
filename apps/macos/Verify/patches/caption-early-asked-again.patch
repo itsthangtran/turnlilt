@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-core/src/captions/early.rs
++++ b/core/crates/turnlilt-core/src/captions/early.rs
+@@ -114,7 +114,7 @@ impl Captions {
+             text,
+             context,
+         } = self.candidate.take()?;
+-        self.tried = Some(text.clone());
++        self.tried = None;
+         self.early = Some(Early {
+             segment: line.segment,
+             text: text.clone(),
