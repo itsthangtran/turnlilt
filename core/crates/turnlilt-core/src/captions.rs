@@ -34,7 +34,8 @@ pub const NOTICE: Duration = Duration::from_secs(10);
 pub const HISTORY: usize = 5000;
 /// More of what is being said never fits in the live view.
 const SPOKEN_LINES: usize = 3;
-/// A line that failed this often is not tried again, so that it cannot stop the translator forever.
+/// A line gets one more try after a failure, and this many tries in all if the translator went out of
+/// order with it. So no line can stop the translator forever.
 const MOST_TRIES: u8 = 3;
 
 /// Which sentence: its segment and its number there. A sentence whose words change gets a new number.
@@ -98,6 +99,8 @@ enum Translation {
     Open,
     Asked,
     Done,
+    /// None came because the translator is out of order.
+    Postponed,
     /// None came, or nobody wants one any more.
     Missing,
 }
@@ -110,6 +113,7 @@ struct Line {
     /// The finished lines before it, from both sides, until it has its translation.
     context: Vec<(Source, UserText)>,
     translation: Translation,
+    /// How often the translator really tried it without a result.
     tries: u8,
 }
 
@@ -130,6 +134,15 @@ impl Line {
         self.translation = translation;
         if self.caption.vietnamese != vietnamese {
             Arc::make_mut(&mut self.caption).vietnamese = vietnamese;
+        }
+    }
+
+    /// Whether it was tried and gets another try.
+    const fn is_worth_a_retry(&self) -> bool {
+        match self.translation {
+            Translation::Postponed => 0 < self.tries && self.tries < MOST_TRIES,
+            Translation::Missing => self.tries == 1,
+            Translation::Open | Translation::Asked | Translation::Done => false,
         }
     }
 
@@ -183,6 +196,8 @@ pub struct Captions {
     read: Option<u64>,
     /// The line that the translator works on. It gets one at a time.
     asked: Option<CaptionId>,
+    /// The translator was not known to work when it got that line.
+    asked_in_outage: bool,
     wants_vietnamese: bool,
     /// The translator said that it cannot work.
     unavailable: bool,
@@ -330,18 +345,20 @@ impl Captions {
         self.readings.push(reading);
     }
 
-    /// The line to translate now, if there is one: the newest first, and older ones after that. The
-    /// next one comes after the answer to it.
+    /// The line to translate now, if there is one: the newest first, then older ones, and at last those
+    /// that failed before. The next one comes after the answer to it.
     pub fn next_request(&mut self) -> Option<TranslationRequest> {
         let generation = self.generation?;
         if !self.wants_vietnamese || self.asked.is_some() {
             return None;
         }
         let waits = |line: &&mut Line| line.is_finished() && line.translation == Translation::Open;
-        let line = self.lines.iter_mut().rev().find(waits)?;
+        let newest_first = self.lines.iter_mut().rev();
+        let line = newest_first.filter(waits).min_by_key(|line| line.tries)?;
         line.translation = Translation::Asked;
         let id = line.caption.id;
         self.asked = Some(id);
+        self.asked_in_outage = self.unavailable || self.prepares;
         Some(TranslationRequest {
             line: LineId {
                 generation,
@@ -386,11 +403,19 @@ impl Captions {
             Some(text) if is_over => {
                 line.set(Translation::Done, Vietnamese::Text(text));
                 line.context = Vec::new();
+                self.retry_one();
             }
             Some(text) => line.set(Translation::Asked, Vietnamese::Partial(text)),
             None if is_over => {
-                line.tries += 1;
-                line.set(Translation::Missing, Vietnamese::None);
+                // In an outage the translator can refuse a line without a try.
+                let was_tried = !(self.asked_in_outage && self.unavailable);
+                line.tries += u8::from(was_tried);
+                let translation = if self.unavailable {
+                    Translation::Postponed
+                } else {
+                    Translation::Missing
+                };
+                line.set(translation, Vietnamese::None);
             }
             None => return,
         }
@@ -400,15 +425,28 @@ impl Captions {
         }
     }
 
+    /// The translator works, so one line that failed gets another try. Never two of them in a row,
+    /// because two failures in a row look like an outage.
+    fn retry_one(&mut self) {
+        let is_retry = |line: &Line| line.translation == Translation::Open && line.tries > 0;
+        if self.lines.iter().any(is_retry) {
+            return;
+        }
+        let mut newest_first = self.lines.iter_mut().rev();
+        if let Some(line) = newest_first.find(|line| line.is_worth_a_retry()) {
+            line.reopen();
+        }
+    }
+
     fn set_ready(&mut self) {
         self.prepares = false;
         if matches!(self.notice, Notice::Due) {
             self.notice = Notice::NotNeeded;
         }
         if mem::take(&mut self.unavailable) {
-            // What failed meanwhile was not the fault of the lines.
+            // The others wait for a sign that a line can be translated again.
             for line in &mut self.lines {
-                if line.translation == Translation::Missing && line.tries < MOST_TRIES {
+                if line.translation == Translation::Postponed && line.tries == 0 {
                     line.reopen();
                 }
             }

@@ -378,18 +378,72 @@ fn a_line_that_gets_no_translation_goes_on_in_english() {
 }
 
 #[test]
-fn what_failed_during_an_outage_is_translated_after_it() {
+fn an_outage_without_a_try_costs_no_try() {
     let mut rig = Rig::new();
-    for outage in 1..=4 {
+    for id in 1..=5 {
         rig.hear(TranslationEvent::Unavailable(Unavailable::NotWorking));
-        if outage == 1 {
-            rig.finish(1, "One.");
+        // The newest one is on its way when the translator works for a moment.
+        let mut request = Some(rig.finish(id, &format!("Number {id}.")));
+        rig.hear(TranslationEvent::Ready);
+        rig.hear(TranslationEvent::Unavailable(Unavailable::NotWorking));
+        let mut refused = 0;
+        while let Some(asked) = request {
+            request = rig.hear(TranslationEvent::Failed { line: asked.line });
+            refused += 1;
         }
-        let line = rig.line(1);
-        assert_eq!(rig.hear(TranslationEvent::Failed { line }), None);
-        let again = rig.hear(TranslationEvent::Ready);
-        assert_eq!(again.is_some(), outage < 3, "not forever");
+        assert_eq!(refused, id, "each of them is asked again");
     }
+    let mut request = rig.hear(TranslationEvent::Ready);
+    while let Some(asked) = request {
+        request = rig.answer(&asked);
+    }
+    let expected: Vec<_> = (1..=5).map(|id| format!("vi Number {id}.")).collect();
+    assert_eq!(rig.history(), expected);
+}
+
+#[test]
+fn a_failed_line_gets_one_more_try_after_the_others() {
+    let mut rig = Rig::new();
+    let text = "Line number one is here. Line number two is here. Line number three is here. \
+                Line number four is here.";
+    let mut request = rig.say(Source::SystemAudio, 1, text, true);
+    let mut order = Vec::new();
+    while let Some(asked) = request {
+        order.push(asked.line.sentence);
+        request = match asked.line.sentence {
+            3 | 2 => rig.hear(TranslationEvent::Failed { line: asked.line }),
+            _ => rig.answer(&asked),
+        };
+    }
+    // Not two of them in a row, because that would look like an outage.
+    assert_eq!(order, [3, 2, 1, 0, 3]);
+    let request = rig.finish(2, "And a new one comes.");
+    let again = rig.answer(&request).unwrap();
+    assert_eq!(again.line.sentence, 2);
+    assert_eq!(rig.answer(&again), None, "line 3 had its second try");
+    let history = rig.history();
+    assert_eq!(history[2], "vi Line number three is here.");
+    assert_eq!(history[3], "[Line number four is here.!]");
+}
+
+#[test]
+fn a_line_that_stops_the_translator_is_not_tried_forever() {
+    let mut rig = Rig::new();
+    let mut request = rig.finish(1, "One.");
+    let mut tries = 0;
+    for id in 2..=9 {
+        if request.line == rig.line(1) {
+            tries += 1;
+            rig.hear(TranslationEvent::Unavailable(Unavailable::NotWorking));
+            rig.hear(TranslationEvent::Failed { line: request.line });
+            request = rig.finish(id, &format!("Number {id}."));
+            rig.hear(TranslationEvent::Ready);
+        }
+        let next = rig.answer(&request);
+        let Some(next) = next else { break };
+        request = next;
+    }
+    assert_eq!(tries, 3);
 }
 
 #[test]
