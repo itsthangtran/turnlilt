@@ -725,6 +725,21 @@ fn a_message_moves_nothing_while_the_user_reads_back() {
             "{words}"
         );
     }
+
+    // One that is higher than a short history gives all of its room back.
+    let short = || sized(TextSize::S, sample_line(0));
+    panel.show(message("Saved", Icon::Done, Controls::Outcome));
+    panel.show(short());
+    wheel(&panel, 60, false);
+    let (before, height) = (places(), panel.height());
+    panel.show(Content {
+        captions: short().captions,
+        style: short().style,
+        ..message(&long.repeat(3), Icon::Warning, Controls::Meeting)
+    });
+    assert!(panel.height() > height);
+    panel.show(short());
+    assert_eq!((places(), panel.height()), (before, height));
 }
 
 fn the_history_works_without_a_pointer_and_ends_when_the_panel_hides() {

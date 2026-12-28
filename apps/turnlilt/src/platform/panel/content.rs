@@ -824,8 +824,9 @@ impl PanelView {
         let sentences = &shown.captions.sentences;
         // A message of several rows covers what is under it and moves nothing.
         let down = top - state.history_top.replace(top);
-        let (count, room) = (sentences.len(), (state.viewport.get() - down).max(0.0));
-        state.viewport.set(room);
+        // Below zero while a message needs more room than a short history has.
+        state.viewport.set(state.viewport.get() - down);
+        let (count, room) = (sentences.len(), state.viewport.get().max(0.0));
         let mut heights = |index| self.entry_height(shown, index);
         let (rows, unseen) = {
             let mut scroll = state.scroll.borrow_mut();
@@ -1018,7 +1019,7 @@ impl PanelView {
     fn turn_page(&self, direction: f64) {
         let state = self.ivars();
         let page = if self.reads_back() {
-            state.viewport.get() * PAGE
+            state.viewport.get().max(0.0) * PAGE
         } else {
             self.reading().vietnamese.line_height
         };
