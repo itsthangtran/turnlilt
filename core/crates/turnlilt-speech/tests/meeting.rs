@@ -88,7 +88,11 @@ fn a_meeting_shows_its_words_while_it_records_and_stores_the_last_ones_at_stop()
         };
         assert_eq!((mine.source, theirs.source), (MIC, SYSTEM));
         assert!(mine.is_final && theirs.is_final);
-        assert_eq!(mine, &shown.segments[0]);
+        // How it ended is not stored.
+        let mut live = shown.segments[0].clone();
+        assert!(live.at_pause, "it ended in quiet");
+        live.at_pause = false;
+        assert_eq!(mine, &live);
         // Each segment lies where it was spoken, and the last one reaches the end.
         assert!(seconds(mine.start_ns) < 0.5, "{mine:?}");
         assert!(seconds(theirs.start_ns) > 1.5, "{theirs:?}");
