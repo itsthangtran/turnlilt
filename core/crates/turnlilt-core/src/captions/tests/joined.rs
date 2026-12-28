@@ -290,3 +290,36 @@ fn no_word_is_lost_or_doubled() {
         assert_eq!(shown, said, "translations of meeting {meeting}");
     }
 }
+
+/// "That two of their vans broke" goes on after a pause. "That would give us time" does not, and the
+/// speaker makes no pause before it.
+#[test]
+fn that_joins_only_after_a_quiet() {
+    for (after_quiet, count) in [(true, 1), (false, 2)] {
+        let mut rig = Rig::new();
+        rig.captions.set_vietnamese(false);
+        rig.say(Source::SystemAudio, 1, "He told me yesterday.", true);
+        rig.transcript.segments[0].at_pause = after_quiet;
+        rig.say(
+            Source::SystemAudio,
+            2,
+            "That two of their vans broke.",
+            true,
+        );
+        assert_eq!(rig.view().sentences.len(), count);
+    }
+}
+
+/// They began a sentence of their own in most places of the recorded calls.
+#[test]
+fn a_word_that_often_begins_a_sentence_joins_nothing() {
+    for word in ["But", "For", "If", "Or", "Then", "Until", "When"] {
+        let mut rig = Rig::new();
+        rig.captions.set_vietnamese(false);
+        rig.say(Source::SystemAudio, 1, "We wait for the answer.", true);
+        rig.transcript.segments[0].at_pause = true;
+        let next = format!("{word} some of them we have a plan.");
+        rig.say(Source::SystemAudio, 2, &next, true);
+        assert_eq!(rig.view().sentences.len(), 2, "{word}");
+    }
+}

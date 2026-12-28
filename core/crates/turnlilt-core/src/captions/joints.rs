@@ -147,7 +147,8 @@ impl Captions {
         }
         match joining::sign(line.caption.english.as_str(), next.caption.english.as_str()) {
             Sign::None => Joint::Separate,
-            Sign::Weak => Joint::Paragraph,
+            Sign::WeakAfterQuiet if !segments[first].at_pause => Joint::Separate,
+            Sign::Weak | Sign::WeakAfterQuiet => Joint::Paragraph,
             Sign::Strong => {
                 let was_asked = |line: &Line| {
                     matches!(line.translation, Translation::Asked | Translation::Done)
