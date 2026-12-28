@@ -76,6 +76,26 @@ stored! {
         UntilDeleted = "until_deleted",
     }
 
+    /// How large the captions are.
+    #[derive(Default, PartialOrd, Ord)]
+    pub enum TextSize {
+        S = "s",
+        #[default]
+        M = "m",
+        L = "l",
+        XL = "xl",
+    }
+
+    /// How much of what is behind the panel its background covers, in percent. The text is always
+    /// solid.
+    #[derive(Default)]
+    pub enum Opacity {
+        #[default]
+        Full = "100",
+        Percent90 = "90",
+        Percent80 = "80",
+    }
+
     pub(crate) enum Source {
         Mic = "mic",
         System = "system",

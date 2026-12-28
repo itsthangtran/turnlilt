@@ -17,7 +17,7 @@ use objc2::runtime::{AnyObject, Bool, Imp, Sel};
 use objc2::{ClassType, MainThreadMarker, ffi, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSMenuDelegate, NSMenuDidBeginTrackingNotification,
-    NSMenuDidEndTrackingNotification, NSPanel, NSView, NSWindow,
+    NSMenuDidEndTrackingNotification, NSPanel, NSTextField, NSView, NSWindow,
 };
 use objc2_foundation::{
     NSArray, NSDate, NSDistributedNotificationCenter, NSNotificationCenter, NSPoint, NSRunLoop,
@@ -28,15 +28,28 @@ use turnlilt_app::app::{self, Command, Ui};
 use turnlilt_app::controls::Icon;
 use turnlilt_app::launch::LaunchOptions;
 use turnlilt_app::meeting_text::{Controls, Glyph, Menu, Speech};
+use turnlilt_app::panel_content::{Content, LISTENING, PREPARES, StyleChange};
 use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem, Timer};
-use turnlilt_app::reply::Content;
-use turnlilt_app::sample;
-use turnlilt_core::{Core, Presentation};
+use turnlilt_app::sample_translation::LINES;
+use turnlilt_core::captions::{Caption, Vietnamese};
+use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 14] = [
+const TESTS: [(&str, fn()); 17] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
+    ),
+    (
+        "a_long_caption_keeps_its_end_in_two_rows",
+        a_long_caption_keeps_its_end_in_two_rows,
+    ),
+    (
+        "the_panel_grows_with_the_text_size",
+        the_panel_grows_with_the_text_size,
+    ),
+    (
+        "the_buttons_for_the_captions_say_what_they_do",
+        the_buttons_for_the_captions_say_what_they_do,
     ),
     (
         "only_the_user_focuses_a_button_of_the_panel",
@@ -119,6 +132,42 @@ fn panel(profile: &Path) -> (LivePanel, Reported) {
     (LivePanel::new(main, core, run), commands)
 }
 
+/// A caption while a meeting records.
+fn caption(english: &str, vietnamese: Vietnamese) -> Content {
+    Content {
+        context: String::new(),
+        caption: Some(Caption {
+            english: english.into(),
+            vietnamese,
+        }),
+        ..Content::default()
+    }
+}
+
+/// While the translator loads.
+fn loading() -> Content {
+    Content {
+        context: PREPARES.to_owned(),
+        ..caption("Hello.", Vietnamese::Awaited)
+    }
+}
+
+/// The third line is much too long for the panel.
+fn sample_line(index: usize) -> Content {
+    let (english, vietnamese) = LINES[index];
+    caption(english, Vietnamese::Text(vietnamese.into()))
+}
+
+const HIDE_AND_STOP: [&str; 2] = ["Hide Captions", "Stop Meeting"];
+const ALL_BUTTONS: [&str; 6] = [
+    "Smaller Text",
+    "Larger Text",
+    "Opacity, 100%",
+    "Hide Vietnamese",
+    HIDE_AND_STOP[0],
+    HIDE_AND_STOP[1],
+];
+
 fn the_panel_says_and_does_what_the_state_allows() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, commands) = panel(profile.path());
@@ -129,26 +178,40 @@ fn the_panel_says_and_does_what_the_state_allows() {
         !window.canHide(),
         "closing Settings hides the app, but never the panel"
     );
-    assert_eq!(window.title().to_string(), "Suggestions");
+    assert_eq!(window.title().to_string(), "Captions");
 
     let view = window.contentView().unwrap();
-    // The heights of the design at reading size M.
-    let mut heights = Vec::new();
-    for reply in sample::replies() {
-        let spoken = reply.sentences.iter().map(|phrases| phrases.join(" "));
-        let expected: Vec<String> = std::iter::once(reply.context.clone())
-            .chain(spoken)
-            .collect();
-        panel.show(reply.into());
-        heights.push(panel.height());
+    // One row of English is 22 high and one of Vietnamese 29.
+    let translated = |text: &str| Vietnamese::Text(text.into());
+    for (content, texts, height) in [
+        (Content::default(), vec![LISTENING], 50.0),
+        (
+            caption("Hello.", Vietnamese::None),
+            vec!["Hello."],
+            50.0 + 8.0 + 22.0,
+        ),
+        (
+            caption("Hello.", Vietnamese::Awaited),
+            vec!["Hello."],
+            50.0 + 8.0 + 22.0 + 4.0 + 29.0,
+        ),
+        (
+            loading(),
+            vec![PREPARES, "Hello."],
+            50.0 + 8.0 + 22.0 + 4.0 + 29.0,
+        ),
+        (
+            caption("Hello.", translated("Xin chào.")),
+            vec!["Hello.", "Xin chào."],
+            50.0 + 8.0 + 22.0 + 4.0 + 29.0,
+        ),
+    ] {
+        panel.show(content);
+        assert_eq!(panel.height(), height, "{texts:?}");
         let children = children(&view);
-        assert_eq!(names(&children, "AXStaticText"), expected);
-        assert_eq!(
-            names(&children, "AXButton"),
-            ["Hide Suggestions", "Stop Meeting"]
-        );
+        assert_eq!(names(&children, "AXStaticText"), texts);
+        assert_eq!(names(&children, "AXButton"), ALL_BUTTONS);
     }
-    assert_eq!(heights, [50.0, 87.0, 215.0, 296.0]);
 
     let children = children(&view);
     let button = |name: &str| {
@@ -158,7 +221,7 @@ fn the_panel_says_and_does_what_the_state_allows() {
             .unwrap();
         Retained::clone(button).downcast::<NSView>().unwrap()
     };
-    let (hide, stop) = (button("Hide Suggestions"), button("Stop Meeting"));
+    let (hide, stop) = (button("Hide Captions"), button("Stop Meeting"));
     assert_eq!(
         hide.alphaValue(),
         0.0,
@@ -180,14 +243,7 @@ fn the_panel_says_and_does_what_the_state_allows() {
     assert_eq!(hide.alphaValue(), 0.0);
 
     // How the meeting ended: a message, and Dismiss that is always there.
-    let saved = Content {
-        context: "Saved".to_owned(),
-        icon: Some(Icon::Done),
-        sentences: Vec::new(),
-        controls: Controls::Outcome,
-        microphone: false,
-    };
-    panel.show(saved);
+    panel.show(message("Saved", Icon::Done, Controls::Outcome));
     let children = self::children(&view);
     assert_eq!(names(&children, "AXStaticText"), ["Saved"]);
     assert_eq!(names(&children, "AXButton"), ["Dismiss"]);
@@ -205,17 +261,200 @@ fn the_panel_says_and_does_what_the_state_allows() {
         Some(Command::Dismiss(_))
     ));
     // While it saves there is nothing left to stop.
-    let saving = Content {
-        context: "Saving…".to_owned(),
-        icon: Some(Icon::Busy),
-        sentences: Vec::new(),
-        controls: Controls::Saving,
-        microphone: false,
-    };
-    panel.show(saving);
+    panel.show(message("Saving…", Icon::Busy, Controls::Saving));
     let children = self::children(&view);
-    assert_eq!(names(&children, "AXButton"), ["Hide Suggestions"]);
-    assert!(!window.isVisible(), "a reply never reveals the panel");
+    assert_eq!(names(&children, "AXButton"), ["Hide Captions"]);
+    // A message needs the room of the other buttons, and captions go on below it.
+    panel.show(Content {
+        caption: sample_line(0).caption,
+        ..message("Lost.", Icon::Warning, Controls::Meeting)
+    });
+    let children = self::children(&view);
+    let texts = ["Lost.", LINES[0].0, LINES[0].1];
+    assert_eq!(names(&children, "AXStaticText"), texts);
+    assert_eq!(names(&children, "AXButton"), HIDE_AND_STOP);
+    assert!(!window.isVisible(), "a caption never reveals the panel");
+}
+
+fn message(words: &str, icon: Icon, controls: Controls) -> Content {
+    Content {
+        context: words.to_owned(),
+        icon: Some(icon),
+        controls,
+        ..Content::default()
+    }
+}
+
+fn text_fields(panel: &LivePanel) -> Vec<Retained<NSTextField>> {
+    let views = panel.window().contentView().unwrap().subviews().to_vec();
+    let fields = views.into_iter().filter_map(|it| it.downcast().ok());
+    fields
+        .filter(|it: &Retained<NSTextField>| !it.isHidden())
+        .collect()
+}
+
+/// Writes what the panel looks like, when `TURNLILT_PICTURES` names a folder. Nothing shows it.
+fn picture(panel: &LivePanel, name: &str) {
+    let Some(folder) = std::env::var_os("TURNLILT_PICTURES") else {
+        return;
+    };
+    let view = panel.window().contentView().unwrap();
+    let old = panel.window().frame();
+    for (look, appearance) in [
+        ("light", "NSAppearanceNameAqua"),
+        ("dark", "NSAppearanceNameDarkAqua"),
+    ] {
+        let file = Path::new(&folder).join(format!("panel-{name}-{look}.png"));
+        let file = NSString::from_str(file.to_str().unwrap());
+        let size = objc2_foundation::NSSize::new(old.size.width, panel.height());
+        // SAFETY: plain methods of NSView, NSAppearance and NSBitmapImageRep with their documented
+        // types. 4 is the type of a PNG.
+        unsafe {
+            let appearance: Option<Retained<AnyObject>> = msg_send![
+                objc2::class!(NSAppearance),
+                appearanceNamed: &*NSString::from_str(appearance)
+            ];
+            let () = msg_send![&view, setAppearance: appearance.as_deref()];
+            view.setFrameSize(size);
+            view.layoutSubtreeIfNeeded();
+            let bounds = view.bounds();
+            let image: Option<Retained<AnyObject>> =
+                msg_send![&view, bitmapImageRepForCachingDisplayInRect: bounds];
+            let image = image.unwrap();
+            let () = msg_send![&view, cacheDisplayInRect: bounds, toBitmapImageRep: &*image];
+            let none = objc2_foundation::NSDictionary::<NSString, AnyObject>::new();
+            let data: Option<Retained<AnyObject>> =
+                msg_send![&image, representationUsingType: 4_usize, properties: &*none];
+            let written: bool = msg_send![&data.unwrap(), writeToFile: &*file, atomically: true];
+            assert!(written);
+            let () = msg_send![&view, setAppearance: None::<&AnyObject>];
+        }
+    }
+}
+
+fn a_long_caption_keeps_its_end_in_two_rows() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    let two_rows = 50.0 + 8.0 + 44.0 + 4.0 + 58.0;
+    for size in [TextSize::S, TextSize::M, TextSize::L, TextSize::XL] {
+        let style = CaptionStyle {
+            size,
+            ..CaptionStyle::default()
+        };
+        panel.show(Content {
+            style,
+            ..sample_line(2)
+        });
+        let view = panel.window().contentView().unwrap();
+        let read = names(&children(&view), "AXStaticText");
+        assert_eq!(read, [LINES[2].0, LINES[2].1], "VoiceOver reads all of it");
+        let drawn = text_fields(&panel);
+        assert_eq!(drawn.len(), 2);
+        for (field, whole) in drawn.iter().zip([LINES[2].0, LINES[2].1]) {
+            let drawn = field.attributedStringValue().string().to_string();
+            let end = drawn
+                .strip_prefix('…')
+                .expect("it says that words are missing");
+            assert!(whole.ends_with(end) && whole.len() > end.len());
+            let before = whole.strip_suffix(end).unwrap();
+            assert!(before.ends_with(' '), "it starts with a whole word");
+        }
+        if size == TextSize::M {
+            assert_eq!(panel.height(), two_rows);
+            picture(&panel, "long");
+        }
+    }
+    // The journeys wait for this height.
+    panel.show(sample_line(0));
+    assert_eq!(panel.height(), 142.0);
+    // Longer than any row, and nothing but one word.
+    let word = "x".repeat(400);
+    panel.show(caption(&word, Vietnamese::None));
+    assert_eq!(panel.height(), 50.0 + 8.0 + 44.0);
+}
+
+fn the_panel_grows_with_the_text_size() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    let mut sizes = Vec::new();
+    for size in [TextSize::S, TextSize::M, TextSize::L, TextSize::XL] {
+        let style = CaptionStyle {
+            size,
+            ..CaptionStyle::default()
+        };
+        let content = Content {
+            style,
+            ..caption("Hello.", Vietnamese::Text("Xin chào.".into()))
+        };
+        panel.window().setAlphaValue(0.0); // nobody sees this test
+        panel.render(Presentation::Visible, content, 1);
+        picture(&panel, &format!("size-{size:?}"));
+        sizes.push((panel.window().frame().size.width, panel.height()));
+        assert_eq!(panel.window().frame().size.height, panel.height());
+    }
+    let expected = [
+        (380.0, 105.0),
+        (440.0, 113.0),
+        (500.0, 122.0),
+        (560.0, 135.0),
+    ];
+    assert_eq!(sizes, expected);
+}
+
+fn the_buttons_for_the_captions_say_what_they_do() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, commands) = panel(profile.path());
+    let view = panel.window().contentView().unwrap();
+    panel.show(sample_line(0));
+    view.setFrameSize(objc2_foundation::NSSize::new(440.0, panel.height()));
+    view.layoutSubtreeIfNeeded();
+    picture(&panel, "line");
+    panel.show(loading());
+    picture(&panel, "loading");
+    panel.show(sample_line(0));
+    let buttons = || {
+        let all = children(&view).into_iter();
+        let buttons = all.filter(|child| text(child, "role") == "AXButton");
+        let buttons = buttons.map(|it| it.downcast::<NSView>().unwrap());
+        buttons.collect::<Vec<_>>()
+    };
+    for button in &buttons()[..4] {
+        // SAFETY: a button takes a press.
+        assert!(unsafe { msg_send![&**button, accessibilityPerformPress] });
+    }
+    let changes = [
+        StyleChange::Smaller,
+        StyleChange::Larger,
+        StyleChange::NextOpacity,
+        StyleChange::Vietnamese,
+    ];
+    assert_eq!(*commands.borrow(), changes.map(Command::ChangeStyle));
+    // None of them covers another one, also in the narrowest panel.
+    let narrow = CaptionStyle {
+        size: TextSize::S,
+        opacity: Opacity::Percent80,
+        vietnamese: false,
+    };
+    panel.show(Content {
+        style: narrow,
+        microphone: true,
+        ..caption("Hello.", Vietnamese::None)
+    });
+    view.setFrameSize(objc2_foundation::NSSize::new(380.0, panel.height()));
+    view.layoutSubtreeIfNeeded();
+    let shown = buttons();
+    let names = names(&children(&view), "AXButton");
+    assert_eq!(names[2..4], ["Opacity, 80%", "Show Vietnamese"]);
+    let left = shown.first().unwrap().frame().origin.x;
+    assert!(left >= 18.0, "the first one starts at {left}");
+    for pair in shown.windows(2) {
+        let end = pair[0].frame().origin.x + pair[0].frame().size.width;
+        // AppKit's frame has a margin around what it draws.
+        assert!(end <= pair[1].frame().origin.x + 14.0);
+    }
+    // SAFETY: a plain getter of NSControl.
+    let enabled = |view: &NSView| -> bool { unsafe { msg_send![view, isEnabled] } };
+    assert!(!enabled(&shown[0]) && enabled(&shown[1]));
 }
 
 /// With "Keyboard navigation" on, buttons can take the focus, and AppKit gives it to the first one
@@ -243,12 +482,11 @@ fn only_the_user_focuses_a_button_of_the_panel() {
     let (panel, _) = panel(profile.path());
     let window = panel.window();
     window.setAlphaValue(0.0); // nobody sees this test
-    let [first, ..] = sample::replies();
-    let reply = Content::from(first);
-    panel.show(reply.clone());
+    let shown = sample_line(0);
+    panel.show(shown.clone());
     let hide = children(&window.contentView().unwrap())
         .into_iter()
-        .find(|child| text(child, "label") == "Hide Suggestions")
+        .find(|child| text(child, "label") == "Hide Captions")
         .unwrap();
     // SAFETY: the functions have the signatures of the methods that they override.
     let added = unsafe {
@@ -274,22 +512,20 @@ fn only_the_user_focuses_a_button_of_the_panel() {
     let hide = hide.downcast::<NSView>().unwrap();
 
     for appearance in 1..=2 {
-        panel.render(Presentation::Visible, reply.clone(), appearance);
+        panel.render(Presentation::Visible, shown.clone(), appearance);
         assert!(window.isVisible());
         assert!(!panel.has_attention(), "appearance {appearance}");
         assert_eq!(hide.alphaValue(), 0.0);
         window.selectNextKeyView(None);
-        assert!(panel.has_attention(), "the user reaches Hide");
-        panel.render(Presentation::HiddenByUser, reply.clone(), appearance);
+        assert!(panel.has_attention(), "the user reaches the buttons");
+        if appearance == 1 {
+            run_loop(0.3); // the buttons fade in
+            picture(&panel, "buttons");
+        }
+        panel.render(Presentation::HiddenByUser, shown.clone(), appearance);
         assert!(!window.isVisible() && !panel.has_attention());
     }
-    let saved = Content {
-        context: "Saved".to_owned(),
-        icon: Some(Icon::Done),
-        sentences: Vec::new(),
-        controls: Controls::Outcome,
-        microphone: false,
-    };
+    let saved = message("Saved", Icon::Done, Controls::Outcome);
     panel.render(Presentation::Visible, saved, 3);
     assert!(!panel.has_attention(), "Saved leaves by itself");
     window.selectNextKeyView(None);
@@ -300,8 +536,7 @@ fn only_the_user_focuses_a_button_of_the_panel() {
 fn the_first_click_counts_and_the_text_does_not_stop_a_drag() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, _) = panel(profile.path());
-    let [.., longest] = sample::replies();
-    panel.show(longest.into());
+    panel.show(sample_line(2));
     let view = panel.window().contentView().unwrap();
     view.layoutSubtreeIfNeeded();
     let buttons = children(&view)
@@ -618,7 +853,7 @@ fn a_late_command_does_the_same_as_its_usual_row() {
     open_menu(&item);
     show_menu(&item, &recording(), None);
     let items = item.menu().itemArray();
-    for title in ["Stop Meeting", "Hide Suggestions"] {
+    for title in ["Stop Meeting", "Hide Captions"] {
         let same = items.iter().filter(|it| it.title().to_string() == title);
         let (late, usual): (Vec<_>, Vec<_>) = same.partition(|it| !it.isHidden());
         let ([late], [usual]) = (&late[..], &usual[..]) else {

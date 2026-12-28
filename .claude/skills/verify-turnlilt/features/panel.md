@@ -1,8 +1,9 @@
-# Suggestions panel
+# Captions panel
 
-One floating panel shows the current reply above every app, without taking the keyboard. An ordinary launch has no panel
-until a meeting starts. The argument `--sample-meeting` with a separate `--profile` records a meeting
-with made-up sound and words through the real core, and shows made-up replies and sharing signals. The menu says so.
+One floating panel shows what the call says above every app, without taking the keyboard: English while it is said, and
+Vietnamese under each finished sentence. An ordinary launch has no panel until a meeting starts. The argument
+`--sample-meeting` with a separate `--profile` records a meeting with made-up sound and words through the real core, and
+adds made-up translations and sharing signals. The menu says so.
 
 ## Sub-features
 
@@ -10,11 +11,11 @@ Any screen:
 
 - `first-placement` proves the place at the top center, that nothing is saved without a move, and that the panel does not
   claim to be hidden from screen shares.
-- `panel-grows` proves the designed height for replies of one and three sentences, that the top left corner stays and that
-  the panel is light and dark when it should be.
+- `panel-grows` proves the designed height without a caption, with a short one and with one that is too long, that the top
+  left corner stays and that the panel is light and dark when it should be.
 - `hide-and-show` proves Hide, Show and Stop in the menu, and that Hide ends with the meeting.
 - `saved-goes-away` proves that the panel says that the meeting was saved for 10 seconds, and then leaves by itself.
-- `no-surprise-reveal` proves that a panel the user hid stays off the screen through replies, sharing, a meeting switch and
+- `no-surprise-reveal` proves that a panel the user hid stays off the screen through captions, sharing, a meeting switch and
   opening Settings.
 - `sharing-hides` proves that sharing hides the panel without a fade, Show only asks, a warning that no longer applies closes, and the
   panel returns after the last share only if the user did not hide it.
@@ -22,9 +23,13 @@ Any screen:
 
 Unlocked screen:
 
-- `panel-controls` proves the names of Hide and Stop for VoiceOver, that focus reveals them, and that both work in the
-  panel.
-- `readable-samples` proves that VoiceOver reads every sentence whole and in order.
+- `panel-controls` proves the names of the buttons for VoiceOver, that focus reveals them, and that Hide and Stop work in
+  the panel.
+- `captions-readable` proves that VoiceOver reads each line whole, that English shows while it is said, and that a
+  translation never shows under another line.
+- `captions-without-vietnamese` proves that the panel says when translation fails, that English and the recording go on,
+  and that Vietnamese returns.
+- `captions-look` proves that text size, opacity and Show Vietnamese work in the panel and stay after a relaunch.
 - `drag-and-relaunch` proves that a moved panel stays, is saved, comes back after a relaunch and never ends up off the
   screen.
 - `sharing-warning` proves that Cancel is the default, and Cancel, Show and that Hide outranks a confirmation.
@@ -41,8 +46,9 @@ Unlocked screen:
 ## How to get to it (user POV)
 
 - Open Turnlilt with `--profile <empty folder> --sample-meeting`.
-- Use **Next Reply**, **Start Sharing** and the other items under **Sample Data** in the menu.
-- Point at the panel to see **Hide** and **Stop**. Drag it by its background.
+- Wait. The sample call says three lines and starts again after 36 seconds.
+- Use **Start Sharing**, **Break Translation** and the other items under **Sample Data** in the menu.
+- Point at the panel to see its buttons. Drag it by its background.
 
 ## Driving it with verify.sh
 
@@ -55,10 +61,14 @@ Preconditions: the baseline in the [index](README.md).
 - **Faults.** Run `apps/macos/scripts/verify.sh faults first-placement panel-grows hide-and-show no-surprise-reveal` and
   `apps/macos/scripts/verify.sh faults sharing-hides display-gone saved-goes-away`. A journey name stands for all of its faults.
 - **Proof.** No check reads the drawn text, so look at the pictures for cut or overlapping words. `panel-controls` has
-  Hide and Stop in Light and Dark. `panel-grows` has pictures of every reply in Light and Dark. `sharing-hides` has one of the warning.
+  the buttons in Light and Dark. `panel-grows` has pictures of captions in Light and Dark. `sharing-hides` has one of the warning.
 
 ## Gotchas
 
+- Captions change by themselves. The harness ignores their text and height when it decides that the app is settled, so
+  wait for a caption with `waitForText` or `waitForHeight`.
+- While the panel shows a message, it offers only Hide and Stop.
+- VoiceOver announces messages, never captions. Only app tests cover that.
 - Behind the lock no app can become active, so `never-active` proves something only on an unlocked screen.
 - Move the pointer away from the top center of the screen before an unlocked run. Over the panel it would show the
   buttons, so the run exits 2 instead of starting.

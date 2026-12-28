@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use turnlilt_core::{
-    Core, DATABASE_FILE, Display, ErrorCode, KeepAudio, PanelEvent, Preferences,
-    PreferencesObserver, Presentation, Rect, Shortcut, Subscription,
+    CaptionStyle, Core, DATABASE_FILE, Display, ErrorCode, KeepAudio, Opacity, PanelEvent,
+    Preferences, PreferencesObserver, Presentation, Rect, Shortcut, Subscription, TextSize,
 };
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -21,6 +21,7 @@ fn state(hide_shortcut: Option<Shortcut>, revision: u64) -> Preferences {
         placement: Default::default(),
         hide_shortcut,
         keep_audio: KeepAudio::Off,
+        captions: CaptionStyle::default(),
         revision,
     }
 }
@@ -322,6 +323,31 @@ fn every_modifier_survives_a_reopen() {
         drop(core);
         let core = Core::open(profile.path()).unwrap();
         assert_eq!(core.preferences().unwrap().hide_shortcut, shortcut);
+    }
+}
+
+#[test]
+fn the_look_of_the_captions_survives_a_reopen() {
+    let profile = TempDir::new().unwrap();
+    let default = CaptionStyle {
+        size: TextSize::M,
+        opacity: Opacity::Full,
+        vietnamese: true,
+    };
+    assert_eq!(CaptionStyle::default(), default);
+    let sizes = [TextSize::S, TextSize::L, TextSize::XL, TextSize::M];
+    let opacities = [Opacity::Percent90, Opacity::Percent80, Opacity::Full];
+    for (index, size) in sizes.into_iter().enumerate() {
+        let captions = CaptionStyle {
+            size,
+            opacity: opacities[index % 3],
+            vietnamese: index % 2 == 1,
+        };
+        let core = Core::open(profile.path()).unwrap();
+        core.set_captions("r", captions).unwrap();
+        drop(core);
+        let core = Core::open(profile.path()).unwrap();
+        assert_eq!(core.preferences().unwrap().captions, captions);
     }
 }
 

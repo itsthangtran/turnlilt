@@ -9,19 +9,21 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 
 use crate::media::{Media, sync_dir};
-use crate::{CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut};
-pub use sessions::KeepAudio;
+use crate::{
+    CaptionStyle, CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut,
+};
 pub(crate) use sessions::{
     CaptureEnd, EndReason, LossCause, Origin, Outcome, Overflow, Progress, Source, UnixMillis,
 };
 use sessions::{Fault, Recovery};
+pub use sessions::{KeepAudio, Opacity, TextSize};
 
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// The store as it was before the version 2 migration. Kept for recovery, never read by the app.
 /// When the name is taken by something else, a number follows it: `.v1-backup-2`.
 /// The backup of a later version has its number in the name instead.
 pub const V1_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup";
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 const CREATE_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -139,8 +141,15 @@ const UPGRADE_TO_V4: &str = "
     );
     CREATE INDEX transcript_gaps_by_input ON transcript_gaps (session_id, source);";
 
+/// How the captions look.
+const UPGRADE_TO_V5: &str = "
+    ALTER TABLE preferences ADD COLUMN caption_size TEXT NOT NULL DEFAULT 'm';
+    ALTER TABLE preferences ADD COLUMN caption_opacity TEXT NOT NULL DEFAULT '100';
+    ALTER TABLE preferences ADD COLUMN show_vietnamese INTEGER NOT NULL DEFAULT 1
+        CHECK (show_vietnamese IN (0, 1));";
+
 /// What each version from 2 on needs to become the next one.
-const UPGRADES: [(i64, &str); 2] = [(2, UPGRADE_TO_V3), (3, UPGRADE_TO_V4)];
+const UPGRADES: [(i64, &str); 3] = [(2, UPGRADE_TO_V3), (3, UPGRADE_TO_V4), (4, UPGRADE_TO_V5)];
 
 /// Points where the tests interrupt a migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,6 +361,22 @@ impl Store {
         )
     }
 
+    pub(crate) fn set_captions(
+        &mut self,
+        captions: CaptionStyle,
+    ) -> Result<(Preferences, bool), CoreError> {
+        self.update(
+            |old| old.captions != captions,
+            |tx| {
+                tx.execute(
+                    "UPDATE preferences SET caption_size = ?1, caption_opacity = ?2,
+                     show_vietnamese = ?3, revision = revision + 1 WHERE id = 1",
+                    params![captions.size, captions.opacity, captions.vietnamese],
+                )
+            },
+        )
+    }
+
     pub(crate) fn save_placement(
         &mut self,
         placement: &PanelPlacement,
@@ -405,13 +430,26 @@ impl Store {
 }
 
 fn read_preferences(conn: &Connection) -> rusqlite::Result<Preferences> {
-    let (preferred_display, shortcut, keep_audio, revision): (_, Option<String>, _, i64) = conn
-        .query_row(
-            "SELECT preferred_display, hide_shortcut, keep_audio, revision
-             FROM preferences WHERE id = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?;
+    let (preferred_display, shortcut, keep_audio, revision, captions): (
+        _,
+        Option<String>,
+        _,
+        i64,
+        _,
+    ) = conn.query_row(
+        "SELECT preferred_display, hide_shortcut, keep_audio, revision,
+             caption_size, caption_opacity, show_vietnamese
+         FROM preferences WHERE id = 1",
+        [],
+        |row| {
+            let captions = CaptionStyle {
+                size: row.get(4)?,
+                opacity: row.get(5)?,
+                vietnamese: row.get(6)?,
+            };
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, captions))
+        },
+    )?;
     let displays = conn
         .prepare_cached("SELECT display, left, top, width, height FROM panel_bounds")?
         .query_map([], |row| {
@@ -434,6 +472,7 @@ fn read_preferences(conn: &Connection) -> rusqlite::Result<Preferences> {
             .transpose()
             .map_err(|()| rusqlite::Error::InvalidQuery)?,
         keep_audio,
+        captions,
         revision: u64::try_from(revision)
             .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(3, revision))?,
     })

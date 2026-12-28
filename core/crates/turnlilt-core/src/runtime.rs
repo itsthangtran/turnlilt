@@ -21,6 +21,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::audio::{CaptureInput, Gate, InputEvent, InputProblem, Report};
+use crate::caption::Translate;
 use crate::media::AudioFile;
 use crate::placement::Placement;
 use crate::session::{
@@ -46,6 +47,10 @@ pub trait Platform: Send + Sync {
     /// Turns speech into text. Asked for once, when the core opens. `None` when the engine or its
     /// model is missing.
     fn speech(&self) -> Option<Arc<dyn Speech>> {
+        None
+    }
+    /// Translates finished lines. `None` when there is no translator.
+    fn translator(&self) -> Option<Arc<dyn Translate>> {
         None
     }
     /// The time of day.
@@ -293,6 +298,10 @@ impl Shared {
             self.change(|state| state.show_panel(after));
         }
         after
+    }
+
+    pub(crate) fn translator(&self) -> Option<Arc<dyn Translate>> {
+        self.platform.translator()
     }
 
     pub(crate) fn state(&self) -> Arc<State> {

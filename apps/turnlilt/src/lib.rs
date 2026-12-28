@@ -2,6 +2,7 @@
 //! the user and macOS do. The core decides what is stored and what may be on the screen.
 
 pub mod app;
+pub mod captioner;
 pub mod capture;
 pub mod controls;
 pub mod countdown;
@@ -12,11 +13,12 @@ pub mod note;
 #[cfg(test)]
 mod note_samples;
 pub mod note_window;
+pub mod panel_content;
 pub mod platform;
 pub mod question;
-pub mod reply;
 pub mod sample;
 pub mod sample_speech;
+pub mod sample_translation;
 pub mod saver;
 pub mod settings;
 pub mod sharing_warning;

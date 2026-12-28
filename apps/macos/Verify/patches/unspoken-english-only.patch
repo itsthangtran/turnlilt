@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/panel_content.rs
++++ b/apps/turnlilt/src/panel_content.rs
+@@ -53,7 +53,7 @@ impl Content {
+     pub fn new(captions: CaptionView, style: CaptionStyle, meeting: Panel) -> Self {
+         let mut message = meeting.message;
+         let mut microphone = meeting.microphone;
+-        if message.is_none() && captions.says_unavailable && meeting.keeps_captions {
++        if false && captions.says_unavailable && meeting.keeps_captions {
+             message = Some((Icon::Warning, NO_VIETNAMESE.to_owned()));
+             microphone = false; // the message takes its place
+         }

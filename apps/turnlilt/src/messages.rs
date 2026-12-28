@@ -7,6 +7,8 @@ pub const SHORTCUT_NOT_SAVED: &str = "Couldn’t save the shortcut. Try again.";
 pub const PLACEMENT_NOT_SAVED: &str =
     "Couldn’t save the panel position. Move the panel to try again.";
 
+pub const CAPTIONS_NOT_SAVED: &str = "Couldn’t save how the captions look. Try again.";
+
 /// Why the profile could not be opened or read.
 pub fn profile_problem(error: &CoreError) -> &'static str {
     match error.code().as_str() {

@@ -1,4 +1,4 @@
-//! Asks before suggestions are shown during a share.
+//! Asks before captions are shown during a share.
 //!
 //! The core gives each question an ID and forgets it when the shares or the meeting change. Every
 //! question has a window of its own, so no answer can reach a newer question.
@@ -14,7 +14,7 @@ use crate::question::{self, Words};
 pub type Open = (u64, WindowHandle);
 
 const WORDS: Words = Words {
-    question: "Show suggestions while you share your screen?",
+    question: "Show captions while you share your screen?",
     detail: "People watching your screen may see them. This lasts until you stop sharing.",
     confirm: "Show",
     cancel: "Cancel",

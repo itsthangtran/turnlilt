@@ -10,7 +10,7 @@ use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechSink, SpeechState};
 use turnlilt_core::{Core, Platform};
 
 use super::*;
-use crate::sample_speech::Outage;
+use crate::sample::Outages;
 use crate::testing::{
     app, app_with_a_slow_switch, recording_app, recording_core, saved_ui, ui, until,
 };
@@ -200,7 +200,7 @@ fn a_menu_that_can_start_a_meeting_gets_the_engine_ready() {
         profile: profile.path().to_owned(),
         sound: Sound::MadeUp,
     };
-    let opened = open_core(&options, Outage::default()).unwrap();
+    let opened = open_core(&options, Outages::default()).unwrap();
     let core = opened.share();
     let mut app = app(opened);
     assert_eq!(core.state().speech, SpeechState::Loading, "nobody asked");

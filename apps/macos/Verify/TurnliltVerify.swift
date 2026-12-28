@@ -313,6 +313,8 @@ struct Step: Sendable {
             var done = ActionResult(action: action, startedAt: Int(Date().timeIntervalSince1970 * 1000), settled: true, samples: [])
             let title = action.title ?? ""
             var awaited: ((Snapshot) -> Bool)?
+            // The sample talk repeats after 36 seconds, so a caption can take longer than a reaction.
+            var limit: Double?
             switch action.do {
             case "menu": try app.choose(title)
             case "button": try app.pressPanelButton(title)
@@ -343,6 +345,9 @@ struct Step: Sendable {
             case "key": try app.chooseSetting(1, title)
             case "waitFor": awaited = { $0.menu.contains { $0.title == title } }
             case "waitForNoPanel": awaited = { $0.panel == nil }
+            case "waitForHeight": (awaited, limit) = ({ $0.panel?.box.height == action.y }, patience)
+            case "waitForText": (awaited, limit) = ({ $0.panel?.texts?.contains(title) == true }, patience)
+            case "waitForSeconds": (awaited, limit) = ({ _ in false }, action.y ?? 0)
             case "capture":
                 try capture(app.panelID, title)
             case "captureSettings", "captureNote":
@@ -355,7 +360,7 @@ struct Step: Sendable {
                 done.taken = !free
             default: throw StepError.environment("unknown action \(action.do)")
             }
-            (done.samples, done.settled) = try app.settle(until: awaited)
+            (done.samples, done.settled) = try app.settle(until: awaited, within: limit)
             done.inCall = desk.map { desk in onMain { desk.isInFront } }
             result.actions!.append(done)
             // The journey fails here. Going on could end in an environment problem that hides it.

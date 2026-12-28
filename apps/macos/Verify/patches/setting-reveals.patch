@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -308,6 +308,13 @@
+@@ -360,6 +360,13 @@ impl Ui {
          show_warning(self, self.panel.warning, tx);
          self.register_shortcut();
          self.render();
@@ -13,4 +13,4 @@
 +        }
      }
  
-     /// Holds the saved shortcut. Tries again when another app had it.
+     /// Brings what the translator says to the main thread.

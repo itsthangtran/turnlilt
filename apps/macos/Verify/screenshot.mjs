@@ -101,6 +101,25 @@ export const hasContent = (png) => analyze(png).share >= MIN_CONTENT;
 
 export const firstLineContrast = (png) => analyze(png).contrast;
 
+/**
+ * The share of the panel's top line that is drawn on. A caption is below that line, and only its buttons
+ * fill much of it. `points` is the width of the panel on the screen.
+ */
+export function topLineShare(png, points) {
+  const { width, channels, pixels } = decode(png);
+  const { common } = analyze(png);
+  const scale = width / points;
+  const [top, bottom, side] = [16, 40, 18].map((at) => Math.round(at * scale));
+  let drawn = 0;
+  for (let y = top; y < bottom; y += 1) {
+    for (let x = side; x < width - side; x += 1) {
+      const at = (y * width + x) * channels;
+      if ([16, 8, 0].some((shift, index) => Math.abs(pixels[at + index] - ((common >> shift) & 255)) > DIFFERENT)) drawn += 1;
+    }
+  }
+  return drawn / ((bottom - top) * (width - 2 * side));
+}
+
 /** Whether the window has a dark background. */
 export function isDark(png) {
   const { common } = analyze(png);

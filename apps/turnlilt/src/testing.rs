@@ -17,8 +17,7 @@ use crate::capture::{OpenCore, open_core};
 use crate::controls::load_serif;
 use crate::launch::{LaunchOptions, Sound};
 use crate::note_samples::START;
-use crate::sample;
-use crate::sample_speech::Outage;
+use crate::sample::{self, Outages};
 
 pub type View = fn(&Ui, &mut Cx<Ui>) -> El;
 
@@ -76,7 +75,7 @@ pub fn recording_core(profile: &Path) -> OpenCore {
         profile: profile.to_owned(),
         sound: Sound::MadeUp,
     };
-    record(open_core(&options, Outage::default()).unwrap())
+    record(open_core(&options, Outages::default()).unwrap())
 }
 
 fn record(core: OpenCore) -> OpenCore {

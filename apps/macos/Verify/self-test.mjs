@@ -11,7 +11,7 @@ import { MACHINE, SIGNERS, machineFrom } from './machine.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
 import { ciChange, hiddenChange, restoreCopy } from './checkout.mjs';
-import { hasContent } from './screenshot.mjs';
+import { hasContent, topLineShare } from './screenshot.mjs';
 import { SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
 
 /** A PNG without checksums, which screenshot.mjs does not read. `color` returns [r, g, b, a]. */
@@ -234,6 +234,9 @@ function testCaptures(report) {
   for (const [name, expected, color] of cases) {
     report(`capture with ${name} is ${expected ? 'accepted' : 'rejected'}`, hasContent(png(300, 130, color)) === expected);
   }
+  const panel = (drawn) => topLineShare(png(440, 142, (x, y) => (drawn(x, y) ? [0, 0, 0, 255] : [250, 250, 248, 255])), 440);
+  report('a caption is not in the top line of the panel', panel((x, y) => y > 46 && y < 120 && x % 2 === 0) === 0);
+  report('buttons are in the top line of the panel', panel((x, y) => y > 20 && y < 36 && x > 240 && x % 4 === 0) > 0.05);
 }
 
 /** Starts a process that does not descend from this runner, as after a killed run. */

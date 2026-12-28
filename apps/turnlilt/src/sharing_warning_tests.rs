@@ -17,7 +17,7 @@ fn ended(share: &str) -> PanelEvent {
     }
 }
 
-/// The app during a share, after Show Suggestions was chosen.
+/// The app during a share, after Show Captions was chosen.
 fn asked_app() -> (Runtime<Ui>, String, tempfile::TempDir) {
     let profile = tempfile::tempdir().unwrap();
     let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| rune::el());
@@ -78,7 +78,7 @@ fn return_and_escape_cancel_from_every_button() {
 }
 
 #[test]
-fn only_show_shows_the_suggestions() {
+fn only_show_shows_the_captions() {
     for (button, shown) in [("Show", true), ("Cancel", false)] {
         let (mut app, warning, _profile) = asked_app();
         app.with_window(&warning, |window| window.click_by_role("button", button));

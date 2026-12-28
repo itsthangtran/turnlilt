@@ -18,8 +18,8 @@ pub struct LineId {
     pub generation: Generation,
     pub source: Source,
     pub segment: SegmentId,
-    /// Counts from 0 in each segment. The same line can come again with other words, after its first
-    /// answer, because the final text of the segment changed them.
+    /// Counts from 0 in each segment. A line whose words the final text of the segment changed comes
+    /// again with a number of its own.
     pub sentence: u32,
 }
 
@@ -39,7 +39,7 @@ pub trait Translate: Send + Sync {
     /// Loads the model. From now on `sink` gets every event, instead of any sink before. It hears
     /// [`TranslationEvent::Ready`] or [`TranslationEvent::Unavailable`] and then each change: soon
     /// when the model is already loaded or missing, otherwise after the load, which can take minutes
-    /// the first time. Until then it hears nothing, so captions are getting ready. The model stays loaded until [`Self::release`].
+    /// the first time. The model stays loaded until [`Self::release`].
     fn prepare(&self, sink: TranslateSink);
     /// Ends whatever runs and gives the memory back. Waiting lines get no event.
     fn release(&self);

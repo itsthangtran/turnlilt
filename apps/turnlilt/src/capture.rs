@@ -8,13 +8,16 @@ use std::{env, io};
 
 use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::audio::{CaptureInput, InputEvent, InputProblem};
+use turnlilt_core::caption::Translate;
 use turnlilt_core::session::Source;
 use turnlilt_core::speech::{SPEECH_DEADLINE, Speech};
 use turnlilt_core::{Core, CoreError, Platform};
 use turnlilt_speech::{EngineProcess, SpeechWorker};
 
 use crate::launch::{LaunchOptions, Sound};
-use crate::sample_speech::{Outage, SampleSpeech};
+use crate::sample::Outages;
+use crate::sample_speech::SampleSpeech;
+use crate::sample_translation::SampleTranslator;
 
 /// Turns speech into text on this Mac and has no inputs, so no meeting can start.
 struct NoInputs {
@@ -111,7 +114,7 @@ fn speech_files(program: &Path) -> Option<(PathBuf, PathBuf)> {
 
 /// Made-up sound and words for the sample meeting. It opens no device and needs no permission.
 struct MadeUp {
-    outage: Outage,
+    outages: Outages,
 }
 
 impl Platform for MadeUp {
@@ -132,7 +135,12 @@ impl Platform for MadeUp {
     }
 
     fn speech(&self) -> Option<Arc<dyn Speech>> {
-        Some(Arc::new(SampleSpeech::new(self.outage.clone())))
+        Some(Arc::new(SampleSpeech::new(self.outages.speech.clone())))
+    }
+
+    fn translator(&self) -> Option<Arc<dyn Translate>> {
+        let outage = self.outages.translation.clone();
+        Some(Arc::new(SampleTranslator::new(outage)))
     }
 }
 
@@ -189,11 +197,11 @@ fn may_exit_within(core: &Core, limit: Duration) -> bool {
     }
 }
 
-/// Waits for the disk. `outage` stops the made-up engine of a sample meeting.
-pub fn open_core(options: &LaunchOptions, outage: Outage) -> Result<OpenCore, CoreError> {
+/// Waits for the disk. `outages` stop the made-up engines of a sample meeting.
+pub fn open_core(options: &LaunchOptions, outages: Outages) -> Result<OpenCore, CoreError> {
     let platform: Arc<dyn Platform> = match options.sound {
         Sound::Real => real_inputs(),
-        Sound::MadeUp => Arc::new(MadeUp { outage }),
+        Sound::MadeUp => Arc::new(MadeUp { outages }),
         Sound::None => Arc::new(NoInputs::new()),
     };
     Core::open_with(&options.profile, platform).map(OpenCore::from)
@@ -225,7 +233,7 @@ mod tests {
             profile: profile.path().to_owned(),
             sound: Sound::Real,
         };
-        let _ = open_core(&options, Outage::default());
+        let _ = open_core(&options, Outages::default());
     }
 
     #[test]
@@ -235,7 +243,7 @@ mod tests {
             profile: profile.path().to_owned(),
             sound: Sound::MadeUp,
         };
-        let core = open_core(&options, Outage::default()).unwrap();
+        let core = open_core(&options, Outages::default()).unwrap();
         let (changed, changes) = mpsc::channel();
         let _subscription = core.on_change(move || {
             let _ = changed.send(());

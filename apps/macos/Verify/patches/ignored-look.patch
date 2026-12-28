@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/platform/panel/content.rs
++++ b/apps/turnlilt/src/platform/panel/content.rs
+@@ -442,7 +442,7 @@ impl PanelView {
+     }
+ 
+     pub fn width(&self) -> f64 {
+-        self.reading().width
++        440.0
+     }
+ 
+     /// Solid whenever the user asked macOS for that.

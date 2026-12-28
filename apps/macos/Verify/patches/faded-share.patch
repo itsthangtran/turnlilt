@@ -1,9 +1,9 @@
 --- a/apps/turnlilt/src/platform/panel.rs
 +++ b/apps/turnlilt/src/platform/panel.rs
-@@ -237,7 +237,7 @@
+@@ -242,7 +242,7 @@ impl Inner {
              self.end_drag();
              window.makeFirstResponder(None);
-             // A fade would leave the reply in the first frames that others see.
+             // A fade would leave the caption in the first frames that others see.
 -            if self.presentation.get() == Presentation::HiddenForSharing {
 +            if false {
                  window.setAnimationBehavior(NSWindowAnimationBehavior::None);
