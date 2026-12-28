@@ -21,6 +21,7 @@ fn segment(id: u64, source: Source, frames: std::ops::Range<u64>, text: &str) ->
         text: text.into(),
         language: Language::new("vi"),
         is_final: true,
+        at_pause: false,
     }
 }
 

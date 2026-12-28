@@ -191,6 +191,7 @@ mod tests {
             text: text.into(),
             language: None,
             is_final: true,
+            at_pause: false,
         });
         state.transcript = Some(Arc::new(TranscriptView {
             revision: 1,

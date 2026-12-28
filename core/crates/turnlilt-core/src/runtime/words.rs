@@ -165,6 +165,7 @@ impl Words {
                 text,
                 language,
                 is_final,
+                at_pause,
             } => {
                 let mut inputs = self.inputs.iter_mut();
                 if let Some(input) = inputs.find(|input| input.source == source)
@@ -179,6 +180,7 @@ impl Words {
                         text,
                         language: language.as_deref().and_then(Language::new),
                         is_final,
+                        at_pause,
                     });
                     if is_final {
                         input.open = None;

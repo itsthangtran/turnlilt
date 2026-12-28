@@ -75,6 +75,7 @@ impl Engine {
             text: text.into(),
             language: Some("vi".into()),
             is_final,
+            at_pause: false,
         };
         self.say(generation, event);
         if is_final {
@@ -645,8 +646,33 @@ fn words_after_the_deadline_do_not_count() {
         text: "muộn".into(),
         language: None,
         is_final: true,
+        at_pause: false,
     });
     assert!(words.show(0, 0).expect("a first view").segments.is_empty());
+}
+
+#[test]
+fn a_client_learns_that_the_speaker_had_paused() {
+    for at_pause in [true, false] {
+        let mut words = Words::begin(None, Generation(1), &[(MIC, 48_000)], &[], Box::new(|_| {}));
+        words.hear(SpeechEvent::Opened {
+            source: MIC,
+            segment: 1,
+            start_frame: 0,
+        });
+        words.hear(SpeechEvent::Revised {
+            source: MIC,
+            segment: 1,
+            revision: 1,
+            end_frame: RATE,
+            text: "xong rồi".into(),
+            language: None,
+            is_final: false,
+            at_pause,
+        });
+        let view = words.show(0, 0).expect("a first view");
+        assert_eq!(view.segments[0].at_pause, at_pause);
+    }
 }
 
 #[test]

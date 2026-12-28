@@ -1024,6 +1024,7 @@ impl Input {
             text,
             language,
             is_final: true,
+            at_pause: false,
         });
         self.open = None;
         self.settled = end;
@@ -1076,6 +1077,7 @@ impl Input {
                 text: words.text,
                 language: words.language,
                 is_final: false,
+                at_pause: false,
             });
         }
         Ok(())
@@ -1097,6 +1099,7 @@ impl Input {
             text: text.trim_end().into(),
             language: words.language.clone(),
             is_final: true,
+            at_pause: false,
         });
         self.settled = end;
         link.send(SpeechEvent::Heard {
@@ -1116,6 +1119,7 @@ impl Input {
                 text: open.text.clone(),
                 language: words.language.clone(),
                 is_final: false,
+                at_pause: false,
             });
         }
     }

@@ -11,6 +11,7 @@ fn update(segment: SegmentId, revision: u32, end: u64, text: &str, is_final: boo
         text: text.into(),
         language: Language::new("en"),
         is_final,
+        at_pause: false,
     }
 }
 
@@ -337,4 +338,27 @@ fn a_language_is_a_tag_and_never_words() {
     for other in ["", "e", "english", "EN", "en ", "en-", "vi_VN", "on Friday"] {
         assert_eq!(Language::new(other), None, "{other}");
     }
+}
+
+#[test]
+fn a_text_read_at_a_pause_says_so_until_the_next_one() {
+    let mut transcript = Transcript::default();
+    let id = transcript.open(Source::SystemAudio, 0, 0);
+    let mut show = |update, at_pause| {
+        assert_eq!(
+            transcript.apply(Update { at_pause, ..update }),
+            Applied::Changed
+        );
+        transcript.view()
+    };
+    let before = show(update(id, 1, 10, "ship it", false), false);
+    assert!(!before.segments[0].at_pause);
+    // The same words come again only to say it, and the clients have to see that.
+    let paused = show(update(id, 2, 12, "ship it", false), true);
+    assert!(paused.segments[0].at_pause && paused.revision > before.revision);
+    let on = show(update(id, 3, 20, "ship it on Friday", false), false);
+    assert!(!on.segments[0].at_pause);
+    // Also if the engine breaks its contract: a stored final would come back without it.
+    let settled = show(update(id, 4, 30, "ship it on Friday", true), true);
+    assert!(!settled.segments[0].at_pause);
 }
