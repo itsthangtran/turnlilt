@@ -78,13 +78,14 @@ impl Content {
     }
 
     /// What VoiceOver announces when this takes the place of `old`: a new message that is on the
-    /// screen. Captions change all the time and would
-    /// talk over the call. VoiceOver reads them when the user goes to them.
+    /// screen. Captions change all the time and would talk over the call. VoiceOver reads them when
+    /// the user goes to them.
     pub fn news(&self, old: &Self, on_screen: bool) -> Option<&str> {
         let message = self.spoken();
         (on_screen && !message.is_empty() && message != old.spoken()).then_some(message)
     }
 
+    /// The message, if there is one.
     pub fn spoken(&self) -> &str {
         if self.icon.is_some() {
             &self.context
