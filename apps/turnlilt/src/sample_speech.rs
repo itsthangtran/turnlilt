@@ -11,8 +11,7 @@ use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechGap, Speech
 use crate::sample_translation::LINES;
 
 /// Who speaks from which second of a round, and the sentences. Both can speak at once. The call says
-/// its last two sentences without a pause, so they are one segment, and the last one is too long for
-/// the panel.
+/// its last two sentences without a pause, so they are one segment, and the last one takes many rows.
 const TALK: [(Source, f64, &[&str]); 5] = [
     (Source::SystemAudio, 0.4, &[LINES[0].0]),
     (
@@ -32,9 +31,9 @@ const TALK: [(Source, f64, &[&str]); 5] = [
         &["I can check with her this afternoon."],
     ),
 ];
-/// The talk repeats after this many seconds. The pause at the end is long enough for the last caption
+/// The talk repeats after this many seconds. The pause at the end is long enough for the last captions
 /// to leave the panel.
-const ROUND: f64 = 36.0;
+const ROUND: f64 = 44.0;
 const SECONDS_PER_WORD: f64 = 0.25;
 
 /// Whether the engine is out of order. The sample menu changes it.
@@ -364,7 +363,7 @@ mod tests {
 
     #[test]
     fn a_whole_round_is_heard_word_by_word_and_then_repeats() {
-        let events = hear(37, 0..0);
+        let events = hear(ROUND as u64 + 1, 0..0);
         let mut all: Vec<_> = TALK.iter().map(|line| line.2.join(" ")).collect();
         all.push("Good morning.".into()); // of the second round, cut by the end
         let mut heard = finals(&events);

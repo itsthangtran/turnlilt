@@ -264,13 +264,15 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
         let now = Instant::now();
         let (view, next) = captioner.view(Presentation::Visible, now);
         due = next;
-        let pair = view.caption.and_then(|caption| match caption.vietnamese {
-            Vietnamese::Text(text) => Some((
-                caption.english.as_str().to_owned(),
-                text.as_str().to_owned(),
-            )),
-            _ => None,
-        });
+        let pair = view.sentences[view.live]
+            .last()
+            .and_then(|caption| match &caption.vietnamese {
+                Vietnamese::Text(text) => Some((
+                    caption.english.as_str().to_owned(),
+                    text.as_str().to_owned(),
+                )),
+                _ => None,
+            });
         let last = shown.last_mut().filter(|_| is_shown);
         match (pair, last) {
             (Some(pair), Some(last)) if last.3 == pair.1 => last.1 = now,

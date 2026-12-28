@@ -1,9 +1,8 @@
 //! What the live panel shows.
 
-use std::borrow::Cow;
 use std::fmt;
 
-use turnlilt_core::captions::{Caption, CaptionView};
+use turnlilt_core::captions::CaptionView;
 use turnlilt_core::{CaptionStyle, Opacity, TextSize};
 
 use crate::controls::Icon;
@@ -13,15 +12,18 @@ use crate::meeting_text::{Controls, Panel};
 pub const LISTENING: &str = "Captions appear here when someone in the call speaks.";
 pub const NO_VIETNAMESE: &str = "Vietnamese isn’t available. Captions go on in English.";
 pub const PREPARES: &str = "Getting Vietnamese ready…";
+/// Under a sentence that shows in English meanwhile.
+pub const WAITS: &str = "Waiting for Vietnamese…";
 
-/// A caption, with what the user must know about the recording.
+/// The captions, with what the user must know about the recording.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Content {
     /// A hint, or a message, which is never cut off. Can be empty.
     pub context: String,
     /// Marks `context` as a message.
     pub icon: Option<Icon>,
-    pub caption: Option<Caption>,
+    /// Empty when nothing records.
+    pub captions: CaptionView,
     pub style: CaptionStyle,
     pub controls: Controls,
     /// Whether the microphone records. A static sign, not a level.
@@ -70,7 +72,11 @@ impl Content {
         Self {
             context,
             icon,
-            caption: captions.caption.filter(|_| meeting.keeps_captions),
+            captions: if meeting.keeps_captions {
+                captions
+            } else {
+                CaptionView::default()
+            },
             style,
             controls: meeting.controls,
             microphone,
@@ -149,43 +155,28 @@ pub fn changed(style: CaptionStyle, change: StyleChange) -> CaptionStyle {
     }
 }
 
-/// The text, or "…" and the longest end of it that fits, from the start of a word if possible. The
-/// newest words are the ones to read.
-pub fn keep_end(text: &str, fits: impl Fn(&str) -> bool) -> Cow<'_, str> {
-    if fits(text) {
-        return Cow::Borrowed(text);
-    }
-    let shortened = |start: usize| format!("…{}", &text[start..]);
-    let longest = |starts: &[usize]| {
-        let first = starts.partition_point(|start| !fits(&shortened(*start)));
-        starts.get(first).copied()
-    };
-    let words = text.match_indices(char::is_whitespace);
-    let words: Vec<_> = words.map(|(space, found)| space + found.len()).collect();
-    let words: Vec<_> = words.into_iter().filter(|it| *it < text.len()).collect();
-    let start = longest(&words).or_else(|| {
-        // One word that is too long for the panel.
-        let letters: Vec<_> = text.char_indices().map(|(at, _)| at).collect();
-        longest(&letters)
-    });
-    Cow::Owned(shortened(start.unwrap_or(text.len())))
-}
-
 #[cfg(test)]
 mod tests {
-    use turnlilt_core::captions::Vietnamese;
+    use std::sync::Arc;
+
+    use turnlilt_core::captions::{Caption, CaptionId, Vietnamese};
+    use turnlilt_core::transcript::SegmentId;
 
     use super::*;
 
     fn shown() -> CaptionView {
         CaptionView {
-            caption: Some(Caption {
+            sentences: vec![Arc::new(Caption {
+                id: CaptionId {
+                    segment: SegmentId(1),
+                    sentence: 0,
+                },
                 english: "One.".into(),
                 vietnamese: Vietnamese::Text("Một.".into()),
-            }),
-            says_unavailable: false,
-            prepares: false,
+            })],
+            live: 0..1,
             begun: true,
+            ..CaptionView::default()
         }
     }
 
@@ -195,18 +186,6 @@ mod tests {
             microphone: true,
             ..Panel::default()
         }
-    }
-
-    #[test]
-    fn a_long_text_keeps_its_end_from_the_start_of_a_word() {
-        let at_most = |limit: usize| move |text: &str| text.chars().count() <= limit;
-        assert_eq!(keep_end("one two", at_most(7)), "one two");
-        assert_eq!(keep_end("one two three", at_most(12)), "…two three");
-        assert_eq!(keep_end("one two three", at_most(8)), "…three");
-        assert_eq!(keep_end("ngân sách được duyệt", at_most(11)), "…được duyệt");
-        assert_eq!(keep_end("orders-v2-rollback", at_most(9)), "…rollback");
-        assert_eq!(keep_end("one two three ", at_most(8)), "…three ");
-        assert_eq!(keep_end("anything", |_| false), "…");
     }
 
     #[test]
@@ -241,13 +220,13 @@ mod tests {
         };
         let told = content(unavailable(), recording());
         assert_eq!(told.spoken(), NO_VIETNAMESE);
-        assert!(told.caption.is_some() && !told.microphone);
+        assert!(told.captions.live == (0..1) && !told.microphone);
         let quiet = content(shown(), recording());
         assert_eq!(told.news(&quiet, true), Some(NO_VIETNAMESE));
         assert_eq!(told.news(&quiet, false), None, "nobody sees it");
         assert_eq!(quiet.news(&told, true), None);
         let next = CaptionView {
-            caption: None,
+            live: 0..0,
             ..unavailable()
         };
         let next = content(next, recording());
@@ -266,7 +245,10 @@ mod tests {
             keeps_captions: false,
             ..recording()
         };
-        assert_eq!(content(unavailable(), saving).caption, None);
+        assert_eq!(
+            content(unavailable(), saving).captions,
+            CaptionView::default()
+        );
     }
 
     #[test]

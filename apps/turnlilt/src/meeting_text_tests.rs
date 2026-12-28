@@ -4,7 +4,9 @@ use turnlilt_core::session::{
 };
 
 use super::*;
-use turnlilt_core::captions::{Caption, CaptionView, Vietnamese};
+use std::sync::Arc;
+use turnlilt_core::captions::{Caption, CaptionId, CaptionView, Vietnamese};
+use turnlilt_core::transcript::SegmentId;
 
 use crate::panel_content::Content;
 
@@ -1077,15 +1079,21 @@ fn no_debug_output_names_a_meeting() {
     let menu = menu(&state, false, now());
     let question = switch_question("Weekly Sync", "Design Review");
     let view = CaptionView {
-        caption: Some(Caption {
+        sentences: vec![Arc::new(Caption {
+            id: CaptionId {
+                segment: SegmentId(1),
+                sentence: 0,
+            },
             english: "Weekly Sync".into(),
             vietnamese: Vietnamese::Text("Design Review".into()),
-        }),
+        })],
+        live: 0..1,
+        speaking: "Weekly Sync".into(),
         ..CaptionView::default()
     };
     let shown = panel(&recording_for(60));
     let caption = Content::new(view.clone(), Default::default(), shown);
-    assert!(caption.caption.is_some());
+    assert!(!caption.captions.live.is_empty());
     let content = Content::new(view.clone(), Default::default(), panel(&state));
     assert!(menu.problem.as_ref().unwrap().contains("Design Review"));
     let printed = format!(

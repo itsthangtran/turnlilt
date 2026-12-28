@@ -2,6 +2,7 @@
 //! the user and macOS do. The core decides what is stored and what may be on the screen.
 
 pub mod app;
+pub mod caption_scroll;
 pub mod captioner;
 pub mod capture;
 pub mod controls;
