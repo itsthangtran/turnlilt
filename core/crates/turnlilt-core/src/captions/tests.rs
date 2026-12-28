@@ -491,12 +491,25 @@ fn without_vietnamese_english_moves_up_at_once() {
     let view = rig.view();
     assert!(!view.says_unavailable && !view.translates);
 
-    // Turned on again, all of the meeting is translated.
+    // Turned on again, the sentence on the screen and the later ones are translated.
     rig.captions.set_vietnamese(true);
     rig.captions.set_preparing();
     let request = rig.follow().unwrap();
     assert_eq!(request.text.as_str(), "Two.");
-    assert_eq!(rig.answer(&request).unwrap().text.as_str(), "One.");
+    assert_eq!(rig.answer(&request), None, "nobody wanted the older one");
+    rig.captions.set_unavailable();
+    assert_eq!(rig.hear(TranslationEvent::Ready), None, "also not later");
+    assert_eq!(rig.shows(), "[One.!] | vi Two. | ~Three");
+    rig.finish(3, "Three.");
+    rig.translate(3, "Ba.");
+
+    // After a pause no sentence is on the screen.
+    rig.captions.set_vietnamese(false);
+    rig.say(Source::SystemAudio, 4, "Four.", true);
+    rig.run(20_000);
+    rig.captions.set_vietnamese(true);
+    assert_eq!(rig.follow(), None);
+    assert_eq!(rig.finish(5, "Five.").text.as_str(), "Five.");
 }
 
 /// Hours of a call. The first sentences go, and nothing else changes.

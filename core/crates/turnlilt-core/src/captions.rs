@@ -98,7 +98,7 @@ enum Translation {
     Open,
     Asked,
     Done,
-    /// None came.
+    /// None came, or nobody wants one any more.
     Missing,
 }
 
@@ -202,7 +202,19 @@ impl Captions {
             return;
         }
         self.wants_vietnamese = wanted;
-        if !wanted {
+        if wanted {
+            // The user did not want what was said before the sentence on the screen. To translate all of a
+            // long meeting at once would also heat the Mac for minutes.
+            let start = self.reached.saturating_sub(1).max(self.cleared);
+            let start = start.min(self.lines.len());
+            for line in &mut self.lines[..start] {
+                if line.translation != Translation::Done {
+                    line.tries = MOST_TRIES;
+                    line.context = Vec::new();
+                    line.set(Translation::Missing, Vietnamese::None);
+                }
+            }
+        } else {
             // The client releases the translator, so no answer comes.
             self.asked = None;
             let asked = |line: &&mut Line| line.translation == Translation::Asked;
