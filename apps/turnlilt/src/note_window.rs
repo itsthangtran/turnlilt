@@ -41,7 +41,7 @@ use crate::note::{
     self, Clock, Content, Header, Part, Row, SpeechState, epoch_ms, gap_text, speaker,
     unmarked_text,
 };
-use turnlilt_core::{CoreError, State};
+use turnlilt_core::{CoreError, State, UserText};
 
 pub const SIZE: (f32, f32) = (760.0, 640.0);
 pub const MIN_SIZE: (f32, f32) = (480.0, 400.0);
@@ -411,7 +411,11 @@ fn line(row_: &Row, clock: &Clock, colors: &Colors) -> El {
                     .font(SPEAKER)
                     .color(colors.base.text_primary),
             ),
-        Content::Speech { text: words, state } => speech(words.as_str(), *state, colors),
+        Content::Speech {
+            settled,
+            text,
+            state,
+        } => speech(settled.as_ref(), text, *state, colors),
         Content::Gap(gap) => missing(gap_text(gap, clock), colors),
         Content::Unmarked(gaps) if gaps.warns => missing(unmarked_text(gaps), colors),
         Content::Unmarked(gaps) => row().w_full().pt(10.0).pl(TIMES + 12.0).child(
@@ -430,8 +434,19 @@ fn margin_text(words: String, colors: &Colors) -> El {
         .child(text(words).font(TIME).color(colors.base.text_tertiary))
 }
 
-fn speech(words: &str, state: SpeechState, colors: &Colors) -> El {
-    let settled = state == SpeechState::Settled;
+fn speech(before: Option<&UserText>, words: &UserText, state: SpeechState, colors: &Colors) -> El {
+    let settled = colors.base.text_primary;
+    let color = match state {
+        SpeechState::Settled => settled,
+        SpeechState::Open | SpeechState::Unconfirmed => colors.base.text_secondary,
+    };
+    let words_in = |words: &UserText, color| {
+        text(words.as_str())
+            .font(SPEECH)
+            .color(color)
+            .wrap()
+            .selectable(true)
+    };
     let bubble = col()
         .px(12.0)
         .py(8.0)
@@ -439,17 +454,8 @@ fn speech(words: &str, state: SpeechState, colors: &Colors) -> El {
         .radius(12.0)
         .fill(colors.subtle)
         .shrink()
-        .child(
-            text(words)
-                .font(SPEECH)
-                .color(if settled {
-                    colors.base.text_primary
-                } else {
-                    colors.base.text_secondary
-                })
-                .wrap()
-                .selectable(true),
-        )
+        .children(before.map(|before| words_in(before, settled)))
+        .child(words_in(words, color))
         .children((state == SpeechState::Unconfirmed).then(|| {
             text("Not confirmed")
                 .font(HELP)
@@ -457,7 +463,7 @@ fn speech(words: &str, state: SpeechState, colors: &Colors) -> El {
         }));
     let line = row().w_full().pl(TIMES + 12.0).pb(6.0).child(bubble);
     // Words that still change may grow or vanish, so the reading position never holds on to them.
-    if state == SpeechState::Open {
+    if state == SpeechState::Open && before.is_none() {
         line.no_scroll_anchor()
     } else {
         line

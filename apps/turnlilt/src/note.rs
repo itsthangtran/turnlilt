@@ -109,6 +109,8 @@ pub enum Content {
         at: Duration,
     },
     Speech {
+        /// What the speaker said just before, if the words after it are not settled yet.
+        settled: Option<UserText>,
         text: UserText,
         state: SpeechState,
     },
@@ -298,17 +300,17 @@ fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> Unmarked {
     }
     let mut segments = part.transcript.segments.iter().peekable();
     let (marks, unmarked) = marks(&part.transcript.gaps);
-    let mut speaker = None;
+    let mut speeches = Speeches::default();
     let is_end = |mark: &&Mark| mark.gap.reason == GapReason::Incomplete;
     for mark in marks.iter().filter(|mark| !is_end(mark)) {
         while let Some(segment) = segments.next_if(|it| it.start_ns < mark.gap.start_ns) {
-            speech(index, part, segment, &mut speaker, rows);
+            speeches.add(index, part, segment, rows);
         }
         rows.push(gap_row(index, part, mark));
-        speaker = None;
+        speeches.speaker = None;
     }
     for segment in segments {
-        speech(index, part, segment, &mut speaker, rows);
+        speeches.add(index, part, segment, rows);
     }
     if let Some(first) = marks.iter().find(is_end) {
         rows.push(gap_row(index, part, first));
@@ -316,34 +318,77 @@ fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> Unmarked {
     unmarked
 }
 
-fn speech(
-    index: usize,
-    part: &Part,
-    segment: &Segment,
-    speaker: &mut Option<Source>,
-    rows: &mut Vec<Row>,
-) {
-    let id = segment.id.0;
-    if speaker.replace(segment.source) != Some(segment.source) {
+/// What one speaker says without a pause, in one row. The speech engine ends a segment after each
+/// sentence, and the next one then begins on the same frame.
+#[derive(Clone, Copy)]
+struct Passage {
+    row: usize,
+    start_ns: i64,
+    end_frame: u64,
+}
+
+/// A longer passage is hard to read, so the next sentence gets a new row.
+const LONGEST_PASSAGE_NS: i64 = 15_000_000_000;
+
+#[derive(Default)]
+struct Speeches {
+    /// Who spoke last.
+    speaker: Option<Source>,
+    /// The last passage of each source, in the order of [`Source::ALL`].
+    passages: [Option<Passage>; 2],
+}
+
+impl Speeches {
+    fn add(&mut self, index: usize, part: &Part, segment: &Segment, rows: &mut Vec<Row>) {
+        let state = match (segment.is_final, part.ended) {
+            (true, _) => SpeechState::Settled,
+            (false, false) => SpeechState::Open,
+            (false, true) => SpeechState::Unconfirmed,
+        };
+        // Also when the other side said something in between, so that no sentence is torn apart.
+        let passage = &mut self.passages[segment.source as usize];
+        if let Some(passage) = passage
+            && passage.end_frame == segment.start_frame
+            && segment.start_ns - passage.start_ns < LONGEST_PASSAGE_NS
+            && let Content::Speech {
+                settled,
+                text,
+                state: before @ SpeechState::Settled,
+            } = &mut rows[passage.row].content
+        {
+            passage.end_frame = segment.end_frame;
+            if state == SpeechState::Settled {
+                *text = format!("{} {}", text.as_str(), segment.text.as_str()).into();
+            } else {
+                *settled = Some(std::mem::replace(text, segment.text.clone()));
+                *before = state;
+            }
+            return;
+        }
+        let id = segment.id.0;
+        if self.speaker.replace(segment.source) != Some(segment.source) {
+            rows.push(Row {
+                key: format!("speaker-{index}-{id}"),
+                content: Content::Speaker {
+                    source: segment.source,
+                    at: from_start(segment.start_ns),
+                },
+            });
+        }
+        *passage = Some(Passage {
+            row: rows.len(),
+            start_ns: segment.start_ns,
+            end_frame: segment.end_frame,
+        });
         rows.push(Row {
-            key: format!("speaker-{index}-{id}"),
-            content: Content::Speaker {
-                source: segment.source,
-                at: from_start(segment.start_ns),
+            key: format!("speech-{index}-{id}"),
+            content: Content::Speech {
+                settled: None,
+                text: segment.text.clone(),
+                state,
             },
         });
     }
-    rows.push(Row {
-        key: format!("speech-{index}-{id}"),
-        content: Content::Speech {
-            text: segment.text.clone(),
-            state: match (segment.is_final, part.ended) {
-                (true, _) => SpeechState::Settled,
-                (false, false) => SpeechState::Open,
-                (false, true) => SpeechState::Unconfirmed,
-            },
-        },
-    });
 }
 
 fn gap_row(index: usize, part: &Part, mark: &Mark) -> Row {

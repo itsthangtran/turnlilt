@@ -26,7 +26,14 @@ fn of(transcript: &TranscriptView, ended: bool) -> Vec<Row> {
 fn read(rows: &[Row]) -> Vec<String> {
     let line = |row: &Row| match &row.content {
         Content::Speaker { source, at } => format!("{} {}", clock(*at), speaker(*source)),
-        Content::Speech { text, state } => format!("{state:?}: {}", text.as_str()),
+        Content::Speech {
+            settled,
+            text,
+            state,
+        } => {
+            let before = settled.as_ref().map(|it| format!("[{}] ", it.as_str()));
+            format!("{state:?}: {}{}", before.unwrap_or_default(), text.as_str())
+        }
         Content::Gap(gap) => gap_text(gap, &UTC),
         Content::Unmarked(gaps) => unmarked_text(gaps),
     };
@@ -56,6 +63,42 @@ fn the_two_sources_are_told_apart_and_follow_the_time() {
     assert_eq!(read(&of(&transcript, false)), expected);
     let ended = read(&of(&transcript, true));
     assert_eq!(ended.last().unwrap(), "Unconfirmed: And");
+}
+
+/// The segments are cut after each sentence, but the speaker did not stop.
+#[test]
+fn sentences_without_a_pause_are_one_passage() {
+    let after = |id, source, at, words| {
+        let mut segment = said(id, source, at, words);
+        segment.end_frame = segment.start_frame + 5 * 48_000;
+        segment
+    };
+    let mut segments = vec![
+        after(1, OTHERS, 0, "One."),
+        after(2, MIC, 3, "Yes."),
+        after(3, OTHERS, 5, "Two."),
+        saying(4, OTHERS, 10, "And"),
+    ];
+    let expected = [
+        "0:00 Others",
+        "Open: [One. Two.] And",
+        "0:03 You",
+        "Settled: Yes.",
+    ];
+    let open = of(&view(1, segments.clone(), Vec::new()), false);
+    assert_eq!(read(&open), expected);
+    segments[3] = after(4, OTHERS, 10, "And three.");
+    let settled = of(&view(2, segments.clone(), Vec::new()), false);
+    assert_eq!(read(&settled)[1], "Settled: One. Two. And three.");
+    assert_eq!(open[1].key, settled[1].key);
+    // After 15 seconds a new row begins, and after a pause too.
+    segments.push(after(5, OTHERS, 15, "Four."));
+    segments.push(after(6, OTHERS, 21, "Five."));
+    let rows = read(&of(&view(3, segments, Vec::new()), true));
+    assert_eq!(
+        rows[4..],
+        ["0:15 Others", "Settled: Four.", "Settled: Five."]
+    );
 }
 
 #[test]

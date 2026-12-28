@@ -39,7 +39,7 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 
 **Captions.** One panel shows the call from top to bottom: the sentence before in dimmed Vietnamese, the sentence to read now in large Vietnamese, and the English that is being said, small. Technical terms and names stay in English.
 
-- Caption the call only, not the participant's microphone. The note keeps both.
+- Caption the call only, not the participant's microphone. The note keeps both. There, what one side says without a pause stays one passage of up to about 15 seconds, although each sentence is stored on its own.
 - English follows the speaker and shows its newest two rows. Vietnamese starts when the sentence is finished. While it is being written it only grows.
 - A sentence is finished when more words follow it, or at a pause. Sentences of up to three words join the next one. Without punctuation, the text up to the next pause counts as one sentence.
 - The translation may be prepared at the first moment of a pause. Nothing of it shows, is read out or is stored before the sentence is finished with the same words.
