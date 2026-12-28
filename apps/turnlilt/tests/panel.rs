@@ -27,15 +27,17 @@ use rune::QuitResponse;
 use turnlilt_app::app::{self, Command, Ui};
 use turnlilt_app::controls::Icon;
 use turnlilt_app::launch::LaunchOptions;
-use turnlilt_app::meeting_text::{Controls, Glyph, Menu, Speech};
+use turnlilt_app::meeting_text::{Controls, Glyph, Menu, Panel, Speech};
 use turnlilt_app::panel_content::{Content, LISTENING, PREPARES, SIZES, StyleChange, WAITS};
 use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem, Timer};
 use turnlilt_app::sample_translation::LINES;
-use turnlilt_core::captions::{Caption, CaptionId, CaptionView, Vietnamese};
-use turnlilt_core::transcript::SegmentId;
+use turnlilt_core::caption::TranslationEvent;
+use turnlilt_core::captions::{Caption, CaptionId, CaptionView, Captions, Vietnamese};
+use turnlilt_core::session::{Generation, Source};
+use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 20] = [
+const TESTS: [(&str, fn()); 21] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -47,6 +49,10 @@ const TESTS: [(&str, fn()); 20] = [
     (
         "the_panel_keeps_room_for_the_translation_and_has_a_limit",
         the_panel_keeps_room_for_the_translation_and_has_a_limit,
+    ),
+    (
+        "a_translation_is_written_in_its_place_word_by_word",
+        a_translation_is_written_in_its_place_word_by_word,
     ),
     (
         "scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile",
@@ -469,6 +475,90 @@ fn the_panel_keeps_room_for_the_translation_and_has_a_limit() {
     let stage = stage_of(&fields[0]);
     let clip = stage_of(&fields[1]).frame();
     assert_eq!(clip.origin.y + clip.size.height, stage.bounds().size.height);
+}
+
+/// The order of a real sentence: English while it is said, then the Vietnamese as it is written, and
+/// its end. All of it comes through the rules in the core.
+fn a_translation_is_written_in_its_place_word_by_word() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    let (mut captions, now) = (Captions::default(), Instant::now());
+    captions.set_vietnamese(true);
+    let mut segments = Vec::new();
+    let mut say = |captions: &mut Captions, id: u64, text: &str, is_final| {
+        segments.retain(|it: &Segment| it.id != SegmentId(id));
+        segments.push(Segment {
+            id: SegmentId(id),
+            source: Source::SystemAudio,
+            revision: 1 + u32::from(is_final),
+            start_frame: id,
+            end_frame: id + 1,
+            start_ns: 0,
+            end_ns: 1,
+            text: text.into(),
+            language: None,
+            is_final,
+        });
+        let transcript = TranscriptView {
+            segments: segments.clone(),
+            ..TranscriptView::default()
+        };
+        captions.follow(Generation(1), Some(&transcript), now);
+        captions.next_request().map(|request| request.line)
+    };
+    let show = |captions: &mut Captions| {
+        let view = captions.view(true, now).0;
+        panel.show(Content::new(
+            view,
+            CaptionStyle::default(),
+            Panel {
+                keeps_captions: true,
+                microphone: true,
+                ..Panel::default()
+            },
+        ));
+        on_screen(&panel)
+    };
+    let text = LINES[1].1.into();
+    let line = say(&mut captions, 1, LINES[1].0, true).unwrap();
+    captions.hear(TranslationEvent::Translated { line, text }, now);
+    let (english, vietnamese) = LINES[2];
+    say(&mut captions, 2, &english[..60], false);
+    show(&mut captions);
+    picture(&panel, "order-1-said");
+    let line = say(&mut captions, 2, english, true).unwrap();
+    assert_eq!(
+        show(&mut captions)[0].0,
+        LINES[1].1,
+        "still the one to read"
+    );
+    picture(&panel, "order-2-finished");
+    let mut before = None;
+    let ends = vietnamese.match_indices(' ').map(|(at, _)| at);
+    for (number, end) in ends.enumerate() {
+        let text = vietnamese[..end].into();
+        captions.hear(TranslationEvent::Partial { line, text }, now);
+        let shown = show(&mut captions);
+        assert_eq!(shown[1].0, vietnamese[..end]);
+        let places = (shown[0].clone(), shown[1].1, panel.height());
+        assert_eq!(
+            *before.get_or_insert(places.clone()),
+            places,
+            "it stands still"
+        );
+        if number == 5 || number == 20 {
+            picture(&panel, &format!("order-3-part-{number:02}"));
+        }
+    }
+    let text = vietnamese.into();
+    captions.hear(TranslationEvent::Translated { line, text }, now);
+    let shown = show(&mut captions);
+    assert_eq!(shown[1].0, vietnamese);
+    assert_eq!(
+        (shown[0].clone(), shown[1].1, panel.height()),
+        before.unwrap()
+    );
+    picture(&panel, "order-4-end");
 }
 
 fn stage_of(field: &NSTextField) -> Retained<NSView> {

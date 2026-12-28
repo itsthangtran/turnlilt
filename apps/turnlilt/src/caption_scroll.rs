@@ -1,13 +1,16 @@
 //! Which sentences of the meeting are on the screen while the user reads back, and where. Nothing
 //! here draws or measures. The panel tells how high each sentence is.
 //!
-//! The position hangs on one sentence that the user can see, not on a distance from the start or the
-//! end. So nothing on the screen moves when a sentence comes, or when one above gets its Vietnamese,
-//! and only the sentences near the screen are ever measured.
+//! The position hangs on the topmost sentence that the user can see, not on a distance from the start
+//! or the end. So that one stays where it is, whatever comes or grows above and below it. Only the
+//! sentences near the screen are ever measured.
 
 use std::sync::Arc;
 
 use turnlilt_core::captions::{Caption, CaptionId};
+
+/// The space below each sentence, which is part of its height.
+pub const GAP: f64 = 16.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scroll {
@@ -75,10 +78,10 @@ impl Scroll {
             self.top += room - bottom;
             self.find_first(sentences.len(), room, heights);
         }
-        // A sentence that starts on the screen, so that one cut off above can still grow upward.
-        let height = heights(self.index);
-        if self.top < 0.0 && self.top + height < room && self.index + 1 < sentences.len() {
-            self.top += height;
+        // Of the first one only the space below it can be left.
+        let bottom_of_first = self.top + heights(self.index);
+        if bottom_of_first <= GAP && self.index + 1 < sentences.len() {
+            self.top = bottom_of_first;
             self.index += 1;
         }
         self.anchor = sentences[self.index].id;
@@ -216,12 +219,16 @@ mod tests {
         scroll.scroll(&all, 130.0, ROOM, &mut heights);
         let rows = scroll.rows(10, ROOM, &mut heights);
         assert_eq!(rows, [(4, -10.0), (5, 30.0), (6, 70.0)]);
-        // Two new ones, and the ones above and at the upper edge get higher.
+        // Two new ones, and one above gets higher.
         all.extend(sentences(10..12));
         scroll.follow(&all);
-        let mut heights = |index| if index < 5 { 55.0 } else { 40.0 };
+        let mut heights = |index| if index < 4 { 55.0 } else { 40.0 };
         let rows = scroll.rows(12, ROOM, &mut heights);
-        assert_eq!(rows, [(4, -25.0), (5, 30.0), (6, 70.0)]);
+        assert_eq!(rows, [(4, -10.0), (5, 30.0), (6, 70.0)]);
+        // The topmost one itself gets higher and moves only what is below it.
+        let mut heights = |index| if index == 4 { 60.0 } else { 40.0 };
+        let rows = scroll.rows(12, ROOM, &mut heights);
+        assert_eq!(rows, [(4, -10.0), (5, 50.0), (6, 90.0)]);
         assert_eq!(scroll.unseen(12), 2);
         // The oldest ones went.
         let left = &all[3..];
@@ -233,6 +240,20 @@ mod tests {
         // Scrolling down to one of the new ones.
         scroll.scroll(left, -170.0, ROOM, &mut heights);
         assert_eq!(scroll.unseen(9), 1);
+    }
+
+    /// The reader sees nothing of the first one any more, so the second one is the one that stays.
+    #[test]
+    fn a_sentence_that_just_left_moves_nothing_when_it_grows() {
+        let all = sentences(0..10);
+        let mut heights = |_| 40.0;
+        let mut scroll = Scroll::at_end(&all, ROOM, &mut heights).unwrap();
+        scroll.scroll(&all, 110.0, ROOM, &mut heights);
+        let rows = scroll.rows(10, ROOM, &mut heights);
+        assert_eq!(rows, [(4, -30.0), (5, 10.0), (6, 50.0), (7, 90.0)]);
+        let mut heights = |index| if index == 4 { 70.0 } else { 40.0 };
+        let rows = scroll.rows(10, ROOM, &mut heights);
+        assert_eq!(rows, [(4, -60.0), (5, 10.0), (6, 50.0), (7, 90.0)]);
     }
 
     #[test]

@@ -30,7 +30,7 @@ use objc2_quartz_core::{CAMediaTimingFunction, kCAMediaTimingFunctionEaseOut};
 use turnlilt_core::captions::{Caption, CaptionId, Vietnamese};
 
 use crate::app::Command;
-use crate::caption_scroll::{Scroll, back_title, total};
+use crate::caption_scroll::{GAP, Scroll, back_title, total};
 use crate::controls::Icon;
 use crate::meeting_text::Controls;
 use crate::panel_content::{Content, StyleChange, WAITS, larger, percent, smaller};
@@ -45,8 +45,6 @@ const CAPTION_GAP: f64 = 8.0;
 const LANGUAGE_GAP: f64 = 4.0;
 /// Between two sentences of the live view.
 const SENTENCE_GAP: f64 = 10.0;
-/// Between two sentences with both languages.
-const ENTRY_GAP: f64 = 16.0;
 /// What is being said shows only its newest rows.
 const SPOKEN_ROWS: f64 = 2.0;
 /// The captions are never higher than so many rows of Vietnamese.
@@ -962,7 +960,7 @@ impl PanelView {
         } else {
             0.0
         };
-        main + small + ENTRY_GAP
+        main + small + GAP
     }
 
     // Reading back
