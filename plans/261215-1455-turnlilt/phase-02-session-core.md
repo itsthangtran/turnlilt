@@ -39,6 +39,7 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 | C | Caption panel, one sentence at a time: hold, clear, two rows, size, opacity, Show Vietnamese | UX-28 and UX-29 on the signed app with sample speech, including fullscreen, sharing, Hide and VoiceOver |
 | D | Shortcut, input and sentence in the same panel | UX-30. Starts after the owner's own try and a rule for thoughts without a subject |
 
+- **State on 2026-12-28:** A, B and C are built. C works in real meetings with the translator of B. The journeys of the panel passed on a signed app in a macOS guest with sample speech. Open: the owner's trial with real calls, and part D.
 - **Limits, fixed before measuring:** Vietnamese within 2.0 s after the end of the sentence for 95% of sentences, with speech from both sides and the app's other work running. Speech finals and saving no slower than their M1 limits. If memory pressure turns yellow with nothing else open, stop and decide again.
 - **Reached on 2026-12-28: 89%. The limit of 95% is not met and stays.** The owner decides after using it. 114 sentences of fluent synthetic speech with a second speaker went through the real core, speech engine, translator and captions, without a window: `experiments/s04-captions/make-call.mjs` and the example `caption_times` of the app. Times are from the spoken end of a sentence to its published Vietnamese, one run each.
 
@@ -48,6 +49,8 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
   | **0.5 s** | 1.51 / 2.78 / 6.41 s | **89%** | 1 |
 
   The missing one had joined the sentence before it when a wrong word linked the two. No sentence showed for less than 1 s. Of the late ones, many are sentences that the engine writes with a comma at the end or that a segment cuts in two.
+
+  The first load of a new build took 45 to 47 s, the next 8 to 9 s and a warm one 2 s. The app therefore loads the model once after its launch and gives it back.
 
   The rule was chosen before that, by running each rule over the recorded texts of the engine with the times of the real translator:
 

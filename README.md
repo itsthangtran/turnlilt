@@ -2,7 +2,25 @@
 
 Turnlilt is a proposed macOS meeting prompter for people working in English as a second language. It follows a conversation and suggests a response the participant can say aloud. The transcript supports evidence and review, not the main live interface.
 
-**Status:** The app records a meeting and turns it into text on this Mac. The note shows the transcript while people speak and after a restart. The live panel shows what others in the call say as English captions. Vietnamese under them works only in the sample meeting so far, and there are no suggestions yet. Recording real people has not been tested. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer.
+**Status:** The app records a meeting and turns it into text on this Mac. The note shows the transcript while people speak and after a restart. The live panel shows what others in the call say as English captions with Vietnamese under each sentence, translated on this Mac. There are no suggestions yet. Everything was tried with synthetic voices only: real people, real calls and real microphones are untested. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer.
+
+## Your first start
+
+This is the short way for a Mac on which you want to use Turnlilt. [Build the menu app](#build-the-menu-app) lists what it needs. The caption model takes 5.2 GB of disk space, and its first download takes a while.
+
+1. **Build with your certificate.** macOS then remembers your answers about the microphone and system audio after the next build. `security find-identity -v -p codesigning` lists your identities. The long code in a line is the SHA-1.
+
+   ```sh
+   TURNLILT_SIGN_IDENTITY=<certificate SHA-1> apps/turnlilt/scripts/build.sh
+   open apps/turnlilt/.build/Turnlilt.app
+   ```
+
+2. **Wait a minute before your first meeting.** After the launch, Turnlilt loads the translator once in the background and gives its memory back. The first time after each build this took 45 seconds on an M1 Max, because macOS checks and prepares the new files. Later it takes 2 to 9 seconds. You can start a meeting earlier. English captions come at once, and the panel says “Getting Vietnamese ready…” until Vietnamese works.
+3. **Choose Turnlilt > Start Meeting** in the menu bar, and allow the microphone and system audio when macOS asks. Tell the others in the call that you record.
+4. **Read the panel.** Vietnamese comes about 1.5 seconds after the end of a sentence, and in about one of ten sentences after more than 2 seconds. A sentence can change once when the speech engine corrects it.
+5. **Choose Stop Meeting.** The translator gives back its memory, about 6 GB during a meeting. **Open Note** shows the transcript. It keeps no Vietnamese.
+
+If the panel says “Vietnamese isn’t available”, the build has no caption model. Run `node scripts/fetch-models.mjs caption` and build again. Recording and English captions work without it.
 
 ## Build the menu app
 

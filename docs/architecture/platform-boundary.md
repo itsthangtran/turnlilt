@@ -21,7 +21,7 @@ Below, “native app” means that app and its adapters. The core depends on no 
 
 Hand-written `unsafe` is allowed only in `apps/turnlilt/src/platform` and `apps/macos/capture`, each time with its reason.
 
-Keep one Cargo workspace and lockfile at the repository root. The core and its speech crate are the only shared crates. The capture adapter belongs to the Mac application. The core depends on no bindings, GUI toolkits, native clients or platform implementations, even transitively. Native adapters implement operations defined by the core. A future client in another language goes through bindings and gets the same admission, authorization and ordering rules. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
+Keep one Cargo workspace and lockfile at the repository root. The core and its speech and caption crates are the only shared crates. The capture adapter belongs to the Mac application. The core depends on no bindings, GUI toolkits, native clients or platform implementations, even transitively. Native adapters implement operations defined by the core. A future client in another language goes through bindings and gets the same admission, authorization and ordering rules. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
 
 ## Application lifetime
 

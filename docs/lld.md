@@ -77,6 +77,27 @@ Opening the menu offers a meeting and loads the engine. Closing it without a Sta
 
 Every end that lost something shows a warning until the user dismisses it. If a note is left, it names each source with missing audio. If words are missing, the same line says what became of the audio: kept, kept for one source only, not kept, not found or deleted. The newest note can be opened after a restart.
 
+### Showing captions
+
+The core decides which caption shows, for how long and what is translated next. It publishes no caption itself: the app follows the published transcript, asks the translator and draws the answer. So nothing here can hold up sound, speech or saving.
+
+| Step | Where | Rule |
+| --- | --- | --- |
+| Text of the call | `turnlilt-speech` | A new text of the open segment about every half second. The microphone gets no captions. |
+| Sentences | `turnlilt_core::captions` | A sentence is finished once more words follow it, or with the final text of its segment. Each has its own ID: session, source, segment and a number. A sentence that the final text changes gets a new number, so an answer never lands under other words. |
+| Requests | `turnlilt_core::captions` | One at a time, with up to three sentences before it as context. When more than two wait, the oldest are left out. |
+| Translation | `turnlilt-caption` | On its own thread, in a helper process. Exactly one answer for each request, unless the meeting stops. |
+| What shows | `turnlilt_core::captions` | The [caption rules](product-design.md#captions-and-your-own-words). The clock is given by the app, so tests use made-up times. |
+| Model in memory | `Captioner` in `apps/turnlilt` | Loaded from Start to the end of Stop while Show Vietnamese is on. Also loaded once after the launch and given back at once, because macOS needs most of a minute for the first load of a new build. A meeting that starts meanwhile takes that load over. |
+
+| Translator | Panel |
+| --- | --- |
+| Loading | English captions and “Getting Vietnamese ready…” |
+| Ready | English and Vietnamese |
+| Not working | “Vietnamese isn’t available. Captions go on in English.” for 10 seconds, once for each meeting, counted from when the panel is on the screen. Each start of a meeting tries again. |
+
+Translations are never stored. Texts of the call never appear in debug output or logs.
+
 ### Ordering live decisions
 
 Use arrival order to determine what was knowable and meeting offsets to place evidence. Never expose a future revision during replay. A request captures the [current opportunity](conversation-intelligence.md#state-owned-by-the-session). A new answer or correction changes the issue version even within the same topic. Reject a result from an obsolete version even if cancellation loses the race. Do not increment the session generation for unrelated speech.
