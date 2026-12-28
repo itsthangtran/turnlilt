@@ -37,6 +37,7 @@ impl Engine for Loud {
         Ok(Words {
             text: format!("{tenths} tenths").into(),
             language: Some("en".into()),
+            times: Vec::new(),
         })
     }
 

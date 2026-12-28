@@ -1,10 +1,9 @@
 //! What the call said in this meeting, sentence by sentence, with its Vietnamese, and which of it the
 //! live view shows.
 //!
-//! The speech engine closes a segment only at a pause, which can take many seconds, so a sentence
-//! counts as finished before that, once more words follow it. A full stop alone means nothing,
-//! because the engine ends every text with one. The final text of the segment settles the rest and
-//! can correct what came before.
+//! A segment can stay open until a pause, which can take many seconds, so a sentence counts as finished
+//! before that, once more words follow it. A full stop alone means nothing, because the engine ends
+//! every text with one. The final text of the segment settles the rest and can correct what came before.
 //!
 //! [`Captions`] has no clock and does no I/O. The client gives it the transcript, what the
 //! translator says and the time, and shows what [`Captions::view`] answers. English and Vietnamese
@@ -24,7 +23,8 @@ use crate::caption::{CONTEXT_LINES, LineId, TranslationEvent, TranslationRequest
 use crate::session::{Generation, Source};
 use crate::transcript::{Segment, SegmentId, TranscriptView};
 use joints::{Entry, Joint};
-use sentences::{after, split, words};
+pub use sentences::split;
+use sentences::{after, words};
 
 /// The newest sentence waits this long for its Vietnamese before it takes its place in English.
 pub const PATIENCE: Duration = Duration::from_secs(3);

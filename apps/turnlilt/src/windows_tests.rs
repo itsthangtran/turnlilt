@@ -32,6 +32,7 @@ impl OneSentence {
             text: text.into(),
             language: None,
             is_final,
+            at_pause: false,
         });
     }
 }

@@ -97,6 +97,10 @@ pub enum SpeechEvent {
         /// Only if the engine reports one.
         language: Option<String>,
         is_final: bool,
+        /// Read when the speaker had just paused, so it has every word up to now, and the sentence
+        /// may be over. The same text can come again only for this. Once per pause, never with a
+        /// final. The next text says it again or not: speech that goes on sends nothing by itself.
+        at_pause: bool,
     },
     /// Nothing before this frame is still to come. Not sent while a segment is open.
     Heard { source: Source, through_frame: u64 },

@@ -86,6 +86,9 @@ pub trait Engine: Send {
 pub struct Words {
     pub text: UserText,
     pub language: Option<String>,
+    /// When each word of the text begins and ends, in milliseconds from the start of the audio.
+    /// Empty if the engine does not know.
+    pub times: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

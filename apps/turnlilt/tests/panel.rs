@@ -515,6 +515,7 @@ fn a_translation_is_written_in_its_place_word_by_word() {
             text: text.into(),
             language: None,
             is_final,
+            at_pause: false,
         });
         let transcript = TranscriptView {
             segments: segments.clone(),

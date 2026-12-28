@@ -285,6 +285,7 @@ impl Input {
             text: words.into(),
             language: None,
             is_final,
+            at_pause: false,
         });
         if is_final {
             self.open = None;

@@ -10,10 +10,11 @@ use std::{io, mem};
 
 use turnlilt_core::UserText;
 use turnlilt_core::audio::Resampler;
+use turnlilt_core::captions;
 use turnlilt_core::session::{Cutoff, Generation, Source};
 use turnlilt_core::speech::{SHORT_LOSS, Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink};
 
-use crate::{DETECTOR_FRAME, Deadline, Engine, Failure, Limit, RATE};
+use crate::{DETECTOR_FRAME, Deadline, Engine, Failure, Limit, RATE, Words};
 
 /// How much audio of one source may wait. More is left out of the transcript.
 const QUEUE_SECONDS: usize = 10;
@@ -1023,6 +1024,7 @@ impl Input {
             text,
             language,
             is_final: true,
+            at_pause: false,
         });
         self.open = None;
         self.settled = end;
@@ -1053,9 +1055,18 @@ impl Input {
         })?;
         open.tried = arrived;
         open.pause = result.is_ok().then(|| pause_after(began.elapsed()));
-        if let Ok(words) = result
-            && words.text != open.text
-        {
+        let Ok(words) = result else {
+            return Ok(());
+        };
+        if let Some((text, end)) = finished(&words) {
+            let end = open.start + end;
+            // Times that make no sense cut nothing.
+            if (open.start + 1..=self.judged).contains(&end) {
+                self.settle_sentences(&words, text, end, link);
+                return Ok(());
+            }
+        }
+        if words.text != open.text {
             open.revision += 1;
             open.text = words.text.clone();
             link.send(SpeechEvent::Revised {
@@ -1066,9 +1077,51 @@ impl Input {
                 text: words.text,
                 language: words.language,
                 is_final: false,
+                at_pause: false,
             });
         }
         Ok(())
+    }
+
+    /// Ends the open segment after its finished sentences. The next one begins right there with the
+    /// words after them, so nothing is recognized again, and later calls get less audio.
+    fn settle_sentences(&mut self, words: &Words, finished: usize, end: usize, link: &Link) {
+        let Some(before) = self.open.take() else {
+            return;
+        };
+        let (text, rest) = words.text.as_str().split_at(finished);
+        let end_frame = self.frame(end);
+        link.send(SpeechEvent::Revised {
+            source: self.source,
+            segment: before.segment,
+            revision: before.revision + 1,
+            end_frame,
+            text: text.trim_end().into(),
+            language: words.language.clone(),
+            is_final: true,
+            at_pause: false,
+        });
+        self.settled = end;
+        link.send(SpeechEvent::Heard {
+            source: self.source,
+            through_frame: end_frame,
+        });
+        self.begin(link, end, (end, before.spoken.1.max(end)), before.sure, 0);
+        let read_to = self.frame(before.tried);
+        if let Some(open) = &mut self.open {
+            (open.tried, open.pause) = (before.tried, before.pause);
+            (open.revision, open.text) = (1, rest.into());
+            link.send(SpeechEvent::Revised {
+                source: self.source,
+                segment: open.segment,
+                revision: open.revision,
+                end_frame: read_to,
+                text: open.text.clone(),
+                language: words.language.clone(),
+                is_final: false,
+                at_pause: false,
+            });
+        }
     }
 
     fn report(&self, link: &Link, start_frame: u64, end_frame: u64, reason: SpeechGap) {
@@ -1100,6 +1153,22 @@ impl Input {
             self.report(link, from, to, reason);
         }
     }
+}
+
+/// Where the finished sentences end: in the text, and as samples of the audio, between the last word
+/// and the next one. As for the captions, a sentence is finished once more words follow it. `None`
+/// if there is none, or if the times do not fit the text.
+fn finished(words: &Words) -> Option<(usize, usize)> {
+    let text = words.text.as_str().trim_end();
+    let mut lines = captions::split(text);
+    let rest = lines.pop()?;
+    if lines.is_empty() || text.split_whitespace().count() != words.times.len() {
+        return None;
+    }
+    let next = words.times.len() - rest.split_whitespace().count();
+    let ((_, end), (start, _)) = (words.times[next - 1], words.times[next]);
+    let between = u64::from(end).midpoint(u64::from(start)) * u64::from(RATE) / 1000;
+    Some((text.len() - rest.len(), between as usize))
 }
 
 /// New audio before the next partial of the segment, after one that took this long. While both
