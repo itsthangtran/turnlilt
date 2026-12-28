@@ -278,7 +278,7 @@ impl<E: Engine> Translator<'_, E> {
         });
         let load = |engine: &mut E| {
             engine.load(&limit)?;
-            match engine.answer(prompt::system(), &first, &limit) {
+            match engine.answer(prompt::system(), &first, &limit, &mut |_| {}) {
                 Ok(_) => Ok(()),
                 Err(_) => {
                     engine.release();
@@ -309,7 +309,7 @@ impl<E: Engine> Translator<'_, E> {
             self.send_about(meeting, TranslationEvent::Failed { line });
             return;
         }
-        let Ok(answer) = self.attempt(request) else {
+        let Ok(answer) = self.attempt(request, meeting) else {
             return;
         };
         let event = match answer {
@@ -321,8 +321,15 @@ impl<E: Engine> Translator<'_, E> {
 
     /// The caption, or `None` if the engine did not give one. An engine that was lost at once is
     /// loaded again for a second try. A refusal stays, because the answer would be the same.
-    fn attempt(&mut self, request: &TranslationRequest) -> Result<Option<UserText>, Cancelled> {
+    fn attempt(
+        &mut self,
+        request: &TranslationRequest,
+        meeting: u64,
+    ) -> Result<Option<UserText>, Cancelled> {
+        let line = request.line;
         let user = prompt::user(request);
+        // The last partial. A second try writes the same words again, which are not sent again.
+        let mut shown = String::new();
         let mut tried = false;
         loop {
             if let Err(reason) = self.load()? {
@@ -330,7 +337,25 @@ impl<E: Engine> Translator<'_, E> {
                 return Ok(None);
             }
             let limit = self.limit(CALL_LIMIT)?;
-            let result = self.engine.answer(prompt::system(), &user, &limit);
+            let (shared, sink) = (self.shared, &self.sink);
+            let mut show = |answer: &str| {
+                let text = prompt::so_far(answer);
+                let Some(more) = text.strip_prefix(shown.as_str()) else {
+                    return;
+                };
+                if more.is_empty() {
+                    return;
+                }
+                shown.push_str(more);
+                let current = shared.lock().meeting == meeting;
+                if current && let Some(sink) = sink {
+                    let text = text.into();
+                    sink(TranslationEvent::Partial { line, text });
+                }
+            };
+            let result = self
+                .engine
+                .answer(prompt::system(), &user, &limit, &mut show);
             let lost = result == Err(Failure::Lost);
             self.loaded = !lost;
             if self.cancelled() {

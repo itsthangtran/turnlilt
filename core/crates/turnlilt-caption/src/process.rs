@@ -18,6 +18,9 @@ pub const CAPTION_MODEL: &str = "translate.gguf";
 
 /// How often a running call looks whether its limit was shortened.
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
+// What a message of the helper is.
+const DONE: u8 = 1;
+const PART: u8 = 2;
 /// No answer is longer. A length above this is not an answer.
 const LONGEST_ANSWER: u32 = 1 << 20;
 
@@ -83,21 +86,41 @@ impl Helper {
         answer
     }
 
-    /// `None` when the engine refused the text and still works.
-    fn read_answer(&mut self) -> io::Result<Option<Vec<u8>>> {
-        let mut header = [0; 5];
-        self.output.read_exact(&mut header)?;
-        let [succeeded, length @ ..] = header;
-        let length = u32::from_le_bytes(length);
-        if succeeded > 1 || length > LONGEST_ANSWER {
-            return Err(ErrorKind::InvalidData.into());
+    /// Reads messages up to the one that ends the answer. `None` when the engine refused the text
+    /// and still works.
+    fn read_answer(&mut self, so_far: &mut dyn FnMut(&str)) -> io::Result<Option<Vec<u8>>> {
+        let mut parts = Vec::new();
+        loop {
+            let mut header = [0; 5];
+            self.output.read_exact(&mut header)?;
+            let [kind, length @ ..] = header;
+            let length = u32::from_le_bytes(length);
+            if kind > PART || length > LONGEST_ANSWER {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            let from = if kind == PART { parts.len() } else { 0 };
+            if from + length as usize > LONGEST_ANSWER as usize {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            if kind == PART {
+                parts.resize(from + length as usize, 0);
+                self.output.read_exact(&mut parts[from..])?;
+                // The last bytes can be a part of a character.
+                so_far(parts.utf8_chunks().next().map_or("", |chunk| chunk.valid()));
+                continue;
+            }
+            let mut body = vec![0; length as usize];
+            self.output.read_exact(&mut body)?;
+            return Ok((kind == DONE).then_some(body));
         }
-        let mut body = vec![0; length as usize];
-        self.output.read_exact(&mut body)?;
-        Ok((succeeded == 1).then_some(body))
     }
 
-    fn ask(&mut self, system: &str, user: &str) -> io::Result<Option<Vec<u8>>> {
+    fn ask(
+        &mut self,
+        system: &str,
+        user: &str,
+        so_far: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<Vec<u8>>> {
         let mut request = Vec::with_capacity(8 + system.len() + user.len());
         for text in [system, user] {
             let length = u32::try_from(text.len()).map_err(|_| ErrorKind::InvalidInput)?;
@@ -107,7 +130,7 @@ impl Helper {
         request.extend(user.as_bytes());
         self.input.write_all(&request)?;
         self.input.flush()?;
-        self.read_answer()
+        self.read_answer(so_far)
     }
 }
 
@@ -139,7 +162,7 @@ impl Engine for EngineProcess {
         }
         if self.helper.is_none() {
             let started = self.start().and_then(|mut helper| {
-                helper.within(limit, Helper::read_answer)?;
+                helper.within(limit, |helper| helper.read_answer(&mut |_| {}))?;
                 Ok(helper)
             });
             self.helper = started.ok();
@@ -149,11 +172,17 @@ impl Engine for EngineProcess {
             .ok_or(Unavailable::NotWorking)
     }
 
-    fn answer(&mut self, system: &str, user: &str, limit: &Limit) -> Result<UserText, Failure> {
+    fn answer(
+        &mut self,
+        system: &str,
+        user: &str,
+        limit: &Limit,
+        so_far: &mut dyn FnMut(&str),
+    ) -> Result<UserText, Failure> {
         // Dropping the helper after an error ends its process.
         let mut helper = self.helper.take().ok_or(Failure::Lost)?;
         let answer = helper
-            .within(limit, |helper| helper.ask(system, user))
+            .within(limit, |helper| helper.ask(system, user, so_far))
             .map_err(|_| Failure::Lost)?;
         self.helper = Some(helper);
         let answer = answer.ok_or(Failure::Refused)?;

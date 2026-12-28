@@ -58,7 +58,15 @@ pub trait Engine: Send {
     /// Waits until the engine can answer calls. Called before the first call, and again after
     /// [`Failure::Lost`] or [`Self::release`].
     fn load(&mut self, limit: &Limit) -> Result<(), Unavailable>;
-    fn answer(&mut self, system: &str, user: &str, limit: &Limit) -> Result<UserText, Failure>;
+    /// `so_far` gets the whole answer as it is, again and again while it is written. It must not
+    /// wait. What it saw is no answer if the call fails.
+    fn answer(
+        &mut self,
+        system: &str,
+        user: &str,
+        limit: &Limit,
+        so_far: &mut dyn FnMut(&str),
+    ) -> Result<UserText, Failure>;
     /// Gives the memory back.
     fn release(&mut self);
 }

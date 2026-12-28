@@ -66,6 +66,14 @@ pub(crate) fn caption(answer: &str) -> &str {
     line.strip_prefix("LINE:").unwrap_or(line).trim()
 }
 
+/// What can be shown of an answer while it is written: its words so far, without the last one,
+/// which may not be complete. Empty while there is none.
+pub(crate) fn so_far(answer: &str) -> &str {
+    answer
+        .rfind(char::is_whitespace)
+        .map_or("", |end| caption(&answer[..end]))
+}
+
 #[cfg(test)]
 mod tests {
     use turnlilt_core::caption::LineId;
@@ -128,5 +136,15 @@ mod tests {
         assert_eq!(caption("<|channel>thought\n<channel|>Xong."), "Xong.");
         assert_eq!(caption("<|channel>thought\nThe user wants"), "");
         assert_eq!(caption("  \n"), "");
+    }
+
+    #[test]
+    fn a_growing_caption_shows_whole_words_only() {
+        let answer = "<|channel>thought\nthe user wants\n<channel|>VI: Xong rồi chưa?\nNghĩa là";
+        let mut shown: Vec<&str> = (answer.char_indices())
+            .map(|(end, _)| so_far(&answer[..end]))
+            .collect();
+        shown.dedup();
+        assert_eq!(shown, ["", "Xong", "Xong rồi", "Xong rồi chưa?"]);
     }
 }
