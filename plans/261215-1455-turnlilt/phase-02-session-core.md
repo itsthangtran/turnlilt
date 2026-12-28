@@ -65,6 +65,16 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 
   The built rule translated 8 of 126 sentences from words that the final text did not keep in the same segment, against 8 of 122 when two texts must agree. Most are sentences that a segment cut in two. No number or negation changed its meaning. One common word was a wrong name at first.
 - **Follow-up of the owner's trial ([#52](https://github.com/itsthangtran/turnlilt/issues/52)).** On a MacBook Air, sentences lost their beginning, were skipped or left before he had read them. Part C therefore changes: whole sentences, the one before stays above, every sentence is translated with the newest first, and the user can scroll back to the start of the meeting. The one-line display and the rule that skipped sentences are gone. The issue also covers streamed translation, sentences that a short pause cuts in two, and the delay and heat on the Air. Its limits there are 50% within 2 s and 95% within 3 s. The goal of 95% within 2 s stays recorded as not met.
+- **Sentences cut by a pause: this item of #52 is not met (2026-12-28).** Its Done item says that a sentence with short pauses is not translated as separate fragments. Two rules join the parts now: a sure sign makes one sentence, and a word like “and” joins only after a quiet of about 0.6 seconds. This is a replay of recorded calls. Each cell shows how often two real sentences stand in one line, and then the share of sentences that stay in pieces, in the calls with pauses only of those with a pause inside:
+
+  | Rule | First text, plain | First text, pauses | Other text, plain | Other text, pauses |
+  | --- | --- | --- | --- | --- |
+  | No joining | 1 · 7% | 6 · 91% | 11 · 31% | 14 · 98% |
+  | More words, also without a quiet | 17 · 4% | 22 · 20% | 23 · 30% | 29 · 84% |
+  | Fewer words, “that” only after a quiet | 1 · 4% | 8 · 20% | 17 · 30% | 22 · 84% |
+  | Fewer words, all only after a quiet (built) | 1 · 7% | 8 · 27% | 14 · 31% | 16 · 86% |
+
+  The low shares on the first text say little about real calls. The script that made it places pauses preferably at commas and before joining words, where the rules look. On the other text, written for another trial, 86% stay in pieces, against 98% without joining. The third row was chosen on the first text. The other text then showed that the fourth is better, so it is no longer an untouched check. All voices are synthetic. The calls with the first text were recorded on the Air, those with the other text on an M1 Max with estimated translation times. Next is a trial whether the translation model itself can tell if a sentence goes on. If it can, that is built in a pull request of its own.
 - **Order:** A, B and C run in parallel, C against sample captions. D follows. A and B are high risk under the [verification guide](../../docs/verification.md).
 - **Not in S04:** Folder terms, stored translations, translating the participant, spoken output, remote models.
 - **Unverified until the owner tries it:** real voices, real calls, and whether reading helps him while he listens.
