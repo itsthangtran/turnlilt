@@ -98,8 +98,10 @@ pub enum SpeechEvent {
         language: Option<String>,
         is_final: bool,
         /// Read when the speaker had just paused, so it has every word up to now, and the sentence
-        /// may be over. The same text can come again only for this. Once per pause, never with a
-        /// final. The next text says it again or not: speech that goes on sends nothing by itself.
+        /// may be over. The same text can come again only for this. Once per pause. The next text
+        /// says it again or not: speech that goes on sends nothing by itself. With a final: the
+        /// segment ended because the speaker was quiet, not after a finished sentence, at its
+        /// longest or with the audio.
         at_pause: bool,
     },
     /// Nothing before this frame is still to come. Not sent while a segment is open.

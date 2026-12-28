@@ -709,18 +709,15 @@ fn assert_whole(parts: &[(u64, u64)], end: u64) {
     assert_eq!(parts[parts.len() - 1].1, end, "{parts:?}");
 }
 
-/// The texts that say that the speaker had just paused.
+/// The texts of open segments that say that the speaker had just paused.
 fn at_pauses(events: &[SpeechEvent]) -> Vec<&str> {
     let text = |event| match event {
         &SpeechEvent::Revised {
             ref text,
             at_pause: true,
-            is_final,
+            is_final: false,
             ..
-        } => {
-            assert!(!is_final, "{event:?}");
-            Some(text.as_str())
-        }
+        } => Some(text.as_str()),
         _ => None,
     };
     events.iter().filter_map(text).collect()
@@ -823,6 +820,41 @@ fn a_cut_in_an_earlier_pause_leaves_out_the_words_after_it() {
     let events = meeting.rest_after(events);
     let finals = finals(&events, MIC);
     assert_eq!((finals.len(), finals[0]), (2, "100"), "{finals:?}");
+}
+
+/// For each final, whether it says that the segment ended in quiet.
+fn ended_in_quiet(events: &[SpeechEvent]) -> Vec<bool> {
+    let quiet = |event: &SpeechEvent| match *event {
+        SpeechEvent::Revised {
+            is_final: true,
+            at_pause,
+            ..
+        } => Some(at_pause),
+        _ => None,
+    };
+    events.iter().filter_map(quiet).collect()
+}
+
+#[test]
+fn a_final_says_whether_the_segment_ended_in_quiet() {
+    // First a finished sentence with more words after it, then the quiet, then the stop.
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say("The budget is too high. We wait");
+    meeting.hear(MIC, &[Quiet(10)]);
+    settle();
+    meeting.say("Good");
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    let texts = ["The budget is too high.", "We wait", "Good"];
+    assert_eq!(finals(&events, MIC), texts);
+    assert_eq!(ended_in_quiet(&events), [false, true, false]);
+}
+
+#[test]
+fn a_cut_of_long_speech_did_not_end_in_quiet() {
+    let meeting = Meeting::all_at_once(&[Talk(200), Quiet(20)]);
+    meeting.stop(&[MIC]);
+    assert_eq!(ended_in_quiet(&meeting.rest()), [false, true]);
 }
 
 /// Texts of the microphone that are not final.

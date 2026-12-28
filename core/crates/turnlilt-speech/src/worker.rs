@@ -855,7 +855,7 @@ impl Input {
         self.resampler.finish(&mut self.samples);
         self.judge(engine, link)?;
         if self.open.is_some() {
-            self.close(self.arrived(), engine, link)?;
+            self.close(self.arrived(), false, engine, link)?;
         }
         self.report_failed(link);
         link.send(SpeechEvent::Heard {
@@ -893,7 +893,7 @@ impl Input {
             Err(reason) => {
                 // Nobody knows whether this audio has speech. What came before still counts.
                 if self.open.is_some() {
-                    self.close(first, engine, link)?;
+                    self.close(first, false, engine, link)?;
                 }
                 self.judged += frames * DETECTOR_FRAME;
                 self.settled = self.judged;
@@ -960,7 +960,7 @@ impl Input {
             open.sure = self.judged;
         }
         if self.quiet >= FRAMES_TO_END {
-            self.close(self.judged, engine, link)?;
+            self.close(self.judged, true, engine, link)?;
             self.loud = 0;
         } else if self.judged - open.start >= LONGEST {
             self.cut(engine, link)?;
@@ -1010,7 +1010,7 @@ impl Input {
         } else {
             self.judged
         };
-        self.close(at, engine, link)?;
+        self.close(at, false, engine, link)?;
         self.loud = 0;
         // The text can be stored now. Without a pause there is no other moment for that.
         link.send(SpeechEvent::Heard {
@@ -1037,10 +1037,12 @@ impl Input {
     }
 
     /// Gives the open segment its final. It is recognized once more for that, unless a text has every
-    /// word already. The segment stays open if the deadline passes first.
+    /// word already. The segment stays open if the deadline passes first. `quiet` says whether it
+    /// ends because the speaker was quiet.
     fn close(
         &mut self,
         end: usize,
+        quiet: bool,
         engine: &mut Supervisor<impl Engine>,
         link: &Link,
     ) -> Result<(), Expired> {
@@ -1077,7 +1079,7 @@ impl Input {
             text,
             language,
             is_final: true,
-            at_pause: false,
+            at_pause: quiet,
         });
         self.open = None;
         self.settled = end;
