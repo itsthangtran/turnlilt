@@ -20,7 +20,7 @@ use turnlilt_core::caption::{Translate, TranslationEvent};
 use turnlilt_core::captions::Vietnamese;
 use turnlilt_core::session::{Cutoff, Generation, Inputs, MeetingSetup, Source};
 use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechSink};
-use turnlilt_core::{Core, Platform};
+use turnlilt_core::{Core, Platform, Presentation};
 
 const RATE: u32 = 16_000;
 const GOAL: f64 = 2.0;
@@ -262,7 +262,7 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
             Err(_) => {}
         }
         let now = Instant::now();
-        let (view, next) = captioner.view(true, now);
+        let (view, next) = captioner.view(Presentation::Visible, now);
         due = next;
         let pair = view.caption.and_then(|caption| match caption.vietnamese {
             Vietnamese::Text(text) => Some((

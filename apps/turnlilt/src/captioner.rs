@@ -4,10 +4,10 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use turnlilt_core::State;
 use turnlilt_core::caption::{Translate, TranslateSink, TranslationEvent};
 use turnlilt_core::captions::{CaptionView, Captions};
 use turnlilt_core::session::{Generation, Phase};
+use turnlilt_core::{Presentation, State};
 
 #[derive(Default)]
 pub struct Captioner {
@@ -91,8 +91,13 @@ impl Captioner {
         }
     }
 
-    /// What to show, and when to ask again.
-    pub fn view(&mut self, visible: bool, now: Instant) -> (CaptionView, Option<Instant>) {
+    /// What to show, and when to ask again. Only what shows on the screen counts as told.
+    pub fn view(
+        &mut self,
+        presentation: Presentation,
+        now: Instant,
+    ) -> (CaptionView, Option<Instant>) {
+        let visible = presentation == Presentation::Visible;
         self.captions.view(visible, now)
     }
 }
@@ -224,9 +229,42 @@ mod tests {
         enter(&mut state, Phase::Recording, 1, Some("One."));
         let now = Instant::now();
         captioner.follow(&state, || unreachable!("nobody would answer"), now);
-        let view = captioner.view(true, now).0;
+        let view = captioner.view(Presentation::Visible, now).0;
         assert!(view.says_unavailable);
         assert_eq!(view.caption.unwrap().english.as_str(), "One.");
+    }
+
+    #[test]
+    fn a_failure_is_told_only_once_the_panel_shows() {
+        let mut captioner = Captioner::new(None);
+        let mut state = state();
+        enter(&mut state, Phase::Recording, 1, None);
+        let now = Instant::now();
+        captioner.follow(&state, || unreachable!("nobody would answer"), now);
+        for presentation in [
+            Presentation::HiddenByUser,
+            Presentation::HiddenForSharing,
+            Presentation::Visible,
+        ] {
+            let view = captioner.view(presentation, now).0;
+            let shows = presentation == Presentation::Visible;
+            assert_eq!(view.says_unavailable, shows, "{presentation:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_after_the_release_counts_for_nothing() {
+        let translator = Arc::new(Recorder::default());
+        let mut captioner = Captioner::new(Some(translator as _));
+        let mut state = state();
+        for phase in [Phase::Recording, Phase::Idle] {
+            enter(&mut state, phase, 1, None);
+            captioner.follow(&state, || Box::new(|_| {}), Instant::now());
+        }
+        let late = TranslationEvent::Unavailable(Unavailable::NotWorking);
+        captioner.hear(late, Instant::now());
+        let view = captioner.view(Presentation::Visible, Instant::now()).0;
+        assert!(!view.says_unavailable);
     }
 
     /// A model that loads when the test says so, and writes down the lines it translates.
@@ -288,7 +326,7 @@ mod tests {
         }
 
         fn view(&mut self) -> CaptionView {
-            self.captioner.view(true, Instant::now()).0
+            self.captioner.view(Presentation::Visible, Instant::now()).0
         }
     }
 

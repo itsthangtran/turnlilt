@@ -408,8 +408,7 @@ impl Ui {
         let Shown { menu, glyph, panel } = shown.unwrap_or_default();
         if let (Some(view), Some(state)) = (&native.panel, &self.state) {
             let now = Instant::now();
-            let visible = presentation == Presentation::Visible;
-            let (captions, due) = self.captioner.view(visible, now);
+            let (captions, due) = self.captioner.view(presentation, now);
             native.captions = due.map(|due| {
                 let run = sender(&native.app);
                 let left = due.saturating_duration_since(now);
