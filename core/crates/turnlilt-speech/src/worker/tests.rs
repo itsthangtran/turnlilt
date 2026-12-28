@@ -30,6 +30,10 @@ struct Script {
     broken: AtomicBool,
     /// Speech is found but not recognized.
     speechless: AtomicBool,
+    /// Recognizing takes at least this many milliseconds.
+    takes: AtomicU32,
+    /// So many times it should recognize speech, also when that failed.
+    asked: AtomicU32,
     /// The engine crashes whenever it should recognize speech.
     dies_of_speech: AtomicBool,
     /// So many of the next loads crash.
@@ -122,11 +126,13 @@ impl Engine for Scripted {
         limit: &Limit,
     ) -> Result<Words, Failure> {
         let tenths = (audio.len() / TENTH) as u32;
-        if tenths == self.0.refuses.load(Ordering::Relaxed)
-            || self.0.speechless.load(Ordering::Relaxed)
-        {
+        let refused = tenths == self.0.refuses.load(Ordering::Relaxed)
+            || self.0.speechless.load(Ordering::Relaxed);
+        self.0.asked.fetch_add(1, Ordering::Release);
+        if refused {
             return Err(Failure::Refused);
         }
+        thread::sleep(self.0.takes.load(Ordering::Relaxed) * MS);
         if self.0.dies_of_speech.load(Ordering::Relaxed) {
             return Err(Failure::Lost);
         }
@@ -232,8 +238,8 @@ impl Meeting {
         meeting
     }
 
-    /// The microphone hears this in one piece, which is at least a second long. Waits for the text of
-    /// all of it.
+    /// The microphone hears this in one piece, long enough for the next partial. Waits for the text
+    /// of all of it.
     fn hear_and_read(&mut self, sounds: &[Sound], events: &mut Vec<SpeechEvent>) {
         let samples: Vec<_> = (sounds.iter())
             .flat_map(|sound| {
@@ -444,13 +450,113 @@ fn text_appears_while_someone_still_speaks() {
     let partials = early.iter().filter(|event| {
         matches!(event, SpeechEvent::Revised { is_final: false, language: Some(language), .. } if language == "vi")
     });
-    assert!((1..=3).contains(&partials.count()), "{early:?}");
+    assert!((1..=5).contains(&partials.count()), "{early:?}");
     meeting.stop(&[MIC]);
     let last = meeting.events.recv_timeout(SPEECH_DEADLINE).unwrap();
     assert!(
         matches!(&last, SpeechEvent::Revised { is_final: true, text, .. } if text.as_str() == "30"),
         "{last:?}"
     );
+}
+
+/// How often the open segments got new text.
+fn partials(events: &[SpeechEvent]) -> usize {
+    let partial = |event: &&SpeechEvent| {
+        matches!(
+            event,
+            SpeechEvent::Revised {
+                is_final: false,
+                ..
+            }
+        )
+    };
+    events.iter().filter(partial).count()
+}
+
+#[test]
+fn the_first_text_of_a_segment_comes_after_a_second() {
+    for (tenths, expected) in [(9, 0), (10, 1)] {
+        let mut meeting = Meeting::new(&[MIC]);
+        let mut events = Vec::new();
+        if expected == 0 {
+            meeting.hear(MIC, &[Talk(tenths)]);
+            settle();
+        } else {
+            meeting.hear_and_read(&[Talk(tenths)], &mut events);
+        }
+        meeting.stop(&[MIC]);
+        let events = meeting.rest_after(events);
+        assert_eq!(partials(&events), expected, "{events:?}");
+    }
+}
+
+#[test]
+fn after_a_slow_partial_the_next_one_waits_longer() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.script.takes.store(300, Ordering::Relaxed);
+    let mut events = Vec::new();
+    meeting.hear_and_read(&[Talk(10)], &mut events);
+    // Four times 0.3 s have to pass, and this is less.
+    meeting.hear(MIC, &[Talk(11)]);
+    settle();
+    meeting.stop(&[MIC]);
+    let events = meeting.rest_after(events);
+    assert_eq!(partials(&events), 1, "{events:?}");
+    assert_eq!(finals(&events, MIC), ["21"]);
+}
+
+#[test]
+fn after_a_failed_partial_only_the_final_is_tried() {
+    let mut meeting = Meeting::new(&[MIC]);
+    set(&meeting.script.speechless, true);
+    meeting.hear(MIC, &[Talk(10)]);
+    let end = Instant::now() + 5 * SOON;
+    // A failed call is tried twice.
+    while meeting.script.asked.load(Ordering::Acquire) < 2 {
+        assert!(Instant::now() < end, "no partial");
+        thread::yield_now();
+    }
+    set(&meeting.script.speechless, false);
+    meeting.hear(MIC, &[Talk(20)]);
+    settle();
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    assert_eq!(partials(&events), 0, "{events:?}");
+    assert_eq!(finals(&events, MIC), ["30"]);
+}
+
+#[test]
+fn waiting_audio_goes_before_a_partial() {
+    let mut meeting = Meeting::new(&[MIC, SYSTEM]);
+    set(&meeting.script.hangs, true);
+    // All of it waits before the engine answers for the first time.
+    for source in [MIC, SYSTEM] {
+        after_loss(&mut meeting, source, Duration::ZERO, 0.5, 10 * TENTH);
+    }
+    set(&meeting.script.hangs, false);
+    let mut opened = 0;
+    loop {
+        match meeting.events.recv_timeout(5 * SOON).expect("no text") {
+            SpeechEvent::Opened { .. } => opened += 1,
+            SpeechEvent::Revised { .. } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(opened, 2, "text came while the other source waited");
+}
+
+/// While both sources speak without a pause. Checks the rule, not a running worker.
+#[test]
+fn a_slow_engine_gives_text_less_often_and_keeps_half_of_the_time_for_finals() {
+    let seconds = |cost: Duration| pause_after(cost) as f64 / f64::from(RATE);
+    for fast in [Duration::ZERO, 60 * MS, 125 * MS] {
+        assert_eq!(seconds(fast), 0.5, "{fast:?}");
+    }
+    for slow in [200 * MS, 600 * MS, 2000 * MS] {
+        // Both sources speak, and each partial takes this long.
+        let share = 2.0 * slow.as_secs_f64() / seconds(slow);
+        assert!((0.49..=0.501).contains(&share), "{slow:?}: {share}");
+    }
 }
 
 #[test]

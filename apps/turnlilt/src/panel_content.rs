@@ -77,8 +77,15 @@ impl Content {
         }
     }
 
-    /// What VoiceOver announces when it changes: a message. Captions change all the time and would
-    /// talk over the call. VoiceOver reads them when the user goes to them.
+    /// What VoiceOver announces when this takes the place of `old`: a new message that is on the
+    /// screen. Captions change all the time and would talk over the call. VoiceOver reads them when
+    /// the user goes to them.
+    pub fn news(&self, old: &Self, on_screen: bool) -> Option<&str> {
+        let message = self.spoken();
+        (on_screen && !message.is_empty() && message != old.spoken()).then_some(message)
+    }
+
+    /// The message, if there is one.
     pub fn spoken(&self) -> &str {
         if self.icon.is_some() {
             &self.context
@@ -235,6 +242,16 @@ mod tests {
         let told = content(unavailable(), recording());
         assert_eq!(told.spoken(), NO_VIETNAMESE);
         assert!(told.caption.is_some() && !told.microphone);
+        let quiet = content(shown(), recording());
+        assert_eq!(told.news(&quiet, true), Some(NO_VIETNAMESE));
+        assert_eq!(told.news(&quiet, false), None, "nobody sees it");
+        assert_eq!(quiet.news(&told, true), None);
+        let next = CaptionView {
+            caption: None,
+            ..unavailable()
+        };
+        let next = content(next, recording());
+        assert_eq!(next.news(&told, true), None, "only the caption changed");
         let lost = Panel {
             message: Some((Icon::Warning, "Microphone disconnected.".to_owned())),
             ..recording()

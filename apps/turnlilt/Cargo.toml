@@ -23,6 +23,7 @@ harness = false
 unsafe_code = "deny"
 
 [dependencies]
+turnlilt-caption = { path = "../../core/crates/turnlilt-caption" }
 turnlilt-core.workspace = true
 turnlilt-speech = { path = "../../core/crates/turnlilt-speech" }
 # No default features: they bring media, web, image codecs and developer tools. Fonts come from the system.

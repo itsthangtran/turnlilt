@@ -5,6 +5,7 @@ use std::time::Duration;
 use rune::{Env, QuitReason, Runtime};
 use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::audio::{CaptureInput, InputProblem};
+use turnlilt_core::caption::{Translate, TranslateSink, TranslationRequest};
 use turnlilt_core::session::{Cutoff, Source};
 use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechSink, SpeechState};
 use turnlilt_core::{Core, Platform};
@@ -336,4 +337,34 @@ fn only_start_opens_the_inputs_and_it_opens_both() {
             assert!(asked.contains(&source), "{source:?}");
         }
     }
+}
+
+/// Counts how often the memory of its model is given back.
+#[derive(Default)]
+struct Loaded(AtomicU64);
+
+impl Translate for Loaded {
+    fn prepare(&self, _: TranslateSink) {}
+
+    fn release(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn translate(&self, _: TranslationRequest) {}
+    fn stop(&self) {}
+}
+
+#[test]
+fn quit_gives_the_memory_of_the_translator_back() {
+    let profile = tempfile::tempdir().unwrap();
+    let translator = Arc::new(Loaded::default());
+    let mut app = recording_app(profile.path());
+    app.update(|ui, tx| {
+        ui.captioner = Captioner::new(Some(Arc::clone(&translator) as _));
+        ui.refresh(tx);
+    });
+    let released = || translator.0.load(Ordering::Relaxed);
+    assert_eq!(released(), 0, "the meeting still records");
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
+    assert_eq!(released(), 1);
 }

@@ -450,12 +450,7 @@ impl PanelView {
         let workspace = NSWorkspace::sharedWorkspace();
         let solid = workspace.accessibilityDisplayShouldReduceTransparency()
             || workspace.accessibilityDisplayShouldIncreaseContrast();
-        let opacity = self.ivars().shown.borrow().style.opacity;
-        if solid {
-            palette.bg_panel
-        } else {
-            palette.background(opacity)
-        }
+        palette.background(self.ivars().shown.borrow().style.opacity, solid)
     }
 
     /// The height that shows all of the content. The panel never scrolls.
@@ -474,19 +469,15 @@ impl PanelView {
         *self.ivars().shown.borrow() == *content
     }
 
-    /// Returns whether there is something new to announce.
-    pub fn show(&self, content: Content) -> bool {
-        let state = self.ivars();
-        let old = state.shown.replace(content);
-        let shown = state.shown.borrow();
-        let is_news = !shown.spoken().is_empty() && shown.spoken() != old.spoken();
-        drop(shown);
+    /// Returns the content before.
+    pub fn show(&self, content: Content) -> Content {
+        let old = self.ivars().shown.replace(content);
         self.replace();
         self.setNeedsDisplay(true); // the opacity
         if let Some(resize) = self.ivars().resize.get() {
             resize();
         }
-        is_news
+        old
     }
 
     fn replace(&self) {

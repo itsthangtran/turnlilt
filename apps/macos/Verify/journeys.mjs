@@ -890,6 +890,7 @@ export const FAULTS = {
   'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
   'unread-translation': { journey: 'captions-readable', check: 'line-1-complete' },
   'mixed-lines': { journey: 'captions-readable', check: 'own-translation' },
+  'captions-wait-for-pause': { journey: 'captions-readable', check: 'line-2-complete' },
   'unspoken-english-only': { journey: 'captions-without-vietnamese', check: 'says-so' },
   'ignored-look': { journey: 'captions-look', check: 'wider' },
   'position-not-saved': { journey: 'drag-and-relaunch', check: 'position-saved' },

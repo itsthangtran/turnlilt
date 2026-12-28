@@ -65,9 +65,11 @@ impl Palette {
         }
     }
 
-    /// The background of the panel. What is behind it shines through, but never through the text.
-    pub fn background(&self, opacity: Opacity) -> Color {
+    /// The background of the panel. What is behind it shines through, but never through the text, and
+    /// not at all when the user asked macOS for `solid` backgrounds.
+    pub fn background(&self, opacity: Opacity, solid: bool) -> Color {
         let a = match opacity {
+            _ if solid => 1.0,
             Opacity::Full => 1.0,
             Opacity::Percent90 => 0.9,
             Opacity::Percent80 => 0.8,
@@ -215,7 +217,9 @@ mod tests {
         for dark in [false, true] {
             let palette = Palette::current(dark, false);
             for opacity in [Opacity::Full, Opacity::Percent90, Opacity::Percent80] {
-                let panel = palette.background(opacity);
+                let solid = palette.background(opacity, true);
+                assert_eq!(solid, palette.bg_panel, "{opacity:?}");
+                let panel = palette.background(opacity, false);
                 for behind in [0.0, 1.0] {
                     let mix = |part: f32| part * panel.a + behind * (1.0 - panel.a);
                     let panel = Color {

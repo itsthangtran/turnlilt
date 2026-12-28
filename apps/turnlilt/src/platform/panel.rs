@@ -213,9 +213,9 @@ impl LivePanel {
         if view.shows(&content) {
             return;
         }
-        let spoken = content.spoken().to_owned();
-        if view.show(content) && window.isVisible() {
-            announce(window, &spoken);
+        let old = view.show(content.clone());
+        if let Some(news) = content.news(&old, window.isVisible()) {
+            announce(window, news);
         }
     }
 }

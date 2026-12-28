@@ -17,6 +17,7 @@ The app opens the microphone, system audio and the speech engine only in `src/ca
 a program of its own in `Contents/Helpers`, with its model and licences in `Contents/Resources/speech`.
 The caption engine is a second one, with its files in `Contents/Resources/caption`. A build without the
 caption model still has the helper and reports captions as unavailable.
+`examples/caption_times.rs` plays a recorded call through both engines without a window and prints how late its captions are.
 Only the app has the entitlement for the microphone. `--sample-meeting` uses made-up sound and the
 made-up engine of `src/sample_speech.rs` instead. A launch with `--profile` cannot record real sound
 unless it also has `--real-inputs`, and the real inputs are not compiled into the tests.

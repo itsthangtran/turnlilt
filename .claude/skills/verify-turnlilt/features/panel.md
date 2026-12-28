@@ -26,7 +26,8 @@ Unlocked screen:
 - `panel-controls` proves the names of the buttons for VoiceOver, that focus reveals them, and that Hide and Stop work in
   the panel.
 - `captions-readable` proves that VoiceOver reads each line whole, that English shows while it is said, and that a
-  translation never shows under another line.
+  translation never shows under another line. The last two lines come without a pause, so it also proves that a
+  caption does not wait for one.
 - `captions-without-vietnamese` proves that the panel says when translation fails, that English and the recording go on,
   and that Vietnamese returns.
 - `captions-look` proves that text size, opacity and Show Vietnamese work in the panel and stay after a relaunch.

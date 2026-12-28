@@ -16,7 +16,7 @@ const NOT_SEPARATE: &str = "--sample-meeting needs --profile with a separate dir
 pub enum Sound {
     /// The microphone and the sound of this Mac.
     Real,
-    /// The sample meeting, with made-up sound, words, replies and sharing signals.
+    /// The sample meeting, with made-up sound, words, translations and sharing signals.
     MadeUp,
     /// No meeting can start.
     None,

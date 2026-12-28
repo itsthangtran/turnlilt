@@ -1384,6 +1384,7 @@ dependencies = [
  "objc2-quartz-core",
  "rune",
  "tempfile",
+ "turnlilt-caption",
  "turnlilt-capture-macos",
  "turnlilt-core",
  "turnlilt-speech",

@@ -1,11 +1,12 @@
 //! The inputs and the speech engine that the core uses.
 
+use std::env;
 use std::ops::Deref;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use std::{env, io};
 
+use turnlilt_caption::CaptionWorker;
 use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::audio::{CaptureInput, InputEvent, InputProblem};
 use turnlilt_core::caption::Translate;
@@ -19,18 +20,44 @@ use crate::sample::Outages;
 use crate::sample_speech::SampleSpeech;
 use crate::sample_translation::SampleTranslator;
 
-/// Turns speech into text on this Mac and has no inputs, so no meeting can start.
-struct NoInputs {
-    /// One for all meetings. `None` when it could not start.
-    speech: Option<Arc<dyn Speech>>,
+/// The programs in the app bundle that turn speech into text and translate it. One of each for all
+/// meetings. Neither runs before a meeting asks for it, and a missing helper or model shows then.
+#[derive(Default)]
+pub struct Engines {
+    /// `None` when it could not start.
+    pub speech: Option<Arc<dyn Speech>>,
+    /// `None` when it could not start.
+    pub translator: Option<Arc<dyn Translate>>,
 }
+
+impl Engines {
+    /// Those of the bundle that `program` is the app of.
+    pub fn of(program: &Path) -> Self {
+        let Some(contents) = program.parent().and_then(Path::parent) else {
+            return Self::default();
+        };
+        // Where `scripts/build.sh` puts them.
+        let helper = |name| contents.join("Helpers").join(name);
+        let models = |name| contents.join("Resources").join(name);
+        let speech = EngineProcess::new(helper("turnlilt-speech-engine"), models("speech"));
+        let captions = turnlilt_caption::EngineProcess::new(
+            helper("turnlilt-caption-engine"),
+            models("caption"),
+        );
+        Self {
+            speech: (SpeechWorker::new(speech).ok()).map(|worker| Arc::new(worker) as _),
+            translator: (CaptionWorker::new(captions).ok()).map(|worker| Arc::new(worker) as _),
+        }
+    }
+}
+
+/// Turns speech into text on this Mac and has no inputs, so no meeting can start.
+struct NoInputs(Engines);
 
 impl NoInputs {
     fn new() -> Self {
-        let speech = env::current_exe().and_then(|program| speech_worker(&program));
-        Self {
-            speech: speech.ok().map(|worker| Arc::new(worker) as _),
-        }
+        let program = env::current_exe();
+        Self(program.map_or_else(|_| Engines::default(), |program| Engines::of(&program)))
     }
 }
 
@@ -44,7 +71,11 @@ impl Platform for NoInputs {
     }
 
     fn speech(&self) -> Option<Arc<dyn Speech>> {
-        self.speech.clone()
+        self.0.speech.clone()
+    }
+
+    fn translator(&self) -> Option<Arc<dyn Translate>> {
+        self.0.translator.clone()
     }
 }
 
@@ -85,6 +116,10 @@ impl Platform for Mac {
     fn speech(&self) -> Option<Arc<dyn Speech>> {
         self.0.speech()
     }
+
+    fn translator(&self) -> Option<Arc<dyn Translate>> {
+        self.0.translator()
+    }
 }
 
 #[cfg(not(test))]
@@ -95,21 +130,6 @@ fn real_inputs() -> Arc<dyn Platform> {
 #[cfg(test)]
 fn real_inputs() -> Arc<dyn Platform> {
     panic!("a test asked for the real inputs")
-}
-
-/// Starts no process yet. A helper or model that is missing shows when a meeting is offered.
-fn speech_worker(program: &Path) -> io::Result<SpeechWorker> {
-    let (helper, models) = speech_files(program).ok_or(io::ErrorKind::NotFound)?;
-    SpeechWorker::new(EngineProcess::new(helper, models))
-}
-
-/// Where `scripts/build.sh` puts the helper and the folder of the models in the app bundle.
-fn speech_files(program: &Path) -> Option<(PathBuf, PathBuf)> {
-    let contents = program.parent()?.parent()?;
-    Some((
-        contents.join("Helpers/turnlilt-speech-engine"),
-        contents.join("Resources/speech"),
-    ))
 }
 
 /// Made-up sound and words for the sample meeting. It opens no device and needs no permission.
@@ -210,6 +230,7 @@ pub fn open_core(options: &LaunchOptions, outages: Outages) -> Result<OpenCore, 
 #[cfg(test)]
 mod tests {
     use turnlilt_core::State;
+    use turnlilt_core::caption::{TranslationEvent, Unavailable};
     use turnlilt_core::session::{OutcomeKind, Phase};
 
     use super::*;
@@ -234,6 +255,17 @@ mod tests {
             sound: Sound::Real,
         };
         let _ = open_core(&options, Outages::default());
+    }
+
+    #[test]
+    fn an_app_without_the_caption_model_says_so() {
+        let bundle = tempfile::tempdir().unwrap();
+        let engines = Engines::of(&bundle.path().join("Contents/MacOS/Turnlilt"));
+        let (said, events) = mpsc::channel();
+        let translator = engines.translator.unwrap();
+        translator.prepare(Box::new(move |event| drop(said.send(event))));
+        let missing = TranslationEvent::Unavailable(Unavailable::NoModel);
+        assert_eq!(events.recv_timeout(Duration::from_secs(5)), Ok(missing));
     }
 
     #[test]
