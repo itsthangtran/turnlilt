@@ -383,7 +383,7 @@ struct TurnliltApp {
                 samples.append(Sample(at: milliseconds(), state: state))
             }
             if let done { return done(state) ? true : nil }
-            let saving = state.settings?.enabled == false
+            let saving = state.settings?.enabled == false || state.menu.contains { $0.title == "Saving…" }
             return !saving && Date().timeIntervalSince(changed) > quiet ? true : nil
         }
         return (samples, settled ?? false)
