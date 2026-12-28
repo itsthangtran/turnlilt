@@ -260,10 +260,15 @@ impl Captions {
         };
         let of_call = (segments.iter().enumerate().rev())
             .filter(|(_, segment)| segment.source == Source::SystemAudio);
-        // The newest two can still change. More of them are new if the client was held up.
+        // The newest two can still change. If the client was held up, more of them are new, and one that
+        // was open when it was read can have ended before those.
         let read = self.read;
+        let open = self.readings.iter().find(|it| !it.is_final);
+        let open = open.map(|it| it.segment.0);
         let current = of_call.enumerate();
-        let current = current.take_while(|(back, (_, it))| *back < 2 || Some(it.id.0) > read);
+        let current = current.take_while(|(back, (_, it))| {
+            *back < 2 || Some(it.id.0) > read || open.is_some_and(|open| it.id.0 >= open)
+        });
         let current: Vec<_> = current.map(|(_, segment)| segment).collect();
         // The engine can take an unfinished segment back.
         let is_left = |id| current.iter().any(|it| it.1.id == id);

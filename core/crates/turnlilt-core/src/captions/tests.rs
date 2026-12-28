@@ -537,6 +537,32 @@ fn without_vietnamese_english_moves_up_at_once() {
     assert_eq!(rig.finish(5, "Five.").text.as_str(), "Five.");
 }
 
+/// Someone is often in the middle of a segment when the client is held up.
+#[test]
+fn the_end_of_an_open_segment_is_not_lost_in_a_burst() {
+    let mut rig = Rig::new();
+    let start = "This is the first sentence. And it goes";
+    let mut request = rig.say(Source::SystemAudio, 1, start, false);
+    let mut burst = Rig::new();
+    burst.say(Source::SystemAudio, 1, start, false);
+    let whole = "This is the first sentence. And it goes on for long.";
+    for (id, text) in [(1, whole), (2, "Number two."), (3, "Number three.")] {
+        burst.say(Source::SystemAudio, id, text, true);
+    }
+    rig.transcript = burst.transcript;
+    rig.follow();
+    while let Some(asked) = request {
+        request = rig.answer(&asked);
+    }
+    let expected = [
+        "vi This is the first sentence.",
+        "vi And it goes on for long.",
+        "vi Number two.",
+        "vi Number three.",
+    ];
+    assert_eq!(rig.history(), expected);
+}
+
 /// Hours of a call. The first sentences go, and nothing else changes.
 #[test]
 fn a_very_long_meeting_keeps_the_newest_sentences() {
