@@ -202,3 +202,20 @@ fn nothing_early_is_in_a_log() {
         assert!(!text.contains("rollout") && !text.contains("mật"), "{text}");
     }
 }
+
+/// Otherwise a finished line could wait for two requests that nobody needs.
+#[test]
+fn a_pause_while_an_early_request_runs_gets_none() {
+    let mut rig = Rig::new();
+    let early = rig.pause(1, TEXT).unwrap();
+    assert_eq!(rig.pause(1, "We can start the rollout today."), None);
+    assert_eq!(rig.answer(&early), None);
+    assert_eq!(rig.follow(), None, "the same pause");
+    let next = rig
+        .pause(1, "We can start the rollout today at noon.")
+        .unwrap();
+    assert_eq!(
+        next.text.as_str(),
+        "We can start the rollout today at noon."
+    );
+}

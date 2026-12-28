@@ -57,10 +57,14 @@ impl Captions {
 
     /// Looks for a sentence that seems to end at a pause of the speaker.
     pub(super) fn look_ahead(&mut self, segments: &[Segment]) {
-        self.candidate = None;
-        // A pause while another early one runs gets none, so that a finished line never waits for two.
-        if !self.is_early_running() {
-            self.candidate = self.candidate(segments);
+        let candidate = self.candidate(segments);
+        if self.is_early_running() {
+            // This pause gets none, so that a finished line never waits for two of them.
+            let skipped = candidate.map(|it| it.text);
+            self.tried = skipped.or(self.tried.take());
+            self.candidate = None;
+        } else {
+            self.candidate = candidate;
         }
     }
 
