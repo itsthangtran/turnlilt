@@ -245,7 +245,12 @@ fn no_word_is_lost_or_doubled() {
                 texts.push(end);
             }
             for (source, id, text, is_final) in texts {
-                request = rig.say(source, id, &text, is_final).or(request);
+                let next = if !is_final && source == Source::SystemAudio && random(2) == 0 {
+                    rig.pause(id, &text)
+                } else {
+                    rig.say(source, id, &text, is_final)
+                };
+                request = next.or(request);
                 if random(2) == 0
                     && let Some(asked) = request.take()
                 {

@@ -34,10 +34,19 @@ const COMMON_VIETNAMESE: [&str; 30] = [
 
 const END: [char; 6] = ['.', ',', '?', '!', '…', ' '];
 
+/// Whether the text ends as a sentence does.
+pub fn has_end(text: &str) -> bool {
+    without_quotes(text).ends_with(['.', '?', '!'])
+}
+
+fn without_quotes(text: &str) -> &str {
+    text.trim_end_matches(['"', '”', '’', '\'', ')', ' '])
+}
+
 /// How `next` goes on from `line`.
 pub fn sign(line: &str, next: &str) -> Sign {
-    let line = line.trim_end_matches(['"', '”', '’', '\'', ')', ' ']);
-    let has_end = line.ends_with(['.', '?', '!']);
+    let line = without_quotes(line);
+    let has_end = has_end(line);
     let first = first_word(next);
     let is_one_of = |words: &[&str]| words.iter().any(|it| it.eq_ignore_ascii_case(first));
     if !has_end || next.starts_with(char::is_lowercase) || is_one_of(&STRONG) {

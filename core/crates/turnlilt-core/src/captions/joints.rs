@@ -34,7 +34,7 @@ pub enum Joint {
 
 impl Joint {
     /// Whether one translation is for both.
-    const fn is_one_sentence(self) -> bool {
+    pub const fn is_one_sentence(self) -> bool {
         matches!(self, Self::Sentence | Self::Replaces)
     }
 }
@@ -111,7 +111,10 @@ impl Captions {
             if is_stale {
                 let line = &mut self.lines[index];
                 line.reopen();
-                self.ignores_answer |= self.asked == Some(line.caption.id);
+                let id = line.caption.id;
+                if let Some(asked) = self.asked.as_mut().filter(|it| it.line == Some(id)) {
+                    asked.line = None; // its answer is for the old words
+                }
             }
             // While the end of the line before is still open, nobody knows yet.
             if !is_known && self.lines[index - 1].is_finished() {
@@ -121,7 +124,7 @@ impl Captions {
         }
     }
 
-    fn judge(&self, index: usize, segments: &[Segment]) -> Joint {
+    pub(super) fn judge(&self, index: usize, segments: &[Segment]) -> Joint {
         let (line, next) = (&self.lines[index - 1], &self.lines[index]);
         let place = |id: CaptionId| segments.iter().rposition(|it| it.id == id.segment);
         let (Some(first), Some(second)) = (place(line.caption.id), place(next.caption.id)) else {

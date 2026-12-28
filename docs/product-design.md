@@ -42,6 +42,7 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 - Caption the call only, not the participant's microphone. The note keeps both.
 - English follows the speaker and shows its newest two rows. Vietnamese starts when the sentence is finished. While it is being written it only grows.
 - A sentence is finished when more words follow it, or at a pause. Sentences of up to three words join the next one. Without punctuation, the text up to the next pause counts as one sentence.
+- The translation may be prepared at the first moment of a pause. Nothing of it shows, is read out or is stored before the sentence is finished with the same words.
 - If the final text has other words than a finished sentence, that sentence is translated again. A changed case or sign is not enough. A translation never shows under other words.
 - A short pause can cut a sentence in two. If the second part surely goes on from the first, both become one sentence and are translated again together. The first translation stays until the new one is whole, and then changes once. The sure signs are a small first letter, “which”, “who”, “to” or “except”, or a first part without an end mark.
 - If the second part only begins with a word like “and” or “because”, both keep their translations and show as one paragraph without the full stop between them. So does a sure rest when the first part has changed once already.
