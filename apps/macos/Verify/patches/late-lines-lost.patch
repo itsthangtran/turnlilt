@@ -1,11 +1,10 @@
 --- a/core/crates/turnlilt-core/src/captions.rs
 +++ b/core/crates/turnlilt-core/src/captions.rs
-@@ -384,7 +384,7 @@ impl Captions {
-         if mem::take(&mut self.unavailable) {
-             // What failed meanwhile was not the fault of the lines.
-             for line in &mut self.lines {
--                if line.translation == Translation::Missing && line.tries < MOST_TRIES {
-+                if false && line.tries < MOST_TRIES {
-                     line.reopen();
-                 }
+@@ -403,7 +403,6 @@ impl Captions {
+             Some(text) if is_over => {
+                 line.set(Translation::Done, Vietnamese::Text(text));
+                 line.context = Vec::new();
+-                self.retry_one();
              }
+             Some(text) => line.set(Translation::Asked, Vietnamese::Partial(text)),
+             None if is_over => {
