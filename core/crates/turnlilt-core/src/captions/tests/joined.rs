@@ -74,6 +74,7 @@ fn a_part_that_may_be_a_sentence_keeps_its_own_translation() {
     let mut rig = Rig::new();
     rig.finish(1, "We moved the meeting.");
     rig.translate(1, "Mình dời cuộc họp.");
+    rig.quiet();
     let request = rig.finish(2, "Because they were late.");
     assert_eq!(request.text.as_str(), "Because they were late.");
     assert_eq!(rig.shows(), "Mình dời cuộc họp. | ~Because they were late.");
@@ -223,6 +224,9 @@ fn no_word_is_lost_or_doubled() {
         let (mut request, mut refused) = (None::<TranslationRequest>, Vec::new());
         let mut late = None;
         for id in 1..=12 {
+            if random(2) == 0 {
+                rig.quiet();
+            }
             let mut sentence = |part: usize| {
                 let end = [".", ".", ",", "?"][random(4)];
                 format!("{} w{id}x{part} runs here now{end}", starts[random(6)])
@@ -291,10 +295,9 @@ fn no_word_is_lost_or_doubled() {
     }
 }
 
-/// "That two of their vans broke" goes on after a pause. "That would give us time" does not, and the
-/// speaker makes no pause before it.
+/// Without a pause the engine ended the sentence because it had heard the next words.
 #[test]
-fn that_joins_only_after_a_quiet() {
+fn a_weak_sign_joins_only_after_a_quiet() {
     for (after_quiet, count) in [(true, 1), (false, 2)] {
         let mut rig = Rig::new();
         rig.captions.set_vietnamese(false);
@@ -317,7 +320,7 @@ fn a_word_that_often_begins_a_sentence_joins_nothing() {
         let mut rig = Rig::new();
         rig.captions.set_vietnamese(false);
         rig.say(Source::SystemAudio, 1, "We wait for the answer.", true);
-        rig.transcript.segments[0].at_pause = true;
+        rig.quiet();
         let next = format!("{word} some of them we have a plan.");
         rig.say(Source::SystemAudio, 2, &next, true);
         assert_eq!(rig.view().sentences.len(), 2, "{word}");

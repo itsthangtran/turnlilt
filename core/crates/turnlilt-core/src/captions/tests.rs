@@ -69,6 +69,13 @@ impl Rig {
         assert_eq!(self.say(Source::SystemAudio, id, text, false), None);
     }
 
+    /// The segments so far ended because the speaker was quiet.
+    fn quiet(&mut self) {
+        for segment in &mut self.transcript.segments {
+            segment.at_pause = segment.is_final;
+        }
+    }
+
     fn finish(&mut self, id: u64, text: &str) -> TranslationRequest {
         let request = self.say(Source::SystemAudio, id, text, true);
         request.expect("a finished line is translated")

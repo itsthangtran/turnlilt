@@ -5,30 +5,26 @@
 pub enum Sign {
     /// It is the rest of the same sentence. None of 38 separate neighbors looked like that.
     Strong,
-    /// It can be the rest or a sentence of its own.
+    /// It can be the rest or a sentence of its own. If the speaker made no pause before it, it was a
+    /// sentence of its own in three of four places.
     Weak,
-    /// As [`Self::Weak`], but only if the speaker was quiet before it. Without that it began a sentence
-    /// of its own each time.
-    WeakAfterQuiet,
     None,
 }
 
 /// No sentence of a call began with them.
 const STRONG: [&str; 4] = ["which", "who", "to", "except"];
 
-/// Both a rest and a new sentence begin with them, but in recorded calls more often a rest. Words such as
-/// "but", "for", "if" and "until" began a new sentence more often, so they join nothing.
-const WEAK: [&str; 12] = [
-    "and", "because", "even", "as", "since", "so", "where", "with", "than", "although", "though",
-    "while",
+/// Both a rest and a new sentence begin with them. Words such as "but", "for", "if" and "until" are not
+/// here, because in recorded calls they began a new sentence more often.
+const WEAK: [&str; 13] = [
+    "and", "because", "that", "even", "as", "since", "so", "where", "with", "than", "although",
+    "though", "while",
 ];
 
-const WEAK_AFTER_QUIET: &str = "that";
-
 /// Other words that only a sentence start writes with a capital. Any other word can be a name.
-const COMMON: [&str; 34] = [
-    "but", "or", "when", "until", "if", "for", "then", "that", "the", "a", "an", "it", "its", "we",
-    "our", "he", "she", "they", "you", "this", "these", "there", "in", "on", "at", "by", "after",
+const COMMON: [&str; 33] = [
+    "but", "or", "when", "until", "if", "for", "then", "the", "a", "an", "it", "its", "we", "our",
+    "he", "she", "they", "you", "this", "these", "there", "in", "on", "at", "by", "after",
     "before", "not", "are", "was", "from", "is", "delay",
 ];
 
@@ -60,8 +56,6 @@ pub fn sign(line: &str, next: &str) -> Sign {
         Sign::Strong
     } else if line.ends_with('.') && is_one_of(&WEAK) {
         Sign::Weak
-    } else if line.ends_with('.') && is_one_of(&[WEAK_AFTER_QUIET]) {
-        Sign::WeakAfterQuiet
     } else {
         Sign::None
     }
@@ -139,7 +133,7 @@ mod tests {
                 "When the token is old.",
                 Sign::None,
             ),
-            ("He told me.", "That two vans broke.", Sign::WeakAfterQuiet),
+            ("He told me.", "That two vans broke.", Sign::Weak),
             ("Call them first.", "Until then we wait.", Sign::None),
             ("We keep the page.", "But nobody uses it.", Sign::None),
             (
