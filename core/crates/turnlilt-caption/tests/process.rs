@@ -171,6 +171,20 @@ fn an_answer_is_seen_while_it_is_written() {
 }
 
 #[test]
+fn parts_of_a_refused_answer_are_no_caption() {
+    let refuse = r"printf '\000\000\000\000\000'";
+    let mut engine = loaded(helper(
+        "refused-parts",
+        &format!("ready; ask; {PARTS}; {refuse}; ok"),
+    ));
+    let (answer, seen) = ask_with_parts(&mut engine, 5.0);
+    assert_eq!(answer, Err(Failure::Refused));
+    assert_eq!(seen.len(), 2);
+    // The helper goes on.
+    assert_eq!(ask(&mut engine).as_deref(), Ok("vi"));
+}
+
+#[test]
 fn a_helper_that_dies_or_hangs_in_the_middle_of_an_answer_is_lost() {
     for (name, end) in [("dies", "exit 1"), ("stops", "exec sleep 60")] {
         let mut engine = loaded(helper(name, &format!("ready; ask; {PARTS}; {end}")));

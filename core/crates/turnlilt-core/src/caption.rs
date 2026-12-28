@@ -65,6 +65,8 @@ pub enum TranslationEvent {
     /// line, also without any partial before. After `Failed` the partial text is no translation,
     /// because its end may be missing: show the English line alone. After `stop` or `release` a
     /// line ends without either.
+    /// `Translated` can, rarely, have other words than the last partial: after a crash the line is
+    /// translated again, and no partial takes words back. It replaces what is shown.
     Partial { line: LineId, text: UserText },
     /// The whole caption.
     Translated { line: LineId, text: UserText },
