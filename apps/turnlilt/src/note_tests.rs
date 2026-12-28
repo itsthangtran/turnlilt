@@ -101,6 +101,24 @@ fn sentences_without_a_pause_are_one_passage() {
     );
 }
 
+/// Lost audio has no frames, so the segments around it touch.
+#[test]
+fn words_after_a_loss_stand_below_it() {
+    for reason in [GapReason::AudioLost, GapReason::InputLost] {
+        let before = said(1, MIC, 0, "Before the loss");
+        let after = Segment {
+            start_frame: before.end_frame,
+            ..said(2, MIC, 5, "after the loss.")
+        };
+        let gaps = vec![gap(MIC, 3, Some(5), reason)];
+        let shown = of(&view(1, vec![before, after], gaps), true);
+        let shown = read(&shown);
+        assert_eq!(shown.len(), 5, "{shown:?}");
+        assert_eq!(shown[1], "Settled: Before the loss");
+        assert_eq!(shown[3..], ["0:05 You", "Settled: after the loss."]);
+    }
+}
+
 #[test]
 fn a_revision_replaces_the_words_under_the_same_key() {
     let first = view(1, vec![saying(1, MIC, 4, "I think so")], Vec::new());

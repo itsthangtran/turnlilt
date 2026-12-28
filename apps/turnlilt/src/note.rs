@@ -308,6 +308,8 @@ fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> Unmarked {
         }
         rows.push(gap_row(index, part, mark));
         speeches.speaker = None;
+        // Lost audio has no frames, so what comes after it seems to follow at once.
+        speeches.passages[mark.gap.source as usize] = None;
     }
     for segment in segments {
         speeches.add(index, part, segment, rows);

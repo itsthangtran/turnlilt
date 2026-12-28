@@ -46,7 +46,7 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 - If the final text has other words than a finished sentence, that sentence is translated again. A changed case or sign is not enough. A translation never shows under other words.
 - A short pause can cut a sentence in two. If the second part surely goes on from the first, both become one sentence and are translated again together. The first translation stays until the new one is whole, and then changes once. The sure signs are a small first letter, “which”, “who”, “to” or “except”, or a first part without an end mark.
 - If the second part only begins with a word like “and” or “because”, both keep their translations and show as one paragraph without the full stop between them. So does a sure rest when the first part has changed once already.
-- Parts are never joined across the participant's own words, across a pause of more than 3 seconds, or to more than 60 words.
+- Parts are not joined across words of the participant that are settled by then, across a pause of more than 3 seconds, or to more than 60 words.
 - A finished sentence shows whole, over as many rows as it needs. A new one pushes it up when its Vietnamese begins. The one before that leaves the live view.
 - While Show Vietnamese is on, every finished sentence is translated, the newest first and older ones when the translator is free. If the newest waits longer than 3 seconds, it takes its place in English, and the Vietnamese replaces it there.
 - The panel grows down to 14 rows of Vietnamese or 60% of the display, whichever is less. What does not fit goes at the top. At the bottom edge of the display the panel grows up.
