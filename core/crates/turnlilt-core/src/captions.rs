@@ -34,8 +34,9 @@ pub const NOTICE: Duration = Duration::from_secs(10);
 pub const HISTORY: usize = 5000;
 /// More of what is being said never fits in the live view.
 const SPOKEN_LINES: usize = 3;
-/// A line gets one more try after a failure, and this many tries in all if the translator went out of
-/// order with it. So no line can stop the translator forever.
+/// A line gets one more try after a failure, and up to this many counted tries if the translator went
+/// out of order with it. Failures during an outage are not counted. After one of those the line comes
+/// back only once the translator works again, so it cannot stop the translator forever.
 const MOST_TRIES: u8 = 3;
 
 /// Which sentence: its segment and its number there. A sentence whose words change gets a new number.
@@ -113,7 +114,7 @@ struct Line {
     /// The finished lines before it, from both sides, until it has its translation.
     context: Vec<(Source, UserText)>,
     translation: Translation,
-    /// How often the translator really tried it without a result.
+    /// How often it failed, without the failures during an outage.
     tries: u8,
 }
 
