@@ -2,7 +2,7 @@
 +++ b/core/crates/turnlilt-speech/src/worker.rs
 @@ -965,11 +965,6 @@
          };
-         self.close(at, engine, link)?;
+         self.close(at, false, engine, link)?;
          self.loud = 0;
 -        // The text can be stored now. Without a pause there is no other moment for that.
 -        link.send(SpeechEvent::Heard {
