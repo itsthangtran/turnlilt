@@ -3,8 +3,14 @@
 //! device. It takes as long as the recording.
 //!
 //!     cargo run --release -p turnlilt-app --example caption_times -- <Turnlilt.app> <folder>
+//!         [--times <n>] [--english] [--trace <file>]
 //!
-//! `experiments/s04-captions/make-call.mjs` makes the folder.
+//! `experiments/s04-captions/make-call.mjs` makes the folder. `--times` plays the recording so many
+//! times in one meeting. `--english` turns Vietnamese off, as in the settings, and only the trace
+//! tells something then. `--trace` writes when each engine worked, every text and every caption.
+
+#[path = "caption_times/trace.rs"]
+mod trace;
 
 use std::error::Error;
 use std::sync::mpsc;
@@ -13,14 +19,15 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use turnlilt_app::captioner::Captioner;
-use turnlilt_app::capture::Engines;
 use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::audio::CaptureInput;
 use turnlilt_core::caption::{Translate, TranslationEvent};
 use turnlilt_core::captions::Vietnamese;
 use turnlilt_core::session::{Cutoff, Generation, Inputs, MeetingSetup, Source};
 use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechSink};
-use turnlilt_core::{Core, Platform, Presentation};
+use turnlilt_core::{CaptionStyle, Core, Platform, Presentation};
+
+use trace::{Trace, Value};
 
 const RATE: u32 = 16_000;
 const GOAL: f64 = 2.0;
@@ -181,8 +188,70 @@ fn report(name: &str, mut values: Vec<f64>) {
     }
 }
 
-fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
-    let engines = Engines::of(&std::path::Path::new(app).join("Contents/MacOS/Turnlilt"));
+struct Options {
+    app: String,
+    folder: String,
+    times: usize,
+    english: bool,
+    trace: Option<String>,
+}
+
+fn options() -> Result<Options, Box<dyn Error>> {
+    const USAGE: &str =
+        "usage: caption_times <Turnlilt.app> <folder> [--times <n>] [--english] [--trace <file>]";
+    let mut arguments = env::args().skip(1);
+    let mut options = Options {
+        app: arguments.next().ok_or(USAGE)?,
+        folder: arguments.next().ok_or(USAGE)?,
+        times: 1,
+        english: false,
+        trace: None,
+    };
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--times" => options.times = arguments.next().ok_or(USAGE)?.parse()?,
+            "--english" => options.english = true,
+            "--trace" => options.trace = Some(arguments.next().ok_or(USAGE)?),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    Ok(options)
+}
+
+/// Writes the texts of the transcript that are new since the last call.
+fn note_texts(trace: &Trace, core: &Core, known: &mut Vec<(u64, u32, bool)>) {
+    let state = core.state();
+    let Some(transcript) = state.transcript.as_deref() else {
+        return;
+    };
+    for segment in &transcript.segments {
+        let is = (segment.id.0, segment.revision, segment.is_final);
+        let last = known.iter_mut().find(|it| it.0 == is.0);
+        match last {
+            Some(last) if *last == is => continue,
+            Some(last) => *last = is,
+            None => known.push(is),
+        }
+        let source = usize::from(segment.source == Source::ALL[1]);
+        let fields = [
+            ("segment", Value::Number(is.0 as f64)),
+            ("source", Value::Number(source as f64)),
+            (
+                "start",
+                Value::Number(seconds(segment.start_frame as usize)),
+            ),
+            ("end", Value::Number(seconds(segment.end_frame as usize))),
+            ("final", Value::Number(f64::from(u8::from(is.2)))),
+            ("text", Value::Text(segment.text.as_str())),
+        ];
+        trace.write("text", Instant::now(), &fields);
+    }
+}
+
+fn play(options: &Options) -> Result<Vec<Shown>, Box<dyn Error>> {
+    let folder = &options.folder;
+    let trace = Trace::new(options.trace.as_deref())?;
+    let engines = trace::engines(&options.app, &trace);
     let speech = Arc::new(Recorded {
         engine: engines.speech.ok_or("no speech engine")?,
         samples: Source::ALL
@@ -191,6 +260,7 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
                 Source::SystemAudio => read(&format!("{folder}/call.wav")),
             })
             .into_iter()
+            .map(|samples| samples.map(|samples| samples.repeat(options.times)))
             .collect::<Result<Vec<_>, _>>()?
             .try_into()
             .map_err(|_| "two recordings")?,
@@ -199,19 +269,21 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
     let translator = engines.translator.ok_or("no translator")?;
     let (sender, events) = mpsc::channel();
     // A first load takes long and would measure the disk.
-    let loading = Instant::now();
-    let loaded = sender.clone();
-    translator.prepare(Box::new(move |event| {
-        drop(loaded.send(Event::Translation(event)))
-    }));
-    match events.recv_timeout(LOAD)? {
-        Event::Translation(TranslationEvent::Ready) => {}
-        _ => return Err("the translator does not work".into()),
+    if !options.english {
+        let loading = Instant::now();
+        let loaded = sender.clone();
+        translator.prepare(Box::new(move |event| {
+            drop(loaded.send(Event::Translation(event)))
+        }));
+        match events.recv_timeout(LOAD)? {
+            Event::Translation(TranslationEvent::Ready) => {}
+            _ => return Err("the translator does not work".into()),
+        }
+        println!(
+            "translator loaded in {:.1} s",
+            loading.elapsed().as_secs_f64()
+        );
     }
-    println!(
-        "translator loaded in {:.1} s",
-        loading.elapsed().as_secs_f64()
-    );
 
     let length = Duration::from_secs_f64(seconds(
         speech.samples[0].len().max(speech.samples[1].len()),
@@ -222,6 +294,11 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
         translator,
     };
     let core = Core::open_with(profile.path(), Arc::new(platform))?;
+    let style = CaptionStyle {
+        vietnamese: !options.english,
+        ..CaptionStyle::default()
+    };
+    core.set_captions("caption-times", style)?;
     let changed = sender.clone();
     let _subscription = core.on_change(move || drop(changed.send(Event::Changed)));
     let mut captioner = Captioner::new(core.translator());
@@ -232,6 +309,7 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
 
     let mut shown: Vec<(Instant, Instant, String, String)> = Vec::new();
     let mut is_shown = false;
+    let (mut texts, mut seen) = (Vec::new(), None);
     let mut due = None;
     let begun = |speech: &Recorded| *speech.began.lock().unwrap_or_else(PoisonError::into_inner);
     let opened = Instant::now();
@@ -254,6 +332,7 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
         match events.recv_timeout(wait.min(Duration::from_secs(1))) {
             Ok(Event::Translation(event)) => captioner.hear(event, Instant::now()),
             Ok(Event::Changed) => {
+                note_texts(&trace, &core, &mut texts);
                 let answers = sender.clone();
                 let sink =
                     || Box::new(move |event| drop(answers.send(Event::Translation(event)))) as _;
@@ -264,6 +343,24 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
         let now = Instant::now();
         let (view, next) = captioner.view(Presentation::Visible, now);
         due = next;
+        if view.caption != seen {
+            let (english, vietnamese) = match &view.caption {
+                Some(caption) => (
+                    caption.english.as_str(),
+                    match &caption.vietnamese {
+                        Vietnamese::Text(text) => text.as_str(),
+                        Vietnamese::None | Vietnamese::Awaited => "",
+                    },
+                ),
+                None => ("", ""),
+            };
+            let fields = [
+                ("english", Value::Text(english)),
+                ("vietnamese", Value::Text(vietnamese)),
+            ];
+            trace.write("view", now, &fields);
+            seen.clone_from(&view.caption);
+        }
         let pair = view.caption.and_then(|caption| match caption.vietnamese {
             Vietnamese::Text(text) => Some((
                 caption.english.as_str().to_owned(),
@@ -291,6 +388,7 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
     captioner.release();
     core.quit();
     let began = begun(&speech).ok_or("nothing was heard")?;
+    trace.write("began", began, &[]);
     let at = |time: Instant| time.saturating_duration_since(began).as_secs_f64();
     let shown = shown
         .into_iter()
@@ -304,19 +402,22 @@ fn play(app: &str, folder: &str) -> Result<Vec<Shown>, Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let arguments: Vec<String> = env::args().skip(1).collect();
-    let [app, folder] = arguments.as_slice() else {
-        return Err("usage: caption_times <Turnlilt.app> <folder>".into());
-    };
+    let options = options()?;
+    let folder = &options.folder;
     let spoken = fs::read_to_string(format!("{folder}/sentences.tsv"))?;
-    let shown = play(app, folder)?;
+    let length = seconds(read(&format!("{folder}/call.wav"))?.len());
+    let shown = play(&options)?;
+    if options.english {
+        return Ok(());
+    }
     let captions: Vec<_> = shown.iter().map(|it| words(&it.english)).collect();
     let (mut delays, mut lasted, mut total, mut late) = (Vec::new(), Vec::new(), 0, 0);
-    for line in spoken.lines() {
+    let rounds = (0..options.times).flat_map(|round| spoken.lines().map(move |line| (round, line)));
+    for (round, line) in rounds {
         let (end, text) = line
             .split_once('\t')
             .ok_or("a sentence needs its end and its words")?;
-        let end: f64 = end.parse()?;
+        let end = end.parse::<f64>()? + round as f64 * length;
         let sentence = words(text);
         total += 1;
         // The same passages come more than once, so only captions near the sentence count.
