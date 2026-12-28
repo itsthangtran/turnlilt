@@ -1,6 +1,7 @@
 //! Brings the transcript, the translator and the captions together. Runs on the main thread and
 //! works from published state, so nothing here can hold up sound, speech or saving.
 
+use std::mem;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,6 +17,8 @@ pub struct Captioner {
     translator: Option<Arc<dyn Translate>>,
     /// The model was asked for and not given back.
     prepared: bool,
+    /// It was asked for only to have it loaded once, not for a meeting.
+    warming: bool,
     /// The meeting whose lines the translator may work on.
     meeting: Option<Generation>,
 }
@@ -34,8 +37,11 @@ impl Captioner {
         let records = meeting.phase == Phase::Recording;
         self.captions.set_vietnamese(wanted);
         if wanted && (records || meeting.phase == Phase::Preparing) {
+            if mem::take(&mut self.warming) {
+                self.captions.set_preparing(); // the meeting takes the load that runs
+            }
             self.prepare(sink);
-        } else if !wanted || meeting.phase == Phase::Idle {
+        } else if !wanted || (meeting.phase == Phase::Idle && !self.warming) {
             self.release();
         }
         let current = records.then_some(meeting.generation);
@@ -50,6 +56,19 @@ impl Captioner {
         let transcript = state.transcript.as_deref().filter(|_| records);
         self.captions.follow(meeting.generation, transcript, now);
         self.translate();
+    }
+
+    /// Loads the model once and gives it back, so that the first meeting does not wait. macOS needs
+    /// most of a minute for the first load of a new app, and a few seconds for later ones.
+    pub fn warm_up(&mut self, state: &State, sink: impl FnOnce() -> TranslateSink) {
+        let wanted = state.preferences.captions.vietnamese;
+        if let Some(translator) = &self.translator
+            && wanted
+            && !self.prepared
+        {
+            (self.prepared, self.warming) = (true, true);
+            translator.prepare(sink());
+        }
     }
 
     fn prepare(&mut self, sink: impl FnOnce() -> TranslateSink) {
@@ -71,7 +90,7 @@ impl Captioner {
         {
             translator.release();
         }
-        self.prepared = false;
+        (self.prepared, self.warming) = (false, false);
     }
 
     /// Gives the translator its next line once it is done with the one before.
@@ -84,6 +103,9 @@ impl Captioner {
     }
 
     pub fn hear(&mut self, event: TranslationEvent, now: Instant) {
+        if self.warming {
+            return self.release(); // it is loaded, or cannot be
+        }
         // One that was on its way when the model went says nothing about the next meeting.
         if self.prepared {
             self.captions.hear(event, now);
@@ -318,6 +340,12 @@ mod tests {
             self.captioner.follow(&self.state, sink, Instant::now());
         }
 
+        fn warm_up(&mut self) {
+            let events = self.events.0.clone();
+            let sink = || -> TranslateSink { Box::new(move |event| drop(events.send(event))) };
+            self.captioner.warm_up(&self.state, sink);
+        }
+
         /// Passes the next event of the translator on, like the main thread of the app.
         fn hear(&mut self) -> TranslationEvent {
             let event = self.events.1.recv_timeout(SOON).unwrap();
@@ -361,6 +389,44 @@ mod tests {
             done.push(rig.done.recv_timeout(SOON).unwrap());
         }
         assert_eq!(done.len(), 4, "the warm-up, two sentences, the release");
+    }
+
+    #[test]
+    fn an_early_load_is_given_back_at_once() {
+        let mut rig = Rig::new();
+        rig.warm_up();
+        rig.enter(Phase::Idle, None);
+        rig.load.send(Ok(())).unwrap();
+        assert_eq!(rig.hear(), TranslationEvent::Ready);
+        let done: Vec<_> = (0..2)
+            .map(|_| rig.done.recv_timeout(SOON).unwrap())
+            .collect();
+        assert_eq!(done[1], "release", "after the line that warms it up");
+    }
+
+    #[test]
+    fn a_meeting_that_starts_takes_the_early_load_over() {
+        let mut rig = Rig::new();
+        rig.warm_up();
+        rig.enter(Phase::Preparing, None);
+        rig.enter(Phase::Recording, Some("We ship it on Monday."));
+        assert!(rig.view().prepares);
+        rig.load.send(Ok(())).unwrap(); // only one load gets an answer
+        assert_eq!(rig.hear(), TranslationEvent::Ready);
+        assert!(!rig.view().prepares);
+        assert!(matches!(rig.hear(), TranslationEvent::Translated { .. }));
+    }
+
+    #[test]
+    fn without_vietnamese_nothing_loads_early() {
+        let translator = Arc::new(Recorder::default());
+        let mut captioner = Captioner::new(Some(Arc::clone(&translator) as _));
+        let mut state = state();
+        captioner.warm_up(&state, || Box::new(|_| {}));
+        state.preferences.captions.vietnamese = false;
+        captioner.follow(&state, || Box::new(|_| {}), Instant::now());
+        captioner.warm_up(&state, || Box::new(|_| {}));
+        assert_eq!(translator.take(), ["prepare", "release"]);
     }
 
     #[test]

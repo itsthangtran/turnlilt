@@ -329,6 +329,13 @@ impl Ui {
         self.core = Some(core);
         self.refresh(tx);
         self.read_note(None);
+        // A launch that cannot record needs no captions either.
+        if self.options.sound == Sound::Real
+            && let Some(state) = &self.state
+        {
+            let app = self.app.clone();
+            self.captioner.warm_up(state, || Self::translations(app));
+        }
         if self.options.is_sample() {
             self.run(Command::Start, tx);
         }
