@@ -315,6 +315,8 @@ impl Captions {
                 return;
             }
             TranslationEvent::Unavailable(_) => return self.set_unavailable(),
+            // Not shown yet: the line waits for its end.
+            TranslationEvent::Partial { .. } => return,
             TranslationEvent::Translated { line, text } if text.as_str().trim().is_empty() => {
                 (line, Translation::Missing)
             }
