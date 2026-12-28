@@ -242,6 +242,10 @@ fn note_texts(trace: &Trace, core: &Core, known: &mut Vec<(u64, u32, bool)>) {
             ),
             ("end", Value::Number(seconds(segment.end_frame as usize))),
             ("final", Value::Number(f64::from(u8::from(is.2)))),
+            (
+                "at_pause",
+                Value::Number(f64::from(u8::from(segment.at_pause))),
+            ),
             ("text", Value::Text(segment.text.as_str())),
         ];
         trace.write("text", Instant::now(), &fields);
