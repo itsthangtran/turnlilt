@@ -1,11 +1,12 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -495,7 +495,7 @@
-                 self.save(Request::Placement, |core, id| core.save_panel_placement(id))
-             }
-             Command::MenuOpens => {
--                if self.shortcut_taken {
-+                if false {
-                     self.register_shortcut();
-                 }
-                 if let Some(core) = &self.core {
+@@ -385,6 +385,9 @@ impl Ui {
+ 
+     /// Holds the saved shortcut. Tries again when another app had it.
+     pub fn register_shortcut(&mut self) {
++        if self.shortcut_taken {
++            return;
++        }
+         let saved = self
+             .preferences()
+             .and_then(|preferences| preferences.hide_shortcut);

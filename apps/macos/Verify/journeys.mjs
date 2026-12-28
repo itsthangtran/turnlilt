@@ -599,7 +599,8 @@ export const JOURNEYS = {
       });
       t.check('line-before-stays', [1, 2].every((index) => {
         const { texts } = seen.after[index].panel;
-        return texts.indexOf(CAPTIONS[index - 1][1]) === texts.indexOf(CAPTIONS[index][1]) - 1;
+        const before = texts.indexOf(CAPTIONS[index - 1][1]);
+        return before >= 0 && texts[before + 1] === CAPTIONS[index][1];
       }), 'the sentence before moves up and can still be read');
       t.check('partial-first', shown.some((texts) => texts.length > 1 && texts.at(-1) !== CAPTIONS[1][0] && CAPTIONS[1][0].startsWith(texts.at(-1))),
         'English shows while it is being said');
@@ -633,13 +634,14 @@ export const JOURNEYS = {
     async run(t) {
       const app = t.launch(t.profile('profile'), { sample: true });
       const one = `${BACK} · 1 new sentence`;
-      const seen = await t.act(app, waitForText(CAPTIONS[2][1]), scroll(5000), waitForButton(one), picture('history'), button(one));
-      const read = seen.after[1].panel;
-      const still = seen.actions.slice(2, 4).flatMap(({ samples }) => samples).map(({ state }) => state.panel);
-      t.check('stays-still', seen.actions[2].settled && still.every(({ texts, box }) => same([texts, box], [read.texts, read.box])),
+      const back = await t.act(app, waitForText(CAPTIONS[2][1]), scroll(5000), waitForButton(one), picture('history'));
+      const read = back.after[1].panel;
+      const still = back.actions.slice(2, 4).flatMap(({ samples }) => samples).map(({ state }) => state.panel);
+      t.check('stays-still', back.actions[2].settled && still.every(({ texts, box }) => same([texts, box], [read.texts, read.box])),
         'the next sentence is only counted, and nothing on the screen changes');
       t.check('own-english', same(read.texts.slice(0, 4), CAPTIONS.slice(0, 2).flatMap(([english, vietnamese]) => [vietnamese, english])),
         'the first sentence is at the top, and each one has its own English under it');
+      const seen = await t.act(app, button(one));
       const { texts, buttons } = seen.now.panel;
       t.check('back-to-now', texts.at(-1) !== CAPTIONS[2][0] && texts.includes(CAPTIONS[0][1]) && !buttons.includes(LATER), 'the button shows the live captions again');
       const later = await t.act(app, button(EARLIER), menu(HIDE), menu(SHOW), button(EARLIER), menu(STOP), menu(START));
@@ -647,8 +649,7 @@ export const JOURNEYS = {
       t.check('without-pointer', [opened, again].every((panel) => panel.buttons.includes(LATER)), 'a button opens the history too');
       t.check('hide-ends-it', !shown.buttons.includes(LATER), 'a panel that comes back shows the live captions');
       t.check('gone-after-stop', stopped.texts.length === 1 && !restarted.buttons.includes(EARLIER), 'nothing of the meeting is left after Stop');
-      checkInactive(t, seen);
-      checkInactive(t, later);
+      for (const part of [back, seen, later]) checkInactive(t, part);
       await t.quit(app);
     },
   },

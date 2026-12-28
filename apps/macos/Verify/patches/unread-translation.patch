@@ -5,7 +5,7 @@
              let (text, size) = (sentence.main, sentence.size(reading));
              field.setAttributedStringValue(&styled(text, size, &color(ink)));
 -            cells.push(cell(field));
-+            if back > 0 {
++            if back > 1 {
 +                cells.push(cell(field));
 +            }
              let height = self.room(shown, index, false).0;
