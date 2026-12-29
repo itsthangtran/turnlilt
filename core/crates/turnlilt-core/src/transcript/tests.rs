@@ -358,18 +358,7 @@ fn a_text_read_at_a_pause_says_so_until_the_next_one() {
     assert!(paused.segments[0].at_pause && paused.revision > before.revision);
     let on = show(update(id, 3, 20, "ship it on Friday", false), false);
     assert!(!on.segments[0].at_pause);
-}
-
-#[test]
-fn a_final_says_whether_its_speaker_was_quiet() {
-    for quiet in [true, false] {
-        let mut transcript = Transcript::default();
-        let id = transcript.open(Source::SystemAudio, 0, 0);
-        // What was said of the text before does not count.
-        for (revision, is_final, at_pause) in [(1, false, !quiet), (2, true, quiet)] {
-            let update = update(id, revision, 10, "ship it", is_final);
-            transcript.apply(Update { at_pause, ..update });
-        }
-        assert_eq!(transcript.view().segments[0].at_pause, quiet);
-    }
+    // Also if the engine breaks its contract: a stored final would come back without it.
+    let settled = show(update(id, 4, 30, "ship it on Friday", true), true);
+    assert!(!settled.segments[0].at_pause);
 }

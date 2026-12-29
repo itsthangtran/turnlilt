@@ -6,10 +6,7 @@
 use std::{mem, ops::Range, sync::Arc};
 
 use super::CaptionId;
-use super::{
-    Caption, Captions, Line, Translation, Vietnamese,
-    joining::{self, Sign},
-};
+use super::{Caption, Captions, Line, Translation, Vietnamese, joining};
 use crate::UserText;
 use crate::session::Source;
 use crate::transcript::Segment;
@@ -145,30 +142,24 @@ impl Captions {
         {
             return Joint::Separate;
         }
-        match joining::sign(line.caption.english.as_str(), next.caption.english.as_str()) {
-            Sign::None => Joint::Separate,
-            // The engine heard the next words when it ended this sentence, so it is one.
-            Sign::Weak if !segments[first].at_pause => Joint::Separate,
-            Sign::Weak => Joint::Paragraph,
-            Sign::Strong => {
-                let was_asked = |line: &Line| {
-                    matches!(line.translation, Translation::Asked | Translation::Done)
-                };
-                if was_asked(next) {
-                    return Joint::Paragraph; // that translation is for the second part alone
-                }
-                if !was_asked(line) && !line.has_draft() {
-                    return Joint::Sentence;
-                }
-                // What stands on the screen changes once at most.
-                let before = self.sentence_until(index - 1);
-                let has_changed = self.lines[before.clone()].iter().any(|it| it.has_changed);
-                if has_changed || self.replaces(before).is_some() {
-                    Joint::Paragraph
-                } else {
-                    Joint::Replaces
-                }
-            }
+        if !joining::goes_on(line.caption.english.as_str(), next.caption.english.as_str()) {
+            return Joint::Separate;
+        }
+        let was_asked =
+            |line: &Line| matches!(line.translation, Translation::Asked | Translation::Done);
+        if was_asked(next) {
+            return Joint::Paragraph; // that translation is for the second part alone
+        }
+        if !was_asked(line) && !line.has_draft() {
+            return Joint::Sentence;
+        }
+        // What stands on the screen changes once at most.
+        let before = self.sentence_until(index - 1);
+        let has_changed = self.lines[before.clone()].iter().any(|it| it.has_changed);
+        if has_changed || self.replaces(before).is_some() {
+            Joint::Paragraph
+        } else {
+            Joint::Replaces
         }
     }
 

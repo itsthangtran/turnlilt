@@ -1,31 +1,14 @@
 //! Whether a line goes on from the one before a pause, and how both read as one sentence.
 
-/// What a line says about the one before it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sign {
-    /// It is the rest of the same sentence. None of 38 separate neighbors looked like that.
-    Strong,
-    /// It can be the rest or a sentence of its own. If the speaker made no pause before it, it was a
-    /// sentence of its own in three of four places.
-    Weak,
-    None,
-}
-
 /// No sentence of a call began with them.
 const STRONG: [&str; 4] = ["which", "who", "to", "except"];
 
-/// Both a rest and a new sentence begin with them. Words such as "but", "for", "if" and "until" are not
-/// here, because in recorded calls they began a new sentence more often.
-const WEAK: [&str; 13] = [
-    "and", "because", "that", "even", "as", "since", "so", "where", "with", "than", "although",
-    "though", "while",
-];
-
 /// Other words that only a sentence start writes with a capital. Any other word can be a name.
-const COMMON: [&str; 33] = [
-    "but", "or", "when", "until", "if", "for", "then", "the", "a", "an", "it", "its", "we", "our",
-    "he", "she", "they", "you", "this", "these", "there", "in", "on", "at", "by", "after",
-    "before", "not", "are", "was", "from", "is", "delay",
+const COMMON: [&str; 46] = [
+    "and", "because", "that", "even", "as", "since", "so", "where", "with", "than", "although",
+    "though", "while", "but", "or", "when", "until", "if", "for", "then", "the", "a", "an", "it",
+    "its", "we", "our", "he", "she", "they", "you", "this", "these", "there", "in", "on", "at",
+    "by", "after", "before", "not", "are", "was", "from", "is", "delay",
 ];
 
 /// The same in Vietnamese, for the words that a second part begins with.
@@ -46,24 +29,17 @@ fn without_quotes(text: &str) -> &str {
     text.trim_end_matches(['"', '”', '’', '\'', ')', ' '])
 }
 
-/// How `next` goes on from `line`.
-pub fn sign(line: &str, next: &str) -> Sign {
+/// Whether `next` is surely the rest of the sentence that `line` began.
+pub fn goes_on(line: &str, next: &str) -> bool {
     let line = without_quotes(line);
     // The engine also writes a comma where another sentence follows. In recorded meetings most lines
     // after one were not the rest.
     if line.ends_with(',') {
-        return Sign::None;
+        return false;
     }
-    let has_end = has_end(line);
     let first = first_word(next);
-    let is_one_of = |words: &[&str]| words.iter().any(|it| it.eq_ignore_ascii_case(first));
-    if !has_end || next.starts_with(char::is_lowercase) || is_one_of(&STRONG) {
-        Sign::Strong
-    } else if line.ends_with('.') && is_one_of(&WEAK) {
-        Sign::Weak
-    } else {
-        Sign::None
-    }
+    let is_strong = STRONG.iter().any(|it| it.eq_ignore_ascii_case(first));
+    !has_end(line) || next.starts_with(char::is_lowercase) || is_strong
 }
 
 /// The first word, without what follows it, as in "Because," and "that's".
@@ -75,11 +51,8 @@ fn first_word(text: &str) -> &str {
 /// Both parts as one English sentence.
 pub fn english(line: &str, next: &str) -> String {
     let first = first_word(next);
-    let lists = [&STRONG[..], &WEAK, &COMMON];
-    let is_common = lists
-        .concat()
-        .iter()
-        .any(|it| it.eq_ignore_ascii_case(first));
+    let mut common = STRONG.iter().chain(&COMMON);
+    let is_common = common.any(|it| it.eq_ignore_ascii_case(first));
     join(line, next, is_common)
 }
 
@@ -105,55 +78,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_sure_rest_has_the_strong_sign() {
+    fn only_a_sure_rest_goes_on() {
         for (line, next, expected) in [
             (
                 "The new limit applies to every account.",
                 "Except the old ones.",
-                Sign::Strong,
+                true,
             ),
-            (
-                "We need one more person.",
-                "Who knows both systems.",
-                Sign::Strong,
-            ),
-            (
-                "I spoke with their manager.",
-                "to confirm the date.",
-                Sign::Strong,
-            ),
+            ("We need one more person.", "Who knows both systems.", true),
+            ("I spoke with their manager.", "to confirm the date.", true),
             (
                 "If the cache is cold,",
                 "The first request takes long.",
-                Sign::None,
+                false,
             ),
-            ("We asked the team,", "which has no time.", Sign::None),
-            ("He said “ship it,”", "And he left.", Sign::None),
-            ("I would move part of it", "Into the offsite.", Sign::Strong),
+            ("We asked the team,", "which has no time.", false),
+            ("He said “ship it,”", "And he left.", false),
+            ("I would move part of it", "Into the offsite.", true),
             (
                 "The build is green again.",
                 "And the notes are ready.",
-                Sign::Weak,
+                false,
             ),
             (
                 "The dashboard shows an error.",
                 "When the token is old.",
-                Sign::None,
+                false,
             ),
-            ("He told me.", "That two vans broke.", Sign::Weak),
-            ("Call them first.", "Until then we wait.", Sign::None),
-            ("We keep the page.", "But nobody uses it.", Sign::None),
+            ("He told me.", "That two vans broke.", false),
+            ("Call them first.", "Until then we wait.", false),
+            ("We keep the page.", "But nobody uses it.", false),
             (
                 "We tested it on Android.",
                 "Because, well, it was late.",
-                Sign::Weak,
+                false,
             ),
-            ("Let us stop here.", "Android is next.", Sign::None),
-            ("Shall we move it?", "Or do we wait?", Sign::None),
-            ("That is all.", "Whichever you like.", Sign::None),
-            ("He said “ship it.”", "And he left.", Sign::Weak),
+            ("Let us stop here.", "Android is next.", false),
+            ("Shall we move it?", "Or do we wait?", false),
+            ("That is all.", "Whichever you like.", false),
+            ("He said “ship it.”", "And he left.", false),
         ] {
-            assert_eq!(sign(line, next), expected, "{line} {next}");
+            assert_eq!(goes_on(line, next), expected, "{line} {next}");
         }
     }
 

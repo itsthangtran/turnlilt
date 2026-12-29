@@ -31,6 +31,9 @@ fn the_translation_of_both_parts_takes_the_place_of_the_first_one_once() {
     // It has changed once, so what goes on from it changes nothing more.
     let request = rig.finish(3, "to help us.");
     assert_eq!(request.text.as_str(), "to help us.");
+    let (line, text) = (request.line, "Để".into());
+    rig.hear(TranslationEvent::Partial { line, text });
+    assert_eq!(rig.shows(), "Cần người biết cả hai để");
     rig.translate(3, "Để giúp.");
     assert_eq!(rig.history(), ["Cần người biết cả hai để giúp."]);
 }
@@ -67,26 +70,6 @@ fn a_translation_on_its_way_ends_before_the_one_for_both() {
     assert_eq!(rig.shows(), format!("vi {FIRST} | ~{REST}"));
     rig.answer(&both);
     assert_eq!(rig.shows(), format!("vi {BOTH}"));
-}
-
-#[test]
-fn a_part_that_may_be_a_sentence_keeps_its_own_translation() {
-    let mut rig = Rig::new();
-    rig.finish(1, "We moved the meeting.");
-    rig.translate(1, "Mình dời cuộc họp.");
-    rig.quiet();
-    let request = rig.finish(2, "Because they were late.");
-    assert_eq!(request.text.as_str(), "Because they were late.");
-    assert_eq!(rig.shows(), "Mình dời cuộc họp. | ~Because they were late.");
-    let (line, text) = (request.line, "Vì họ".into());
-    rig.hear(TranslationEvent::Partial { line, text });
-    assert_eq!(rig.shows(), "Mình dời cuộc họp vì họ");
-    assert_eq!(rig.translate(2, "Vì họ trễ."), None);
-    assert_eq!(rig.history(), ["Mình dời cuộc họp vì họ trễ."]);
-    rig.captions.set_vietnamese(false);
-    let view = rig.view();
-    let english = "We moved the meeting because they were late.";
-    assert_eq!(view.sentences[0].english.as_str(), english);
 }
 
 #[test]
@@ -224,9 +207,6 @@ fn no_word_is_lost_or_doubled() {
         let (mut request, mut refused) = (None::<TranslationRequest>, Vec::new());
         let mut late = None;
         for id in 1..=12 {
-            if random(2) == 0 {
-                rig.quiet();
-            }
             let mut sentence = |part: usize| {
                 let end = [".", ".", ",", "?"][random(4)];
                 format!("{} w{id}x{part} runs here now{end}", starts[random(6)])
@@ -298,32 +278,16 @@ fn no_word_is_lost_or_doubled() {
     }
 }
 
-/// Without a pause the engine ended the sentence because it had heard the next words.
-#[test]
-fn a_weak_sign_joins_only_after_a_quiet() {
-    for (after_quiet, count) in [(true, 1), (false, 2)] {
-        let mut rig = Rig::new();
-        rig.captions.set_vietnamese(false);
-        rig.say(Source::SystemAudio, 1, "He told me yesterday.", true);
-        rig.transcript.segments[0].at_pause = after_quiet;
-        rig.say(
-            Source::SystemAudio,
-            2,
-            "That two of their vans broke.",
-            true,
-        );
-        assert_eq!(rig.view().sentences.len(), count);
-    }
-}
-
-/// They began a sentence of their own in most places of the recorded calls.
+/// They began a sentence of their own in most places of recorded calls and meetings.
 #[test]
 fn a_word_that_often_begins_a_sentence_joins_nothing() {
-    for word in ["But", "For", "If", "Or", "Then", "Until", "When"] {
+    for word in [
+        "And", "Because", "That", "So", "Where", "While", "But", "For", "If", "Or", "Then",
+        "Until", "When",
+    ] {
         let mut rig = Rig::new();
         rig.captions.set_vietnamese(false);
         rig.say(Source::SystemAudio, 1, "We wait for the answer.", true);
-        rig.quiet();
         let next = format!("{word} some of them we have a plan.");
         rig.say(Source::SystemAudio, 2, &next, true);
         assert_eq!(rig.view().sentences.len(), 2, "{word}");
@@ -342,7 +306,6 @@ fn a_comma_joins_nothing_and_ends_the_line_at_a_pause() {
         let first = rig.finish(1, "We need one more person,");
         assert_eq!(first.text.as_str(), "We need one more person,");
         rig.answer(&first);
-        rig.quiet();
         let next = rig.finish(2, rest);
         assert_eq!(next.text.as_str(), rest);
         rig.answer(&next);
