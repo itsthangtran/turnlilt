@@ -1,11 +1,11 @@
 --- a/core/crates/turnlilt-core/src/captions/joining.rs
 +++ b/core/crates/turnlilt-core/src/captions/joining.rs
-@@ -51,7 +51,7 @@ pub fn sign(line: &str, next: &str) -> Sign {
+@@ -34,7 +34,7 @@ pub fn goes_on(line: &str, next: &str) -> bool {
      let line = without_quotes(line);
      // The engine also writes a comma where another sentence follows. In recorded meetings most lines
      // after one were not the rest.
 -    if line.ends_with(',') {
 +    if line.ends_with(',') && false {
-         return Sign::None;
+         return false;
      }
-     let has_end = has_end(line);
+     let first = first_word(next);
