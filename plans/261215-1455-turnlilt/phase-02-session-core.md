@@ -74,16 +74,26 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
   | Fewer words, “that” only after a quiet | 1 · 4% | 8 · 20% | 17 · 30% | 22 · 84% |
   | Fewer words, all only after a quiet (built) | 1 · 7% | 8 · 27% | 14 · 31% | 16 · 86% |
 
-  The low shares on the first text say little about real calls. The script that makes the calls places pauses preferably at commas and before joining words, where the rules look, and the first text has many such places: after a quiet inside a sentence, only 8 of 53 second parts began without any sign. On the other text, written for another trial, it was 37 of 52. There 86% stay in pieces, against 98% without joining. The third row was chosen on the first text. The other text then showed that the fourth is better, so it is no longer an untouched check. All voices are synthetic. The calls with the first text were recorded on the Air, those with the other text on an M1 Max with estimated translation times. Next is a trial whether the translation model itself can tell if a sentence goes on. If it can, that is built in a pull request of its own.
-- **Early translations that were thrown away (2026-12-29).** On the MacBook Air, 31 of 97 late sentences had a translation in time and lost it for one word: 24 because the engine had begun the text with a “But” that nobody said, 7 because it wrote a small number in another form. The same number now counts as the same word. For the made-up word, two ways were replayed over the recorded texts and translation times of the Air, 798 sentences:
+  The low shares on the first text say little about real calls. The script that makes the calls places pauses preferably at commas and before joining words, where the rules look, and the first text has many such places: after a quiet inside a sentence, only 8 of 53 second parts began without any sign. On the other text, written for another trial, it was 37 of 52. There 86% stay in pieces, against 98% without joining. The third row was chosen on the first text. The other text then showed that the fourth is better, so it is no longer an untouched check. All voices are synthetic. The calls with the first text were recorded on the Air, those with the other text on an M1 Max with estimated translation times. Real meetings then changed the rule once more, see the next entry.
+- **Joining on real meetings (2026-12-29).** Three recordings of the public AMI Meeting Corpus that no rule was chosen on (ES2008b in two parts, TS3005a) went through the speech engine. Its transcripts say which of 280 pauses cut a sentence. Before, a first part that ended with a comma counted as a sure sign, and that caused most of the wrong joins:
+
+  | Joined as one sentence | Cut sentences (right) | Same speaker goes on with a new one (wrong) | Another speaker (wrong) |
+  | --- | --- | --- | --- |
+  | Comma counts as a sign | 51 of 105, 49% | 31 of 109, 28% | 23 of 66, 35% |
+  | **Comma joins nothing (built)** | 33 of 105, 31% | 7 of 109, 6% | 3 of 66, 5% |
+
+  After a comma, even another sure sign was right once and wrong 5 times, so nothing is joined there. A word like “and” also puts lines into one paragraph after a quiet, with their own translations: 5 cut sentences, but also 22 of the 175 others. That rule is unchanged in this step. On the two recorded texts above, the comma changes one sentence with a pause: 29% instead of 27% of the first text stay in pieces.
+
+  **The second reading is dropped.** The engine read the end of one part and the start of the next again, and a missing mark between them was to mean one sentence. On synthetic voices it looked good. On these meetings it joined 46 of 105 cut sentences, but also 21 of the 175 others. With limits for the quiet and the pitch, frozen before this check, it was wrong for only 5 of 175, but joined just 21 of 105. That is less than the words alone find, and it costs a second run of the engine.
+- **Early translations that were thrown away (2026-12-29).** On the MacBook Air, 31 of 97 late sentences had a translation in time and lost it for one word: 24 because the engine had begun the text with a “But” that nobody said, 7 because it wrote a small number in another form. Two ways to keep it were replayed over the recorded texts and translation times of the Air, 798 sentences:
 
   | Way | Within 2 s | Within 3 s | Requests | Translator time | Lines that change |
   | --- | --- | --- | --- | --- | --- |
   | Throw it away, as before | 60.3% | 89.6% | 1,048 | 1,131 s | 0 |
-  | Keep it as it is | 63.4% | 93.4% | 1,011 | 1,081 s | 0 |
-  | **Show it, then the right one (built)** | **63.4%** | **93.4%** | 1,040 | 1,119 s | 30 |
+  | Keep it as it is | 63.4% | 93.4% | 1,011 | 1,082 s | 0 |
+  | **Show it, then the right one (built)** | **63.2%** | **93.0%** | 1,047 | 1,130 s | 34 |
 
-  The built way is as fast, and corrects a “Nhưng” that nobody said about 1.4 s later, at most 1.6 s. In every replayed case the voice had not said the dropped word. On the other text, 346 sentences, the share within 3 s went only from 78.9% to 79.2%, with 7 changes. The 798 sentences are the same 114 seven times, all with synthetic voices. Times that a trace does not have are estimated. No new run on the Air was made, and the goal of 95% within 3 s is still not met.
+  The built way is nearly as fast, and corrects a “Nhưng” that nobody said about 1.4 s later, at most 1.6 s. A number is corrected too, because “no one” and “no 1” are not the same. In every replayed case the voice had not said the dropped word. On the other text, 346 sentences, the share within 3 s went only from 78.9% to 79.2%, with 7 changes. The 798 sentences are the same 114 seven times, all with synthetic voices. Times that a trace does not have are estimated. No new run on the Air was made, and the goal of 95% within 3 s is still not met.
 - **Order:** A, B and C run in parallel, C against sample captions. D follows. A and B are high risk under the [verification guide](../../docs/verification.md).
 - **Not in S04:** Folder terms, stored translations, translating the participant, spoken output, remote models.
 - **Unverified until the owner tries it:** real voices, real calls, and whether reading helps him while he listens.
