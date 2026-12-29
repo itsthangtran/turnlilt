@@ -144,6 +144,8 @@ fn a_draft_and_its_rest_are_replaced_together() {
     rig.say(Source::SystemAudio, 1, TEXT, true);
     rig.say(Source::SystemAudio, 2, "To the first ten teams.", true);
     let both = rig.answer(&early).unwrap();
+    let draft = format!("vi But {TEXT} | ~To the first ten teams.");
+    assert_eq!(rig.shows(), draft, "it can be read until then");
     assert_eq!(
         both.text.as_str(),
         "We can start the rollout to the first ten teams."
@@ -343,4 +345,22 @@ fn a_draft_is_corrected_after_the_lines_that_have_nothing() {
     let next = rig.answer(&early).unwrap();
     assert_eq!(next.text.as_str(), "Another one is said here.");
     assert_eq!(rig.answer(&next).unwrap().text.as_str(), TEXT);
+}
+
+/// A line that failed gets its other try before a draft is corrected.
+#[test]
+fn a_draft_that_waits_stays_when_the_next_part_comes() {
+    let mut rig = Rig::new();
+    let failed = rig.finish(1, "The first one takes long.");
+    rig.hear(TranslationEvent::Failed { line: failed.line });
+    let early = rig.pause(2, &format!("But {TEXT}")).unwrap();
+    rig.answer(&early);
+    let again = rig.say(Source::SystemAudio, 2, TEXT, true).unwrap();
+    assert_eq!(again.line, failed.line);
+    rig.say(Source::SystemAudio, 3, "To the first ten teams.", true);
+    let draft = format!("vi But {TEXT} | ~To the first ten teams.");
+    assert!(rig.shows().ends_with(&draft), "{}", rig.shows());
+    let both = rig.answer(&again).unwrap();
+    assert_eq!(rig.answer(&both), None);
+    assert_eq!(rig.history()[1], format!("vi {}", both.text.as_str()));
 }
