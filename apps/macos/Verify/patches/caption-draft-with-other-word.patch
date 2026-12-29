@@ -1,0 +1,10 @@
+--- a/core/crates/turnlilt-core/src/captions/early.rs
++++ b/core/crates/turnlilt-core/src/captions/early.rs
+@@ -98,6 +98,7 @@ fn fit(asked: &UserText, line: &UserText) -> Fit {
+     match asked.split_first() {
+         _ if asked == line => Fit::Draft,
+         Some((first, rest)) if MADE_UP.contains(&first.as_str()) && rest == line => Fit::Draft,
++        _ if asked.len() == line.len() => Fit::Draft,
+         _ => Fit::Other,
+     }
+ }

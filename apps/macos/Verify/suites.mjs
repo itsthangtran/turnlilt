@@ -86,6 +86,8 @@ export const SUITE_FAULTS = {
   'caption-early-shows': { suite: 'core', check: 'none-failed' },
   'caption-made-up-word-stays': { suite: 'core', check: 'none-failed' },
   'caption-made-up-word-drops-any': { suite: 'core', check: 'none-failed' },
+  'caption-draft-with-other-word': { suite: 'core', check: 'none-failed' },
+  'caption-joins-at-comma': { suite: 'core', check: 'none-failed' },
   'caption-draft-changes-twice': { suite: 'core', check: 'none-failed' },
   'caption-draft-vanishes': { suite: 'core', check: 'none-failed' },
   'caption-draft-before-new-lines': { suite: 'core', check: 'none-failed' },
