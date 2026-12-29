@@ -49,6 +49,11 @@ fn without_quotes(text: &str) -> &str {
 /// How `next` goes on from `line`.
 pub fn sign(line: &str, next: &str) -> Sign {
     let line = without_quotes(line);
+    // The engine also writes a comma where another sentence follows. In recorded meetings most lines
+    // after one were not the rest.
+    if line.ends_with(',') {
+        return Sign::None;
+    }
     let has_end = has_end(line);
     let first = first_word(next);
     let is_one_of = |words: &[&str]| words.iter().any(|it| it.eq_ignore_ascii_case(first));
@@ -120,8 +125,10 @@ mod tests {
             (
                 "If the cache is cold,",
                 "The first request takes long.",
-                Sign::Strong,
+                Sign::None,
             ),
+            ("We asked the team,", "which has no time.", Sign::None),
+            ("He said “ship it,”", "And he left.", Sign::None),
             ("I would move part of it", "Into the offsite.", Sign::Strong),
             (
                 "The build is green again.",
@@ -154,7 +161,7 @@ mod tests {
     fn both_parts_read_as_one_sentence() {
         for (line, next, expected) in [
             (
-                "If it is cold,",
+                "If it is cold",
                 "the first one waits.",
                 "If it is cold the first one waits.",
             ),

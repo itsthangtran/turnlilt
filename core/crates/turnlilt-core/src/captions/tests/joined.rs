@@ -329,3 +329,33 @@ fn a_word_that_often_begins_a_sentence_joins_nothing() {
         assert_eq!(rig.view().sentences.len(), 2, "{word}");
     }
 }
+
+/// Most sentences after one were new ones in recorded meetings.
+#[test]
+fn a_comma_joins_nothing_and_ends_the_line_at_a_pause() {
+    for rest in [
+        "The first one waits.",
+        "which is a lot.",
+        "Because they were late.",
+    ] {
+        let mut rig = Rig::new();
+        let first = rig.finish(1, "We need one more person,");
+        assert_eq!(first.text.as_str(), "We need one more person,");
+        rig.answer(&first);
+        rig.quiet();
+        let next = rig.finish(2, rest);
+        assert_eq!(next.text.as_str(), rest);
+        rig.answer(&next);
+        let expected = [
+            "vi We need one more person,".to_owned(),
+            format!("vi {rest}"),
+        ];
+        assert_eq!(rig.history(), expected);
+    }
+    // Without any mark the engine had not heard an end.
+    let mut rig = Rig::new();
+    rig.captions.set_vietnamese(false);
+    rig.say(Source::SystemAudio, 1, "We need one more person", true);
+    rig.say(Source::SystemAudio, 2, "The first one waits.", true);
+    assert_eq!(rig.view().sentences.len(), 1);
+}

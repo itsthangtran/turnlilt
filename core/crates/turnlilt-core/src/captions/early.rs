@@ -44,7 +44,8 @@ enum Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fit {
     Same,
-    /// The answer is good enough until there is one for the right words.
+    /// Only a made-up first word is gone, or a small number is written in another form. The answer is
+    /// good enough until there is one for the right words.
     Draft,
     Other,
 }
@@ -77,9 +78,9 @@ const NUMBERS: [&str; 21] = [
     "twenty",
 ];
 
-/// The words, with a small number in digits. The engine writes the same one in both ways.
-fn values(text: &UserText) -> Vec<String> {
-    let mut words = words(text.as_str());
+/// Writes small numbers in digits. The engine does so in one text and not in the next. That is not
+/// always the same, as in "no one", so it counts only for a draft.
+fn in_digits(mut words: Vec<String>) -> Vec<String> {
     for word in &mut words {
         if let Some(value) = NUMBERS.iter().position(|it| it == word) {
             *word = value.to_string();
@@ -89,9 +90,13 @@ fn values(text: &UserText) -> Vec<String> {
 }
 
 fn fit(asked: &UserText, line: &UserText) -> Fit {
-    let (asked, line) = (values(asked), values(line));
+    let (asked, line) = (words(asked.as_str()), words(line.as_str()));
+    if asked == line {
+        return Fit::Same;
+    }
+    let (asked, line) = (in_digits(asked), in_digits(line));
     match asked.split_first() {
-        _ if asked == line => Fit::Same,
+        _ if asked == line => Fit::Draft,
         Some((first, rest)) if MADE_UP.contains(&first.as_str()) && rest == line => Fit::Draft,
         _ => Fit::Other,
     }

@@ -155,24 +155,33 @@ fn a_draft_and_its_rest_are_replaced_together() {
 }
 
 #[test]
-fn only_a_number_in_another_form_keeps_the_early_answer() {
+fn a_word_with_a_meaning_never_keeps_the_early_answer() {
     for (early, last, keeps) in [
         ("We need 1 of ten vans.", "We need one of 10 vans.", true),
+        ("So we need 2 vans.", "We need two vans.", true),
+        ("We need 15 more vans.", "We need 50 more vans.", false),
+        ("We need 1.5 more vans.", "We need 15 more vans.", false),
         (
             "We need two of ten vans.",
             "We need three of ten vans.",
             false,
         ),
         ("We can start it.", "We can not start it.", false),
-        ("We can start it.", "But we can start it.", false),
         ("Not all of them start.", "All of them start.", false),
+        ("Now all of them start.", "All of them start.", false),
+        ("Tom can start it now.", "Tim can start it now.", false),
+        ("We can start it.", "But we can start it.", false),
+        ("But and so we start.", "So we start.", false),
     ] {
         let mut rig = Rig::new();
         let request = rig.pause(1, early).unwrap();
         rig.answer(&request);
-        let next = rig.say(Source::SystemAudio, 1, last, true);
-        assert_eq!(next.is_none(), keeps, "{last}");
+        let right = rig.say(Source::SystemAudio, 1, last, true).unwrap();
+        assert_eq!(right.text.as_str(), last);
         assert_eq!(rig.shows().starts_with("vi"), keeps, "{last}");
+        // The words are never those of the early text for good.
+        assert_eq!(rig.answer(&right), None);
+        assert_eq!(rig.history(), [format!("vi {last}")]);
     }
 }
 
