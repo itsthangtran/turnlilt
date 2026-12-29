@@ -1,11 +1,11 @@
 --- a/core/crates/turnlilt-core/src/captions/early.rs
 +++ b/core/crates/turnlilt-core/src/captions/early.rs
-@@ -157,7 +157,7 @@ impl Captions {
-             }
-             let id = line.caption.id;
-             let is_same = has_same_words(&early.text, &self.english(self.sentence_until(index)));
--            let Some(early) = self.early.take().filter(|_| is_same) else {
-+            let Some(early) = self.early.take().filter(|_| is_same || true) else {
+@@ -219,7 +219,7 @@ impl Captions {
+             let is_draft = fit == Fit::Draft;
+             // The sentence before it shows a translation already, which changes once at most.
+             let is_used = fit == Fit::Same || is_draft && !self.is_replacement(index);
+-            let Some(early) = self.early.take().filter(|_| is_used) else {
++            let Some(early) = self.early.take().filter(|_| is_used || true) else {
                  return; // a running one ends unseen
              };
              self.lines[index].translation = Translation::Asked;

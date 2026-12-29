@@ -1,7 +1,7 @@
 --- a/core/crates/turnlilt-core/src/captions.rs
 +++ b/core/crates/turnlilt-core/src/captions.rs
-@@ -407,7 +407,7 @@ impl Captions {
-         };
+@@ -427,7 +427,7 @@ impl Captions {
+         let index = next?;
          let sentence = self.sentence_until(index);
          let context = self.lines[sentence.start].context.clone();
 -        let text = self.english(sentence);

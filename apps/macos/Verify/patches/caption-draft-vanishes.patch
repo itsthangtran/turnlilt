@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-core/src/captions/joints.rs
++++ b/core/crates/turnlilt-core/src/captions/joints.rs
+@@ -157,7 +157,7 @@ impl Captions {
+                 if was_asked(next) {
+                     return Joint::Paragraph; // that translation is for the second part alone
+                 }
+-                if !was_asked(line) && !line.has_draft() {
++                if !was_asked(line) {
+                     return Joint::Sentence;
+                 }
+                 // What stands on the screen changes once at most.

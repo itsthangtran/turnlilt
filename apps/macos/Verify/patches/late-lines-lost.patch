@@ -1,8 +1,8 @@
 --- a/core/crates/turnlilt-core/src/captions.rs
 +++ b/core/crates/turnlilt-core/src/captions.rs
-@@ -443,7 +443,6 @@ impl Captions {
-             Some(text) if is_over => {
-                 line.set(Translation::Done, Vietnamese::Text(text));
+@@ -524,7 +524,6 @@ impl Captions {
+                 };
+                 line.set(translation, Vietnamese::Text(text));
                  self.lines[sentence.start].has_changed |= is_replacement;
 -                self.retry_one();
              }
