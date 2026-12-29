@@ -75,6 +75,15 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
   | Fewer words, all only after a quiet (built) | 1 · 7% | 8 · 27% | 14 · 31% | 16 · 86% |
 
   The low shares on the first text say little about real calls. The script that makes the calls places pauses preferably at commas and before joining words, where the rules look, and the first text has many such places: after a quiet inside a sentence, only 8 of 53 second parts began without any sign. On the other text, written for another trial, it was 37 of 52. There 86% stay in pieces, against 98% without joining. The third row was chosen on the first text. The other text then showed that the fourth is better, so it is no longer an untouched check. All voices are synthetic. The calls with the first text were recorded on the Air, those with the other text on an M1 Max with estimated translation times. Next is a trial whether the translation model itself can tell if a sentence goes on. If it can, that is built in a pull request of its own.
+- **Early translations that were thrown away (2026-12-29).** On the MacBook Air, 31 of 97 late sentences had a translation in time and lost it for one word: 24 because the engine had begun the text with a “But” that nobody said, 7 because it wrote a small number in another form. The same number now counts as the same word. For the made-up word, two ways were replayed over the recorded texts and translation times of the Air, 798 sentences:
+
+  | Way | Within 2 s | Within 3 s | Requests | Translator time | Lines that change |
+  | --- | --- | --- | --- | --- | --- |
+  | Throw it away, as before | 60.3% | 89.6% | 1,048 | 1,131 s | 0 |
+  | Keep it as it is | 63.4% | 93.4% | 1,011 | 1,081 s | 0 |
+  | **Show it, then the right one (built)** | **63.4%** | **93.4%** | 1,040 | 1,119 s | 30 |
+
+  The built way is as fast, and corrects a “Nhưng” that nobody said about 1.4 s later, at most 1.6 s. In every replayed case the voice had not said the dropped word. On the other text, 346 sentences, the share within 3 s went only from 78.9% to 79.2%, with 7 changes. The 798 sentences are the same 114 seven times, all with synthetic voices. Times that a trace does not have are estimated. No new run on the Air was made, and the goal of 95% within 3 s is still not met.
 - **Order:** A, B and C run in parallel, C against sample captions. D follows. A and B are high risk under the [verification guide](../../docs/verification.md).
 - **Not in S04:** Folder terms, stored translations, translating the participant, spoken output, remote models.
 - **Unverified until the owner tries it:** real voices, real calls, and whether reading helps him while he listens.
