@@ -10,6 +10,7 @@ struct Rig {
     now: Instant,
     generation: Generation,
     transcript: TranscriptView,
+    answers: u32,
 }
 
 impl Rig {
@@ -21,6 +22,7 @@ impl Rig {
             now: Instant::now(),
             generation: Generation(1),
             transcript: TranscriptView::default(),
+            answers: 0,
         }
     }
 
@@ -91,6 +93,8 @@ impl Rig {
 
     /// Answers with the words themselves, marked.
     fn answer(&mut self, request: &TranslationRequest) -> Option<TranslationRequest> {
+        self.answers += 1;
+        assert!(self.answers < 50_000, "asks without end");
         self.hear(TranslationEvent::Translated {
             line: request.line,
             text: format!("vi {}", request.text.as_str()).into(),
