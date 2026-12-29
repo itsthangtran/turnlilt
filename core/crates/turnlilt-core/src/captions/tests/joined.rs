@@ -250,7 +250,9 @@ fn no_word_is_lost_or_doubled() {
             }
             for (source, id, text, is_final) in texts {
                 let next = if !is_final && source == Source::SystemAudio && random(2) == 0 {
-                    rig.pause(id, &text)
+                    // The engine makes up a first word there, and drops it later.
+                    let made_up = ["", "But "][random(2)];
+                    rig.pause(id, &format!("{made_up}{text}"))
                 } else {
                     rig.say(source, id, &text, is_final)
                 };
@@ -290,7 +292,8 @@ fn no_word_is_lost_or_doubled() {
         assert_eq!(shown.collect::<Vec<_>>(), said, "meeting {meeting}");
         let shown = sentences.iter().filter_map(|it| it.translation());
         let shown = shown.flat_map(|it| words(it.as_str()));
-        let shown: Vec<_> = shown.filter(|it| it != "vi").collect();
+        // A refused correction leaves the made-up word.
+        let shown: Vec<_> = shown.filter(|it| it != "vi" && it != "but").collect();
         assert_eq!(shown, said, "translations of meeting {meeting}");
     }
 }

@@ -47,7 +47,7 @@ pub struct Entry {
 }
 
 impl Captions {
-    fn joint(&self, index: usize) -> Joint {
+    pub(super) fn joint(&self, index: usize) -> Joint {
         let before = index.checked_sub(1).map(|it| self.lines[it].caption.id);
         match self.lines.get(index).and_then(|line| line.joint) {
             Some((id, joint)) if before == Some(id) => joint,
@@ -157,7 +157,7 @@ impl Captions {
                 if was_asked(next) {
                     return Joint::Paragraph; // that translation is for the second part alone
                 }
-                if !was_asked(line) {
+                if !was_asked(line) && !line.has_draft() {
                     return Joint::Sentence;
                 }
                 // What stands on the screen changes once at most.

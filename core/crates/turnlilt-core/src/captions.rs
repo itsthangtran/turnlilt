@@ -158,8 +158,19 @@ impl Line {
         }
     }
 
+    /// Whether it has a whole translation for nearly the same words, which stays until the right one is
+    /// whole.
+    fn has_draft(&self) -> bool {
+        matches!(self.translation, Translation::Open | Translation::Asked)
+            && matches!(self.caption.vietnamese, Vietnamese::Text(_))
+    }
+
     fn reopen(&mut self) {
-        self.set(Translation::Open, Vietnamese::Awaited);
+        if self.has_draft() {
+            self.translation = Translation::Open;
+        } else {
+            self.set(Translation::Open, Vietnamese::Awaited);
+        }
     }
 }
 
@@ -170,6 +181,8 @@ struct Asked {
     id: CaptionId,
     /// The line that gets the answer. None has its words yet, or none has them any more.
     line: Option<CaptionId>,
+    /// The words of the line are a little different, so it is asked for again after the answer.
+    is_draft: bool,
 }
 
 /// How far a segment was read. Its finished lines are the first ones of its text.
@@ -257,7 +270,9 @@ impl Captions {
             let start = self.reached.saturating_sub(1).max(self.cleared);
             let start = start.min(self.lines.len());
             for line in &mut self.lines[..start] {
-                if line.translation != Translation::Done {
+                if line.has_draft() {
+                    line.translation = Translation::Done;
+                } else if line.translation != Translation::Done {
                     line.tries = MOST_TRIES;
                     line.set(Translation::Missing, Vietnamese::None);
                 }
@@ -391,8 +406,8 @@ impl Captions {
         self.readings.push(reading);
     }
 
-    /// The line to translate now, if there is one: the newest first, then older ones, and at last those
-    /// that failed before. The next one comes after the answer to it.
+    /// The line to translate now, if there is one: the newest first, then older ones, then those that
+    /// failed before, and at last those that have a draft. The next one comes after the answer to it.
     pub fn next_request(&mut self) -> Option<TranslationRequest> {
         if !self.wants_vietnamese || self.asked.is_some() {
             return None;
@@ -401,10 +416,15 @@ impl Captions {
             let line = &self.lines[*index];
             line.is_finished() && line.translation == Translation::Open && !self.is_covered(*index)
         };
+        let has_draft = |index: usize| self.lines[index].has_draft();
         let newest_first = (0..self.lines.len()).rev().filter(waits);
-        let Some(index) = newest_first.min_by_key(|index| self.lines[*index].tries) else {
-            return self.ask_early();
-        };
+        let next = newest_first.min_by_key(|it| (has_draft(*it), self.lines[*it].tries));
+        if next.is_none_or(has_draft)
+            && let Some(early) = self.ask_early()
+        {
+            return Some(early);
+        }
+        let index = next?;
         let sentence = self.sentence_until(index);
         let context = self.lines[sentence.start].context.clone();
         let text = self.english(sentence);
@@ -422,7 +442,11 @@ impl Captions {
         context: Vec<(Source, UserText)>,
     ) -> Option<TranslationRequest> {
         let generation = self.generation?;
-        self.asked = Some(Asked { id, line });
+        self.asked = Some(Asked {
+            id,
+            line,
+            is_draft: false,
+        });
         self.asked_in_outage = self.unavailable || self.prepares;
         Some(TranslationRequest {
             line: LineId {
@@ -467,19 +491,38 @@ impl Captions {
         let index = self.lines.iter().rposition(|it| it.caption.id == line);
         // Without one, it has other words now, and another number.
         if let Some(index) = index {
-            self.take(index, text, is_over, now);
+            self.take(index, text, is_over, asked.is_draft, now);
         }
     }
 
     /// Takes what there is of the translation of a line. No text at the end means that none came.
-    fn take(&mut self, index: usize, text: Option<UserText>, is_over: bool, now: Instant) {
+    /// `is_draft` says that it is for nearly the same words.
+    fn take(
+        &mut self,
+        index: usize,
+        text: Option<UserText>,
+        is_over: bool,
+        is_draft: bool,
+        now: Instant,
+    ) {
+        if self.lines[index].has_draft() {
+            if is_over {
+                self.replace_draft(index, text, now);
+            }
+            return;
+        }
         let sentence = self.sentence_until(index);
         let is_replacement = self.is_replacement(index);
         self.stale_from = self.stale_from.min(sentence.start);
         let line = &mut self.lines[index];
         match text {
             Some(text) if is_over => {
-                line.set(Translation::Done, Vietnamese::Text(text));
+                let translation = if is_draft {
+                    Translation::Open
+                } else {
+                    Translation::Done
+                };
+                line.set(translation, Vietnamese::Text(text));
                 self.lines[sentence.start].has_changed |= is_replacement;
                 self.retry_one();
             }
@@ -503,6 +546,32 @@ impl Captions {
         // Older ones change only the history.
         if index + 2 >= self.reached {
             self.changed = Some(now);
+        }
+    }
+
+    /// Takes the translation for the right words. Without one, the draft stays for good.
+    fn replace_draft(&mut self, index: usize, text: Option<UserText>, now: Instant) {
+        let is_joined = self.joint(index + 1).is_one_sentence();
+        let line = &mut self.lines[index];
+        if is_joined {
+            // The next part goes on from it, so it changes once, with the translation for both.
+            line.translation = Translation::Open;
+            return;
+        }
+        line.translation = Translation::Done;
+        let has_text = text.is_some();
+        if let Some(text) = text
+            && line.caption.translation() != Some(&text)
+        {
+            line.set(Translation::Done, Vietnamese::Text(text));
+            line.has_changed = true;
+            self.stale_from = self.stale_from.min(index);
+            if index + 2 >= self.reached {
+                self.changed = Some(now);
+            }
+        }
+        if has_text {
+            self.retry_one();
         }
     }
 

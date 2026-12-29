@@ -89,6 +89,91 @@ fn an_early_answer_for_other_words_never_shows() {
     }
 }
 
+/// The engine often begins a text with a word that nobody said, and drops it later.
+#[test]
+fn an_early_answer_with_a_made_up_first_word_stays_until_the_right_one() {
+    for answers_first in [true, false] {
+        let mut rig = Rig::new();
+        let early = rig.pause(1, &format!("But {TEXT}")).unwrap();
+        let right = if answers_first {
+            assert_eq!(rig.answer(&early), None);
+            rig.say(Source::SystemAudio, 1, TEXT, true).unwrap()
+        } else {
+            rig.part(&early, "Nhưng");
+            assert_eq!(rig.say(Source::SystemAudio, 1, TEXT, true), None);
+            assert_eq!(rig.shows(), "Nhưng");
+            rig.answer(&early).unwrap()
+        };
+        let draft = format!("vi But {TEXT}");
+        assert_eq!(rig.shows(), draft);
+        assert_eq!(right.text.as_str(), TEXT);
+        rig.part(&right, "vi We");
+        assert_eq!(rig.shows(), draft, "not word by word");
+        assert_eq!(rig.answer(&right), None);
+        assert_eq!(rig.history(), [format!("vi {TEXT}")]);
+
+        // The line has changed once, so what goes on from it does not change it again.
+        let next = rig.finish(2, "To the first ten teams.");
+        assert_eq!(next.text.as_str(), "To the first ten teams.");
+    }
+}
+
+#[test]
+fn a_draft_that_is_right_is_no_change() {
+    let mut rig = Rig::new();
+    let early = rig.pause(1, &format!("So {TEXT}")).unwrap();
+    rig.answer(&early);
+    let right = rig.say(Source::SystemAudio, 1, TEXT, true).unwrap();
+    let draft = rig.shows();
+    let (line, text) = (right.line, draft.as_str().into());
+    rig.hear(TranslationEvent::Translated { line, text });
+    assert_eq!(rig.shows(), draft);
+    let next = rig.finish(2, "To the first ten teams.");
+    assert!(
+        next.text
+            .as_str()
+            .ends_with("rollout to the first ten teams.")
+    );
+}
+
+/// One replacement is for both reasons.
+#[test]
+fn a_draft_and_its_rest_are_replaced_together() {
+    let mut rig = Rig::new();
+    let early = rig.pause(1, &format!("But {TEXT}")).unwrap();
+    rig.say(Source::SystemAudio, 1, TEXT, true);
+    rig.say(Source::SystemAudio, 2, "To the first ten teams.", true);
+    let both = rig.answer(&early).unwrap();
+    assert_eq!(
+        both.text.as_str(),
+        "We can start the rollout to the first ten teams."
+    );
+    assert_eq!(rig.answer(&both), None);
+    assert_eq!(rig.history(), [format!("vi {}", both.text.as_str())]);
+}
+
+#[test]
+fn only_a_number_in_another_form_keeps_the_early_answer() {
+    for (early, last, keeps) in [
+        ("We need 1 of ten vans.", "We need one of 10 vans.", true),
+        (
+            "We need two of ten vans.",
+            "We need three of ten vans.",
+            false,
+        ),
+        ("We can start it.", "We can not start it.", false),
+        ("We can start it.", "But we can start it.", false),
+        ("Not all of them start.", "All of them start.", false),
+    ] {
+        let mut rig = Rig::new();
+        let request = rig.pause(1, early).unwrap();
+        rig.answer(&request);
+        let next = rig.say(Source::SystemAudio, 1, last, true);
+        assert_eq!(next.is_none(), keeps, "{last}");
+        assert_eq!(rig.shows().starts_with("vi"), keeps, "{last}");
+    }
+}
+
 #[test]
 fn only_a_whole_sentence_is_asked_early_and_after_all_others() {
     let mut rig = Rig::new();
@@ -218,4 +303,44 @@ fn a_pause_while_an_early_request_runs_gets_none() {
         next.text.as_str(),
         "We can start the rollout today at noon."
     );
+}
+
+/// The right words were asked for already when the next part came.
+#[test]
+fn a_running_correction_does_not_change_a_line_that_goes_on() {
+    let mut rig = Rig::new();
+    let early = rig.pause(1, &format!("But {TEXT}")).unwrap();
+    rig.answer(&early);
+    let right = rig.say(Source::SystemAudio, 1, TEXT, true).unwrap();
+    rig.say(Source::SystemAudio, 2, "To the first ten teams.", true);
+    let both = rig.answer(&right).unwrap();
+    let draft = format!("vi But {TEXT}");
+    assert_eq!(rig.shows(), format!("{draft} | ~To the first ten teams."));
+    assert_eq!(rig.answer(&both), None);
+    assert_eq!(rig.history(), [format!("vi {}", both.text.as_str())]);
+}
+
+#[test]
+fn a_draft_without_a_better_one_stays() {
+    let mut rig = Rig::new();
+    let early = rig.pause(1, &format!("But {TEXT}")).unwrap();
+    rig.answer(&early);
+    let right = rig.say(Source::SystemAudio, 1, TEXT, true).unwrap();
+    let line = right.line;
+    assert_eq!(rig.hear(TranslationEvent::Failed { line }), None);
+    assert_eq!(rig.history(), [format!("vi But {TEXT}")]);
+    let next = rig.finish(2, "Another one is said here.");
+    assert_eq!(rig.answer(&next), None, "not asked again");
+}
+
+/// Someone reads the draft, but nothing of the next line yet.
+#[test]
+fn a_draft_is_corrected_after_the_lines_that_have_nothing() {
+    let mut rig = Rig::new();
+    let early = rig.pause(1, &format!("But {TEXT}")).unwrap();
+    rig.say(Source::SystemAudio, 1, TEXT, true);
+    rig.say(Source::SystemAudio, 2, "Another one is said here.", true);
+    let next = rig.answer(&early).unwrap();
+    assert_eq!(next.text.as_str(), "Another one is said here.");
+    assert_eq!(rig.answer(&next).unwrap().text.as_str(), TEXT);
 }

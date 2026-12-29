@@ -2,7 +2,8 @@
 //! sentence has ended there.
 //!
 //! The answer stays in here, so nothing outside can show, read out or log it. It becomes the
-//! translation of a line once a finished line has the same words. With other words it is dropped.
+//! translation of a line once a finished line has the same words. If only its first word was made up, it
+//! shows until there is one for the right words. With other words it is dropped.
 
 use super::{
     CaptionId, Captions, Line, Source, Translation, context_before, joining, last_lines, words,
@@ -39,8 +40,61 @@ enum Answer {
     Failed,
 }
 
-fn has_same_words(one: &UserText, other: &UserText) -> bool {
-    words(one.as_str()) == words(other.as_str())
+/// How the words that were asked for early go with those of the line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    Same,
+    /// The answer is good enough until there is one for the right words.
+    Draft,
+    Other,
+}
+
+/// The engine often begins a text with one of them that nobody said, and drops it later.
+const MADE_UP: [&str; 3] = ["but", "and", "so"];
+
+/// The place of each is its value.
+const NUMBERS: [&str; 21] = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+];
+
+/// The words, with a small number in digits. The engine writes the same one in both ways.
+fn values(text: &UserText) -> Vec<String> {
+    let mut words = words(text.as_str());
+    for word in &mut words {
+        if let Some(value) = NUMBERS.iter().position(|it| it == word) {
+            *word = value.to_string();
+        }
+    }
+    words
+}
+
+fn fit(asked: &UserText, line: &UserText) -> Fit {
+    let (asked, line) = (values(asked), values(line));
+    match asked.split_first() {
+        _ if asked == line => Fit::Same,
+        Some((first, rest)) if MADE_UP.contains(&first.as_str()) && rest == line => Fit::Draft,
+        _ => Fit::Other,
+    }
 }
 
 impl Captions {
@@ -89,7 +143,7 @@ impl Captions {
             start = self.sentence_until(index - 1).start;
         }
         let text = self.english(start..index + 1);
-        if (self.tried.as_ref()).is_some_and(|tried| has_same_words(tried, &text)) {
+        if (self.tried.as_ref()).is_some_and(|tried| fit(tried, &text) == Fit::Same) {
             return None;
         }
         let context = if start < index {
@@ -154,26 +208,30 @@ impl Captions {
             let is_new = line.is_finished()
                 && line.translation == Translation::Open
                 && line.tries == 0
+                && !line.has_draft()
                 && line.caption.id.segment >= early.segment
                 && !self.is_covered(index);
             if !is_new {
                 continue;
             }
             let id = line.caption.id;
-            let is_same = has_same_words(&early.text, &self.english(self.sentence_until(index)));
-            let Some(early) = self.early.take().filter(|_| is_same) else {
+            let fit = fit(&early.text, &self.english(self.sentence_until(index)));
+            let is_draft = fit == Fit::Draft;
+            // The sentence before it shows a translation already, which changes once at most.
+            let is_used = fit == Fit::Same || is_draft && !self.is_replacement(index);
+            let Some(early) = self.early.take().filter(|_| is_used) else {
                 return; // a running one ends unseen
             };
             self.lines[index].translation = Translation::Asked;
             match early.answer {
                 Answer::Running(text) => {
                     if let Some(asked) = &mut self.asked {
-                        asked.line = Some(id);
+                        (asked.line, asked.is_draft) = (Some(id), is_draft);
                     }
-                    self.take(index, text, false, now);
+                    self.take(index, text, false, is_draft, now);
                 }
-                Answer::Whole(text) => self.take(index, Some(text), true, now),
-                Answer::Failed => self.take(index, None, true, now),
+                Answer::Whole(text) => self.take(index, Some(text), true, is_draft, now),
+                Answer::Failed => self.take(index, None, true, is_draft, now),
             }
             return;
         }
