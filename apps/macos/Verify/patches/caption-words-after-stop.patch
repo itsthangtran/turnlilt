@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-caption/src/worker.rs
++++ b/core/crates/turnlilt-caption/src/worker.rs
+@@ -348,7 +348,7 @@
+                 }
+                 shown.push_str(more);
+                 let current = shared.lock().meeting == meeting;
+-                if current && let Some(sink) = sink {
++                if (current || true) && let Some(sink) = sink {
+                     let text = text.into();
+                     sink(TranslationEvent::Partial { line, text });
+                 }

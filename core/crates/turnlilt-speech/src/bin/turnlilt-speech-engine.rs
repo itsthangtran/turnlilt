@@ -11,7 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     use transcribe_cpp::{Error, Model, RunOptions, Session, Transcript, VadSession};
     use turnlilt_speech::protocol::{self, Request};
-    use turnlilt_speech::{RATE, SPEECH_MODEL, VOICE_MODEL};
+    use turnlilt_speech::{RATE, SPEECH_MODEL, VOICE_MODEL, Words};
 
     fn transcribe(
         session: &mut Session,
@@ -61,9 +61,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let language = (!language.is_empty()).then(|| language.into_owned());
                 transcribe(&mut session, &audio, language)
                     .ok()
-                    .map(|words| {
-                        let language = words.language.unwrap_or_default();
-                        format!("{language}\n{}", words.text).into_bytes()
+                    .map(|transcript| {
+                        let ms = |time: i64| u32::try_from(time).ok();
+                        let times = transcript.words.iter();
+                        protocol::words(&Words {
+                            // Without the time of one word, those of the others mean nothing.
+                            times: times
+                                .map(|word| Some((ms(word.t0_ms)?, ms(word.t1_ms)?)))
+                                .collect::<Option<_>>()
+                                .unwrap_or_default(),
+                            text: transcript.text.into(),
+                            language: transcript.language,
+                        })
                     })
             }
         };

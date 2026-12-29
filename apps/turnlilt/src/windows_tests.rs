@@ -32,6 +32,7 @@ impl OneSentence {
             text: text.into(),
             language: None,
             is_final,
+            at_pause: false,
         });
     }
 }
@@ -104,7 +105,7 @@ fn live_words_reach_the_note_and_keep_their_row_when_it_is_saved() {
     let mut app = app(opened);
     let speech = |app: &Runtime<Ui>| {
         let row = app.state.note.rows().last().unwrap().clone();
-        let Content::Speech { text, state } = row.content else {
+        let Content::Speech { text, state, .. } = row.content else {
             panic!("no speech");
         };
         (row.key, text.as_str().to_owned(), state)

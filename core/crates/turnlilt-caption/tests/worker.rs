@@ -13,7 +13,7 @@ use turnlilt_core::caption::{
 use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::SegmentId;
 
-use TranslationEvent::{Failed, Ready, Skipped, Translated};
+use TranslationEvent::{Failed, Partial, Ready, Skipped, Translated};
 
 const SOON: Duration = Duration::from_secs(5);
 
@@ -28,7 +28,9 @@ struct Seen {
 }
 
 /// Answers a line with "VI " and the line. The line says how it misbehaves: `wait` until the test
-/// opens the gate, `crash` once, `refuse`, `break` every time, `hang` until its limit.
+/// opens the gate, `crash` once, `refuse`, `break` every time, `hang` until its limit. A line that
+/// starts with `stream` is written word by word first: `stream-wait` waits after the first words,
+/// `stream-crash` crashes once after all, `stream-refuse` refuses after all.
 struct Fake {
     seen: Arc<Mutex<Seen>>,
     model: bool,
@@ -48,14 +50,36 @@ impl Engine for Fake {
         Ok(())
     }
 
-    fn answer(&mut self, system: &str, user: &str, limit: &Limit) -> Result<UserText, Failure> {
+    fn answer(
+        &mut self,
+        system: &str,
+        user: &str,
+        limit: &Limit,
+        so_far: &mut dyn FnMut(&str),
+    ) -> Result<UserText, Failure> {
         assert!(system.starts_with("You write Vietnamese captions"));
         let line = user.rsplit_once("\nLINE: ").unwrap().1.to_owned();
         let mut seen = self.seen.lock().unwrap();
         seen.messages.push(user.to_owned());
         seen.call_limit = limit.left();
         drop(seen);
-        match line.split(' ').next().unwrap() {
+        let first = line.split(' ').next().unwrap();
+        if first.starts_with("stream") {
+            let answer = format!("VI: VI {line}");
+            for (end, _) in answer.char_indices() {
+                so_far(&answer[..end]);
+                if first == "stream-wait" && answer[..end].ends_with("two ") {
+                    let _ = self.entered.send(());
+                    self.gate.recv_timeout(SOON).unwrap();
+                }
+            }
+        }
+        match first {
+            "stream-crash" if !self.crashed => {
+                self.crashed = true;
+                return Err(Failure::Lost);
+            }
+            "stream-refuse" => return Err(Failure::Refused),
             "wait" => {
                 let _ = self.entered.send(());
                 self.gate.recv_timeout(SOON).unwrap();
@@ -342,4 +366,59 @@ fn dropping_the_worker_ends_a_call_that_hangs_and_the_engine() {
     // The engine holds the other end, so this ends when the engine is dropped.
     let ended = captions.entered.recv_timeout(SOON);
     assert_eq!(ended, Err(RecvTimeoutError::Disconnected));
+}
+
+fn partial(segment: u64, text: &str) -> TranslationEvent {
+    Partial {
+        line: line(segment),
+        text: text.into(),
+    }
+}
+
+#[test]
+fn a_caption_grows_by_whole_words_until_it_is_complete() {
+    let captions = Captions::new(true);
+    assert_eq!(captions.prepare(), Ready);
+    captions.say(1, "stream one two");
+    for text in ["VI", "VI stream", "VI stream one"] {
+        assert_eq!(captions.next(), partial(1, text));
+    }
+    assert_eq!(captions.next(), Captions::translated(1, "stream one two"));
+    captions.nothing_more();
+}
+
+#[test]
+fn a_second_try_does_not_take_words_back_or_send_them_again() {
+    let captions = Captions::new(true);
+    assert_eq!(captions.prepare(), Ready);
+    captions.say(1, "stream-crash x");
+    assert_eq!(captions.next(), partial(1, "VI"));
+    assert_eq!(captions.next(), partial(1, "VI stream-crash"));
+    let done = Captions::translated(1, "stream-crash x");
+    assert_eq!(captions.next(), done);
+}
+
+#[test]
+fn an_answer_that_fails_after_words_ends_as_failed() {
+    let captions = Captions::new(true);
+    assert_eq!(captions.prepare(), Ready);
+    captions.say(1, "stream-refuse x");
+    assert_eq!(captions.next(), partial(1, "VI"));
+    assert_eq!(captions.next(), partial(1, "VI stream-refuse"));
+    assert_eq!(captions.next(), Failed { line: line(1) });
+}
+
+#[test]
+fn no_word_of_a_line_comes_after_stop() {
+    let captions = Captions::new(true);
+    assert_eq!(captions.prepare(), Ready);
+    // Words are left to write when the meeting stops.
+    captions.say(1, "stream-wait two three four");
+    captions.entered.recv_timeout(SOON).unwrap();
+    assert_eq!(captions.next(), partial(1, "VI"));
+    assert_eq!(captions.next(), partial(1, "VI stream-wait"));
+    assert_eq!(captions.next(), partial(1, "VI stream-wait two"));
+    captions.worker.stop();
+    captions.open.send(()).unwrap();
+    captions.nothing_more();
 }

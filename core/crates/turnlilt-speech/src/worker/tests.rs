@@ -1,5 +1,5 @@
 //! The worker with a scripted engine. Loud audio is speech, a murmur is almost speech, and the text of a segment is its length
-//! in tenths of a second, so each test can see which audio arrived.
+//! in tenths of a second up to its last sound, so each test can see which audio arrived.
 
 use std::iter;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -44,7 +44,25 @@ struct Script {
     loads_slowly: AtomicBool,
     loads: AtomicU32,
     released: AtomicU32,
+    /// What [`Meeting::say`] says. While there is any, the engine hears these words, and not the
+    /// length of the audio.
+    said: Mutex<Vec<String>>,
+    /// It gives this much too many times, or none.
+    times: Mutex<Times>,
 }
+
+#[derive(Default, Clone, Copy)]
+enum Times {
+    #[default]
+    Right,
+    Late(u32),
+    OneTooMany,
+    Missing,
+}
+
+/// The level of a word says which one it is.
+const FIRST_WORD: f32 = 0.2;
+const NEXT_WORD: f32 = 0.001;
 
 fn set(flag: &AtomicBool, value: bool) {
     flag.store(value, Ordering::Relaxed);
@@ -125,7 +143,8 @@ impl Engine for Scripted {
         language: Option<&str>,
         limit: &Limit,
     ) -> Result<Words, Failure> {
-        let tenths = (audio.len() / TENTH) as u32;
+        let sounds = audio.iter().rposition(|x| *x != 0.0).map_or(0, |at| at + 1);
+        let tenths = (sounds / TENTH) as u32;
         let refused = tenths == self.0.refuses.load(Ordering::Relaxed)
             || self.0.speechless.load(Ordering::Relaxed);
         self.0.asked.fetch_add(1, Ordering::Release);
@@ -136,18 +155,44 @@ impl Engine for Scripted {
         if self.0.dies_of_speech.load(Ordering::Relaxed) {
             return Err(Failure::Lost);
         }
-        self.answer(
-            limit,
-            Words {
-                text: tenths.to_string().into(),
-                language: language.map(str::to_owned),
-            },
-        )
+        let said = self.0.said.lock().unwrap();
+        let mut words = Words {
+            text: tenths.to_string().into(),
+            language: language.map(str::to_owned),
+            times: Vec::new(),
+        };
+        if !said.is_empty() {
+            (words.text, words.times) = hear_words(audio, &said);
+        }
+        drop(said);
+        match *self.0.times.lock().unwrap() {
+            Times::Right => {}
+            Times::Late(by) => (words.times.iter_mut()).for_each(|it| *it = (it.0 + by, it.1 + by)),
+            Times::OneTooMany => words.times.push((0, 0)),
+            Times::Missing => words.times.clear(),
+        }
+        self.answer(limit, words)
     }
 
     fn release(&mut self) {
         self.0.released.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// The words in the audio, also those of which only a part is there, and their times.
+fn hear_words(audio: &[f32], said: &[String]) -> (UserText, Vec<(u32, u32)>) {
+    let (mut text, mut times) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    for part in audio.chunk_by(|a, b| a == b) {
+        let from = at;
+        at += part.len();
+        if part[0] > 0.1 {
+            let index = ((part[0] - FIRST_WORD) / NEXT_WORD).round();
+            text.push(said[index as usize].as_str());
+            times.push(((from / 16) as u32, (at / 16) as u32));
+        }
+    }
+    (text.join(" ").into(), times)
 }
 
 struct Meeting {
@@ -271,6 +316,40 @@ impl Meeting {
                 *at += TENTH as u64;
             }
         }
+    }
+
+    /// The microphone hears these words, 0.3 s each. The engine keeps up.
+    fn say(&mut self, words: &str) {
+        for word in words.split_whitespace() {
+            let index = {
+                let mut said = self.script.said.lock().unwrap();
+                said.push(word.into());
+                said.len() - 1
+            };
+            let samples = [FIRST_WORD + index as f32 * NEXT_WORD; 3 * TENTH];
+            (self.worker).feed(FIRST, MIC, self.at[0], Duration::ZERO, &samples);
+            self.at[0] += samples.len() as u64;
+            thread::sleep(20 * MS);
+        }
+        settle();
+    }
+
+    /// The microphone hears all of this in one piece, so one answer has it. "…" is a short pause.
+    fn say_at_once(&mut self, words: &str) {
+        let mut samples = Vec::new();
+        let mut said = self.script.said.lock().unwrap();
+        for word in words.split_whitespace() {
+            if word == "…" {
+                samples.extend([0.0; 3 * TENTH]);
+            } else {
+                samples.extend([FIRST_WORD + said.len() as f32 * NEXT_WORD; 3 * TENTH]);
+                said.push(word.into());
+            }
+        }
+        drop(said);
+        (self.worker).feed(FIRST, MIC, self.at[0], Duration::ZERO, &samples);
+        self.at[0] += samples.len() as u64;
+        settle();
     }
 
     /// The next statement about the engine, while the meeting runs.
@@ -431,9 +510,9 @@ fn both_sources_get_one_final_per_segment() {
     meeting.hear(SYSTEM, &[Talk(30), Quiet(30)]);
     meeting.stop(&[MIC, SYSTEM]);
     let events = meeting.rest();
-    // The speech, 0.3 s before it where there is some, and 0.6 s of quiet after it.
-    assert_eq!(finals(&events, MIC), ["19", "29"]);
-    assert_eq!(finals(&events, SYSTEM), ["36"]);
+    // The speech, and 0.3 s before it where there is some.
+    assert_eq!(finals(&events, MIC), ["13", "23"]);
+    assert_eq!(finals(&events, SYSTEM), ["30"]);
     assert_eq!(gaps(&events), []);
     assert!(completed(&events));
 }
@@ -628,6 +707,235 @@ fn assert_whole(parts: &[(u64, u64)], end: u64) {
         "{parts:?}"
     );
     assert_eq!(parts[parts.len() - 1].1, end, "{parts:?}");
+}
+
+/// The texts that say that the speaker had just paused.
+fn at_pauses(events: &[SpeechEvent]) -> Vec<&str> {
+    let text = |event| match event {
+        &SpeechEvent::Revised {
+            ref text,
+            at_pause: true,
+            is_final,
+            ..
+        } => {
+            assert!(!is_final, "{event:?}");
+            Some(text.as_str())
+        }
+        _ => None,
+    };
+    events.iter().filter_map(text).collect()
+}
+
+#[test]
+fn a_short_pause_is_read_at_once_and_the_final_needs_no_other_call() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say("Can we move it?");
+    let mut events: Vec<_> = meeting.events.try_iter().collect();
+    assert_eq!(at_pauses(&events), [""; 0], "nobody paused");
+    meeting.hear(MIC, &[Quiet(3)]);
+    settle();
+    let asked = meeting.script.asked.load(Ordering::Relaxed);
+    events.extend(meeting.events.try_iter());
+    assert_eq!(at_pauses(&events), ["Can we move it?"]);
+    assert_eq!(finals(&events, MIC), [""; 0]);
+    meeting.hear(MIC, &[Quiet(10)]);
+    settle();
+    meeting.stop(&[MIC]);
+    let events = meeting.rest_after(events);
+    assert_eq!(finals(&events, MIC), ["Can we move it?"]);
+    assert_eq!(at_pauses(&events).len(), 1, "once per pause: {events:?}");
+    assert_eq!(meeting.script.asked.load(Ordering::Relaxed), asked);
+    let language = |event: &SpeechEvent| match event {
+        SpeechEvent::Revised { language, .. } => language.as_deref() == Some("vi"),
+        _ => true,
+    };
+    assert!(events.iter().all(language), "{events:?}");
+}
+
+#[test]
+fn words_after_a_short_pause_are_in_the_final() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say("We can");
+    meeting.hear(MIC, &[Quiet(3)]);
+    settle();
+    // Fewer than a partial waits for, and no pause after them.
+    meeting.say("go");
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    assert_eq!(at_pauses(&events), ["We can"]);
+    assert_eq!(finals(&events, MIC), ["We can go"]);
+}
+
+#[test]
+fn a_pause_that_is_over_before_it_was_read_marks_nothing() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say_at_once("We can … go on now");
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    assert_eq!(finals(&events, MIC), ["We can go on now"]);
+    assert_eq!(partials(&events), 1, "{events:?}");
+    assert_eq!(at_pauses(&events), [""; 0]);
+}
+
+#[test]
+fn a_pause_right_after_a_finished_sentence_marks_the_words_after_it() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say_at_once("The budget is too high. We wait …");
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    assert_eq!(finals(&events, MIC), ["The budget is too high.", "We wait"]);
+    assert_eq!(at_pauses(&events), ["We wait"]);
+}
+
+#[test]
+fn a_failed_read_at_a_pause_loses_nothing_and_does_not_count() {
+    for recovers in [true, false] {
+        let mut meeting = Meeting::new(&[MIC]);
+        set(&meeting.script.speechless, true);
+        meeting.say("We can");
+        meeting.hear(MIC, &[Quiet(3)]);
+        settle();
+        assert!(meeting.script.asked.load(Ordering::Relaxed) > 0, "not read");
+        set(&meeting.script.speechless, !recovers);
+        meeting.hear(MIC, &[Quiet(10)]);
+        settle();
+        meeting.stop(&[MIC]);
+        let events = meeting.rest();
+        let expected = if recovers { "We can" } else { "" };
+        assert_eq!(finals(&events, MIC), [expected]);
+        assert_eq!(gaps(&events).is_empty(), recovers);
+        assert_eq!(engine_states(&events), [true], "one sentence says little");
+    }
+}
+
+#[test]
+fn a_cut_in_an_earlier_pause_leaves_out_the_words_after_it() {
+    let mut meeting = Meeting::new(&[MIC]);
+    let mut events = Vec::new();
+    // The limit comes in the second pause, after that was read, and the cut goes into the first.
+    meeting.hear_and_read(&[Talk(90)], &mut events);
+    let before = [Talk(10), Quiet(3), Talk(43), Quiet(3)];
+    meeting.hear_and_read(&before, &mut events);
+    assert_eq!(at_pauses(&events), ["146"]);
+    meeting.hear(MIC, &[Quiet(3)]);
+    settle();
+    meeting.stop(&[MIC]);
+    let events = meeting.rest_after(events);
+    let finals = finals(&events, MIC);
+    assert_eq!((finals.len(), finals[0]), (2, "100"), "{finals:?}");
+}
+
+/// Texts of the microphone that are not final.
+fn partial_texts(events: &[SpeechEvent]) -> Vec<&str> {
+    let text = |event| match event {
+        &SpeechEvent::Revised {
+            source: MIC,
+            ref text,
+            is_final: false,
+            ..
+        } => Some(text.as_str()),
+        _ => None,
+    };
+    events.iter().filter_map(text).collect()
+}
+
+#[test]
+fn a_finished_sentence_ends_the_segment_while_the_speaker_goes_on() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say("The budget is too high. And then");
+    let events: Vec<_> = meeting.events.try_iter().collect();
+    assert_eq!(finals(&events, MIC), ["The budget is too high."]);
+    let word = 3 * TENTH as u64;
+    let starts = starts(&events, MIC);
+    assert_eq!(starts, [0, 5 * word], "{events:?}");
+    let settled = events.iter().any(|event| {
+        matches!(event, SpeechEvent::Heard { through_frame, .. } if *through_frame == 5 * word)
+    });
+    assert!(settled, "the core stores only what is settled: {events:?}");
+    // The next words are there at once, from the same answer.
+    let after = events
+        .iter()
+        .skip_while(|event| !matches!(event, SpeechEvent::Revised { is_final: true, .. }));
+    let after: Vec<_> = after.cloned().collect();
+    assert_eq!(partial_texts(&after)[0], "And");
+    let asked = meeting.script.asked.load(Ordering::Relaxed) as usize;
+    assert_eq!(
+        asked,
+        partials(&events),
+        "the final needs no call of its own"
+    );
+    meeting.stop(&[MIC]);
+    let events = meeting.rest_after(events);
+    assert_eq!(
+        finals(&events, MIC),
+        ["The budget is too high.", "And then"]
+    );
+}
+
+#[test]
+fn sentences_without_a_pause_lose_and_double_no_word() {
+    let speech = "I want to go first. Yes. Okay. We have three open points! \
+        Did you ask Dr. Smith about version 1.2 of it? He said that it is late. No. \
+        The rest of it can wait until the week after that one";
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say(speech);
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    let finals = finals(&events, MIC);
+    let words: Vec<_> = speech.split_whitespace().collect();
+    assert_eq!(finals.join(" "), words.join(" "));
+    assert!(finals.len() >= 5, "{finals:?}");
+    assert_whole(&parts(&events), meeting.at[0]);
+    assert_eq!(gaps(&events), []);
+}
+
+#[test]
+fn a_full_stop_that_no_word_follows_ends_nothing() {
+    // The engine ends every text with one.
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say("We should move the date.");
+    meeting.hear(MIC, &[Quiet(3)]);
+    settle();
+    let events: Vec<_> = meeting.events.try_iter().collect();
+    assert_eq!(finals(&events, MIC), [""; 0], "{events:?}");
+    meeting.stop(&[MIC]);
+    meeting.rest_after(events);
+}
+
+#[test]
+fn without_usable_times_only_a_pause_ends_the_segment() {
+    for times in [Times::Missing, Times::OneTooMany, Times::Late(60_000)] {
+        let mut meeting = Meeting::new(&[MIC]);
+        *meeting.script.times.lock().unwrap() = times;
+        meeting.say("The budget is too high. And then we wait");
+        meeting.stop(&[MIC]);
+        let events = meeting.rest();
+        let whole = "The budget is too high. And then we wait";
+        assert_eq!(finals(&events, MIC), [whole]);
+    }
+}
+
+#[test]
+fn after_a_finished_sentence_a_slow_engine_still_gets_its_pause() {
+    let mut meeting = Meeting::new(&[MIC]);
+    meeting.say("We talk about");
+    meeting.script.takes.store(300, Ordering::Relaxed);
+    // One answer finishes the sentence. Four times 0.3 s of new audio have to come after it. This is
+    // less, and only more with the words that the answer had already.
+    meeting.say_at_once("it. And then");
+    thread::sleep(500 * MS);
+    let asked = meeting.script.asked.load(Ordering::Relaxed);
+    meeting.say_at_once("we go on");
+    thread::sleep(500 * MS);
+    let events: Vec<_> = meeting.events.try_iter().collect();
+    assert_eq!(finals(&events, MIC), ["We talk about it."]);
+    assert_eq!(meeting.script.asked.load(Ordering::Relaxed), asked);
+    meeting.stop(&[MIC]);
+    let events = meeting.rest_after(events);
+    assert_eq!(
+        finals(&events, MIC),
+        ["We talk about it.", "And then we go on"]
+    );
 }
 
 #[test]
@@ -881,14 +1189,14 @@ fn a_part_that_fails_costs_no_other_part() {
 #[test]
 fn a_segment_that_fails_costs_only_itself() {
     let mut meeting = Meeting::new(&[MIC]);
-    meeting.script.refuses.store(19, Ordering::Relaxed);
+    meeting.script.refuses.store(13, Ordering::Relaxed);
     meeting.hear(
         MIC,
         &[Quiet(10), Talk(5), Quiet(10), Talk(10), Quiet(10), Talk(5)],
     );
     meeting.stop(&[MIC]);
     let events = meeting.rest();
-    assert_eq!(finals(&events, MIC), ["14", "", "8"]);
+    assert_eq!(finals(&events, MIC), ["8", "", "8"]);
     let gaps = gaps(&events);
     let [(start, end, SpeechGap::EngineFailed)] = gaps[..] else {
         panic!("{gaps:?}")
@@ -946,7 +1254,7 @@ fn a_missing_engine_is_reported_before_anyone_speaks_and_again_when_it_works() {
     };
     // A busy Mac sleeps longer and offers less audio, so only the share is certain.
     assert!(end > heard / 10 * 8, "{gaps:?} of {heard}");
-    assert_eq!(finals(&events, MIC), ["19"]);
+    assert_eq!(finals(&events, MIC), ["13"]);
 }
 
 #[test]
@@ -1101,7 +1409,7 @@ fn audio_waits_while_the_engine_loads_and_no_caller_does() {
     assert_eq!(meeting.engine_works(SOON), Some(true));
     meeting.stop(&[MIC, SYSTEM]);
     let events = meeting.rest();
-    assert_eq!(finals(&events, MIC), ["16"]);
+    assert_eq!(finals(&events, MIC), ["10"]);
     let second = |s: u64| s * u64::from(RATE);
     assert_eq!(
         gaps(&events),
@@ -1446,7 +1754,7 @@ fn a_stuck_engine_ends_at_the_deadline_and_the_text_before_it_stays() {
     let events = meeting.rest();
     let took = stop.elapsed();
     assert!(took < SPEECH_DEADLINE, "{took:?}");
-    assert_eq!(finals(&events, MIC), ["16"]);
+    assert_eq!(finals(&events, MIC), ["10"]);
     assert!(!completed(&events));
 }
 
@@ -1504,7 +1812,7 @@ fn audio_that_never_arrives_ends_at_the_deadline() {
     cutoff.frames += 1;
     meeting.worker.stop(FIRST, &[cutoff], SPEECH_DEADLINE);
     let events = meeting.rest();
-    assert_eq!(finals(&events, MIC), ["16"]);
+    assert_eq!(finals(&events, MIC), ["10"]);
     assert!(!completed(&events));
 }
 
@@ -1531,7 +1839,7 @@ fn a_full_queue_becomes_a_gap_and_never_blocks_the_caller() {
         gaps(&events),
         [(second(10), second(13), SpeechGap::QueueFull)]
     );
-    assert_eq!(finals(&events, SYSTEM), ["16"]);
+    assert_eq!(finals(&events, SYSTEM), ["10"]);
     assert!(completed(&events));
 }
 
@@ -1716,7 +2024,7 @@ fn a_loss_at_the_edge_of_speech_or_of_the_meeting_moves_no_word() {
     meeting.hear(MIC, &[Quiet(9)]);
     meeting.stop(&[MIC]);
     let events = meeting.rest();
-    assert_eq!(finals(&events, MIC), ["16", "19"]);
+    assert_eq!(finals(&events, MIC), ["10", "13"]);
     let starts = starts(&events, MIC);
     assert_eq!(starts[0], 0);
     assert!(
@@ -1837,7 +2145,7 @@ fn frames_count_at_the_rate_of_the_source() {
         _ => None,
     });
     assert_eq!(heard, Some(frame));
-    assert_eq!(finals(&events, MIC), ["29"]);
+    assert_eq!(finals(&events, MIC), ["23"]);
 }
 
 #[test]

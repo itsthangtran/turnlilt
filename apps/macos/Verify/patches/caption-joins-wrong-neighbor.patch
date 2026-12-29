@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-core/src/captions/joints.rs
++++ b/core/crates/turnlilt-core/src/captions/joints.rs
+@@ -137,7 +137,7 @@ impl Captions {
+         let is_answer = |it: &Segment| it.source == Source::Microphone && it.is_final;
+         let mut between = segments[first + 1..second].iter();
+         if pause > PAUSE_NS
+-            || between.any(|it| is_answer(it) && has_words(it))
++            || between.any(|it| is_answer(it) && !has_words(it))
+             || self.words_until(index) > MOST_WORDS
+         {
+             return Joint::Separate;

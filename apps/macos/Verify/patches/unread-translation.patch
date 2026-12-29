@@ -1,13 +1,13 @@
 --- a/apps/turnlilt/src/platform/panel/content.rs
 +++ b/apps/turnlilt/src/platform/panel/content.rs
-@@ -580,7 +580,9 @@ impl PanelView {
-             let height = set_caption(field, text, size, &color(ink), width);
-             let origin = NSPoint::new(reading.inset - 2.0, bottom + gap);
-             field.setFrame(NSRect::new(origin, NSSize::new(width, height)));
+@@ -773,7 +773,9 @@ impl PanelView {
+             };
+             let (text, size) = (sentence.main, sentence.size(reading));
+             field.setAttributedStringValue(&styled(text, size, &color(ink)));
 -            cells.push(cell(field));
-+            if ink != palette.text_primary {
++            if back > 1 {
 +                cells.push(cell(field));
 +            }
-             bottom += gap + height;
-         }
-         if is_awaited {
+             let height = self.room(shown, index, false).0;
+             let view: &NSView = field;
+             places.push((view, y, height));

@@ -60,18 +60,20 @@ pub enum TranslationEvent {
     Ready,
     /// No line can be translated now. Captions go on in English.
     Unavailable(Unavailable),
-    Translated {
-        line: LineId,
-        text: UserText,
-    },
+    /// The answer so far, while it is written: whole words, each time the whole text, longer than
+    /// the one before and beginning with it. [`Self::Translated`] or [`Self::Failed`] ends the
+    /// line, also without any partial before. After `Failed` the partial text is no translation,
+    /// because its end may be missing: show the English line alone. After `stop` or `release` a
+    /// line ends without either.
+    /// `Translated` can, rarely, have other words than the last partial: after a crash the line is
+    /// translated again, and no partial takes words back. It replaces what is shown.
+    Partial { line: LineId, text: UserText },
+    /// The whole caption.
+    Translated { line: LineId, text: UserText },
     /// A newer line took its place before its turn.
-    Skipped {
-        line: LineId,
-    },
+    Skipped { line: LineId },
     /// It was tried and not translated, or there is no model to try with.
-    Failed {
-        line: LineId,
-    },
+    Failed { line: LineId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

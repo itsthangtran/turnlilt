@@ -37,16 +37,27 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 
 **Current direction, owner decision of 2026-12-28 ([ADR-013](decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies)).** The panel helps the participant follow the call and say what they already mean. It does not propose replies on its own. Rules below about unrequested replies are [deferred](#deferred). Rules about focus, placement, hiding and sharing apply to captions as they did to replies.
 
-**Captions.** One panel shows the newest sentence from the call: English small, Vietnamese large under it. Technical terms and names stay in English.
+**Captions.** One panel shows the call from top to bottom: the sentence before in dimmed Vietnamese, the sentence to read now in large Vietnamese, and the English that is being said, small. Technical terms and names stay in English.
 
-- Caption the call only, not the participant's microphone. The note keeps both.
-- English follows the speaker. Vietnamese appears once, when the sentence is finished, and never changes word by word.
+- Caption the call only, not the participant's microphone. The note keeps both. There, what one side says without a pause stays one passage of up to about 15 seconds, although each sentence is stored on its own.
+- English follows the speaker and shows its newest two rows. Vietnamese starts when the sentence is finished. While it is being written it only grows.
 - A sentence is finished when more words follow it, or at a pause. Sentences of up to three words join the next one. Without punctuation, the text up to the next pause counts as one sentence.
-- If the final text has other words than a finished sentence, that sentence is translated again. A changed case or sign is not enough. A translation never shows under other words.
-- Keep the last translated sentence while the next one is still English only. Replace it when the new translation arrives, but not within 1.2 seconds, or after 2.5 seconds.
-- If more than two finished sentences wait for the translator, leave out the oldest. They stay in the note.
-- At most two rows per language. A longer sentence keeps its end and starts with “…”.
-- Captions clear 5 seconds after the last change. The recording indicator stays.
+- The translation may be prepared at the first moment of a pause. Nothing of it shows, is read out or is stored before the sentence is finished. It is then used only for the same words.
+- Two small differences are allowed: a “But”, “And” or “So” at the start of the prepared text that is gone from the finished sentence, and a number up to twenty that is written as a word in one and in digits in the other. The prepared translation then shows at once, and the right one replaces it once, whole. The sentence does not change a second time when another part joins it.
+- If the final text has other words than a finished sentence, that sentence is translated again. A changed case or sign is not enough. Apart from those two differences, a translation never shows under other words.
+- A short pause can cut a sentence in two. If the second part surely goes on from the first, both become one sentence and are translated again together. The first translation stays until the new one is whole, and then changes once. The sure signs are a small first letter, “which”, “who”, “to” or “except”, or a first part without any mark at its end. After a comma nothing is joined, because in recorded meetings another sentence followed more often than the rest.
+- When the first part has changed once already, or no translation comes for both, each part keeps its own translation, and they show as one paragraph without the full stop between them.
+- Other first words join nothing, also “and”, “because” and “but”. In recorded meetings they mostly began a sentence of their own.
+- Parts are not joined across words of the participant that are settled by then, across a pause of more than 3 seconds, or to more than 60 words.
+- A finished sentence shows whole, over as many rows as it needs. A new one pushes it up when its Vietnamese begins. The one before that leaves the live view.
+- While Show Vietnamese is on, every finished sentence is translated, the newest first and older ones when the translator is free. If the newest waits longer than 3 seconds, it takes its place in English, and the Vietnamese replaces it there.
+- The panel grows down to 14 rows of Vietnamese or 60% of the display, whichever is less. What does not fit goes at the top. At the bottom edge of the display the panel grows up.
+- The live view empties 15 seconds after its last change, but not while a sentence in it waits for its Vietnamese. The recording indicator stays.
+- **Scroll back.** Scrolling up over the panel shows every sentence since the start of the meeting, Vietnamese with its English under it. A sentence without Vietnamese yet shows in English and is filled in where it stands. The topmost visible sentence keeps its place, and the meeting goes on. Only a visible sentence whose Vietnamese needs more rows than its English moves the ones below it. A message covers the text under it. “Back to now · 2 new sentences” or scrolling to the end returns.
+- The buttons Earlier Sentences and Later Sentences do the same for the keyboard and VoiceOver. They and Back to now never take the focus from the call.
+- Hide, sharing and Stop end the reading back. A panel that returns shows what is said then. A fullscreen app changes nothing.
+- The history is in memory only and is gone after Stop. It keeps the newest 5,000 sentences, which is hours of talk without a pause and a few megabytes.
+- Without Show Vietnamese, both views show only English. Turned on again, Vietnamese starts with the sentence on the screen. Older ones stay in English.
 - Text size, panel opacity and Show Vietnamese are user choices. Controls appear on hover and keyboard focus and are always exposed to VoiceOver.
 - If translation is not available, English captions go on and the panel says so once. Recording never depends on it.
 - Translations are only shown. The note does not store them.
@@ -181,7 +192,7 @@ Not part of the first release. The rules stay so that later work starts from the
 | UX-26 | *Deferred.* The Folder shows an attributable Brief. A corrected or excluded claim stops affecting Live immediately. Refresh preserves edits, flags changed evidence and never rewrites confirmed decisions. |
 | UX-27 | *Deferred.* Cancellation, revocation, changed scope or exhausted budget blocks further research sends and late publication. Live and Ask work from the map alone without inheriting research permissions. |
 | UX-28 | With the call focused, a finished English sentence from the call shows Vietnamese under it within 2 seconds after it was said, with technical terms in English. Numbers, dates, names and negations are the same in both. |
-| UX-29 | A translated sentence does not vanish while the next one is still being spoken. No caption moves the focus, and a stopped translator leaves English captions and the recording working. |
+| UX-29 | A translated sentence shows whole and moves up when the next one can be read. Every finished sentence of the others can be read again during the meeting, in both languages, and nothing moves while the participant reads back. No caption moves the focus, and a stopped translator leaves English captions and the recording working. |
 | UX-30 | The shortcut, a short thought and Enter give one sayable sentence within 2 seconds. Keys go back to the call afterwards. Nothing is spoken, sent or stored. |
 
 ## Non-goals

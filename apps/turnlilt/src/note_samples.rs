@@ -21,6 +21,7 @@ pub fn said(id: u64, source: Source, at: i64, words: &str) -> Segment {
         text: words.into(),
         language: None,
         is_final: true,
+        at_pause: false,
     }
 }
 

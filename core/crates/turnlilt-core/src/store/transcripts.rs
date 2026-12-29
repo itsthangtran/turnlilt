@@ -176,6 +176,7 @@ pub(super) fn read(
                 text: UserText::from(row.get_ref(7)?.as_str()?),
                 language: row.get_ref(8)?.as_str_or_null()?.and_then(Language::new),
                 is_final: true,
+                at_pause: false,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

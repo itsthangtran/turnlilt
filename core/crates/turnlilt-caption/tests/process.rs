@@ -34,7 +34,7 @@ fn loaded(mut engine: EngineProcess) -> EngineProcess {
 }
 
 fn ask(engine: &mut EngineProcess) -> Result<String, Failure> {
-    let answer = engine.answer("s", "u", &limit(5.0))?;
+    let answer = engine.answer("s", "u", &limit(5.0), &mut |_| {})?;
     Ok(answer.as_str().to_owned())
 }
 
@@ -72,7 +72,7 @@ fn a_call_ends_at_its_limit_even_if_the_helper_reads_nothing() {
     // More than a pipe holds, so that writing blocks as well.
     let message = "u".repeat(1 << 20);
     let began = Instant::now();
-    let result = engine.answer("s", &message, &limit(0.3));
+    let result = engine.answer("s", &message, &limit(0.3), &mut |_| {});
     assert_eq!(result, Err(Failure::Lost));
     let took = began.elapsed();
     assert!(
@@ -91,7 +91,10 @@ fn a_limit_that_is_shortened_ends_a_running_call() {
         thread::sleep(Duration::from_millis(300));
         deadline.set(Instant::now());
     });
-    assert_eq!(engine.answer("s", "u", &limit), Err(Failure::Lost));
+    assert_eq!(
+        engine.answer("s", "u", &limit, &mut |_| {}),
+        Err(Failure::Lost)
+    );
     assert!(
         began.elapsed() < Duration::from_secs(3),
         "{:?}",
@@ -140,4 +143,70 @@ fn what_the_helper_prints_as_an_error_goes_nowhere() {
         "errors",
         "[ /dev/fd/2 -ef /dev/null ] || exit 1; ready",
     ));
+}
+
+/// "Đã " as two parts that cut its first letter in half, sent by a helper.
+const PARTS: &str = r"printf '\002\001\000\000\000\304\002\004\000\000\000\220\303\243 '";
+
+fn ask_with_parts(
+    engine: &mut EngineProcess,
+    seconds: f64,
+) -> (Result<String, Failure>, Vec<String>) {
+    let mut seen = Vec::new();
+    let answer = engine.answer("s", "u", &limit(seconds), &mut |so_far| {
+        seen.push(so_far.to_owned());
+    });
+    (answer.map(|text| text.as_str().to_owned()), seen)
+}
+
+#[test]
+fn an_answer_is_seen_while_it_is_written() {
+    let script = format!(r"ready; ask; {PARTS}; printf '\001\002\000\000\000vi'; ok");
+    let mut engine = loaded(helper("parts", &script));
+    let (answer, seen) = ask_with_parts(&mut engine, 5.0);
+    assert_eq!(answer.as_deref(), Ok("vi"));
+    assert_eq!(seen, ["", "Đã "]);
+    // The next answer starts from nothing.
+    assert_eq!(ask_with_parts(&mut engine, 5.0).1, Vec::<String>::new());
+}
+
+#[test]
+fn parts_of_a_refused_answer_are_no_caption() {
+    let refuse = r"printf '\000\000\000\000\000'";
+    let mut engine = loaded(helper(
+        "refused-parts",
+        &format!("ready; ask; {PARTS}; {refuse}; ok"),
+    ));
+    let (answer, seen) = ask_with_parts(&mut engine, 5.0);
+    assert_eq!(answer, Err(Failure::Refused));
+    assert_eq!(seen.len(), 2);
+    // The helper goes on.
+    assert_eq!(ask(&mut engine).as_deref(), Ok("vi"));
+}
+
+#[test]
+fn a_helper_that_dies_or_hangs_in_the_middle_of_an_answer_is_lost() {
+    for (name, end) in [("dies", "exit 1"), ("stops", "exec sleep 60")] {
+        let mut engine = loaded(helper(name, &format!("ready; ask; {PARTS}; {end}")));
+        let began = Instant::now();
+        let (answer, seen) = ask_with_parts(&mut engine, 0.5);
+        assert_eq!(answer, Err(Failure::Lost), "{name}");
+        assert_eq!(seen.len(), 2, "{name}");
+        assert!(began.elapsed() < Duration::from_secs(3), "{name}");
+    }
+}
+
+#[test]
+fn parts_without_end_are_not_an_answer() {
+    // Parts of 64 KiB, until they are longer than any answer.
+    let script =
+        "ready; ask; while :; do printf '\\002\\000\\000\\001\\000'; head -c 65536 /dev/zero; done";
+    let mut engine = loaded(helper("endless", script));
+    let began = Instant::now();
+    assert_eq!(ask(&mut engine), Err(Failure::Lost));
+    assert!(
+        began.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        began.elapsed()
+    );
 }

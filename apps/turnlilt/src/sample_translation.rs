@@ -14,6 +14,9 @@ use turnlilt_core::caption::{
 use crate::sample_speech::Outage;
 
 const DELAY: Duration = Duration::from_millis(400);
+/// A translation comes in parts of so many words, one after the other.
+const PART: usize = 4;
+const PART_DELAY: Duration = Duration::from_millis(60);
 
 /// What the call says in `sample_speech`, and its translation.
 pub const LINES: [(&str, &str); 3] = [
@@ -64,14 +67,23 @@ impl Translate for SampleTranslator {
             sink(availability(works));
             for (asked, request) in requests {
                 thread::sleep(DELAY);
-                if asked != epoch.load(Ordering::Relaxed) {
+                let is_wanted = || asked == epoch.load(Ordering::Relaxed);
+                if !is_wanted() {
                     continue;
                 }
                 if works == outage.is_on() {
                     works = !works;
                     sink(availability(works));
                 }
-                sink(answer(works, request));
+                for event in answer(works, &request) {
+                    let is_part = matches!(event, TranslationEvent::Partial { .. });
+                    if is_wanted() {
+                        sink(event);
+                    }
+                    if is_part {
+                        thread::sleep(PART_DELAY);
+                    }
+                }
             }
         };
         let started = thread::Builder::new().name("turnlilt-sample-captions".into());
@@ -106,16 +118,23 @@ const fn availability(works: bool) -> TranslationEvent {
     }
 }
 
-fn answer(works: bool, request: TranslationRequest) -> TranslationEvent {
+fn answer(works: bool, request: &TranslationRequest) -> Vec<TranslationEvent> {
     let line = request.line;
     let known = LINES.iter().find(|it| it.0 == request.text.as_str());
-    match known.filter(|_| works) {
-        Some((_, vietnamese)) => TranslationEvent::Translated {
-            line,
-            text: (*vietnamese).into(),
-        },
-        None => TranslationEvent::Failed { line },
-    }
+    let Some((_, vietnamese)) = known.filter(|_| works) else {
+        return vec![TranslationEvent::Failed { line }];
+    };
+    let spaces = vietnamese.match_indices(' ').map(|(at, _)| at);
+    let parts = spaces.skip(PART - 1).step_by(PART);
+    let parts = parts.map(|end| TranslationEvent::Partial {
+        line,
+        text: vietnamese[..end].into(),
+    });
+    let whole = TranslationEvent::Translated {
+        line,
+        text: (*vietnamese).into(),
+    };
+    parts.chain([whole]).collect()
 }
 
 #[cfg(test)]
@@ -148,6 +167,16 @@ mod tests {
             });
         };
         ask();
+        let part = |end: usize| TranslationEvent::Partial {
+            line,
+            text: LINES[0].1[..end].into(),
+        };
+        for end in [
+            "Chào buổi sáng. Chúng",
+            "Chào buổi sáng. Chúng ta bắt đầu với",
+        ] {
+            assert_eq!(next(), part(end.len()));
+        }
         let text = LINES[0].1.into();
         assert_eq!(next(), TranslationEvent::Translated { line, text });
         outage.set(true);

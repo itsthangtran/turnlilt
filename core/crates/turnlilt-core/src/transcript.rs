@@ -50,6 +50,9 @@ pub struct Segment {
     pub language: Option<Language>,
     /// Never changes again.
     pub is_final: bool,
+    /// The speaker had just paused when this text was read. Until the next text of the segment, and
+    /// never with a final. Not stored.
+    pub at_pause: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -111,6 +114,8 @@ pub struct Update {
     pub language: Option<Language>,
     /// Closes the segment. Without words it then disappears.
     pub is_final: bool,
+    /// As in [`Segment::at_pause`].
+    pub at_pause: bool,
 }
 
 /// What became of an [`Update`].
@@ -179,6 +184,7 @@ impl Transcript {
             text: UserText::default(),
             language: None,
             is_final: false,
+            at_pause: false,
         });
         id
     }
@@ -201,6 +207,7 @@ impl Transcript {
         segment.end_ns = update.end_ns.max(segment.start_ns);
         segment.text = update.text;
         segment.language = update.language;
+        segment.at_pause = update.at_pause && !update.is_final;
         self.revision += 1;
         if update.is_final {
             let mut segment = self.open.remove(index);

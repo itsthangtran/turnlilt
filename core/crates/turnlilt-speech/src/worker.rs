@@ -10,10 +10,11 @@ use std::{io, mem};
 
 use turnlilt_core::UserText;
 use turnlilt_core::audio::Resampler;
+use turnlilt_core::captions;
 use turnlilt_core::session::{Cutoff, Generation, Source};
 use turnlilt_core::speech::{SHORT_LOSS, Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink};
 
-use crate::{DETECTOR_FRAME, Deadline, Engine, Failure, Limit, RATE};
+use crate::{DETECTOR_FRAME, Deadline, Engine, Failure, Limit, RATE, Words};
 
 /// How much audio of one source may wait. More is left out of the transcript.
 const QUEUE_SECONDS: usize = 10;
@@ -39,6 +40,9 @@ const SPEECH: f32 = 0.5;
 const QUIET: f32 = 0.35;
 const FRAMES_TO_START: usize = 3; // 96 ms
 const FRAMES_TO_END: usize = 19; // 608 ms
+/// After this much quiet the sentence may be over, so the open segment is read at once. The last
+/// word is whole by then.
+const FRAMES_TO_READ: usize = 6; // 192 ms
 const PREROLL: usize = RATE as usize * 3 / 10;
 /// Speech without a pause is cut here, at the quietest moment of its last seconds. Most sentences
 /// end within that time.
@@ -305,7 +309,7 @@ struct Link {
     deadline: Deadline,
     /// What was said last about the engine.
     works: Cell<Option<bool>>,
-    /// Failed calls in a row, by [`Task`].
+    /// Failed calls in a row: finding speech, and recognizing it.
     failures: Cell<[u8; 2]>,
 }
 
@@ -317,6 +321,8 @@ struct Expired;
 enum Task {
     Detect,
     Transcribe,
+    /// The final recognizes the same speech again if this fails.
+    TranscribeAtPause,
 }
 
 /// Loads the engine when it is needed and tells each session whether it works.
@@ -425,15 +431,21 @@ impl Link {
     /// One failure can be the audio. More in a row, or one call that hung, are the engine. Returns
     /// whether this task is broken.
     fn count(&self, task: Task, succeeded: bool, timed_out: bool) -> bool {
+        let index = match task {
+            Task::Detect => 0,
+            // One sentence that is refused says little, so it must not count twice.
+            Task::TranscribeAtPause if !succeeded && !timed_out => return false,
+            Task::Transcribe | Task::TranscribeAtPause => 1,
+        };
         let mut failures = self.failures.get();
-        let count = &mut failures[task as usize];
+        let count = &mut failures[index];
         *count = match (succeeded, timed_out) {
             (true, _) => 0,
             (false, true) => FAILURES,
             (false, false) => count.saturating_add(1),
         };
         self.failures.set(failures);
-        let broken = failures[task as usize] >= FAILURES;
+        let broken = failures[index] >= FAILURES;
         if broken {
             self.works(false);
         } else if failures == [0, 0] {
@@ -505,10 +517,35 @@ struct Open {
     sure: usize,
     revision: u32,
     text: UserText,
+    /// Of the text.
+    language: Option<String>,
     /// Position up to which the last partial went.
     tried: usize,
     /// New audio before the next partial. `None` after one failed, to keep the time for the final.
     pause: Option<usize>,
+    /// The speaker has just paused, and no text says so yet.
+    paused: bool,
+}
+
+impl Open {
+    /// The text has every word: it was read after the last one, and only quiet came since.
+    const fn is_read(&self) -> bool {
+        self.pause.is_some() && self.tried >= self.spoken.1 + FRAMES_TO_READ * DETECTOR_FRAME
+    }
+
+    /// The text that it has now, which is not final.
+    fn revised(&self, source: Source, end_frame: u64, at_pause: bool) -> SpeechEvent {
+        SpeechEvent::Revised {
+            source,
+            segment: self.segment,
+            revision: self.revision,
+            end_frame,
+            text: self.text.clone(),
+            language: self.language.clone(),
+            is_final: false,
+            at_pause,
+        }
+    }
 }
 
 fn run(shared: &Shared, engine: impl Engine) {
@@ -913,6 +950,12 @@ impl Input {
             open.spoken.1 = self.judged;
             0
         };
+        // Speech that goes on takes back what nobody has read yet.
+        open.paused = match self.quiet {
+            0 => false,
+            FRAMES_TO_READ => true,
+            _ => open.paused,
+        };
         if probability >= SPEECH {
             open.sure = self.judged;
         }
@@ -941,8 +984,10 @@ impl Input {
             sure,
             revision: 0,
             text: UserText::default(),
+            language: None,
             tried: start,
             pause: Some(pause),
+            paused: false,
         });
         link.send(SpeechEvent::Opened {
             source: self.source,
@@ -991,8 +1036,8 @@ impl Input {
         quietest.map_or(self.judged, |(at, _)| from + at + CUT_QUIET / 2)
     }
 
-    /// Recognizes the open segment once more, for its final. The segment stays open if the
-    /// deadline passes first.
+    /// Gives the open segment its final. It is recognized once more for that, unless a text has every
+    /// word already. The segment stays open if the deadline passes first.
     fn close(
         &mut self,
         end: usize,
@@ -1002,10 +1047,19 @@ impl Input {
         let Some(open) = &self.open else {
             return Ok(());
         };
-        let audio = &self.samples[open.start - self.base..end - self.base];
-        let result = engine.call(link, Task::Transcribe, |engine, limit| {
-            engine.transcribe(audio, link.language.as_deref(), limit)
-        })?;
+        let result = if open.is_read() && end >= open.spoken.1 {
+            link.check()?;
+            Ok(Words {
+                text: open.text.clone(),
+                language: open.language.clone(),
+                times: Vec::new(),
+            })
+        } else {
+            let audio = &self.samples[open.start - self.base..end - self.base];
+            engine.call(link, Task::Transcribe, |engine, limit| {
+                engine.transcribe(audio, link.language.as_deref(), limit)
+            })?
+        };
         let (segment, revision) = (open.segment, open.revision + 1);
         let (text, language) = match result {
             Ok(words) => (words.text, words.language),
@@ -1023,17 +1077,19 @@ impl Input {
             text,
             language,
             is_final: true,
+            at_pause: false,
         });
         self.open = None;
         self.settled = end;
         Ok(())
     }
 
-    /// How much new audio the open segment has, if that is enough for a partial.
-    fn partial_due(&self) -> Option<usize> {
+    /// Whether the speaker has just paused and how much new audio the open segment has, if one of
+    /// them is a reason for a partial.
+    fn partial_due(&self) -> Option<(bool, usize)> {
         let open = self.open.as_ref()?;
         let new = self.arrived() - open.tried;
-        (new >= open.pause?).then_some(new)
+        (new >= open.pause? || open.paused).then_some((open.paused, new))
     }
 
     fn partial(
@@ -1046,29 +1102,76 @@ impl Input {
         let Some(open) = &mut self.open else {
             return Ok(());
         };
+        let at_pause = mem::take(&mut open.paused);
+        let task = if at_pause {
+            Task::TranscribeAtPause
+        } else {
+            Task::Transcribe
+        };
         let audio = &self.samples[open.start - self.base..];
         let began = Instant::now();
-        let result = engine.call(link, Task::Transcribe, |engine, limit| {
+        let result = engine.call(link, task, |engine, limit| {
             engine.transcribe(audio, link.language.as_deref(), limit)
         })?;
         open.tried = arrived;
         open.pause = result.is_ok().then(|| pause_after(began.elapsed()));
-        if let Ok(words) = result
-            && words.text != open.text
-        {
+        let Ok(words) = result else {
+            return Ok(());
+        };
+        if let Some((text, end)) = finished(&words) {
+            let end = open.start + end;
+            // Times that make no sense cut nothing.
+            if (open.start + 1..=self.judged).contains(&end) {
+                self.settle_sentences(&words, text, end, at_pause, link);
+                return Ok(());
+            }
+        }
+        if words.text != open.text || at_pause && !words.text.as_str().is_empty() {
             open.revision += 1;
-            open.text = words.text.clone();
-            link.send(SpeechEvent::Revised {
-                source: self.source,
-                segment: open.segment,
-                revision: open.revision,
-                end_frame,
-                text: words.text,
-                language: words.language,
-                is_final: false,
-            });
+            (open.text, open.language) = (words.text, words.language);
+            link.send(open.revised(self.source, end_frame, at_pause));
         }
         Ok(())
+    }
+
+    /// Ends the open segment after its finished sentences. The next one begins right there with the
+    /// words after them, so nothing is recognized again, and later calls get less audio.
+    fn settle_sentences(
+        &mut self,
+        words: &Words,
+        finished: usize,
+        end: usize,
+        at_pause: bool,
+        link: &Link,
+    ) {
+        let Some(before) = self.open.take() else {
+            return;
+        };
+        let (text, rest) = words.text.as_str().split_at(finished);
+        let end_frame = self.frame(end);
+        link.send(SpeechEvent::Revised {
+            source: self.source,
+            segment: before.segment,
+            revision: before.revision + 1,
+            end_frame,
+            text: text.trim_end().into(),
+            language: words.language.clone(),
+            is_final: true,
+            at_pause: false,
+        });
+        self.settled = end;
+        link.send(SpeechEvent::Heard {
+            source: self.source,
+            through_frame: end_frame,
+        });
+        self.begin(link, end, (end, before.spoken.1.max(end)), before.sure, 0);
+        let read_to = self.frame(before.tried);
+        if let Some(open) = &mut self.open {
+            (open.tried, open.pause) = (before.tried, before.pause);
+            open.revision = 1;
+            (open.text, open.language) = (rest.into(), words.language.clone());
+            link.send(open.revised(self.source, read_to, at_pause));
+        }
     }
 
     fn report(&self, link: &Link, start_frame: u64, end_frame: u64, reason: SpeechGap) {
@@ -1100,6 +1203,22 @@ impl Input {
             self.report(link, from, to, reason);
         }
     }
+}
+
+/// Where the finished sentences end: in the text, and as samples of the audio, between the last word
+/// and the next one. As for the captions, a sentence is finished once more words follow it. `None`
+/// if there is none, or if the times do not fit the text.
+fn finished(words: &Words) -> Option<(usize, usize)> {
+    let text = words.text.as_str().trim_end();
+    let mut lines = captions::split(text);
+    let rest = lines.pop()?;
+    if lines.is_empty() || text.split_whitespace().count() != words.times.len() {
+        return None;
+    }
+    let next = words.times.len() - rest.split_whitespace().count();
+    let ((_, end), (start, _)) = (words.times[next - 1], words.times[next]);
+    let between = u64::from(end).midpoint(u64::from(start)) * u64::from(RATE) / 1000;
+    Some((text.len() - rest.len(), between as usize))
 }
 
 /// New audio before the next partial of the segment, after one that took this long. While both

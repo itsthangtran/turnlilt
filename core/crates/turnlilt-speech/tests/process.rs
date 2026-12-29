@@ -8,7 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use turnlilt_core::speech::Speech;
-use turnlilt_speech::{Deadline, Engine, EngineProcess, Failure, Limit, SpeechWorker};
+use turnlilt_speech::{
+    Deadline, Engine, EngineProcess, Failure, Limit, SpeechWorker, Words, protocol,
+};
 
 /// A helper made of shell commands. `ready` says that it has loaded, and `ok` answers one detector
 /// frame with silence.
@@ -158,4 +160,25 @@ fn stop_shortens_a_call_that_already_runs() {
         took >= Duration::from_millis(500) && took < Duration::from_secs(3),
         "{took:?}"
     );
+}
+
+#[test]
+fn words_come_through_the_pipe_with_their_times() {
+    for words in [
+        Words {
+            text: "Two words.\nThree – più".into(),
+            language: Some("it".into()),
+            times: vec![(0, 300), (310, 520), (600, 700), (700, 701), (900, 1200)],
+        },
+        Words {
+            text: "No times".into(),
+            language: None,
+            times: Vec::new(),
+        },
+    ] {
+        assert_eq!(protocol::read_words(&protocol::words(&words)), Some(words));
+    }
+    for broken in ["en", "en\n0-300", "en\n0-300 x\nTwo words", "en\n-5-3\nOne"] {
+        assert_eq!(protocol::read_words(broken.as_bytes()), None, "{broken}");
+    }
 }

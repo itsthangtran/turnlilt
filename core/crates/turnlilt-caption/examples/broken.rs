@@ -80,6 +80,7 @@ impl Captions {
                     println!("  failed after {took:.2} s");
                     return Ok(false);
                 }
+                TranslationEvent::Partial { .. } => {}
                 other => println!("  {other:?} after {took:.2} s"),
             }
         }
@@ -159,6 +160,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     println!("  failed");
                     break;
                 }
+                TranslationEvent::Partial { .. } => {}
                 other => println!("  {other:?}"),
             }
         }
@@ -181,6 +183,40 @@ fn main() -> Result<(), Box<dyn Error>> {
     expect(!captions.line(2, 3, line)?, "a line to a hung helper")?;
     expect(captions.line(2, 4, line)?, "a line after a hang")?;
 
+    println!("crash and hang in the middle of an answer");
+    let long = "We did not deploy the 2 services on Friday, because the migration of the old \
+        database had not finished and nobody had checked the rollback yet.";
+    for (segment, name) in [(5, "-ABRT"), (6, "-STOP")] {
+        let began = Instant::now();
+        captions.say(2, segment, long);
+        let mut shown = String::new();
+        let mut signalled = false;
+        loop {
+            match captions.next()? {
+                TranslationEvent::Partial { text, .. } => {
+                    expect(text.as_str().starts_with(&shown), "a caption lost words")?;
+                    shown = text.as_str().into();
+                    if !signalled {
+                        signal(name)?;
+                        signalled = true;
+                    }
+                }
+                TranslationEvent::Translated { text, .. } => {
+                    expect(text.as_str().starts_with(&shown), "a caption lost words")?;
+                    println!("  {name}: translated");
+                    break;
+                }
+                TranslationEvent::Failed { .. } => {
+                    println!("  {name}: failed");
+                    break;
+                }
+                other => println!("  {other:?}"),
+            }
+        }
+        println!("  after {:.2} s", began.elapsed().as_secs_f64());
+    }
+    expect(captions.line(2, 7, line)?, "a line after both")?;
+
     println!("full queue: 200 lines at once");
     let began = Instant::now();
     for segment in 100..300 {
@@ -194,6 +230,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 last = line.segment.0;
             }
             TranslationEvent::Skipped { .. } => skipped += 1,
+            TranslationEvent::Partial { .. } => {}
             other => println!("  {other:?}"),
         }
     }
@@ -209,6 +246,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     thread::sleep(Duration::from_millis(50));
     captions.say(2, 301, line);
     thread::sleep(Duration::from_millis(50));
+    // Words from before Stop.
+    while captions.events.try_recv().is_ok() {}
     captions.worker.stop();
     let late = captions.events.recv_timeout(Duration::from_secs(3));
     expect(late.is_err(), "no event after Stop")?;

@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/platform/panel/content.rs
++++ b/apps/turnlilt/src/platform/panel/content.rs
+@@ -664,7 +664,7 @@ impl PanelView {
+                 state.rooms.borrow_mut().clear();
+             }
+             let mut scroll = state.scroll.borrow_mut();
+-            if shown.captions.sentences.is_empty() {
++            if shown.captions != old.captions {
+                 *scroll = None; // the meeting is over
+             } else if let Some(scroll) = scroll.as_mut() {
+                 let old = state.rooms.borrow().get(&scroll.anchor()).map(Room::height);

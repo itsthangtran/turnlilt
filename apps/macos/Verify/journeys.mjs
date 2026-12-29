@@ -42,9 +42,11 @@ const CAPTIONS = [
     'Nếu orders-v2 giữ được dưới 250 ms ở p95 đến thứ Sáu, chúng ta có thể mở rộng lên 50%, nhưng xin đừng gỡ phiên bản cũ trước khi QA duyệt, vì việc rollback vẫn chưa được kiểm thử.'],
 ];
 const NO_VIETNAMESE = 'Vietnamese isn’t available. Captions go on in English.';
-// The heights of the panel without a caption, with the first line of the call and with the longest.
-const [EMPTY, SHORT, LONG] = [50, 142, 164];
+// The heights of the panel without a caption, with the first line of the call and with the last two.
+const [EMPTY, SHORT, LONG] = [50, 116, 300];
 const LOOK_BUTTONS = ['Smaller Text', 'Larger Text', 'Opacity, 100%', 'Hide Vietnamese'];
+// They show once a sentence was said.
+const [EARLIER, LATER, BACK] = ['Earlier Sentences', 'Later Sentences', 'Back to now'];
 
 // Makes a save take over two seconds, and longer on a busy Mac, so that the waiting state shows.
 const SLOW_WRITE = `CREATE VIEW verify_slow AS WITH RECURSIVE c(n) AS
@@ -74,6 +76,9 @@ const waitFor = (title) => ({ do: 'waitFor', title });
 /** Waits for this height of the panel, or for this text in it. A caption comes by itself. */
 const waitForHeight = (y) => ({ do: 'waitForHeight', y });
 const waitForText = (title) => ({ do: 'waitForText', title });
+const waitForButton = (title) => ({ do: 'waitForButton', title });
+/** Scrolls up by so many points with the pointer over the panel. */
+const scroll = (y) => ({ do: 'scroll', y });
 /** Notices everything that changes for this long. */
 const watchFor = (y) => ({ do: 'waitForSeconds', y });
 const picture = (title) => ({ do: 'capture', title });
@@ -202,7 +207,7 @@ export const JOURNEYS = {
         const boxes = seen.seen.map((state) => state.panel.box);
         t.check(`${look}-background`, Object.values(seen.captured).every(({ dark }) => dark === (look === 'dark')), `the panel is ${look}`);
         t.check(`${look}-heights`, [0, 2, 4].every((index) => seen.actions[index].settled) && boxes.every(({ height }) => height <= LONG),
-          'every caption gets the height that it needs, and never more than two rows of each language');
+          'every caption gets the height that it needs, with every row of a finished sentence');
         t.check(`${look}-corner-stays`, boxes.every((box) => same(place(box), place(boxes[0])) && inside(seen.display, box)),
           'the top left corner stays, and all of the panel is on the display');
         await t.quit(app);
@@ -562,7 +567,7 @@ export const JOURNEYS = {
     async run(t) {
       const app = t.launch(t.profile('profile'), { sample: true });
       const { now: caption, captured: { plain } } = await t.act(app, waitForHeight(SHORT), picture('plain'));
-      t.check('controls-exposed', same(caption.panel.buttons, [...LOOK_BUTTONS, HIDE, STOP]), 'the panel has the buttons for its look, Hide Captions and Stop Meeting');
+      t.check('controls-exposed', same(caption.panel.buttons, [EARLIER, ...LOOK_BUTTONS, HIDE, STOP]), 'the panel has the buttons for the history and its look, Hide Captions and Stop Meeting');
       const seen = await t.act(app, focusButton(HIDE), picture('focused'), button(HIDE), menu(SHOW), button(STOP));
       t.check('focus-reveals', seen.captured.focused.topLine > plain.topLine + 0.02, 'the buttons show above the caption on focus');
       t.check('hidden', !seen.after[2].panel && titles(seen.after[2].menu).includes(SHOW), 'Hide in the panel removes it');
@@ -583,18 +588,21 @@ export const JOURNEYS = {
   },
 
   'captions-readable': {
-    summary: 'VoiceOver reads each line of the call whole, with its own Vietnamese under it, and never a mix of two lines.',
+    summary: 'Each sentence shows whole in Vietnamese, the one before stays above it, and English shows while it is said.',
     unlocked: true,
     async run(t) {
       const app = t.launch(t.profile('profile'), { sample: true });
       const seen = await t.act(app, ...CAPTIONS.map(([, vietnamese]) => waitForText(vietnamese)));
       const shown = seen.seen.map((state) => state.panel.texts);
-      t.check('own-translation', CAPTIONS.every((caption) => shown.every((texts) => !texts.includes(caption[1]) || same(texts, caption))),
-        'no translation ever shows under another line');
-      CAPTIONS.forEach((caption, index) => {
-        t.check(`line-${index + 1}-complete`, same(seen.after[index].panel?.texts, caption), 'the line and its translation read whole and in order');
+      CAPTIONS.forEach(([, vietnamese], index) => {
+        t.check(`line-${index + 1}-complete`, seen.after[index].panel?.texts.includes(vietnamese) === true, 'VoiceOver reads the whole translation');
       });
-      t.check('partial-first', shown.some((texts) => texts.length === 1 && texts[0] !== CAPTIONS[1][0] && CAPTIONS[1][0].startsWith(texts[0])),
+      t.check('line-before-stays', [1, 2].every((index) => {
+        const { texts } = seen.after[index].panel;
+        const before = texts.indexOf(CAPTIONS[index - 1][1]);
+        return before >= 0 && texts[before + 1] === CAPTIONS[index][1];
+      }), 'the sentence before moves up and can still be read');
+      t.check('partial-first', shown.some((texts) => texts.length > 1 && texts.at(-1) !== CAPTIONS[1][0] && CAPTIONS[1][0].startsWith(texts.at(-1))),
         'English shows while it is being said');
       checkInactive(t, seen);
       await t.quit(app);
@@ -613,6 +621,35 @@ export const JOURNEYS = {
       t.check('still-records', recordingMenu(items, HIDE), 'the meeting goes on');
       const repaired = await t.act(app, menu('Repair Translation'), waitForText(CAPTIONS[0][1]));
       t.check('vietnamese-returns', repaired.actions[1].settled, 'a later line has its translation again');
+      const filled = await t.act(app, scroll(5000), watchFor(5));
+      const { texts } = filled.now.panel;
+      t.check('late-lines-filled', same(texts.slice(0, 2), CAPTIONS[0].toReversed()), 'what was said meanwhile has its translation in the history');
+      await t.quit(app);
+    },
+  },
+
+  'captions-history': {
+    summary: 'Scrolling up shows the meeting from its start in both languages, nothing moves while it goes on, and the button goes back.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(t.profile('profile'), { sample: true });
+      const one = `${BACK} · 1 new sentence`;
+      const back = await t.act(app, waitForText(CAPTIONS[2][1]), scroll(5000), waitForButton(one), picture('history'));
+      const read = back.after[1].panel;
+      const still = back.actions.slice(2, 4).flatMap(({ samples }) => samples).map(({ state }) => state.panel);
+      t.check('stays-still', back.actions[2].settled && still.every(({ texts, box }) => same([texts, box], [read.texts, read.box])),
+        'the next sentence is only counted, and nothing on the screen changes');
+      t.check('own-english', same(read.texts.slice(0, 4), CAPTIONS.slice(0, 2).flatMap(([english, vietnamese]) => [vietnamese, english])),
+        'the first sentence is at the top, and each one has its own English under it');
+      const seen = await t.act(app, button(one));
+      const { texts, buttons } = seen.now.panel;
+      t.check('back-to-now', texts.at(-1) !== CAPTIONS[2][0] && texts.includes(CAPTIONS[0][1]) && !buttons.includes(LATER), 'the button shows the live captions again');
+      const later = await t.act(app, button(EARLIER), menu(HIDE), menu(SHOW), button(EARLIER), menu(STOP), menu(START));
+      const [opened, , shown, again, stopped, restarted] = later.after.map(({ panel }) => panel);
+      t.check('without-pointer', [opened, again].every((panel) => panel.buttons.includes(LATER)), 'a button opens the history too');
+      t.check('hide-ends-it', !shown.buttons.includes(LATER), 'a panel that comes back shows the live captions');
+      t.check('gone-after-stop', stopped.texts.length === 1 && !restarted.buttons.includes(EARLIER), 'nothing of the meeting is left after Stop');
+      for (const part of [back, seen, later]) checkInactive(t, part);
       await t.quit(app);
     },
   },
@@ -624,16 +661,17 @@ export const JOURNEYS = {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
       const seen = await t.act(app, button('Larger Text'), button('Opacity, 100%'), button('Hide Vietnamese'), waitForText(CAPTIONS[2][0]));
+      const usual = (buttons) => buttons.filter((name) => name !== EARLIER); // it comes with the first sentence
       const changed = ['Smaller Text', 'Larger Text', 'Opacity, 90%', 'Show Vietnamese', HIDE, STOP];
       t.check('wider', seen.before.panel.box.width === 440 && seen.after[0].panel.box.width === 500, 'larger text makes the panel wider');
-      t.check('buttons-follow', same(seen.now.panel.buttons, changed), 'the buttons name what they do next');
-      t.check('english-only', same(seen.now.panel.texts, [CAPTIONS[2][0]]), 'only English shows');
+      t.check('buttons-follow', same(usual(seen.now.panel.buttons), changed), 'the buttons name what they do next');
+      t.check('english-only', seen.now.panel.texts.every((text) => CAPTIONS.some(([english]) => english === text)), 'only English shows');
       checkInactive(t, seen);
       await t.quit(app);
       t.checkStore('look-saved', profile, { revision: 3 });
       const again = t.launch(profile, { sample: true });
       const { before: { panel } } = await t.act(again);
-      t.check('kept', panel.box.width === 500 && same(panel.buttons, changed), 'the panel looks the same after a relaunch');
+      t.check('kept', panel.box.width === 500 && same(usual(panel.buttons), changed), 'the panel looks the same after a relaunch');
       await t.quit(again);
     },
   },
@@ -796,8 +834,8 @@ export const JOURNEYS = {
     unlocked: true,
     async run(t) {
       const profile = t.profile('profile');
-      const seen = await t.actWhileTyping(profile, waitForHeight(SHORT), move(-250, 200), waitForHeight(LONG), button('Larger Text'), button(HIDE),
-        menu(SHOW), menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu(START));
+      const seen = await t.actWhileTyping(profile, waitForHeight(SHORT), move(-250, 200), waitForHeight(LONG), scroll(200), button(LATER),
+        button(EARLIER), button(BACK), button('Larger Text'), button(HIDE), menu(SHOW), menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu(START));
       const { typing } = seen;
       t.check('typed-throughout', typing.sent > 100 && typing.fullscreen, 'the call was typed in and stayed fullscreen');
       t.check('panel-over-call', typing.panelTicks > 0 && typing.panelInFrontTicks === typing.panelTicks, 'the panel shows in front of the fullscreen call');
@@ -889,7 +927,10 @@ export const FAULTS = {
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
   'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
   'unread-translation': { journey: 'captions-readable', check: 'line-1-complete' },
-  'mixed-lines': { journey: 'captions-readable', check: 'own-translation' },
+  'sentence-vanishes': { journey: 'captions-readable', check: 'line-before-stays' },
+  'mixed-lines': { journey: 'captions-history', check: 'own-english' },
+  'history-jumps': { journey: 'captions-history', check: 'stays-still' },
+  'late-lines-lost': { journey: 'captions-without-vietnamese', check: 'late-lines-filled' },
   'captions-wait-for-pause': { journey: 'captions-readable', check: 'line-2-complete' },
   'unspoken-english-only': { journey: 'captions-without-vietnamese', check: 'says-so' },
   'ignored-look': { journey: 'captions-look', check: 'wider' },

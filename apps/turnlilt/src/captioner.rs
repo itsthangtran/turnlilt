@@ -132,12 +132,16 @@ mod tests {
 
     use turnlilt_caption::{CaptionWorker, Engine, Failure, Limit};
     use turnlilt_core::caption::{TranslationRequest, Unavailable};
-    use turnlilt_core::captions::Vietnamese;
+    use turnlilt_core::captions::{Caption, Vietnamese};
     use turnlilt_core::session::Source;
     use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
     use turnlilt_core::{Core, UserText};
 
     use super::*;
+
+    fn read_now(view: &CaptionView) -> &Caption {
+        view.sentences[view.live.clone()].last().unwrap()
+    }
 
     /// Writes down what it is asked.
     #[derive(Default)]
@@ -191,6 +195,7 @@ mod tests {
             text: text.into(),
             language: None,
             is_final: true,
+            at_pause: false,
         });
         state.transcript = Some(Arc::new(TranscriptView {
             revision: 1,
@@ -253,7 +258,7 @@ mod tests {
         captioner.follow(&state, || unreachable!("nobody would answer"), now);
         let view = captioner.view(Presentation::Visible, now).0;
         assert!(view.says_unavailable);
-        assert_eq!(view.caption.unwrap().english.as_str(), "One.");
+        assert_eq!(read_now(&view).english.as_str(), "One.");
     }
 
     #[test]
@@ -301,7 +306,13 @@ mod tests {
             answer.unwrap_or(Err(Unavailable::NotWorking))
         }
 
-        fn answer(&mut self, _: &str, user: &str, _: &Limit) -> Result<UserText, Failure> {
+        fn answer(
+            &mut self,
+            _: &str,
+            user: &str,
+            _: &Limit,
+            _: &mut dyn FnMut(&str),
+        ) -> Result<UserText, Failure> {
             let line = user.rsplit_once("\nLINE: ").unwrap().1;
             self.done.send(line.into()).unwrap();
             Ok(format!("VI {line}").into())
@@ -361,7 +372,7 @@ mod tests {
     const SOON: Duration = Duration::from_secs(5);
 
     #[test]
-    fn a_slow_load_is_told_and_the_newest_two_sentences_of_a_burst_are_translated() {
+    fn a_slow_load_is_told_and_every_sentence_of_a_burst_is_translated() {
         let mut rig = Rig::new();
         rig.enter(Phase::Preparing, None);
         rig.enter(
@@ -370,25 +381,33 @@ mod tests {
         );
         let view = rig.view();
         assert!(view.prepares && !view.says_unavailable);
-        assert!(view.caption.is_some(), "English does not wait");
+        let shown = read_now(&view).english.as_str();
+        assert_eq!(shown, "Nobody works on Friday.", "English does not wait");
 
         rig.load.send(Ok(())).unwrap();
         assert_eq!(rig.hear(), TranslationEvent::Ready);
         assert!(!rig.view().prepares);
-        for (index, text) in [(1, "Then we test it all."), (2, "Nobody works on Friday.")] {
+        for (index, text) in [
+            (2, "Nobody works on Friday."),
+            (1, "Then we test it all."),
+            (0, "We ship it on Monday."),
+        ] {
             let TranslationEvent::Translated { line, text: answer } = rig.hear() else {
                 panic!("not translated: {text}");
             };
             assert_eq!(line.sentence, index);
             assert_eq!(answer.as_str(), format!("VI {text}"));
         }
+        let view = rig.view();
+        let all = |it: &Arc<Caption>| matches!(it.vietnamese, Vietnamese::Text(_));
+        assert!(view.sentences.iter().all(all));
         rig.enter(Phase::Stopping, None);
         rig.enter(Phase::Idle, None);
         let mut done = Vec::new();
         while done.last().map(String::as_str) != Some("release") {
             done.push(rig.done.recv_timeout(SOON).unwrap());
         }
-        assert_eq!(done.len(), 4, "the warm-up, two sentences, the release");
+        assert_eq!(done.len(), 5, "the warm-up, three sentences, the release");
     }
 
     #[test]
@@ -439,8 +458,8 @@ mod tests {
         rig.enter(Phase::Recording, Some("We ship it on Monday."));
         let view = rig.view();
         assert!(view.says_unavailable && !view.prepares);
-        let caption = view.caption.unwrap();
+        let caption = read_now(&view);
         assert_eq!(caption.english.as_str(), "We ship it on Monday.");
-        assert_eq!(caption.vietnamese, Vietnamese::None);
+        assert!(!view.translates && caption.translation().is_none());
     }
 }

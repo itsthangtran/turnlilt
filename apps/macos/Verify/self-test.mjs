@@ -212,10 +212,10 @@ function testPointer(report) {
   const display = { x: 100, y: 30, width: 1920, height: 1050 };
   for (const [name, pointer, expected] of [
     ['on the panel', { x: 1060, y: 60 }, true],
-    ['on the lower edge of a long reply', { x: 850, y: 330 }, true],
+    ['on the lower edge of a long reply', { x: 850, y: 535 }, true],
     ['at an unknown place', undefined, true],
     ['beside the panel', { x: 700, y: 60 }, false],
-    ['below the panel', { x: 1060, y: 500 }, false],
+    ['below the panel', { x: 1060, y: 590 }, false],
   ]) report(`a pointer ${name} ${expected ? 'stops' : 'allows'} an unlocked run`, pointerInTheWay(pointer, display) === expected);
 }
 

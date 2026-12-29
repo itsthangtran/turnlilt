@@ -31,7 +31,7 @@ use objc2_foundation::{
     NSSize, NSString, NSTimer,
 };
 use objc2_quartz_core::CATransaction;
-use turnlilt_core::{Core, Presentation};
+use turnlilt_core::{Core, Display, Presentation, Rect};
 
 use super::displays;
 use super::observe::Observation;
@@ -176,9 +176,13 @@ impl LivePanel {
         self.inner.is_mouse_down.set(is_mouse_down);
     }
 
-    /// The height that shows all of the content.
+    /// The height of the panel with what it shows now.
     pub fn height(&self) -> f64 {
         self.inner.view.fitting_height()
+    }
+
+    pub fn width(&self) -> f64 {
+        self.inner.view.width()
     }
 
     /// The user points at the panel or has the keyboard focus in it.
@@ -234,8 +238,14 @@ impl Inner {
         let frame = (self.presentation.get() == Presentation::Visible)
             .then(|| {
                 let displays = displays::current(self.main);
-                let height = self.view.fitting_height();
-                self.core.panel_frame(&displays, self.view.width(), height)
+                let frame = || {
+                    let (width, height) = (self.view.width(), self.view.fitting_height());
+                    self.core.panel_frame(&displays, width, height)
+                };
+                // How high the panel can be depends on the display that it is on.
+                let display = display_of(&displays, frame()?);
+                self.view.set_display_height(display);
+                frame()
             })
             .flatten();
         let Some(frame) = frame else {
@@ -246,6 +256,7 @@ impl Inner {
                 window.setAnimationBehavior(NSWindowAnimationBehavior::None);
             }
             window.orderOut(None);
+            self.view.back_to_now(); // it comes back with what is said then
             if self.presentation.get() == Presentation::HiddenForSharing {
                 CATransaction::flush(); // now, and not at the end of this turn of the event loop
             }
@@ -309,6 +320,17 @@ impl Inner {
             (self.run)(Command::PanelMoved);
         }
     }
+}
+
+/// The height of the display with the middle of this panel.
+fn display_of(displays: &[Display], panel: Rect) -> f64 {
+    let (x, y) = (panel.x + panel.width / 2.0, panel.y + panel.height / 2.0);
+    let has = |it: &&Display| {
+        let area = it.visible;
+        (area.x..area.x + area.width).contains(&x) && (area.y..area.y + area.height).contains(&y)
+    };
+    let display = displays.iter().find(has).or(displays.first());
+    display.map_or(f64::INFINITY, |it| it.visible.height)
 }
 
 fn is_mouse_down() -> bool {

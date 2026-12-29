@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/platform/panel/content.rs
++++ b/apps/turnlilt/src/platform/panel/content.rs
+@@ -670,7 +670,7 @@ impl PanelView {
+                 let old = state.rooms.borrow().get(&scroll.anchor()).map(Room::height);
+                 let joined = scroll.follow(&shown.captions.sentences);
+                 if let (Some(old), Some(index)) = (old, joined) {
+-                    scroll.shift(old - self.entry_height(&shown, index));
++                    scroll.shift(0.0 * (old - self.entry_height(&shown, index)));
+                 }
+             }
+         }

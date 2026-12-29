@@ -36,7 +36,7 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 | --- | --- | --- |
 | A | Cut long speech at a quiet moment ([#34](https://github.com/itsthangtran/turnlilt/issues/34)) | No cut inside a word where a pause exists nearby, no word lost or doubled |
 | B | Helper `turnlilt-caption-engine`, its worker, packaging and licences | The held-out lines give the same text as in the trial. Crash, hang, missing model, Stop and a full queue leave speech and saving untouched |
-| C | Caption panel, one sentence at a time: hold, clear, two rows, size, opacity, Show Vietnamese | UX-28 and UX-29 on the signed app with sample speech, including fullscreen, sharing, Hide and VoiceOver |
+| C | Caption panel: whole sentences, scroll back, size, opacity, Show Vietnamese | UX-28 and UX-29 on the signed app with sample speech, including fullscreen, sharing, Hide and VoiceOver |
 | D | Shortcut, input and sentence in the same panel | UX-30. Starts after the owner's own try and a rule for thoughts without a subject |
 
 - **State on 2026-12-28:** A, B and C are built. C works in real meetings with the translator of B. The journeys of the panel passed on a signed app in a macOS guest with sample speech. Open: the owner's trial with real calls, and part D.
@@ -64,6 +64,37 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
   | words follow in one text | 0.5 s | 1.48 / 2.87 s | 90% |
 
   The built rule translated 8 of 126 sentences from words that the final text did not keep in the same segment, against 8 of 122 when two texts must agree. Most are sentences that a segment cut in two. No number or negation changed its meaning. One common word was a wrong name at first.
+- **Follow-up of the owner's trial ([#52](https://github.com/itsthangtran/turnlilt/issues/52)).** On a MacBook Air, sentences lost their beginning, were skipped or left before he had read them. Part C therefore changes: whole sentences, the one before stays above, every sentence is translated with the newest first, and the user can scroll back to the start of the meeting. The one-line display and the rule that skipped sentences are gone. The issue also covers streamed translation, sentences that a short pause cuts in two, and the delay and heat on the Air. Its limits there are 50% within 2 s and 95% within 3 s. The goal of 95% within 2 s stays recorded as not met.
+- **Sentences cut by a pause: this item of #52 is not met (2026-12-28).** Its Done item says that a sentence with short pauses is not translated as separate fragments. Two rules joined the parts at first: a sure sign makes one sentence, and a word like “and” puts both into one paragraph, but only after a quiet of about 0.6 seconds. This is a replay of recorded calls. Each cell shows how often two real sentences stand in one line, and then the share of sentences that stay in pieces, in the calls with pauses only of those with a pause inside:
+
+  | Rule | First text, plain | First text, pauses | Other text, plain | Other text, pauses |
+  | --- | --- | --- | --- | --- |
+  | No joining | 1 · 7% | 6 · 91% | 11 · 31% | 14 · 98% |
+  | More words, also without a quiet | 17 · 4% | 22 · 20% | 23 · 30% | 29 · 84% |
+  | Fewer words, “that” only after a quiet | 1 · 4% | 8 · 20% | 17 · 30% | 22 · 84% |
+  | Fewer words, all only after a quiet (built first) | 1 · 7% | 8 · 27% | 14 · 31% | 16 · 86% |
+  | **Only sure signs, and none after a comma (built)** | 1 · 7% | 8 · 64% | 13 · 31% | 16 · 95% |
+
+  The low shares on the first text say little about real calls. The script that makes the calls places pauses preferably at commas and before joining words, where the rules look, and the first text has many such places: after a quiet inside a sentence, only 8 of 53 second parts began without any sign. On the other text, written for another trial, it was 37 of 52. With the fourth row, 86% stay in pieces there, against 98% without joining. The third row was chosen on the first text. The other text then showed that the fourth is better, so it is no longer an untouched check. All voices are synthetic. The calls with the first text were recorded on the Air, those with the other text on an M1 Max with estimated translation times. Real meetings then changed the rule once more, see the next entry.
+- **Joining on real meetings (2026-12-29).** Three recordings of the public AMI Meeting Corpus that no rule was chosen on (ES2008b in two parts, TS3005a) went through the speech engine. Its transcripts say which of 280 pauses cut a sentence. Before, a first part that ended with a comma counted as a sure sign, and that caused most of the wrong joins:
+
+  | Joined as one sentence | Cut sentences (right) | Same speaker goes on with a new one (wrong) | Another speaker (wrong) |
+  | --- | --- | --- | --- |
+  | Comma counts as a sign | 51 of 105, 49% | 31 of 109, 28% | 23 of 66, 35% |
+  | **Comma joins nothing (built)** | 33 of 105, 31% | 7 of 109, 6% | 3 of 66, 5% |
+
+  After a comma, even another sure sign was right once and wrong 5 times, so nothing is joined there. A word like “and” after a quiet put 5 cut sentences into one paragraph, but also 22 of the 175 others. That rule is removed, and with it the mark of the speech engine that a segment ended in quiet. Only the sure signs are left. The price is in the last row of the table above: more sentences with a pause stay in pieces, 95% on the other text. A sentence in two pieces can still be read, and two sentences that do not belong together mislead.
+
+  **The second reading is dropped.** The engine read the end of one part and the start of the next again, and a missing mark between them was to mean one sentence. On synthetic voices it looked good. On these meetings it joined 46 of 105 cut sentences, but also 21 of the 175 others. With limits for the quiet and the pitch, frozen before this check, it was wrong for only 5 of 175, but joined just 21 of 105. That is less than the words alone find, and it costs a second run of the engine.
+- **Early translations that were thrown away (2026-12-29).** On the MacBook Air, 31 of 97 late sentences had a translation in time and lost it for one word: 24 because the engine had begun the text with a “But” that nobody said, 7 because it wrote a small number in another form. Two ways to keep it were replayed over the recorded texts and translation times of the Air, 798 sentences:
+
+  | Way | Within 2 s | Within 3 s | Requests | Translator time | Lines that change |
+  | --- | --- | --- | --- | --- | --- |
+  | Throw it away, as before | 60.3% | 89.6% | 1,048 | 1,131 s | 0 |
+  | Keep it as it is | 63.4% | 93.4% | 1,011 | 1,082 s | 0 |
+  | **Show it, then the right one (built)** | **63.2%** | **93.0%** | 1,047 | 1,130 s | 34 |
+
+  The built way is nearly as fast, and corrects a “Nhưng” that nobody said about 1.4 s later, at most 1.6 s. A number is corrected too, because “no one” and “no 1” are not the same. In every replayed case the voice had not said the dropped word. On the other text, 346 sentences, the share within 3 s went only from 78.9% to 79.2%, with 7 changes. The 798 sentences are the same 114 seven times, all with synthetic voices. Times that a trace does not have are estimated. No new run on the Air was made, and the goal of 95% within 3 s is still not met.
 - **Order:** A, B and C run in parallel, C against sample captions. D follows. A and B are high risk under the [verification guide](../../docs/verification.md).
 - **Not in S04:** Folder terms, stored translations, translating the participant, spoken output, remote models.
 - **Unverified until the owner tries it:** real voices, real calls, and whether reading helps him while he listens.

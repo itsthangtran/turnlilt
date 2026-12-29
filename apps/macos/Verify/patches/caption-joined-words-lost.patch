@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-core/src/captions.rs
++++ b/core/crates/turnlilt-core/src/captions.rs
+@@ -427,7 +427,7 @@ impl Captions {
+         let index = next?;
+         let sentence = self.sentence_until(index);
+         let context = self.lines[sentence.start].context.clone();
+-        let text = self.english(sentence);
++        let text = self.english(index..index + 1);
+         let line = &mut self.lines[index];
+         line.translation = Translation::Asked;
+         let id = line.caption.id;

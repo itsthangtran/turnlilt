@@ -383,7 +383,7 @@ struct TurnliltApp {
                 samples.append(Sample(at: milliseconds(), state: state))
             }
             if let done { return done(state) ? true : nil }
-            let saving = state.settings?.enabled == false
+            let saving = state.settings?.enabled == false || state.menu.contains { $0.title == "Saving…" }
             return !saving && Date().timeIntervalSince(changed) > quiet ? true : nil
         }
         return (samples, settled ?? false)
@@ -417,6 +417,20 @@ struct TurnliltApp {
         var point = CGPoint(x: box(info).x + dx, y: box(info).y + dy)
         let result = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &point)!)
         guard result == .success else { throw StepError.failed("moving the panel returned \(result.rawValue)") }
+    }
+
+    /// Scrolls with the pointer over the panel, and puts the pointer back.
+    func scrollPanel(by points: Double) throws {
+        guard let info = panelWindow() else { throw StepError.failed("there is no panel to scroll") }
+        let (box, before) = (box(info), CGEvent(source: nil)?.location)
+        // Below the top line, where no button is.
+        CGWarpMouseCursorPosition(CGPoint(x: box.x + 30, y: box.y + min(box.height - 6, 70)))
+        Thread.sleep(forTimeInterval: 0.1)
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(points), wheel2: 0, wheel3: 0)
+        guard let event else { throw StepError.environment("macOS made no scroll event") }
+        event.post(tap: .cghidEventTap)
+        Thread.sleep(forTimeInterval: 0.1)
+        if let before { CGWarpMouseCursorPosition(before) }
     }
 
     func answerWarning(_ button: String) throws {

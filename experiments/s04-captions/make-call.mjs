@@ -2,13 +2,16 @@
 // Makes a fluent call of two sides from voices of macOS, with the exact end of each sentence.
 // `say -o` writes files and plays nothing.
 //
-//   node experiments/s04-captions/make-call.mjs <folder>
+//   node experiments/s04-captions/make-call.mjs <folder> [--pauses]
+//
+// With --pauses, two of three long sentences have a pause of 0.6 to 1.2 s inside, as people make who
+// think while they speak. pauses.tsv then has the end of each sentence and the length of its pause.
 //
 // apps/turnlilt/examples/caption_times.rs plays the folder.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-const [out] = process.argv.slice(2);
-if (!out) throw new Error('usage: make-call.mjs <folder>');
+const [out, option] = process.argv.slice(2);
+if (!out || (option && option !== '--pauses')) throw new Error('usage: make-call.mjs <folder> [--pauses]');
 const RATE = 16000;
 fs.mkdirSync(out, { recursive: true });
 const PASSAGES = [
@@ -59,13 +62,29 @@ function speak(text, [voice, rate]) {
   return trimmed(read(file));
 }
 
+/** A pause where people make one: at a comma, before a joining word, or in the middle. */
+const pauses = ((a) => () => { a = (a * 1103515245 + 12345) >>> 0; return a / 2 ** 32; })(5);
+let long = 0;
+function hesitant(sentence) {
+  const words = sentence.split(' ');
+  if (words.length < 9 || long++ % 3 === 2) return { text: sentence, pause: 0 };
+  const middle = words.length / 2;
+  const cost = (i) => Math.abs(i - middle) - (words[i - 1].endsWith(',') ? 6 : /^(and|but|because|so|where|which|when|that|if|until|to)$/.test(words[i]) ? 4 : 0);
+  let place = 3;
+  for (let i = 3; i <= words.length - 3; i++) if (cost(i) < cost(place)) place = i;
+  const pause = 0.6 + pauses() * 0.6;
+  words.splice(place, 0, `[[slnc ${Math.round(pause * 1000)}]]`);
+  return { text: words.join(' '), pause };
+}
+
 const call = []; const times = []; let at = RATE;
 for (const [v, voice] of VOICES.slice(0, 3).entries()) {
   PASSAGES.forEach((text, p) => {
     sentences(text).forEach((sentence, i) => {
-      const pcm = speak(sentence, VOICES[(v + p) % VOICES.length]);
+      const said = option ? hesitant(sentence) : { text: sentence, pause: 0 };
+      const pcm = speak(said.text, VOICES[(v + p) % VOICES.length]);
       call.push({ pcm, at });
-      times.push({ text: sentence, end: (at + pcm.length) / RATE });
+      times.push({ text: sentence, end: (at + pcm.length) / RATE, pause: said.pause });
       // Fluent: 0.12 to 0.45 s. About every sixth sentence ends with a real pause.
       const pause = i % 6 === 5 ? 0.8 + next() * 0.8 : 0.12 + next() * 0.33;
       at += pcm.length + Math.round(pause * RATE);
@@ -87,4 +106,5 @@ write(`${out}/mic.wav`, mine, total);
 write(`${out}/call.wav`, call, total);
 fs.rmSync(`${out}/raw.wav`);
 fs.writeFileSync(`${out}/sentences.tsv`, times.map(({ end, text }) => `${end.toFixed(3)}\t${text}\n`).join(''));
+if (option) fs.writeFileSync(`${out}/pauses.tsv`, times.map(({ end, pause }) => `${end.toFixed(3)}\t${pause.toFixed(2)}\n`).join(''));
 console.log(`${times.length} sentences, ${(total / RATE / 60).toFixed(1)} min, ${mine.length} replies`);

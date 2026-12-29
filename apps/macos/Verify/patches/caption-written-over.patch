@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-core/src/captions.rs
++++ b/core/crates/turnlilt-core/src/captions.rs
+@@ -445,8 +445,6 @@ impl Captions {
+                 self.lines[sentence.start].has_changed |= is_replacement;
+                 self.retry_one();
+             }
+-            // The old one is not written over word by word.
+-            Some(_) if is_replacement => return,
+             Some(text) => line.set(Translation::Asked, Vietnamese::Partial(text)),
+             None if is_over => {
+                 // In an outage the translator can refuse a line without a try.

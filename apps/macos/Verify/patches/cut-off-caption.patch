@@ -1,9 +1,9 @@
 --- a/apps/turnlilt/src/platform/panel/content.rs
 +++ b/apps/turnlilt/src/platform/panel/content.rs
-@@ -587,7 +587,7 @@ impl PanelView {
-             // The first row of the translation, so that the panel does not jump when it comes.
-             bottom += LANGUAGE_GAP + reading.vietnamese.line_height;
-         }
+@@ -724,7 +724,7 @@ impl PanelView {
+         } else {
+             self.lay_out_live(&shown, &reading, top, &mut cells)
+         };
 -        state.fitting_height.set(bottom + reading.bottom);
 +        state.fitting_height.set((bottom + reading.bottom).min(142.0));
          self.setNeedsLayout(true);
