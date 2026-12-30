@@ -2,7 +2,7 @@
 //!
 //!     cargo run --release -p turnlilt-caption --example broken -- <helper> <model folder> <new folder>
 //!
-//! The new folder gets a cut-off copy of the model for the damaged case.
+//! The new folder gets copies of the model, which take space only where the disk cannot clone them.
 
 use std::error::Error;
 use std::fs;
@@ -135,6 +135,49 @@ fn main() -> Result<(), Box<dyn Error>> {
         "a damaged model",
     )?;
     fs::remove_dir_all(&damaged)?;
+
+    // The helper reads the model from the mapped file, so a change of the file reaches it.
+    let changing = scratch.join("changing");
+    fs::create_dir(&changing)?;
+    let model = changing.join(CAPTION_MODEL);
+    // As a build or an installation replaces it: a new file under the old name.
+    let replace = || -> std::io::Result<()> {
+        let new = changing.join("new");
+        fs::copy(models.join(CAPTION_MODEL), &new)?;
+        fs::rename(new, &model)
+    };
+    replace()?;
+    let mut captions = Captions::new(helper, &changing)?;
+    expect(captions.prepare()? == TranslationEvent::Ready, "ready")?;
+
+    println!("a second helper on the same file");
+    let mut second = Captions::new(helper, &changing)?;
+    expect(second.prepare()? == TranslationEvent::Ready, "both ready")?;
+    expect(second.line(1, 1, line)?, "the second helper")?;
+    expect(captions.line(1, 1, line)?, "the first helper beside it")?;
+    drop(second);
+
+    println!("the model is replaced by a new file");
+    replace()?;
+    expect(captions.line(1, 2, line)?, "a line from the old file")?;
+
+    println!("the model is cut off in place, which ends the helper");
+    let file = fs::File::options().write(true).open(&model)?;
+    // The running helper still has the old file. Another one maps the new file.
+    captions.worker.release();
+    thread::sleep(Duration::from_millis(500));
+    expect(
+        captions.prepare()? == TranslationEvent::Ready,
+        "ready again",
+    )?;
+    file.set_len(100_000_000)?;
+    expect(!captions.line(1, 3, line)?, "a line from a cut-off file")?;
+    replace()?;
+    // The worker waits 10 seconds before it starts a helper that did not work again.
+    thread::sleep(Duration::from_secs(11));
+    expect(captions.line(1, 4, line)?, "a line once the file is whole")?;
+    drop(captions);
+    fs::remove_dir_all(&changing)?;
 
     println!("two meetings, and lines that instruct an AI");
     let mut captions = Captions::new(helper, models)?;

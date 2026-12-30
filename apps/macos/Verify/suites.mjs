@@ -129,4 +129,6 @@ export const SUITE_FAULTS = {
   'claims-to-record': { suite: 'app', check: 'none-failed' },
   'network-status-in-app': { suite: 'app-gate', check: 'command-succeeded' },
   'network-call-in-app': { suite: 'app-program', check: 'command-succeeded' },
+  'caption-model-copied': { suite: 'app-program', check: 'command-succeeded' },
+  'caption-table-read-whole': { suite: 'app-program', check: 'command-succeeded' },
 };

@@ -16,9 +16,9 @@ use turnlilt_core::transcript::SegmentId;
 use crate::prompt;
 use crate::{Deadline, Engine, Failure, Limit};
 
-/// Loading reads about 5 GB from disk and compiles code for the GPU. It took 2 s on a warm M1 Max
-/// and 8 to 45 s the first time the helper ran from a new folder. A load that is ended starts from
-/// zero the next time, so the limit is far above that.
+/// Loading maps the model, brings about 3 GB of it into memory and compiles code for the GPU. It
+/// took 1 s on a warm M1 Max and 8 to 45 s the first time the helper ran from a new folder. A load
+/// that is ended starts from zero the next time, so the limit is far above that.
 const LOAD_LIMIT: Duration = Duration::from_secs(300);
 /// A line takes about a second. After this long the caption is of no use and the engine stuck.
 const CALL_LIMIT: Duration = Duration::from_secs(8);

@@ -92,7 +92,7 @@ The core decides which sentences the live view shows and what is translated next
 | What shows live | `turnlilt_core::captions` | The [caption rules](product-design.md#captions-and-your-own-words). The clock is given by the app, so tests use made-up times. |
 | History | `turnlilt_core::captions` | Every finished sentence of the meeting with its Vietnamese, in memory only, at most 5,000. Views share the sentences and do not copy them. |
 | Reading back | `caption_scroll` in `apps/turnlilt` | The position hangs on the topmost visible sentence, so it stays where it is when others come or grow. Only sentences near the screen are measured. |
-| Model in memory | `Captioner` in `apps/turnlilt` | Loaded from Start to the end of Stop while Show Vietnamese is on. Also loaded once after the launch and given back at once, because macOS needs most of a minute for the first load of a new build. A meeting that starts meanwhile takes that load over. |
+| Model in memory | `Captioner` in `apps/turnlilt` | Loaded from Start to the end of Stop while Show Vietnamese is on. Also loaded once after the launch and given back at once, because macOS needs most of a minute for the first load of a new build. A meeting that starts meanwhile takes that load over. The helper maps the model file and copies no weight. In a meeting it takes [4.2 GB of the Mac's memory](decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies): wired, anonymous and compressed. `scripts/check-app-dependencies.mjs --bundle` fails on a copy. |
 
 | Translator | Panel |
 | --- | --- |

@@ -3,12 +3,14 @@
 //
 //   node scripts/check-app-dependencies.mjs            every crate that is built into the app, with its license
 //   node scripts/check-app-dependencies.mjs --bundle A the finished Turnlilt.app: linked frameworks, imported
-//                                                      functions and the oldest macOS that its programs accept
+//                                                      functions and the oldest macOS that its programs accept,
+//                                                      and that the caption helper does not copy its model into memory
 //
 // The core has its own, stricter gate: scripts/check-core-dependencies.mjs.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { inspectMemory, memoryClean, memoryPlants, memoryProblems } from './caption-memory.mjs';
 
 process.chdir(path.resolve(import.meta.dirname, '..'));
 
@@ -88,10 +90,11 @@ function inspectGraph(out) {
 }
 
 // `needs` proves that the right program was read. Only the app gets Rune's network status.
+const CAPTION_HELPER = 'Contents/Helpers/turnlilt-caption-engine';
 const PROGRAMS = [
   { file: 'Contents/MacOS/Turnlilt', needs: '/AppKit.framework/', status: true },
   { file: 'Contents/Helpers/turnlilt-speech-engine', needs: '/Metal.framework/', status: false },
-  { file: 'Contents/Helpers/turnlilt-caption-engine', needs: '/Metal.framework/', status: false },
+  { file: CAPTION_HELPER, needs: '/Metal.framework/', status: false },
 ];
 
 function inspectBinary({ libraries, imports, loads }, { needs, status } = PROGRAMS[0]) {
@@ -141,9 +144,10 @@ function selfTest() {
     ...['cx.network_status()', 'app.on_network_change(f)'].map((text) => inspectSource([{ path: 'x.rs', text }])),
     inspectSource([]),
     inspectBinary({ ...program, loads: 'minos 15.0' }),
+    ...memoryPlants.map((memory) => ({ problems: memoryProblems(memory) })),
   ];
   const clean = [inspectGraph(graph), engine({}), inspectBinary(program), inspectBinary(add('imports', '_nw_path_monitor_start\n')),
-    inspectSource([{ path: 'x.rs', text: 'fn main() {}' }])];
+    inspectSource([{ path: 'x.rs', text: 'fn main() {}' }]), { problems: memoryProblems(memoryClean) }];
   const missed = plants.filter((plant) => plant.problems.length === 0).length;
   const wrong = clean.flatMap((result) => result.problems);
   if (missed || wrong.length) throw new Error(`self-test: ${missed} plants missed; clean samples reported: ${wrong.join('; ')}`);
@@ -171,6 +175,11 @@ try {
       '--prefix', 'none', '-f', '{p}|{l}|{f}']))];
   const count = results.map((result) => result.count).join(' and ');
   const problems = [...results, inspectSource(sources)].flatMap((result) => result.problems);
+  if (bundle) {
+    const memory = await inspectMemory(path.join(bundle, CAPTION_HELPER));
+    problems.push(...memory.problems.map((problem) => `${CAPTION_HELPER} ${problem}`));
+    if (!memory.problems.length) console.log(`ok   caption helper with a made-up model: ${Math.round(memory.footprint / 1e6)} MB of its own, ${Math.round(memory.resident / 1e6)} MB with the mapped file`);
+  }
   for (const problem of problems) console.log(`FAIL ${problem}`);
   if (problems.length) process.exitCode = 1;
   else console.log(`ok   ${bundle ? 'app and helper: linked libraries' : 'graph: crates'} ${count}`);
