@@ -18,13 +18,13 @@ This is the short way for a Mac on which you want to use Turnlilt. [Build the me
 2. **Wait a minute before your first meeting.** After the launch, Turnlilt loads the translator once in the background and gives its memory back. The first time after each build this took 45 seconds on an M1 Max, because macOS checks and prepares the new files. Later it takes 2 to 9 seconds. You can start a meeting earlier. English captions come at once, and the panel says “Getting Vietnamese ready…” until Vietnamese works.
 3. **Choose Turnlilt > Start Meeting** in the menu bar, and allow the microphone and system audio when macOS asks. Tell the others in the call that you record.
 4. **Read the panel.** Vietnamese comes about 1.5 seconds after the end of a sentence, and in about one of seven sentences after more than 2 seconds. A sentence can change once when the speech engine corrects it.
-5. **Choose Stop Meeting.** The translator gives back its memory, about 6 GB during a meeting. **Open Note** shows the transcript. It keeps no Vietnamese.
+5. **Choose Stop Meeting.** The translator gives back its memory, about 3.6 GB during a meeting. **Open Note** shows the transcript. It keeps no Vietnamese.
 
 If the panel says “Vietnamese isn’t available”, the build has no caption model. Run `node scripts/fetch-models.mjs caption` and build again. Recording and English captions work without it.
 
 ## Build the menu app
 
-On an Apple Silicon Mac with Xcode, Rustup, CMake and Node.js, run these commands from the repository root. Cargo uses the pinned toolchain and lockfile. The first build downloads the speech model, 530 MB, into `.tools/speech` and checks its SHA-256. The first build also fetches the source of llama.cpp. The caption model is 5.2 GB: a build signed with a certificate downloads it into `.tools/caption` and requires it, and an ad hoc build without it succeeds, says so, and has no captions. To add it to an ad hoc build, run `node scripts/fetch-models.mjs caption` first. The app itself never downloads anything. Leave `TURNLILT_SIGN_IDENTITY` unset for ad hoc signing, or set it locally to the SHA-1 of your Apple Development identity for signed verification.
+On an Apple Silicon Mac with Xcode, Rustup, CMake and Node.js, run these commands from the repository root. Cargo uses the pinned toolchain and lockfile. The first build downloads the speech model, 530 MB, into `.tools/speech` and checks its SHA-256. The first build also fetches the source of llama.cpp. The caption model is 5.2 GB: a build signed with a certificate downloads it into `.tools/caption` and requires it, and an ad hoc build without it succeeds, says so, and has no captions. To add it to an ad hoc build, run `node scripts/fetch-models.mjs caption` first. The app itself never downloads anything. Quit Turnlilt before you replace the app, and never write into the model file of an app that runs: the translator reads it all the time. The build puts a new file in place of the old one. Leave `TURNLILT_SIGN_IDENTITY` unset for ad hoc signing, or set it locally to the SHA-1 of your Apple Development identity for signed verification.
 
 ```sh
 apps/turnlilt/scripts/build.sh

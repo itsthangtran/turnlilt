@@ -118,6 +118,10 @@ The reasons are measured. On synthetic calls, the best on-device model wrote 3 o
 | Apple Translation, reference | 15 of 40 | 12 of 40 | 3 | 0.08 / 0.13 s | not measured |
 
 - The lines are synthetic and the judges are models. Real calls stay unverified.
+- The peak memory in the table is the `footprint` of the trial's server, which copied the whole model into memory.
+- **Memory in a meeting: 3.6 GB**, since 2026-12-30. Before, the helper held 6.5 GB. Now it maps the model file, and macOS reads a table of 2.3 GB only where a word needs it. Measured as resident size (`ps -o rss`) on an M1 Max after 40 lines. `footprint` shows 0.7 GB of it, because it leaves out the pages of the file, which macOS can drop and read again. All 40 held-out lines and the longest requests gave the same bytes as before.
+- The context stays at 8,192 tokens. Four lines of 4,000 bytes need 4,285 tokens with the instructions and room for the answer. At 4,096 that request is refused. A shorter cache for the sliding window (`swa_full = false`) would save another 0.27 GB, but some requests above 1,536 tokens got other words.
+- A mapped file must not change under a running helper. A new file in its place is safe. A file that is cut off in place ends the helper, and one that is overwritten in place can spoil the translations until the next meeting. The recording is not touched.
 - The model runs in a helper process of its own, `turnlilt-caption-engine`, for the same reasons as the [speech engine](../../plans/261215-1455-turnlilt/phase-01-s03-transcript.md#where-it-runs): it may crash or hang without harm to the recording, opens no connection and writes no meeting text. Pipes only, no local server.
 - The model is a build input pinned by revision and SHA-256. It makes the app about 5.7 GB. How to deliver it to other people is decided before a release.
 - It loads when a meeting starts and its memory is returned after Stop. The captions give it one finished sentence at a time.

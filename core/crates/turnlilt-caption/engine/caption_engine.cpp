@@ -189,7 +189,10 @@ int main(int argc, char ** argv) {
 
     llama_model_params model_params = llama_model_default_params();
     model_params.n_gpu_layers = -1;
-    model_params.load_mode = LLAMA_LOAD_MODE_NONE;
+    // The weights stay in the file. macOS can drop such pages and read them again, but a copy has to
+    // be swapped. ON, because AUTO reads the table of the layers (2.3 GB) as a whole.
+    model_params.load_mode = LLAMA_LOAD_MODE_MMAP;
+    model_params.lazy_mode = LLAMA_LAZY_MODE_ON;
     llama_model * model = llama_model_load_from_file(argv[1], model_params);
     if (model == nullptr) {
         _exit(1);
@@ -200,6 +203,7 @@ int main(int argc, char ** argv) {
     context_params.n_seq_max = 2;
     context_params.kv_unified = true;
     context_params.no_perf = true;
+    // swa_full stays on: with the shorter cache, requests of more than 1,536 tokens got other words.
 
     Engine engine;
     engine.vocab = llama_model_get_vocab(model);
