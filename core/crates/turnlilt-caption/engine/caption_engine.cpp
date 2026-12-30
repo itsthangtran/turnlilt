@@ -201,6 +201,8 @@ int main(int argc, char ** argv) {
     context_params.n_ctx = CONTEXT;
     context_params.n_batch = BATCH;
     context_params.n_seq_max = 2;
+    // Only the last token of a decode is asked for what follows. llama.cpp wants room for one per sequence.
+    context_params.n_outputs_max = 2;
     context_params.kv_unified = true;
     context_params.no_perf = true;
     // swa_full stays on: with the shorter cache, requests of more than 1,536 tokens got other words.
