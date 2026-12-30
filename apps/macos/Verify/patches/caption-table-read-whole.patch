@@ -1,0 +1,11 @@
+--- a/core/crates/turnlilt-caption/engine/caption_engine.cpp
++++ b/core/crates/turnlilt-caption/engine/caption_engine.cpp
+@@ -192,7 +192,7 @@
+     // The weights stay in the file. macOS can drop such pages and read them again, but a copy has to
+     // be swapped. ON, because AUTO reads the table of the layers (2.3 GB) as a whole.
+     model_params.load_mode = LLAMA_LOAD_MODE_MMAP;
+-    model_params.lazy_mode = LLAMA_LAZY_MODE_ON;
++    model_params.lazy_mode = LLAMA_LAZY_MODE_AUTO;
+     llama_model * model = llama_model_load_from_file(argv[1], model_params);
+     if (model == nullptr) {
+         _exit(1);
