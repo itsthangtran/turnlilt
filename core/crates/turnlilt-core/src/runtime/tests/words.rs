@@ -36,15 +36,73 @@ pub(super) struct Engine {
     releases: AtomicUsize,
 }
 
-impl Engine {
-    fn with<T>(&self, generation: Generation, look: impl FnOnce(&mut Heard) -> T) -> T {
-        let mut sessions = lock(&self.sessions);
-        let mut found = sessions.iter_mut();
-        look(found.find(|s| s.generation == generation).expect("begun"))
+impl Heard {
+    /// Whether it got the audio that the event is about.
+    fn knows(&self, event: &SpeechEvent) -> bool {
+        let (about, through) = match *event {
+            SpeechEvent::Opened {
+                source,
+                start_frame,
+                ..
+            } => (source, start_frame),
+            SpeechEvent::Revised {
+                source, end_frame, ..
+            }
+            | SpeechEvent::Gap {
+                source, end_frame, ..
+            } => (source, end_frame),
+            // `Heard` is not checked: `stop` says it on the thread that then feeds the rest, and the
+            // core reads it only after that.
+            SpeechEvent::Heard { .. } | SpeechEvent::Engine { .. } | SpeechEvent::Ended { .. } => {
+                return true;
+            }
+        };
+        self.got(about, through)
     }
 
+    fn got(&self, source: Source, through: u64) -> bool {
+        let mut fed = self.fed.iter().filter(|fed| fed.0 == source);
+        through == 0 || fed.any(|(_, frame, frames, _)| frame + frames >= through)
+    }
+}
+
+impl Engine {
+    /// Waits until the session has begun and is `ready`. The state says that a meeting records before
+    /// the engine is told, and a real engine never speaks about what it was not given.
+    #[track_caller]
+    fn once<T>(
+        &self,
+        generation: Generation,
+        ready: impl Fn(&Heard) -> bool,
+        look: impl FnOnce(&mut Heard) -> T,
+    ) -> T {
+        let limit = Instant::now() + PATIENCE;
+        loop {
+            let mut sessions = lock(&self.sessions);
+            let session = sessions.iter_mut().find(|s| s.generation == generation);
+            let begun = session.is_some();
+            if let Some(session) = session.filter(|session| ready(session)) {
+                return look(session);
+            }
+            drop(sessions);
+            assert!(
+                Instant::now() < limit,
+                "the engine never got what it speaks about; begun: {begun}"
+            );
+            thread::sleep(MS);
+        }
+    }
+
+    #[track_caller]
+    fn with<T>(&self, generation: Generation, look: impl FnOnce(&mut Heard) -> T) -> T {
+        self.once(generation, |_| true, look)
+    }
+
+    #[track_caller]
     fn say(&self, generation: u64, event: SpeechEvent) {
-        self.with(Generation(generation), |heard| {
+        let about = event.clone();
+        let ready = |heard: &Heard| heard.knows(&about);
+        self.once(Generation(generation), ready, |heard| {
             heard.sink.as_ref().expect("listening")(event);
         });
     }
@@ -103,12 +161,13 @@ impl Engine {
 
 impl Speech for Engine {
     fn prepare(&self, answer: SpeechAnswer) {
-        self.prepares.fetch_add(1, Ordering::SeqCst);
         if self.busy.load(Ordering::SeqCst) {
             lock(&self.waiting).push(answer);
         } else {
             answer(true);
         }
+        // Last, because a test that sees the call may answer it at once.
+        self.prepares.fetch_add(1, Ordering::SeqCst);
     }
 
     fn release(&self) {
@@ -323,6 +382,10 @@ fn an_engine_that_never_ends_leaves_a_meeting_without_its_last_words() {
     engine.open(1, MIC, 2, RATE);
     engine.text(1, (MIC, 2, 1), 2 * RATE, "hai", false);
     rig.core.stop_meeting();
+    // Only then the deadline runs.
+    rig.wait("stopped", || {
+        engine.with(Generation(1), |h| h.stop.is_some())
+    });
     rig.wait("committed", || {
         lock(&rig.core.store).committed(MIC.into()) == 2 * RATE
     });
@@ -808,6 +871,8 @@ fn live_words_show_at_most_four_times_a_second() {
     let (rig, engine) = listening(&profile);
     rig.record(Inputs::Microphone);
     rig.until("a first view", |s| s.transcript.is_some());
+    // Something to speak about, in less time than the next view takes.
+    rig.play(&[MIC], 100 * MS);
     engine.open(1, MIC, 1, 0);
     engine.text(1, (MIC, 1, 1), 100, "a", false);
     rig.advance(SECOND);
@@ -932,7 +997,12 @@ fn a_microphone_that_is_away_is_one_gap_that_ends_when_it_is_back() {
         view.map_or(Vec::new(), |view| view.gaps.clone())
     };
     report(Some(EndCause::DeviceGone));
-    rig.play(&[SYSTEM], 60 * SECOND);
+    for played in 1..=12 {
+        rig.play(&[SYSTEM], 5 * SECOND);
+        // The ring has room for 10 seconds, and no other audio may be lost here.
+        let got = |heard: &Heard| heard.got(SYSTEM, (2 + 5 * played) * RATE);
+        engine.once(Generation(1), got, |_| ());
+    }
     let state = rig.after(SECOND / 4, "the open gap shows", |s| !gaps(s).is_empty());
     let shown = gaps(&state);
     let [gap] = shown[..] else {
