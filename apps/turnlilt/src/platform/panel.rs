@@ -376,8 +376,9 @@ fn window(main: MainThreadMarker, view: &PanelView) -> Retained<PanelWindow> {
     window
 }
 
-/// VoiceOver reads a new message without moving its cursor.
-pub(super) fn announce(window: &NSWindow, text: &str) {
+/// VoiceOver reads a new message without moving its cursor. `from` is a window of the app or the
+/// application. macOS drops what comes from the window of the menu bar item.
+pub(super) fn announce(from: &AnyObject, text: &str) {
     let text = NSString::from_str(text);
     let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::Medium.0);
     // SAFETY: the keys and values that AppKit documents for an announcement.
@@ -387,7 +388,7 @@ pub(super) fn announce(window: &NSWindow, text: &str) {
             &[&text as &AnyObject, &priority as &AnyObject],
         );
         NSAccessibilityPostNotificationWithUserInfo(
-            window,
+            from,
             NSAccessibilityAnnouncementRequestedNotification,
             Some(&info),
         );

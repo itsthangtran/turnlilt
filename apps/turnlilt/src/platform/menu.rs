@@ -13,7 +13,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSCellImagePosition, NSEventModifierFlags, NSFont, NSImageView, NSMenu,
+    NSApplication, NSCellImagePosition, NSEventModifierFlags, NSFont, NSImageView, NSMenu,
     NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification, NSMenuItem, NSStatusBar,
     NSStatusItem, NSTextField, NSVariableStatusItemLength, NSView,
 };
@@ -351,10 +351,7 @@ impl StatusItem {
                 && !target.warns.get()
             {
                 self.menu.cancelTracking();
-                let button = self.item.button(self.main);
-                if let Some(window) = button.and_then(|button| button.window()) {
-                    announce(&window, &warning.words);
-                }
+                announce(&NSApplication::sharedApplication(self.main), &warning.words);
             }
             return;
         }
