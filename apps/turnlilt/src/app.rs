@@ -142,6 +142,16 @@ impl Problems {
             .map(str::to_owned)
             .or_else(|| self.shortcut_taken.map(messages::shortcut_taken))
     }
+
+    /// For Settings, where the captions have a row of their own.
+    pub fn beside_captions(&self) -> Option<String> {
+        let captions_not_saved = false;
+        Self {
+            captions_not_saved,
+            ..*self
+        }
+        .first()
+    }
 }
 
 /// Chosen in the menu, on the panel or with the shortcut.
@@ -597,7 +607,8 @@ impl Ui {
             Command::Show => self.panel_event(PanelEvent::Show, tx),
             Command::Stop => self.meeting(tx, Core::stop_meeting),
             Command::ChangeStyle(change) => {
-                if let Some(style) = self.preferences().map(|saved| saved.captions) {
+                let saved = self.preferences().map(|saved| saved.captions);
+                if let Some(style) = self.settings.saving_captions.or(saved) {
                     self.set_captions(changed(style, change));
                 }
             }
@@ -719,10 +730,9 @@ impl Ui {
         }
     }
 
-    /// Saves how the captions look. One change at a time.
+    /// Saves how the captions look. One change at a time, and the newest one follows.
     pub fn set_captions(&mut self, captions: CaptionStyle) {
-        if !self.settings.saving_captions && self.state.is_some() {
-            self.settings.saving_captions = true;
+        if self.state.is_some() && self.settings.saving_captions.replace(captions).is_none() {
             self.save(Request::Captions, move |core, id| {
                 core.set_captions(id, captions)
             });
@@ -776,6 +786,7 @@ impl Ui {
     }
 
     pub fn saved(&mut self, request: Request, failed: bool, tx: &mut Tx) {
+        let mut wanted = None;
         match request {
             Request::Shortcut => {
                 self.saving_shortcut = false;
@@ -787,11 +798,15 @@ impl Ui {
                 self.settings.keep_audio_not_saved = failed;
             }
             Request::Captions => {
-                self.settings.saving_captions = false;
+                wanted = self.settings.saving_captions.take();
                 self.problems.captions_not_saved = failed;
             }
         }
         self.refresh(tx);
+        let saved = self.preferences().map(|it| it.captions);
+        if let Some(wanted) = wanted.filter(|it| !failed && Some(*it) != saved) {
+            self.set_captions(wanted);
+        }
     }
 
     /// Takes everything off the screen, waits for what was accepted and releases the profile. Does
