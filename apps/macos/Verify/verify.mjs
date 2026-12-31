@@ -217,7 +217,7 @@ const screens = new Set();
 const screen = () => (screens.size > 1 ? 'changed' : [...screens][0] ?? 'unknown');
 
 /** Captures one window. Waits for it to fade in, and rejects a capture that stays empty. */
-async function captureWindow(windowID, screenshot) {
+async function captureWindow(windowID, screenshot, mayBeSparse) {
   const deadline = Date.now() + 10_000;
   do {
     await sleep(250);
@@ -225,7 +225,7 @@ async function captureWindow(windowID, screenshot) {
     if (capture('/usr/sbin/screencapture', ['-x', '-o', `-l${windowID}`, screenshot]) === null || !fs.existsSync(screenshot)) {
       throw new EnvironmentProblem('a window could not be captured; check Screen Recording for this terminal');
     }
-    if (hasContent(fs.readFileSync(screenshot))) return;
+    if (hasContent(fs.readFileSync(screenshot), mayBeSparse)) return;
   } while (Date.now() < deadline);
   throw new EnvironmentProblem('the capture of a window is blank');
 }
@@ -257,11 +257,11 @@ async function drive(step, dir, { pid, actions, pictures, ready, whenReady } = {
     throwIfInterrupted();
     if (Date.now() > deadline) throw new EnvironmentProblem(`step ${step} did not finish`);
     if (fs.existsSync(request)) {
-      const { windowID, name } = JSON.parse(fs.readFileSync(request, 'utf8'));
+      const { windowID, name, mayBeSparse } = JSON.parse(fs.readFileSync(request, 'utf8'));
       const picture = `${pictures}-${name}.png`;
       captured[name] = { shareable: isShareable(windowID) };
       if (captured[name].shareable) { // macOS refuses to capture one that is not
-        await captureWindow(windowID, picture);
+        await captureWindow(windowID, picture, mayBeSparse);
         const png = fs.readFileSync(picture);
         captured[name].dark = isDark(png);
         captured[name].firstLineContrast = Number(firstLineContrast(png).toFixed(1));
@@ -306,6 +306,15 @@ class Journey {
   removeDir(dir) { removeDir(dir); }
   hash(profile) { return sha256(fs.readFileSync(path.join(profile, STORE))); }
   writeFile(file, text) { fs.writeFileSync(file, text); }
+  copyFile(profile, from, to) { fs.copyFileSync(path.join(profile, from), path.join(profile, to)); }
+  /** The files of the profile, also in its folders, that have this text anywhere. */
+  filesWith(profile, text) {
+    const files = fs.readdirSync(profile, { recursive: true, withFileTypes: true }).filter((it) => it.isFile());
+    const names = files.map((it) => path.relative(profile, path.join(it.parentPath, it.name)));
+    const found = names.filter((name) => fs.readFileSync(path.join(profile, name)).includes(text));
+    this.log.push({ filesWithWords: found });
+    return found;
+  }
   setWritable(dir, writable) { fs.chmodSync(dir, writable ? 0o755 : 0o555); }
   runningApps() { return appsInside(this.dir); }
   /** The processes of the speech engine that this app started. */
@@ -413,8 +422,8 @@ class Journey {
       `the process ends normally within ${QUIT_SECONDS} seconds`);
   }
 
-  plant(profile, sql) {
-    must('/usr/bin/sqlite3', ['-bail', path.join(profile, STORE), sql]);
+  plant(profile, sql, store = STORE) {
+    must('/usr/bin/sqlite3', ['-bail', path.join(profile, store), sql]);
   }
 
   /** A second reader sees what is on disk after the app has quit. */

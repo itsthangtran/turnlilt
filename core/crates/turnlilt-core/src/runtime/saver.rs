@@ -1,18 +1,22 @@
 //! The store thread: performs the store work of the sessions, one job at a time and in order.
 
+use std::mem;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::recorder::Work;
 use super::{Shared, kept_audio};
+use crate::captions::WholeTranslation;
 use crate::media::AudioFile;
 use crate::session::{
     self, Blocker, Cutoff, EndReason, Generation, KeptAudio, MeetingSetup, MissingAudio,
     NoteChoice, OperationId, SaveResult, SavedSetup, SessionId,
 };
-use crate::store::{self, CaptureEnd, KeepAudio, Origin, Overflow, Progress, Store, UnixMillis};
+use crate::store::{
+    self, CaptureEnd, KeepAudio, Origin, Overflow, Progress, Store, UnixMillis, Waiting,
+};
 use crate::transcript::TranscriptPart;
 use crate::{CoreError, ErrorCode, lock};
 
@@ -52,6 +56,8 @@ pub(super) enum Job {
         end: End,
     },
     Finalize(Finalize),
+    /// Stored once nothing else is left to do.
+    Translations(Vec<WholeTranslation>),
     Expire,
 }
 
@@ -143,6 +149,39 @@ struct Saved {
     lacks_words: bool,
 }
 
+/// Vietnamese that is not stored yet.
+#[derive(Default)]
+struct Late {
+    /// The sessions of this run that began, oldest first.
+    sessions: Vec<(Generation, store::SessionId)>,
+    waiting: Vec<Waiting>,
+    /// Something came that can be stored, or the words that it waits for.
+    is_due: bool,
+}
+
+impl Late {
+    fn add(&mut self, whole: Vec<WholeTranslation>) {
+        for whole in whole {
+            let mut newest_first = self.sessions.iter().rev();
+            // Without a session its meeting could not even begin in the store.
+            if let Some((_, session)) = newest_first.find(|it| it.0 == whole.generation) {
+                self.waiting.push((session.clone(), whole));
+                self.is_due = true;
+            }
+        }
+    }
+
+    /// A failure changes nothing for the meeting. The next words or translations try again.
+    fn store(&mut self, shared: &Shared, store: &Mutex<Store>) {
+        if mem::take(&mut self.is_due)
+            && !self.waiting.is_empty()
+            && let Ok(true) = lock(store).keep_translations(&mut self.waiting)
+        {
+            shared.change(|state| state.translations_revision += 1);
+        }
+    }
+}
+
 /// `kept` are the files behind [`super::State::kept_audio`].
 pub(super) fn run(
     shared: &Arc<Shared>,
@@ -151,9 +190,28 @@ pub(super) fn run(
     mut kept: Vec<AudioFile>,
 ) {
     let mut saved = Saved::default();
-    for job in jobs {
+    let mut late = Late::default();
+    loop {
+        let job = match jobs.try_recv() {
+            Err(TryRecvError::Empty) => {
+                late.store(shared, store);
+                jobs.recv().ok()
+            }
+            next => next.ok(),
+        };
+        let Some(job) = job else {
+            return late.store(shared, store);
+        };
         // Until the answer is sent, so that whoever sees the result here can rely on the answer.
         let mut store = lock(store);
+        let is_listed = matches!(
+            job,
+            Job::Prepare { .. }
+                | Job::Discard { .. }
+                | Job::Begin { .. }
+                | Job::Stop { .. }
+                | Job::Finalize(_)
+        );
         let done = match job {
             Job::Prepare {
                 operation,
@@ -185,7 +243,9 @@ pub(super) fn run(
                     .into_iter()
                     .map(|(source, rate)| (source.into(), rate))
                     .collect();
-                let begun = store.begin_recording(&session.into(), &opened, true, millis(at));
+                let session = session.into();
+                let begun = store.begin_recording(&session, &opened, true, millis(at));
+                late.sessions.push((generation, session));
                 failure(generation, begun)
             }
             Job::Commit {
@@ -207,7 +267,9 @@ pub(super) fn run(
                     let written =
                         committed.and_then(|()| commit_words(&mut store, session, &words));
                     if written.is_ok() {
-                        saved.has_words |= words.iter().any(TranscriptPart::has_words);
+                        let has_words = words.iter().any(TranscriptPart::has_words);
+                        saved.has_words |= has_words;
+                        late.is_due |= has_words;
                         Some(Done::Committed { generation, parts })
                     } else {
                         saved.lacks_words |= !words.is_empty();
@@ -230,15 +292,20 @@ pub(super) fn run(
                 let ended = store.end_input(&session.into(), source, cutoff.frames, gap);
                 failure(generation, ended)
             }
-            Job::Finalize(finalize) => Some(finish(&mut store, &finalize, &saved)),
+            Job::Finalize(finalize) => {
+                late.is_due = true;
+                Some(finish(&mut store, &finalize, &saved))
+            }
+            Job::Translations(whole) => {
+                late.add(whole);
+                None
+            }
             Job::Expire => {
                 let now = millis(shared.platform.wall());
                 // When even the list cannot be read, what is known stays.
                 if let Ok(expiry) = store.expire_media(now) {
                     let shown = kept.len();
-                    if expiry.deleted > 0 {
-                        kept.retain(|file| store.has_audio(&file.name));
-                    }
+                    kept.retain(|file| store.has_audio(&file.name));
                     let failed = expiry.failed.len();
                     if kept.len() != shown || failed != shared.state().undeleted_audio {
                         shared.change(|state| {
@@ -250,6 +317,9 @@ pub(super) fn run(
                 None
             }
         };
+        if is_listed {
+            shared.library_changed();
+        }
         if let Some(done) = done {
             let _ = shared.work.send(Work::Done(done));
         }

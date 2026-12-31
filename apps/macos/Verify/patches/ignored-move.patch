@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/library.rs
++++ b/apps/turnlilt/src/library.rs
+@@ -301,7 +301,7 @@
+         }
+         self.change(
+             tx,
+-            move |core| core.move_note(&id, folder),
++            move |core| core.note(&id).map(|_| ()),
+             |ui, moved, _| ui.library.problem = moved.err().map(|_| NOT_MOVED),
+         );
+     }

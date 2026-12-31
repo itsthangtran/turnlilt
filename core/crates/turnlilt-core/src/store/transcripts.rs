@@ -151,15 +151,12 @@ fn commit_part(
     Ok(())
 }
 
-/// The words of a session in meeting order, with every gap. Needs no audio.
-pub(super) fn read(
+/// The words of a session in meeting order.
+pub(super) fn segments(
     conn: &rusqlite::Connection,
     session: &SessionId,
-) -> Result<TranscriptView, Fault> {
-    conn.query_row("SELECT 1 FROM sessions WHERE id = ?1", [&session.0], |_| {
-        Ok(())
-    })?;
-    let segments = conn
+) -> Result<Vec<Segment>, Fault> {
+    Ok(conn
         .prepare_cached(
             "SELECT id, source, revision, start_frame, end_frame, start_ns, end_ns, text, language
              FROM segments WHERE session_id = ?1 ORDER BY start_ns, id",
@@ -179,7 +176,18 @@ pub(super) fn read(
                 at_pause: false,
             })
         })?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The words of a session in meeting order, with every gap. Needs no audio.
+pub(super) fn read(
+    conn: &rusqlite::Connection,
+    session: &SessionId,
+) -> Result<TranscriptView, Fault> {
+    conn.query_row("SELECT 1 FROM sessions WHERE id = ?1", [&session.0], |_| {
+        Ok(())
+    })?;
+    let segments = segments(conn, session)?;
     // Where the audio ends early, the words end at the same place or before it.
     let gaps = conn
         .prepare_cached(

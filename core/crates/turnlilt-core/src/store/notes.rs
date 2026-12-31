@@ -5,8 +5,9 @@ use rusqlite::{Connection, params};
 
 use super::Store;
 use super::sessions::{self, Fault, SAVED_NS, Source, missing_audio};
-use super::transcripts;
-use crate::notes::{KeptAudio, Note, NoteId, NoteSummary, SessionState, SessionSummary};
+use super::{library, transcripts};
+use crate::notes::{self, KeptAudio, Note, NoteId, NoteSummary, SessionState, SessionSummary};
+use crate::transcript::TranscriptView;
 use crate::{CoreError, ErrorCode, UserText};
 
 impl FromSql for SessionState {
@@ -62,10 +63,17 @@ impl Store {
                 .sessions
                 .iter()
                 .map(|session| transcripts::read(&self.conn, &session.id.into()))
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<Vec<_>, _>>()?;
+            let sentences = (summary.sessions.iter().zip(&transcripts))
+                .map(|(session, transcript): (_, &TranscriptView)| {
+                    let translations = library::translations(&self.conn, &session.id.into())?;
+                    Ok(notes::sentences(&transcript.segments, &translations))
+                })
+                .collect::<Result<_, Fault>>()?;
             Ok(Note {
                 summary,
                 transcripts,
+                sentences,
             })
         };
         read().map_err(read_error)
@@ -75,7 +83,7 @@ impl Store {
 fn summaries(conn: &Connection, only: Option<NoteId>) -> Result<Vec<NoteSummary>, Fault> {
     let mut query = conn.prepare_cached(&format!(
         "SELECT notes.id, title, created_at, sessions.id, state, started_at, ended_at, {SAVED_NS},
-             {AUDIO}
+             {AUDIO}, folder_id
          FROM notes JOIN sessions ON note_id = notes.id
          WHERE ?1 IS NULL OR notes.id = ?1
          ORDER BY created_at DESC, notes.rowid DESC, ordinal"
@@ -101,6 +109,7 @@ fn summaries(conn: &Connection, only: Option<NoteId>) -> Result<Vec<NoteSummary>
                 id,
                 title: UserText::from(row.get::<_, String>(1)?),
                 created_at: row.get(2)?,
+                folder: row.get(9)?,
                 sessions: vec![session],
             }),
         }
@@ -113,5 +122,6 @@ pub(super) fn read_error(fault: Fault) -> CoreError {
     CoreError::new(match fault {
         Fault::Refused => ErrorCode::RequestInvalid,
         Fault::Write | Fault::Damaged => ErrorCode::StoreUnavailable,
+        Fault::Is(code) => code,
     })
 }

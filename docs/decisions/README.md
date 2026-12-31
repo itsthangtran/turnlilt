@@ -124,8 +124,9 @@ The reasons are measured. On synthetic calls, the best on-device model wrote 3 o
 - A mapped file must not change under a running helper. A new file in its place is safe. A file that is cut off in place ends the helper, and one that is overwritten in place can spoil the translations until the next meeting. The recording is not touched.
 - The model runs in a helper process of its own, `turnlilt-caption-engine`, for the same reasons as the [speech engine](../../plans/261215-1455-turnlilt/phase-01-s03-transcript.md#where-it-runs): it may crash or hang without harm to the recording, opens no connection and writes no meeting text. Pipes only, no local server.
 - The model is a build input pinned by revision and SHA-256. It makes the app about 5.7 GB. How to deliver it to other people is decided before a release.
-- It loads when a meeting starts and its memory is returned after Stop. The captions give it one finished sentence at a time.
+- It loads when a meeting starts. Its memory is returned after Stop, once the sentences that still wait are translated, and at most 30 seconds later. The captions give it one finished sentence at a time.
 - The unit is the sentence, not the segment of the speech engine. A segment ends at a finished sentence only if the engine gives usable word times, and otherwise at a pause or after 15 seconds. The note keeps segments.
+- **The note stores the Vietnamese, only on this Mac.** Owner decision of 2026-12-31. Until then translations were only shown and were gone after Stop. The [store rules](../lld.md#keeping-the-vietnamese) keep a translation from standing under other words or holding up a save.
 - [Luna Translator](../references.md#luna-translator-one-panel-across-displays) is the model for the caption behavior. It translates through a remote service, which Turnlilt does not do.
 
 **Reconsider** if translated captions arrive later than 2 seconds after a sentence ends for more than 5% of sentences in a real call, or if the model and the speech engine do not fit beside the participant's other apps.

@@ -7,10 +7,11 @@
 //!
 //! [`Captions`] has no clock and does no I/O. The client gives it the transcript, what the
 //! translator says and the time, and shows what [`Captions::view`] answers. English and Vietnamese
-//! of one [`Caption`] always belong together. All of it is in memory only and goes with the meeting.
+//! of one [`Caption`] always belong together. All of it is in memory only and goes with the meeting,
+//! except what [`Captions::take_whole`] gives to [`crate::Core::keep_translations`].
 
 mod early;
-mod joining;
+pub(crate) mod joining;
 mod joints;
 mod sentences;
 
@@ -26,7 +27,8 @@ use crate::transcript::{Segment, SegmentId, TranscriptView};
 use early::{Candidate, Early};
 use joints::{Entry, Joint};
 pub use sentences::split;
-use sentences::{after, words};
+use sentences::{after, is_same, words};
+pub(crate) use sentences::{bare, find};
 
 /// The newest sentence waits this long for its Vietnamese before it takes its place in English.
 pub const PATIENCE: Duration = Duration::from_secs(3);
@@ -80,6 +82,23 @@ pub enum Vietnamese {
     /// Its beginning, while it is written. It only grows.
     Partial(UserText),
     Text(UserText),
+}
+
+/// A sentence whose Vietnamese is whole on the screen, for the note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WholeTranslation {
+    pub(crate) generation: Generation,
+    /// One for each part that a pause cut.
+    pub(crate) parts: Vec<Part>,
+    pub(crate) vietnamese: UserText,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub(crate) segment: SegmentId,
+    /// So many words of the segment came before it.
+    pub(crate) before: usize,
+    pub(crate) english: UserText,
 }
 
 /// What there is to show now.
@@ -254,6 +273,8 @@ pub struct Captions {
     entries: Vec<Entry>,
     /// The first line that changed since they were made.
     stale_from: usize,
+    /// Not taken for the note yet.
+    whole: Vec<WholeTranslation>,
 }
 
 impl Captions {
@@ -309,6 +330,7 @@ impl Captions {
                 } else {
                     Notice::NotNeeded
                 },
+                whole: mem::take(&mut self.whole),
                 ..Self::default()
             };
         }
@@ -524,6 +546,7 @@ impl Captions {
                 };
                 line.set(translation, Vietnamese::Text(text));
                 self.lines[sentence.start].has_changed |= is_replacement;
+                self.keep(index);
                 self.retry_one();
             }
             // The old one is not written over word by word.
@@ -565,6 +588,7 @@ impl Captions {
         {
             line.set(Translation::Done, Vietnamese::Text(text));
             line.has_changed = true;
+            self.keep(index);
             self.stale_from = self.stale_from.min(index);
             if index + 2 >= self.reached {
                 self.changed = Some(now);
@@ -573,6 +597,43 @@ impl Captions {
         if has_text {
             self.retry_one();
         }
+    }
+
+    /// Remembers the translation of this line, which is also for the parts before it.
+    fn keep(&mut self, index: usize) {
+        let vietnamese = self.lines[index].caption.translation().cloned();
+        let (Some(generation), Some(vietnamese)) = (self.generation, vietnamese) else {
+            return;
+        };
+        let part = |index: usize| {
+            let Caption { id, english, .. } = &*self.lines[index].caption;
+            let earlier = self.lines[..index].iter().rev().map(|it| &it.caption);
+            let earlier = earlier.take_while(|it| it.id.segment == id.segment);
+            Part {
+                segment: id.segment,
+                before: earlier.map(|it| words(it.english.as_str()).len()).sum(),
+                english: english.clone(),
+            }
+        };
+        let parts = self.sentence_until(index).map(part).collect();
+        self.whole.push(WholeTranslation {
+            generation,
+            parts,
+            vietnamese,
+        });
+    }
+
+    /// The translations that became whole since the last call. Give them to
+    /// [`crate::Core::keep_translations`] after each [`Self::follow`] and [`Self::hear`].
+    pub fn take_whole(&mut self) -> Vec<WholeTranslation> {
+        mem::take(&mut self.whole)
+    }
+
+    /// Whether a sentence still waits for its Vietnamese and can get it. After Stop the client can keep
+    /// the translator until this is false, or until another meeting starts.
+    pub fn waits(&self) -> bool {
+        self.translates()
+            && (0..self.lines.len()).any(|it| self.lines[it].is_waiting() && !self.is_covered(it))
     }
 
     /// The translator works, so one line that failed gets another try. Never two of them in a row,
@@ -751,7 +812,7 @@ impl Fresh<'_> {
             let known = old.as_slice().iter().enumerate().find_map(|(index, line)| {
                 let known = words(line.caption.english.as_str());
                 // The segment can end inside of a sentence that was already whole.
-                let is_same = known == spoken || is_last && known.starts_with(&spoken);
+                let is_same = is_same(&known, &spoken, is_last);
                 is_same.then_some((index, known.len() == spoken.len()))
             });
             if let Some((index, has_all)) = known

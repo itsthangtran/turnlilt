@@ -36,6 +36,10 @@ impl Media {
         }
     }
 
+    pub(crate) fn profile_dir(&self) -> &Path {
+        &self.profile_dir
+    }
+
     /// Starts an empty file and makes its name durable. Never opens anything that exists.
     pub(crate) fn create(&mut self, name: &str, rate: u32) -> io::Result<()> {
         if !self.has_folder()? {

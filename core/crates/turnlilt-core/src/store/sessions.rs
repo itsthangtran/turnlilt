@@ -251,6 +251,8 @@ pub(super) enum Fault {
     Write,
     /// The store does not have the expected tables or values.
     Damaged,
+    /// The user can do something about it.
+    Is(ErrorCode),
 }
 
 impl From<rusqlite::Error> for Fault {
@@ -283,6 +285,7 @@ impl From<Fault> for CoreError {
         Self::new(match fault {
             Fault::Refused => ErrorCode::RequestInvalid,
             Fault::Write | Fault::Damaged => ErrorCode::StoreWriteFailed,
+            Fault::Is(code) => code,
         })
     }
 }
@@ -534,9 +537,10 @@ impl Store {
         }
     }
 
-    /// Deletes the audio that is due. Call it at launch, hourly and before any use of audio.
+    /// Deletes the audio that is due, and what is left of deleted notes. Call it at launch, hourly and
+    /// before any use of audio.
     pub(crate) fn expire_media(&mut self, now: UnixMillis) -> Result<Expiry, CoreError> {
-        self.change(|tx, media| {
+        let mut expiry = self.change(|tx, media| {
             let due = tx
                 .prepare("SELECT file FROM media WHERE state <> 'deleted' AND expires_at <= ?1")?
                 .query_map([now], |row| row.get(0))?
@@ -552,7 +556,12 @@ impl Store {
                 expiry.deleted += 1;
             }
             Ok(expiry)
-        })
+        })?;
+        expiry.failed.extend(self.remove_audio()?);
+        // They are no audio. What stays is tried again.
+        let _ = self.remove_backups();
+        let _ = self.rewrite();
+        Ok(expiry)
     }
 
     /// Ends what an earlier run left open, and makes rows agree with files. Writes nothing when
@@ -591,8 +600,13 @@ impl Store {
             recovery.unlisted = settled.longer;
             Ok(recovery)
         })?;
+        self.remove_audio()?;
+        // A backup that cannot go now does not keep the user from the notes.
+        let _ = self.remove_backups();
         self.check_strays(&mut recovery)?;
         self.recovery = recovery;
+        // The notes can be read without it, for example when the disk is full.
+        let _ = self.rewrite();
         Ok(())
     }
 
@@ -604,7 +618,8 @@ impl Store {
             return Ok(());
         };
         for name in names {
-            let query = "SELECT state = 'deleted' FROM media WHERE file = ?1";
+            let query = "SELECT state = 'deleted' FROM media WHERE file = ?1
+                 UNION ALL SELECT 1 FROM removed_audio WHERE file = ?1";
             let deleted: Option<bool> = self
                 .conn
                 .query_row(query, [&name], |row| row.get(0))
@@ -635,7 +650,7 @@ impl Store {
         Ok(self.attempt(work)?)
     }
 
-    fn attempt<T>(
+    pub(super) fn attempt<T>(
         &mut self,
         work: impl FnOnce(&Transaction<'_>, &mut Media) -> Result<T, Fault>,
     ) -> Result<T, Fault> {

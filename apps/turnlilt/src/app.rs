@@ -7,6 +7,7 @@ use std::time::{Instant, SystemTime};
 use objc2::MainThreadMarker;
 use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, WindowHandle, el};
 use turnlilt_core::caption::{TranslateSink, TranslationEvent};
+use turnlilt_core::notes::Note;
 use turnlilt_core::session::{Destination, Generation, Inputs, MeetingSetup, NoteId, Phase};
 use turnlilt_core::{
     CaptionStyle, Core, CoreError, KeepAudio, PanelEvent, PanelState, Preferences, Presentation,
@@ -17,8 +18,10 @@ use crate::captioner::Captioner;
 use crate::capture::{OpenCore, open_core};
 use crate::countdown::Countdown;
 use crate::launch::{LaunchOptions, Sound};
+use crate::library::{Deleting, Library};
 use crate::meeting_text::{self, Fix, Shown};
 use crate::messages;
+use crate::naming::Naming;
 use crate::note::Clock;
 use crate::note_window::NotePane;
 use crate::panel_content::{Content, StyleChange, changed};
@@ -48,6 +51,16 @@ pub struct Ui {
     pub(crate) settings_window: Option<WindowHandle>,
     pub note: NotePane,
     pub(crate) note_window: Option<WindowHandle>,
+    /// The note window shows the sidebar of the Library.
+    pub note_sidebar: bool,
+    pub library: Library,
+    pub(crate) library_window: Option<WindowHandle>,
+    /// The name that is being typed.
+    pub naming: Option<Naming>,
+    /// What gets the keyboard in this window, by its key.
+    pub next_focus: Option<(WindowId, String)>,
+    /// The question before something is deleted.
+    pub deleting: Option<Deleting>,
     /// The meeting that runs, and whether its audio is kept. A later change of the setting does not
     /// count for it.
     keeps: (Generation, bool),
@@ -58,6 +71,10 @@ pub struct Ui {
     quitting: bool,
     subscription: Option<Subscription>,
     pub(crate) saver: Option<Saver>,
+    /// Lists, opens and finds notes, so that no save waits for a search.
+    pub(crate) reader: Option<Saver>,
+    /// The Vietnamese that the core stored last.
+    translations: u64,
     opening: Option<Worker>,
     pub captioner: Captioner,
     countdown: Countdown,
@@ -143,7 +160,9 @@ pub enum Command {
     Dismiss(u64),
     AskToSwitch,
     KeepRecording,
+    /// Opens the live or the newest note.
     OpenNote,
+    OpenLibrary,
     /// The user came to the panel or left it.
     Attention,
     /// This Mac has played nothing for a minute.
@@ -248,12 +267,20 @@ impl Ui {
             settings_window: None,
             note: NotePane::default(),
             note_window: None,
+            note_sidebar: false,
+            library: Library::default(),
+            library_window: None,
+            naming: None,
+            next_focus: None,
+            deleting: None,
             keeps: (Generation(0), false),
             warning: None,
             problems: Problems::default(),
             quitting: false,
             subscription: None,
             saver: None,
+            reader: None,
+            translations: 0,
             opening: None,
             captioner: Captioner::default(),
             countdown: Countdown::default(),
@@ -305,10 +332,11 @@ impl Ui {
             Ok(core) => core,
             Err(error) => return self.fail(messages::profile_problem(&error)),
         };
-        let Ok(saver) = Saver::new(core.share()) else {
+        let workers = [Saver::new(core.share()), Saver::new(core.share())];
+        let [Ok(saver), Ok(reader)] = workers else {
             return self.fail(messages::UNEXPECTED);
         };
-        self.saver = Some(saver);
+        (self.saver, self.reader) = (Some(saver), Some(reader));
         self.captioner = Captioner::new(core.translator());
         if let Some(app) = self.app.clone() {
             // Subscribed first, so that no change is missed.
@@ -359,11 +387,14 @@ impl Ui {
         let app = self.app.clone();
         let sink = || Self::translations(app);
         self.captioner.follow(&state, sink, Instant::now());
+        self.keep_translations();
         self.state = Some(state);
         switch_question::follow(self);
         if ended.is_some() {
             self.read_note(ended);
         }
+        self.follow_library(tx);
+        self.follow_translations(tx);
         show_warning(self, self.panel.warning, tx);
         self.register_shortcut();
         self.render();
@@ -378,8 +409,38 @@ impl Ui {
         })
     }
 
+    /// Gives what became whole on the screen to the note.
+    fn keep_translations(&mut self) {
+        let whole = self.captioner.take_whole();
+        if let Some(core) = &self.core {
+            core.keep_translations(whole);
+        }
+    }
+
+    /// The words of the meeting that just ended are stored now, also the last ones.
+    fn finish_translations(&mut self, note: &Result<Option<Note>, CoreError>) {
+        let state = self.state.clone();
+        let outcome = state
+            .as_ref()
+            .and_then(|state| state.meeting.outcome.as_ref());
+        let Some(outcome) = outcome else { return };
+        let words = match note {
+            Ok(Some(note)) if note.summary.id == outcome.saved.note => {
+                let mut sessions = note.summary.sessions.iter();
+                let index = sessions.position(|it| it.id == outcome.saved.session);
+                index.and_then(|index| note.transcripts.get(index))
+            }
+            Ok(_) => return,
+            Err(_) => None,
+        };
+        self.captioner
+            .finish(outcome.generation, words, Instant::now());
+        self.keep_translations();
+    }
+
     fn translated(&mut self, event: TranslationEvent) {
         self.captioner.hear(event, Instant::now());
+        self.keep_translations();
         self.render();
     }
 
@@ -438,7 +499,7 @@ impl Ui {
             shortcut: native.shortcut.shortcut.filter(|_| active),
             fix_path: refused.map(Fix::path),
             problem: problem.as_deref(),
-            settings_enabled: self.state.is_some(),
+            is_open: self.state.is_some(),
         });
         self.count_down();
         self.wait_for_silence();
@@ -591,7 +652,11 @@ impl Ui {
                     self.meeting(tx, |core| core.keep_recording(switch));
                 }
             }
-            Command::OpenNote => windows::open(self, tx, WindowId::Note),
+            Command::OpenNote => {
+                self.note.choose(None, None);
+                windows::open(self, tx, WindowId::Note);
+            }
+            Command::OpenLibrary => windows::open(self, tx, WindowId::Library),
             Command::Attention => self.count_down(),
             Command::SilenceLasts | Command::CaptionsDue => self.render(),
             Command::CountdownOver => match self.countdown.ended(Instant::now()) {
@@ -664,9 +729,21 @@ impl Ui {
         }
     }
 
+    /// Reads the notes in the window again once more Vietnamese is stored.
+    fn follow_translations(&mut self, tx: &mut Tx) {
+        let stored = self.state.as_ref().map_or(0, |it| it.translations_revision);
+        if std::mem::replace(&mut self.translations, stored) == stored {
+            return;
+        }
+        if let Some(newest) = self.note.newest() {
+            self.read_note(Some(newest));
+        }
+        self.read_chosen(tx);
+    }
+
     /// Reads this note for the note window, or the newest one.
-    fn read_note(&self, note: Option<NoteId>) {
-        let (Some(saver), Some(app)) = (&self.saver, self.app.clone()) else {
+    pub(crate) fn read_note(&self, note: Option<NoteId>) {
+        let (Some(reader), Some(app)) = (&self.reader, self.app.clone()) else {
             return;
         };
         let read = move |core: &Core, _: &str| match note {
@@ -676,8 +753,9 @@ impl Ui {
                 newest.map(|note| core.note(&note.id)).transpose()
             }),
         };
-        saver.save(read, move |note| {
+        reader.save(read, move |note| {
             app.update(move |ui, _| {
+                ui.finish_translations(&note);
                 ui.note.opened(note);
                 ui.render(); // the menu has Open Note
             });
@@ -732,7 +810,7 @@ impl Ui {
         if let Some(opening) = self.opening.take() {
             opening.finish();
         }
-        self.saver = None;
+        (self.saver, self.reader) = (None, None);
         self.core = None;
         self.subscription = None;
         QuitResponse::Quit

@@ -1,6 +1,7 @@
 use turnlilt_core::session::{
     Generation, KeptAudio as Audio, MissingAudio, NoteId, OutcomeKind, SavedSetup, SessionId,
 };
+use turnlilt_core::transcript::SegmentId;
 
 use super::*;
 use crate::note_samples::{MIC, OTHERS, START, gap, said, saying, talk, view};
@@ -19,6 +20,7 @@ fn of(transcript: &TranscriptView, ended: bool) -> Vec<Row> {
         started_at: START,
         ended,
         transcript,
+        sentences: &[],
     }])
 }
 
@@ -29,10 +31,14 @@ fn read(rows: &[Row]) -> Vec<String> {
         Content::Speech {
             settled,
             text,
+            vietnamese,
             state,
         } => {
             let before = settled.as_ref().map(|it| format!("[{}] ", it.as_str()));
-            format!("{state:?}: {}{}", before.unwrap_or_default(), text.as_str())
+            let before = before.unwrap_or_default();
+            let after = vietnamese.as_ref().map(|it| format!(" = {}", it.as_str()));
+            let after = after.unwrap_or_default();
+            format!("{state:?}: {before}{}{after}", text.as_str())
         }
         Content::Gap(gap) => gap_text(gap, &UTC),
         Content::Unmarked(gaps) => unmarked_text(gaps),
@@ -398,6 +404,7 @@ fn short_losses_leave_the_talk_whole_and_are_told_once_at_its_end() {
         started_at,
         ended: true,
         transcript: &transcript,
+        sentences: &[],
     };
     let saved = read(&rows(&[part(START), part(START + 3_600_000)]));
     let total = "Short gaps aren’t marked above · under 1 s of your voice · under 1 s of others";
@@ -481,6 +488,7 @@ fn each_recording_of_a_note_has_its_own_times() {
         started_at,
         ended: true,
         transcript: &transcript,
+        sentences: &[],
     };
     let rows = rows(&[part(START), part(START + 3_600_000)]);
     let words = read(&rows);
@@ -653,4 +661,121 @@ fn an_outcome_names_the_state_only_when_nothing_is_missing() {
     ] {
         assert_eq!(header(state, Some(&outcome)).message, Some(unfinished()));
     }
+}
+
+// Vietnamese
+
+fn place(segment: u64, range: std::ops::Range<usize>) -> Place {
+    Place {
+        segment: SegmentId(segment),
+        range,
+    }
+}
+
+fn sentence(at: i64, places: Vec<Place>, english: &str, vietnamese: Option<&str>) -> Sentence {
+    Sentence {
+        source: OTHERS,
+        start_ns: at * 1_000_000_000,
+        places,
+        english: english.into(),
+        vietnamese: vietnamese.map(Into::into),
+    }
+}
+
+/// Four sentences of the call. The third one goes on in the next segment.
+fn translated() -> (TranscriptView, Vec<Sentence>) {
+    let words = "Good morning. Shall we start? We ship it";
+    let mut next = said(2, OTHERS, 7, "on Monday. Then we rest.");
+    next.start_frame = 7 * 48_000; // it follows at once
+    let transcript = view(1, vec![said(1, OTHERS, 4, words), next], Vec::new());
+    let sentences = vec![
+        sentence(4, vec![place(1, 0..13)], "Good morning.", None),
+        sentence(
+            4,
+            vec![place(1, 14..29)],
+            "Shall we start?",
+            Some("Bắt đầu nhé?"),
+        ),
+        sentence(
+            4,
+            vec![place(1, 30..40), place(2, 0..10)],
+            "We ship it on Monday.",
+            Some("Thứ Hai mình phát hành."),
+        ),
+        sentence(7, vec![place(2, 11..24)], "Then we rest.", None),
+    ];
+    (transcript, sentences)
+}
+
+fn translated_rows() -> Vec<Row> {
+    let (transcript, sentences) = translated();
+    rows(&[Part {
+        started_at: START,
+        ended: true,
+        transcript: &transcript,
+        sentences: &sentences,
+    }])
+}
+
+#[test]
+fn each_sentence_has_its_vietnamese_and_no_word_shows_twice() {
+    let expected = [
+        "0:04 Others",
+        "Settled: Good morning.",
+        "Settled: Shall we start? = Bắt đầu nhé?",
+        "Settled: We ship it on Monday. = Thứ Hai mình phát hành.",
+        "Settled: Then we rest.",
+    ];
+    assert_eq!(read(&translated_rows()), expected);
+}
+
+#[test]
+fn a_note_without_vietnamese_reads_as_it_did_before() {
+    let (transcript, mut sentences) = translated();
+    for sentence in &mut sentences {
+        sentence.vietnamese = None;
+    }
+    let part = |sentences| Part {
+        started_at: START,
+        ended: true,
+        transcript: &transcript,
+        sentences,
+    };
+    let words = |rows: Vec<Row>| read(&rows);
+    // Joined by the core, the sentence is still cut only where the store cut it.
+    sentences[2] = sentence(4, vec![place(1, 30..40)], "We ship it", None);
+    sentences.insert(3, sentence(7, vec![place(2, 0..10)], "on Monday.", None));
+    assert_eq!(words(rows(&[part(&sentences)])), words(rows(&[part(&[])])));
+}
+
+#[test]
+fn a_sentence_is_found_in_the_row_that_shows_it() {
+    let rows = translated_rows();
+    let found = |segment, range| {
+        let spot = Spot {
+            part: 0,
+            place: place(segment, range),
+        };
+        row_at(&rows, &spot).map(|row| read(std::slice::from_ref(row)).remove(0))
+    };
+    assert_eq!(found(1, 0..13).unwrap(), "Settled: Good morning.");
+    assert_eq!(
+        found(1, 30..40).unwrap(),
+        "Settled: We ship it on Monday. = Thứ Hai mình phát hành."
+    );
+    assert_eq!(found(2, 11..24).unwrap(), "Settled: Then we rest.");
+    assert_eq!(found(9, 0..1), None);
+}
+
+#[test]
+fn the_list_calls_near_days_by_their_name() {
+    const DAY: i64 = 86_400_000;
+    for (ago, expected) in [(0, "Today"), (1, "Sun"), (6, "Tue"), (7, "7 Dec")] {
+        assert_eq!(UTC.near_date(START - ago * DAY, START), expected);
+    }
+    assert_eq!(UTC.near_date(START, START + 100 * DAY), "14 Dec 2026");
+    // Just after midnight, a meeting of an hour ago was yesterday.
+    let midnight = START + 14 * 3_600_000;
+    assert_eq!(UTC.near_date(midnight - 1, midnight), "Mon");
+    assert_eq!(UTC.until_midnight(START), 14 * 3_600_000);
 }

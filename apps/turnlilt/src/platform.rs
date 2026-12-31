@@ -5,6 +5,7 @@ mod displays;
 mod menu;
 mod observe;
 mod panel;
+mod save_panel;
 mod settings_page;
 mod shortcut;
 
@@ -30,6 +31,7 @@ use crate::theme::Palette;
 pub use menu::{MenuState, StatusItem};
 pub use observe::Observation;
 pub use panel::LivePanel;
+pub use save_panel::ask_where_to_save;
 pub use settings_page::open_settings_page;
 pub use shortcut::{HideShortcut, Status as ShortcutStatus};
 

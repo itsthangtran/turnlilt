@@ -56,11 +56,13 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 - **Scroll back.** Scrolling up over the panel shows every sentence since the start of the meeting, Vietnamese with its English under it. A sentence without Vietnamese yet shows in English and is filled in where it stands. The topmost visible sentence keeps its place, and the meeting goes on. Only a visible sentence whose Vietnamese needs more rows than its English moves the ones below it. A message covers the text under it. “Back to now · 2 new sentences” or scrolling to the end returns.
 - The buttons Earlier Sentences and Later Sentences do the same for the keyboard and VoiceOver. They and Back to now never take the focus from the call.
 - Hide, sharing and Stop end the reading back. A panel that returns shows what is said then. A fullscreen app changes nothing.
-- The history is in memory only and is gone after Stop. It keeps the newest 5,000 sentences, which is hours of talk without a pause and a few megabytes.
+- The history of the panel is in memory only and is gone after Stop. It keeps the newest 5,000 sentences, which is hours of talk without a pause and a few megabytes.
 - Without Show Vietnamese, both views show only English. Turned on again, Vietnamese starts with the sentence on the screen. Older ones stay in English.
 - Text size, panel opacity and Show Vietnamese are user choices. Controls appear on hover and keyboard focus and are always exposed to VoiceOver.
 - If translation is not available, English captions go on and the panel says so once. Recording never depends on it.
-- Translations are only shown. The note does not store them.
+- The note keeps the Vietnamese under its English sentence, only on this Mac (owner decision of 2026-12-31). Every sentence that had its whole Vietnamese on the screen has it in the note. Saving never waits for a translation. Sentences that still wait at Stop are translated for up to 30 seconds more. If the last words of the speech engine change a sentence, only a translation for the right words stays.
+- Meetings from before this change, and what the participant says, have no Vietnamese.
+- Deleting a meeting removes its words, its Vietnamese and its kept audio, and also the backups that earlier updates left, because they have the same words.
 
 **Your own words.** A global shortcut opens a short input in the same panel. The participant types a thought in Vietnamese, broken English or a mix. Enter returns one English sentence, or two short ones, to say aloud. Escape closes it.
 
