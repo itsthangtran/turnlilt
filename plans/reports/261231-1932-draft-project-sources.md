@@ -1,10 +1,12 @@
 # Project sources
 
+**Draft for [deferred](../../docs/deferred.md) work, not a current rule.** Moved out of `docs/` on 2026-12-31 without a change of content.
+
 ## Source scope
 
-The [native adapter](platform-boundary.md#capability-differences) obtains read access and reports changes. Rust owns filtering, indexing, refresh, evidence selection and Brief publication. Use a portable source ID rather than an OS permission handle in stored domain references.
+The [native adapter](../../docs/architecture/platform-boundary.md#capability-differences) obtains read access and reports changes. Rust owns filtering, indexing, refresh, evidence selection and Brief publication. Use a portable source ID rather than an OS permission handle in stored domain references.
 
-Resolve the [effective Folder](../lld.md#context-resolution) before looking up a reference. Pin the authorized versions at Start. Keep the original source and span on each [evidence reference](../lld.md#records-and-contracts). A later edit to a Folder or note location cannot expand a live read.
+Resolve the [effective Folder](261231-1932-draft-live-replies.md#context-resolution) before looking up a reference. Pin the authorized versions at Start. Keep the original source and span on each [evidence reference](../../docs/lld.md#records-and-contracts). A later edit to a Folder or note location cannot expand a live read.
 
 ## Add Source
 
@@ -52,7 +54,7 @@ flowchart TD
 
 The Project Map is a local capability, not a required tool. Turnlilt selects evidence for an issue, question or Brief section. It fixes the permitted project, sources, revisions, time and context budget before lookup. Return ranked, deduplicated spans with original locations, revisions and unresolved conflicts or gaps. A graph edge or similarity score can lead to a passage but cannot substantiate a claim by itself.
 
-Start with full-text and identifier search plus direct references. Compare code-only graph extraction and local semantic retrieval [separately](../agent-evaluation.md#project-evidence-comparison). No external agent, vector server or model is required to attach a source. An optional experiment cannot change the default preparation path.
+Start with full-text and identifier search plus direct references. Compare code-only graph extraction and local semantic retrieval [separately](261231-1932-draft-reply-evaluation.md#project-evidence-comparison). No external agent, vector server or model is required to attach a source. An optional experiment cannot change the default preparation path.
 
 ## Refresh and revocation
 
@@ -79,9 +81,9 @@ Removal or loss of permission immediately blocks reads, sends and display of dep
 
 ## Project Brief
 
-[Deferred](../product-design.md#deferred). These rules apply when that work starts.
+[Deferred](261231-1932-history-product-design.md#deferred). These rules apply when that work starts.
 
-**D22.** The map is usable without a Brief. After offline preparation, an independent background job may run only under a [Project Research grant](disclosure.md#project-research-grants). It uses selected project evidence, never an active call or a participant’s question. No key, network or remaining budget means no new remote work. Keep the map available and show the reason separately from source readiness. Never delay Start, Stop, ASR or a Live lookup. Defer background work under contention.
+**D22.** The map is usable without a Brief. After offline preparation, an independent background job may run only under a [Project Research grant](261231-1932-draft-remote-processing.md#project-research-grants). It uses selected project evidence, never an active call or a participant’s question. No key, network or remaining budget means no new remote work. Keep the map available and show the reason separately from source readiness. Never delay Start, Stop, ASR or a Live lookup. Defer background work under contention.
 
 ```mermaid
 sequenceDiagram
@@ -107,9 +109,9 @@ sequenceDiagram
   end
 ```
 
-**Direct synthesis first.** Turnlilt selects documentation, entry points, implementation and tests for each section. Give the configured model only approved excerpts and opaque citation handles. Ask it to distinguish observations, inferences, conflicts and missing evidence. The model gets no filesystem or tool access. Repeat for app-selected sections within one job budget, not on demand from the model. A direct call is still subject to the [research grant](disclosure.md#project-research-grants).
+**Direct synthesis first.** Turnlilt selects documentation, entry points, implementation and tests for each section. Give the configured model only approved excerpts and opaque citation handles. Ask it to distinguish observations, inferences, conflicts and missing evidence. The model gets no filesystem or tool access. Repeat for app-selected sections within one job budget, not on demand from the model. A direct call is still subject to the [research grant](261231-1932-draft-remote-processing.md#project-research-grants).
 
-Only test model-directed follow-up reads if [measured gaps](../agent-evaluation.md#project-brief-comparison) justify them. Turnlilt resolves every proposed lookup locally and can refuse it. End on adequate evidence, cancellation, invalid access or any hard limit. Neither models nor source text may execute commands, follow external links, modify checkouts or start a coding agent.
+Only test model-directed follow-up reads if [measured gaps](261231-1932-draft-reply-evaluation.md#project-brief-comparison) justify them. Turnlilt resolves every proposed lookup locally and can refuse it. End on adequate evidence, cancellation, invalid access or any hard limit. Neither models nor source text may execute commands, follow external links, modify checkouts or start a coding agent.
 
 Group supported findings by purpose, architecture, workflows, business rules, integrations, terminology and documented decisions. Omit empty sections. Identify conflicting or missing evidence under Needs Attention. Label direct observations separately from inferences. A documented decision is not a user-confirmed decision. Bind every substantive claim to exact source revisions and spans. Reject invented references and unsupported conclusions. Show uncertainty rather than inferring deployed behavior.
 
@@ -141,7 +143,7 @@ Live never starts a multi-step investigation. For deep Ask, first answer from ap
 
 Use an eligible Brief only to find leads. Both consumers must retrieve and check original evidence independently. Live pins only ready, valid claims at Start. Ask uses the explicitly selected scope. Neither waits for or launches background research. Preserve the map-only path when the Brief is missing, paused or stale.
 
-Filter before matching, ranking and following links. Keep each source attributable. Apply [disclosure checks](disclosure.md#permitted-fields) independently. Documentation describes intent, tests describe expectations and code shows a local implementation. None proves deployment. If docs allow three retries but the local default is off, ask which configuration is deployed. Do not infer the answer from either source. See [source checks](../verification.md#sources-and-disclosure).
+Filter before matching, ranking and following links. Keep each source attributable. Apply [disclosure checks](261231-1932-draft-remote-processing.md#permitted-fields) independently. Documentation describes intent, tests describe expectations and code shows a local implementation. None proves deployment. If docs allow three retries but the local default is off, ask which configuration is deployed. Do not infer the answer from either source. See [source checks](261231-1932-draft-reply-evaluation.md#sources-and-disclosure).
 
 ## Project decisions
 

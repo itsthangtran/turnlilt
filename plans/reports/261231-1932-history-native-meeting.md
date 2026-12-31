@@ -1,21 +1,14 @@
----
-phase: 1
-title: "Native meeting"
-status: completed
-priority: P2
-effort: ""
-dependencies: []
----
-
 # M1: Native meeting
 
-**Entry:** Sprint 0 and S01–S03 are approved as [one run](plan.md#approved-m1-run). S01, S02 and S03 run in parallel lanes. Each merges once it meets that section’s merge rule and an independent verifier passes it at the commit being merged. “After … is verified” below limits merging, not when code starts. Stop at the M1 exit for user acceptance. Build the actual macOS app in an isolated profile. Use synthetic or consented inputs. The verification app is maintained project tooling, not a throwaway harness. The only approved model comparison is local ASR in S03, with rejection criteria recorded here before the first run. No cloud, calendar dependency, live-suggestion model or summary.
+**Record, not a current rule.** This is S00, S01 and the acceptance of M1. Much of it is about the Swift app, which is gone.
+
+**Entry:** Sprint 0 and S01–S03 are approved as [one run](261231-1932-history-plan-and-log.md#approved-m1-run). S01, S02 and S03 run in parallel lanes. Each merges once it meets that section’s merge rule and an independent verifier passes it at the commit being merged. “After … is verified” below limits merging, not when code starts. Stop at the M1 exit for user acceptance. Build the actual macOS app in an isolated profile. Use synthetic or consented inputs. The verification app is maintained project tooling, not a throwaway harness. The only approved model comparison is local ASR in S03, with rejection criteria recorded here before the first run. No cloud, calendar dependency, live-suggestion model or summary.
 
 - [x] **Sprint 0 · Let the agent prove its work.** Provide one command that starts the app in a temporary profile, drives its real menu, captures evidence and cleans up. Turn existing written rules into checks that run locally and in CI, and show each one failing. Bind the verifier's verdict to the commit and require it before merge. Model Start, Stop and Switch from the [session lifecycle](../../docs/architecture/session-lifecycle.md).
 
 - [x] **S00 · Prove the shared core foundation.** Build only the [two Rust crates and native Mac app](../../docs/architecture/platform-boundary.md#monorepo-layout). Change Keep Suggestions Floating in the actual menu. Persist the explicit value in Rust, render the returned revision and restore it on relaunch. Do not maintain a second Swift preference. Show failure without a false checkmark. Evaluate UniFFI first against a thin C ABI for control messages. Use the [TablePro reference](../../docs/references.md#tablepro-shared-core-and-native-clients) to frame the comparison, not as Turnlilt evidence. Require [three-OS headless results and signed Mac integration](../../docs/verification.md#portable-core-and-native-evidence), safe cancellation and teardown, and reproducible build instructions. No panel, audio, inference, indexing, provider setup or other platform shells. Stop for review.
 - [x] **S01 · Keep the call focused.** After the Sprint 0 gate, open the signed app and place one panel on a chosen display using [Luna's focus and display lessons](../../docs/references.md#luna-translator-one-panel-across-displays). Type in a fullscreen call while changing panel status, dragging, hiding and showing. Relaunch, unplug and reconnect while visible and hidden. Verify zero lost focus or keystrokes, one visible fallback when needed, restored preference and no surprise reveal. Record the tested build, toolchain and OS, not a support floor.
-- [x] **S02 · Record and stop a local meeting.** Follow the [limits, choices and slices](phase-01-s02-recording.md). After S01 is verified, connect explicit Start, a session ID, selected sources, retention and the menu-bar indicator and Stop. Use [Yogurt's track separation](../../docs/references.md#yogurt-capture-and-vocabulary) without automatic mic substitution. On Apple Silicon, compare labeled interleaved signals with saved tracks using a pre-agreed timing tolerance. Try denial, Stop during preparation, silence, unplugging one input, losing both and repeated Stop while hidden. Verify visible gaps, a final accepted frame per active source and no post-cutoff frames. With retention off, verify no media file is created even during capture.
+- [x] **S02 · Record and stop a local meeting.** Follow the [limits, choices and slices](261231-1932-history-recording.md). After S01 is verified, connect explicit Start, a session ID, selected sources, retention and the menu-bar indicator and Stop. Use [Yogurt's track separation](../../docs/references.md#yogurt-capture-and-vocabulary) without automatic mic substitution. On Apple Silicon, compare labeled interleaved signals with saved tracks using a pre-agreed timing tolerance. Try denial, Stop during preparation, silence, unplugging one input, losing both and repeated Stop while hidden. Verify visible gaps, a final accepted frame per active source and no post-cutoff frames. With retention off, verify no media file is created even during capture.
 - [x] **S03 · Follow live speech locally.** After S02 is verified, feed both sources to local ASR and inspect the evolving transcript in the main window, not the panel. Check revisions, out-of-order input and a last utterance across Stop. Require one final value per segment on the meeting clock. Set a drain deadline before the run. A slow engine must leave an explicit incomplete tail without keeping the mic open. Reopen the saved transcript with and without retained audio.
 
 **S00 integration:** Prove one root instance across observers and stable typed errors, including an unknown code. Enforce the GUI-free core dependency rule in CI. Evaluate a generated Swift package with a matching XCFramework. Demonstrate a clean, signed build without manual library copies and record the binding decision. Identify the separate audio experiment for S02 without implementing capture in S00.
@@ -24,13 +17,13 @@ dependencies: []
 
 **S01:** Check first placement with and without an identifiable camera display. Drag overrides automatic placement. Show Hide and Stop on hover and keyboard focus without taking focus from the call, and reach both with VoiceOver. Test true Hide, global shortcut conflicts and manual recovery before sharing. Read short and three-sentence samples at normal distance. This checks layout, not inference.
 
-**S02:** Exercise the [bounded audio path](../../docs/architecture/platform-boundary.md#audio-data-path) under consumer delay. Meet the [audio path limits](phase-01-s02-recording.md#audio-path-limits) and record the result against the [audio gate](../../docs/verification.md#portable-core-and-native-evidence). The Mac adapter closes inputs and Rust enforces per-source cutoffs. Use one-click menu Start without a setup window. Show the meeting name and Folder, one line when kept audio is on, and one blocking problem with its fix. Take retention from Settings only. Persist separate note and session IDs from the first capture. Test the [retention cases](../../docs/verification.md#meeting-journey-checks), real mic levels and status independent of the mark. Stop must work without a panel.
+**S02:** Exercise the [bounded audio path](../../docs/architecture/platform-boundary.md#audio-data-path) under consumer delay. Meet the [audio path limits](261231-1932-history-recording.md#audio-path-limits) and record the result against the [audio gate](../../docs/verification.md#portable-core-and-native-evidence). The Mac adapter closes inputs and Rust enforces per-source cutoffs. Use one-click menu Start without a setup window. Show the meeting name and Folder, one line when kept audio is on, and one blocking problem with its fix. Take retention from Settings only. Persist separate note and session IDs from the first capture. Test the [retention cases](../../docs/verification.md#meeting-journey-checks), real mic levels and status independent of the mark. Stop must work without a panel.
 
 **S03:** Keep recognition local and deliver normalized revisions to Rust regardless of the engine. Verify Saving and Saved without opening a note or revealing a hidden panel. Compare Indian English, other English accents and EN/VI speech from consented speakers. Record recognition errors for names, numbers, negation and technical terms by sample. Separate ASR finalization time from later inference latency.
 
 **Interaction boundaries:** In S01, use synthetic replies for UX-17 and UX-18. Verify manual Hide outranks a confirmed sharing exception and that the panel position persists. Check warning cancellation and a second share. Leave live inference to S07. In S02, use manual entry to exercise the [shared admission and switch rules](../../docs/architecture/session-lifecycle.md#switch-meeting) for UX-19 and UX-20. Repeated Start must not duplicate capture. A blocked destination leaves the current recording controllable. No calendar or Library UI is required here.
 
-**Exit:** Demo one signed Start-to-review path with local transcript, accessible Stop and stable panel placement. Verify UX-02 and the capture portion of UX-08. Require one green run of both [hosted macOS jobs](../../docs/verification.md#hosted-macos-jobs) on the final commit. Local results do not replace it. Model quality and summary runtime are not entry conditions for M2.
+**Exit:** Demo one signed Start-to-review path with local transcript, accessible Stop and stable panel placement. Verify UX-02 and the capture portion of UX-08. Require one green run of both [hosted macOS jobs](../../docs/verification.md) on the final commit. Local results do not replace it. Model quality and summary runtime are not entry conditions for M2.
 
 ## S00 review
 
@@ -68,7 +61,7 @@ The [core suite](../../core/crates/turnlilt-core/tests/preferences.rs) covers de
 **2026-12-27: accepted by the owner, without a trial on real devices.** He had no headset and chose to accept M1 and close it. The accepted app is the one of `7da9189`.
 
 - **Shown:** a complete run in a macOS 27.3 guest passed all 32 journeys and caught all 88 planted faults on the same tree. The device checklist ran in guests on macOS 27.3 and, in a shorter form, 15.7.7. All of it used virtual audio and synthetic voices, and some parts ran on earlier builds. Both hosted macOS jobs were green.
-- **Not shown:** a real microphone or headset, a real call, real displays, sleep, and real voices or accents. The [S01](#s01-review), [S02](phase-01-s02-recording.md) and [S03](phase-01-s03-transcript.md#unverified) device checks below stay unverified. Acceptance does not turn them into passes.
+- **Not shown:** a real microphone or headset, a real call, real displays, sleep, and real voices or accents. The [S01](#s01-review), [S02](261231-1932-history-recording.md) and [S03](261231-1932-history-speech-engine-comparison.md#unverified) device checks below stay unverified. Acceptance does not turn them into passes.
 - **Main risk:** a synthetic Vietnamese voice reading English had more than 80% word errors. How well the owner's own speech is recognized is unknown.
 
 ## S01 review
@@ -158,3 +151,26 @@ Behind the lock macOS shows the verification app the menu and the size of each w
 - An external camera cannot be matched to a display without opening the camera. Only a built-in display counts as a camera display.
 
 **Settled readings:** Cancel in the sharing warning keeps an earlier manual Hide. A panel that only sharing had hidden returns when sharing ends, as the [contracts](../../docs/lld.md#persistence-and-placement) describe.
+
+## Probe of the Rune panel and menu
+
+Moved out of [ADR-012](../../docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune) on 2026-12-31.
+
+**Panel.** The probe of a Rune panel failed in a [hosted run on macOS 15](https://github.com/itsthangtran/turnlilt/actions/runs/51756505691). It tried three variants:
+
+| Variant | Passed | Failed |
+| --- | --- | --- |
+| Default, buttons fully transparent until hover | Window properties | Hide and Stop were missing from the accessibility tree, so no check that needs a button ran |
+| `--faint`, buttons almost transparent | Buttons in the tree, press in 5.9 ms, hide, show and stop in at most 44.8 ms, idle CPU | Focus |
+| `--faint --described`, also with a role description on every element | Buttons in the tree, press in 9.3 ms, hide, show and stop in at most 35.4 ms | Focus. Idle CPU was 1.03% while visible, against a limit of 1%. |
+
+In the two faint variants the app stayed inactive without a key window. Two behaviors that S01 requires rule Rune out, because it cannot serve them in a window that is never key:
+
+- It reports every element as not focused, so VoiceOver could not learn that Hide or Stop has focus. The source shows this, and focus failed in both variants that reached the check.
+- It does not report a move made by assistive technology, so that position would not be saved. This comes from the source and was not measured.
+
+The panel may move to Rune once the journeys that drive the app from outside show both behaviors.
+
+**Menu.** At the pinned commit, Rune's tray cannot show a line that is readable and not an action. macOS dims a disabled line to a contrast of about 1.8:1 in Light and 2.2:1 in Dark, computed from the system colors and not measured. The line that explains a problem needs 7:1. An enabled line is readable, but Rune always gives it an action, so it closes the menu on a click and VoiceOver offers it as a choice. Placing our own view inside Rune's menu was rejected, because Rune may replace the item while the menu is open. The menu may move to Rune once its tray can show such a line.
+
+**Global shortcut.** In the source of the pinned commit, Rune maps a letter to its position on a US keyboard, so on another layout the shortcut can sit on a different key than Settings shows. If macOS refuses an exclusive registration and lists the shortcut as switched off, Rune registers a shared one without telling the app, so another app can hold it too. Neither was tested in a run.

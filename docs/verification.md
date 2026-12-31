@@ -45,8 +45,6 @@ The core has no code for one system: its tests and its dependency gate run on Li
 
 The [acceptance scenarios](product-design.md#acceptance-scenarios) say what a meeting must do. Check each one with the item that builds it, on a signed build. Until text can leave the Mac, one check replaces those about sending: nothing leaves the Mac.
 
-<a id="interaction-checks"></a><a id="sources-and-disclosure"></a><a id="retrieval-candidate-checks"></a><a id="project-brief-checks"></a><a id="hosted-macos-jobs"></a>
-
 ## Evidence
 
 Record the item, commit, machine, fixture, expected and observed result. Give measurements with units and the limit that was set before. Keep replay, hardware and provider runs apart: a passing replay does not show that a window keeps the focus.

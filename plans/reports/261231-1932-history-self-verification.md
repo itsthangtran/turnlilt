@@ -1,15 +1,8 @@
----
-phase: 0
-title: "Self-verification"
-status: completed
-priority: P1
-effort: ""
-dependencies: []
----
-
 # Sprint 0: Self-verification
 
-**Goal:** an agent can prove a Turnlilt change works, and a change that breaks a written rule cannot merge. Part of the [approved M1 run](plan.md#approved-m1-run). No product behavior changes here.
+**Record, not a current rule.** This is the sprint that built the checks.
+
+**Goal:** an agent can prove a Turnlilt change works, and a change that breaks a written rule cannot merge. Part of the [approved M1 run](261231-1932-history-plan-and-log.md#approved-m1-run). No product behavior changes here.
 
 **Starting point:** a signed probe with bundle ID `com.itsthangtran.turnlilt.verify` can read Turnlilt's menu through the Accessibility API. macOS limits it to Turnlilt, and Finder refuses it. Keep that bundle ID and the Apple Development signature, because the permission belongs to them.
 
