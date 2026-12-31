@@ -16,7 +16,7 @@ Turnlilt helps a person who knows the subject but works in English as a second l
 | 5 | The words come in time to follow | Vietnamese within 2 seconds after a sentence, for 95% of sentences. 3 seconds on a MacBook Air. | [Not met](../../../plans/261215-1455-turnlilt/plan.md#where-we-are) |
 | 6 | It is quick and pleasant to use | Pictures from the journeys, and the owner | No measure |
 
-The first two follow from decisions. **The owner has not decided the order of 3 to 6.** It is read from how the app was built: Vietnamese waits until a sentence is finished, so trust came before speed. If a choice depends on that order alone and is hard to undo, ask him.
+Goals 1 and 2 are never traded against each other: find a way that keeps both, or ask the owner. **He has not decided the order of 3 to 6.** It is read from how the app was built: Vietnamese waits until a sentence is finished, so trust came before speed. If a choice depends on that order alone and is hard to undo, ask him.
 
 ## Good enough
 
@@ -26,4 +26,4 @@ The first two follow from decisions. **The owner has not decided the order of 3 
 
 ## The work itself
 
-The owner approves results, and his time is the scarce part. A check that finds nothing for a long time costs him too. Keep the few that guard goals 1 and 2, and delete the rest instead of moving them to the night. More rules are no goal.
+The owner approves results, and his time is the scarce part. A check that finds nothing for a long time costs him too. Propose to delete it, with what it found so far. A move to the night only hides the cost. More rules are no goal.
