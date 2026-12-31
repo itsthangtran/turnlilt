@@ -9,10 +9,10 @@
 - Every pull request needs green hosted checks and a review by a separate session, never by the author. If the app behaves or looks different, run the journeys that show it. A change to recording, storing, deleting, permissions or the visibility of the panel needs the 15 core journeys on the final commit. See [what a change needs](docs/verification.md#what-a-change-needs).
 - Report missing device or provider evidence as unverified, never as a pass.
 - Read the UI design from the [design snapshot](docs/design/README.md). Where it departs from the product documents, follow the documents until the user settles the difference. Refresh the copied files only with the `design-snapshot` skill.
-- The app is Rust. [Rune](docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune) draws its windows. The live panel and the menu are AppKit in `apps/turnlilt/src/platform`, which with `apps/macos/capture` is the only place for `unsafe`.
+- The app is Rust. [Rune](docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune) draws its windows. The live panel and the menu are AppKit in `apps/turnlilt/src/platform`, which with `apps/macos/capture` and the test of the panel is the only place for `unsafe`.
 
 ## What the hosted checks enforce
 
-The scripts in `scripts/` also run locally with `node`, and an error names the supported way. They hold these lines: nothing goes to a network, no speech goes to Apple's servers, only the core stores data, `unsafe` stays in the two places above, crates and licenses are reviewed, and nothing private is tracked. Do not weaken one to get a pass. After you add a rule, plant a violation in the script's self-test.
+The scripts in `scripts/` also run locally with `node`, and an error names the supported way. They hold these lines: nothing goes to a network, no speech goes to Apple's servers, only the core stores data, `unsafe` stays in the places above, crates and licenses are reviewed, and nothing private is tracked. Do not weaken one to get a pass. After you add a rule, plant a violation in the script's self-test.
 
 No check sees a subprocess or plain file that gets around the network and store rules, a load from a URL built elsewhere such as `Data(contentsOf: url)`, or a fork of Rune. The author and the reviewer must.

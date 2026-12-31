@@ -45,7 +45,8 @@ during a preparation or a pending switch. That the app then exits, or stays idle
 
 **Not covered:** Rust or Swift code, the audio path and its buffers, timing, process crash and recovery, app exit or restart, grant
 revocation, ASR revisions, live replies, summaries, retention, panel visibility, how setup is resolved, the same-Space check
-for Resume and a Folder switch, discarding live memory, and matching an event to its occurrence. A late setup commit after
+for Resume and a Folder switch, discarding live memory, and matching an event to its occurrence. `IndicatorIsHonest` covers what the core
+asks for, not what the interface draws. The message that an input may still be open is not modeled either. A late setup commit after
 Stop is not modeled as a separate reply. Nothing requires a recording or a drain to make progress.
 
 ## Where each action comes from

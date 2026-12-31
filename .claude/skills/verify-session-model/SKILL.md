@@ -27,7 +27,7 @@ ak host gate -- node scripts/check-formal.mjs --deep          # the slow propert
 
 Without `ak`, run the script directly. It passes only if every property holds, every action is taken, each fault breaks its
 own property and each `Never...` claim is refuted. If the checksum of the checker fails, review the new file before changing
-the pin. Do not move the pin to v1.8.0: that project replaces the file in place.
+the pin, and never skip that check. Do not move the pin to v1.8.0: that project replaces the file in place.
 
 ## Compare it with the documents
 
