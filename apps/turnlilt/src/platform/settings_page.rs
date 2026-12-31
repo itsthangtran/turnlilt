@@ -1,6 +1,3 @@
-//! The only place that opens anything outside Turnlilt: four fixed pages of System Settings. Rune
-//! opens only web and mail links. The repository rule `no-open-url` pins this file.
-
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
 

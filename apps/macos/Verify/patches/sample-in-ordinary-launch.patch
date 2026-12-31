@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -304,9 +304,7 @@
+@@ -338,9 +338,7 @@ impl Ui {
          if let Some(native) = &mut self.native {
              let run = Rc::new(sender(&native.app));
              native.panel = Some(LivePanel::new(native.main, core.share(), run));
@@ -8,6 +8,6 @@
 -                native.status.add_sample();
 -            }
 +            native.status.add_sample();
-             // Straight to the core, because the Mac sleeps when these have returned.
              let (sleeps, wakes) = (core.share(), core.share());
              let observations =
+                 platform::observe_sleep(move || sleeps.sleeping(), move || wakes.woke());

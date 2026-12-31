@@ -10,7 +10,6 @@ use crate::worker::Worker;
 type Save = Box<dyn FnOnce(&Core) + Send>;
 
 pub struct Saver {
-    /// `None` only while it is dropped.
     saves: Option<Sender<Save>>,
     worker: Option<Worker>,
 }
@@ -43,8 +42,6 @@ impl Saver {
 }
 
 impl Drop for Saver {
-    /// Waits for every save that was accepted, so that a drag just before Quit is kept, unless the
-    /// disk hangs.
     fn drop(&mut self) {
         drop(self.saves.take());
         if let Some(worker) = self.worker.take() {
@@ -87,8 +84,8 @@ mod tests {
         }
         drop((saver, results));
         assert_eq!(seen.into_iter().collect::<Vec<_>>(), keys);
-        // The saver no longer holds the core, so another one can open the profile.
-        drop(Arc::try_unwrap(core).ok().unwrap());
+        let only_owner = Arc::try_unwrap(core).ok();
+        drop(only_owner.expect("the saver no longer holds the core"));
         let core = Core::open(profile.path()).unwrap();
         assert_eq!(core.preferences().unwrap().hide_shortcut.unwrap().key, 'C');
     }
@@ -100,9 +97,10 @@ mod tests {
         let saver = Saver::new(core).unwrap();
         let saved = Arc::new(AtomicBool::new(false));
         let done = Arc::clone(&saved);
+        let slow_disk = Duration::from_millis(300);
         saver.save(
             move |_| {
-                thread::sleep(Duration::from_millis(300)); // a slow disk
+                thread::sleep(slow_disk);
                 done.store(true, Ordering::Relaxed);
             },
             |()| {},

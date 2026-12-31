@@ -1,5 +1,4 @@
-//! Notifications that end with their owner.
-#![allow(unsafe_code)] // blocks that objc2 cannot prove to stay on one thread
+#![allow(unsafe_code)]
 
 use std::ptr::NonNull;
 

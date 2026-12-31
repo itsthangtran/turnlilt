@@ -1,5 +1,3 @@
-//! Draws windows without a screen. It proves layout and words, never focus.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -90,18 +88,17 @@ pub fn until(core: &Core, reached: impl Fn(&State) -> bool) -> Arc<State> {
     let _subscription = core.on_change(move || {
         let _ = changed.send(());
     });
-    let late = Instant::now() + Duration::from_secs(20); // the levels change all the time
+    let late_despite_changing_levels = Instant::now() + Duration::from_secs(20);
     loop {
         let state = core.state();
         if reached(&state) {
             return state;
         }
-        let left = late.saturating_duration_since(Instant::now());
+        let left = late_despite_changing_levels.saturating_duration_since(Instant::now());
         changes.recv_timeout(left).expect("the state in time");
     }
 }
 
-/// Answers for the two inputs of the first meeting only.
 #[derive(Default)]
 struct FirstMeeting(AtomicUsize);
 
@@ -149,6 +146,19 @@ pub fn app(core: OpenCore) -> Runtime<Ui> {
     app
 }
 
+pub fn app_with_workers(profile: &Path) -> Runtime<Ui> {
+    let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| rune::el());
+    let app = quits(App::new(spec));
+    let handle = app.handle();
+    let mut app = app.headless_runtime((100.0, 100.0), Env::default());
+    let core = Core::open(profile).map(OpenCore::from);
+    app.update(|ui, tx| {
+        ui.app = Some(handle);
+        ui.opened(core, tx);
+    });
+    app
+}
+
 /// Draws until nothing moves. A long list adds its rows over a few frames.
 pub fn settle(window: &mut Runtime<Ui>) {
     for _ in 0..4 {
@@ -161,7 +171,7 @@ pub fn settle(window: &mut Runtime<Ui>) {
 pub fn window(ui: Ui, view: View, size: (f32, f32), look: Look) -> Runtime<Ui> {
     let mut window = Runtime::new(ui, view, size, Env::new(look.dark, 2.0));
     window.set_system_increased_contrast(look.contrast);
-    window.set_system_hour_cycle(HourCycle::H24); // whatever this Mac uses
+    window.set_system_hour_cycle(HourCycle::H24);
     window.update(|_, tx| load_serif(tx));
     settle(&mut window);
     window

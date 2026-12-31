@@ -29,8 +29,8 @@ impl Named {
         }
     }
 
-    /// What gets the keyboard once the field is gone. Rune would give it to whatever comes next.
-    fn successor(self, created: Option<FolderId>) -> String {
+    // Forced by Rune: it gives the keyboard of a field that goes to whatever comes next.
+    fn focus_after(self, created: Option<FolderId>) -> String {
         match (self, created) {
             (Self::Folder(id), _) | (Self::NewFolder, Some(id)) => format!("folder-{}", hex(&id.0)),
             (Self::NewFolder, None) => "new-folder".to_owned(),
@@ -47,10 +47,8 @@ pub struct Naming {
     edit: TextEdit,
     before: String,
     problem: Option<&'static str>,
-    /// Waits for the store.
     saving: bool,
-    /// The user is already somewhere else, so the keyboard stays there.
-    left: bool,
+    user_left: bool,
 }
 
 impl Naming {
@@ -78,7 +76,6 @@ fn problem(error: &CoreError, what: Named) -> &'static str {
 pub fn field(naming: &Naming, style: rune::tok::TextStyle, colors: &Colors) -> El {
     let field = name_field(&naming.edit, style, naming.what.label(), colors)
         .on_edit(|ui: &mut Ui| {
-            // The field shows only while there is one.
             let naming = ui.naming.get_or_insert_with(Naming::none);
             &mut naming.edit
         })
@@ -86,7 +83,7 @@ pub fn field(naming: &Naming, style: rune::tok::TextStyle, colors: &Colors) -> E
         .on_key_preview(|ui: &mut Ui, key: &KeyEvent, tx: &mut Tx| {
             let leaves = key.key == Key::Escape;
             if leaves && let Some(naming) = ui.naming.take() {
-                tx.focus_when_shown(naming.what.successor(None), true);
+                tx.focus_when_shown(naming.what.focus_after(None), true);
             }
             leaves
         })
@@ -126,7 +123,7 @@ impl Naming {
             before: String::new(),
             problem: None,
             saving: false,
-            left: false,
+            user_left: false,
         }
     }
 }
@@ -153,13 +150,12 @@ impl Ui {
         tx.focus_when_shown("name", true);
     }
 
-    /// The user went elsewhere. A name that is not one is dropped then, because nobody waits for it.
     fn leave_name(&mut self, tx: &mut Tx) {
-        let is_empty = |it: &Naming| it.edit.text.trim().is_empty();
-        if self.naming.as_ref().is_some_and(is_empty) {
+        let has_no_name_to_save = |it: &Naming| it.edit.text.trim().is_empty();
+        if self.naming.as_ref().is_some_and(has_no_name_to_save) {
             self.naming = None;
         } else if let Some(naming) = &mut self.naming {
-            naming.left = true;
+            naming.user_left = true;
             self.save_name(tx);
         }
     }
@@ -171,8 +167,8 @@ impl Ui {
         let name = naming.edit.text.trim().to_owned();
         let what = naming.what;
         if name == naming.before && !name.is_empty() {
-            if !naming.left {
-                tx.focus_when_shown(what.successor(None), true);
+            if !naming.user_left {
+                tx.focus_when_shown(what.focus_after(None), true);
             }
             self.naming = None;
             return;
@@ -191,8 +187,8 @@ impl Ui {
                 match saved {
                     Ok(created) => {
                         if let Some(naming) = shown {
-                            if !naming.left {
-                                ui.next_focus = Some((naming.window, what.successor(created)));
+                            if !naming.user_left {
+                                ui.next_focus = Some((naming.window, what.focus_after(created)));
                             }
                             ui.naming = None;
                         }
@@ -204,7 +200,7 @@ impl Ui {
                     Err(error) => match shown {
                         Some(naming) => {
                             naming.saving = false;
-                            naming.left = false;
+                            naming.user_left = false;
                             naming.problem = Some(problem(&error, what));
                         }
                         None => ui.library.problem = Some(NOT_SAVED),

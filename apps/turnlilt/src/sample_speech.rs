@@ -10,8 +10,6 @@ use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechGap, Speech
 
 use crate::sample_translation::LINES;
 
-/// Who speaks from which second of a round, and the sentences. Both can speak at once. The call says
-/// its last two sentences without a pause, so they are one segment, and the last one takes many rows.
 const TALK: [(Source, f64, &[&str]); 5] = [
     (Source::SystemAudio, 0.4, &[LINES[0].0]),
     (
@@ -31,9 +29,7 @@ const TALK: [(Source, f64, &[&str]); 5] = [
         &["I can check with her this afternoon."],
     ),
 ];
-/// The talk repeats after this many seconds. The pause at the end is long enough for the last captions
-/// to leave the panel.
-const ROUND: f64 = 44.0;
+const ROUND_SECONDS: f64 = 44.0;
 const SECONDS_PER_WORD: f64 = 0.25;
 
 /// Whether the engine is out of order. The sample menu changes it.
@@ -58,7 +54,6 @@ pub struct SampleSpeech {
 struct Session {
     generation: Generation,
     sink: SpeechSink,
-    /// What was said last about the engine.
     works: bool,
     inputs: Vec<Input>,
 }
@@ -66,14 +61,10 @@ struct Session {
 struct Input {
     source: Source,
     rate: f64,
-    /// Everything before this frame was offered.
     heard: u64,
-    /// The number of the open segment, or of the next one.
     segment: u32,
     open: Option<Open>,
-    /// The first frame that nobody judged.
     missing_from: Option<u64>,
-    /// The index of the next line, counted over all rounds.
     next: usize,
 }
 
@@ -92,7 +83,6 @@ impl SampleSpeech {
         }
     }
 
-    /// Changes the session, unless another one has begun.
     fn with(&self, generation: Generation, change: impl FnOnce(&mut Session)) {
         let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(session) = session.as_mut().filter(|it| it.generation == generation) {
@@ -164,7 +154,6 @@ impl Speech for SampleSpeech {
 }
 
 impl Session {
-    /// The engine failed or works again.
     fn follow(&mut self, works: bool) {
         if self.works == works {
             return;
@@ -196,7 +185,6 @@ impl Session {
         }
     }
 
-    /// Everything up to the cutoff is judged.
     fn end(&mut self, cutoff: Cutoff) {
         let Some(at) = self.inputs.iter().position(|it| it.source == cutoff.source) else {
             return;
@@ -216,16 +204,14 @@ impl Session {
 }
 
 impl Input {
-    /// The line with this number, and the frame at which it begins.
     fn line(&self, number: usize) -> (u64, &'static [&'static str]) {
         let lines = TALK.iter().filter(|line| line.0 == self.source);
         let count = lines.clone().count();
         let (_, second, sentences) = lines.into_iter().nth(number % count).expect("a line");
-        let start = (number / count) as f64 * ROUND + second;
+        let start = (number / count) as f64 * ROUND_SECONDS + second;
         ((start * self.rate) as u64, *sentences)
     }
 
-    /// Says what fits before `heard`: one word after the other, then the final.
     fn speak(&mut self, sink: &SpeechSink) {
         loop {
             if self.open.is_none() {
@@ -267,7 +253,6 @@ impl Input {
         }
     }
 
-    /// Leaves out the lines that began while the engine did not work.
     fn skip(&mut self) {
         while self.line(self.next).0 < self.heard {
             self.next += 1;
@@ -322,7 +307,6 @@ mod tests {
     const RATE: u32 = 1000;
     const BOTH: [(Source, u32); 2] = [(Source::Microphone, RATE), (Source::SystemAudio, RATE)];
 
-    /// Runs a session of this many seconds, with the engine out of order during `outage`.
     fn hear(seconds: u64, outage: std::ops::Range<u64>) -> Vec<SpeechEvent> {
         let out = Outage::default();
         let speech = SampleSpeech::new(out.clone());
@@ -364,9 +348,10 @@ mod tests {
 
     #[test]
     fn a_whole_round_is_heard_word_by_word_and_then_repeats() {
-        let events = hear(ROUND as u64 + 1, 0..0);
+        let events = hear(ROUND_SECONDS as u64 + 1, 0..0);
         let mut all: Vec<_> = TALK.iter().map(|line| line.2.join(" ")).collect();
-        all.push("Good morning.".into()); // of the second round, cut by the end
+        let cut_in_the_second_round = "Good morning.".to_owned();
+        all.push(cut_in_the_second_round);
         let mut heard = finals(&events);
         heard.sort_unstable();
         all.sort_unstable();
@@ -399,11 +384,11 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // The microphone had begun a sentence, which is lost from its start.
+        let start_of_the_open_sentence = 3400;
         assert_eq!(
             gaps,
             [
-                (Source::Microphone, 3400, 8000),
+                (Source::Microphone, start_of_the_open_sentence, 8000),
                 (Source::SystemAudio, 4000, 8000)
             ]
         );

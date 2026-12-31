@@ -1,5 +1,4 @@
-//! The global Hide shortcut, registered with Carbon hot keys, which need no permission.
-#![allow(unsafe_code)] // Carbon functions, declared below from Apple's headers
+#![allow(unsafe_code)]
 
 use std::ffi::{c_ulong, c_void};
 use std::ptr;
@@ -13,7 +12,9 @@ use turnlilt_core::Shortcut;
 const NO_ERROR: i32 = 0;
 const KEYBOARD_CLASS: u32 = u32::from_be_bytes(*b"keyb");
 const HOT_KEY_PRESSED: u32 = 5;
+// Forced by macOS: it reports a conflict only between exclusive shortcuts.
 const HOT_KEY_EXCLUSIVE: u32 = 1;
+const LETTER_AND_DIGIT_KEYS: u16 = 50;
 const KEY_DOWN: u16 = 0;
 const NO_DEAD_KEYS: u32 = 1;
 const COMMAND: u32 = 1 << 8;
@@ -90,7 +91,7 @@ pub struct HideShortcut {
     pub shortcut: Option<Shortcut>,
     hot_key: *mut c_void,
     handler: *mut c_void,
-    /// Boxed twice, so that Carbon holds a thin pointer. Freed after the handler is removed.
+    // Forced by Carbon: it holds one thin pointer, so the closure is boxed twice.
     pressed: *mut Box<dyn Fn()>,
 }
 
@@ -145,7 +146,8 @@ impl HideShortcut {
 
     fn hold(&mut self, new: Shortcut) -> bool {
         let modifiers = modifiers(new);
-        let Some(code) = key_code(new.key).filter(|&code| !is_used_by_macos(code, modifiers))
+        let Some(code) =
+            key_code_typing(new.key).filter(|&code| !is_used_by_macos(code, modifiers))
         else {
             return false;
         };
@@ -153,8 +155,6 @@ impl HideShortcut {
             signature: u32::from_be_bytes(*b"Tllt"),
             id: 1,
         };
-        // Exclusive, because macOS reports a conflict only between exclusive shortcuts, and
-        // because Hide must not also trigger something in another app.
         // SAFETY: plain values and a place for the result.
         unsafe {
             RegisterEventHotKey(
@@ -231,8 +231,7 @@ fn is_used_by_macos(code: u16, modifiers: u32) -> bool {
     })
 }
 
-/// The key that types this character on the current keyboard layout.
-fn key_code(character: char) -> Option<u16> {
+fn key_code_typing(character: char) -> Option<u16> {
     let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
     if source.is_null() {
         return None;
@@ -241,10 +240,9 @@ fn key_code(character: char) -> Option<u16> {
     // an NSData.
     unsafe {
         let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData).as_ref();
-        // Codes from 50 on are not in the main block of letters and digits.
         let code = data.and_then(|data| {
             let layout = data.as_bytes_unchecked().as_ptr().cast();
-            (0..50).find(|&code| typed(layout, code) == Some(character))
+            (0..LETTER_AND_DIGIT_KEYS).find(|&code| typed(layout, code) == Some(character))
         });
         CFRelease(source.cast());
         code

@@ -1,7 +1,4 @@
-//! The live panel, the shortcut, the menu and Quit without a screen. AppKit needs the main thread, so
-//! this runs without the test harness. Nobody sees a window. The outside journeys prove focus and
-//! clicks.
-#![allow(unsafe_code)] // asks for accessibility values as assistive technology does
+#![allow(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -9,15 +6,19 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, Imp, Sel};
-use objc2::{ClassType, Encoding, MainThreadMarker, RefEncode, ffi, msg_send, sel};
+use objc2::{
+    ClassType, Encoding, MainThreadMarker, MainThreadOnly, RefEncode, define_class, ffi, msg_send,
+    sel,
+};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification,
-    NSPanel, NSTextField, NSView, NSWindow,
+    NSApplication, NSEvent, NSMenu, NSMenuDidBeginTrackingNotification,
+    NSMenuDidEndTrackingNotification, NSPanel, NSTextField, NSView, NSWindow,
+    NSWindowAnimationBehavior,
 };
 use objc2_foundation::{
     NSArray, NSDate, NSDistributedNotificationCenter, NSNotificationCenter, NSPoint, NSRect,
@@ -39,7 +40,7 @@ use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 19] = [
+const TESTS: [(&str, fn()); 24] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -55,6 +56,10 @@ const TESTS: [(&str, fn()); 19] = [
     (
         "a_translation_is_written_in_its_place_word_by_word",
         a_translation_is_written_in_its_place_word_by_word,
+    ),
+    (
+        "voiceover_keeps_its_place_while_the_words_change",
+        voiceover_keeps_its_place_while_the_words_change,
     ),
     (
         "scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile",
@@ -92,6 +97,14 @@ const TESTS: [(&str, fn()); 19] = [
         "a_drag_is_reported_once_when_the_button_is_released",
         a_drag_is_reported_once_when_the_button_is_released,
     ),
+    (
+        "turnlilt_moves_no_held_panel_and_saves_no_move_of_its_own",
+        turnlilt_moves_no_held_panel_and_saves_no_move_of_its_own,
+    ),
+    (
+        "a_panel_that_leaves_keeps_its_last_words",
+        a_panel_that_leaves_keeps_its_last_words,
+    ),
     ("the_shortcut_only_ever_hides", the_shortcut_only_ever_hides),
     (
         "a_new_keyboard_layout_is_heard_in_the_background",
@@ -110,12 +123,19 @@ const TESTS: [(&str, fn()); 19] = [
         nothing_changes_in_an_open_menu,
     ),
     (
+        "the_problem_of_the_meeting_hides_the_one_of_the_app",
+        the_problem_of_the_meeting_hides_the_one_of_the_app,
+    ),
+    (
+        "a_new_warning_closes_the_menu_before_anyone_starts",
+        a_new_warning_closes_the_menu_before_anyone_starts,
+    ),
+    (
         "quit_takes_open_windows_off_the_screen",
         quit_takes_open_windows_off_the_screen,
     ),
 ];
 
-/// Prints what the test harness prints, because CI and `verify.sh` count the tests in it.
 fn main() {
     println!("running {} tests", TESTS.len());
     let mut failed = 0;
@@ -132,7 +152,6 @@ fn main() {
     std::process::exit(if failed == 0 { 0 } else { 101 });
 }
 
-/// The panel, and what it reported so far.
 type Reported = Rc<RefCell<Vec<Command>>>;
 
 fn panel(profile: &Path) -> (LivePanel, Reported) {
@@ -145,7 +164,6 @@ fn panel(profile: &Path) -> (LivePanel, Reported) {
     (LivePanel::new(main, core, run), commands)
 }
 
-/// A meeting that records and said these sentences, English and Vietnamese. The last two are live.
 fn said(lines: &[(&str, Vietnamese)], speaking: &str) -> Content {
     let sentences = lines.iter().zip(1..).map(|((english, vietnamese), id)| {
         Arc::new(Caption {
@@ -176,7 +194,6 @@ fn whole(text: &str) -> Vietnamese {
     Vietnamese::Text(text.into())
 }
 
-/// While the translator loads.
 fn loading() -> Content {
     Content {
         context: PREPARES.to_owned(),
@@ -189,7 +206,6 @@ fn sample_line(index: usize) -> Content {
     said(&[(english, whole(vietnamese))], "")
 }
 
-/// So many sentences of a meeting, the sample lines again and again.
 fn talk(count: usize) -> Content {
     let lines = LINES.iter().cycle().take(count);
     let lines: Vec<_> = lines.map(|(en, vi)| (*en, whole(vi))).collect();
@@ -228,18 +244,17 @@ fn the_panel_says_and_does_what_the_state_allows() {
     assert_eq!(window.title().to_string(), "Captions");
 
     let view = window.contentView().unwrap();
-    // One row of English is 22 high and one of Vietnamese 29.
-    let (row, start) = (29.0, 50.0 + 8.0);
+    let (row, english_row, start) = (29.0, 22.0, 50.0 + 8.0);
     let hello = || ("Hello.", whole("Xin chào."));
     for (content, texts, height) in [
         (Content::default(), vec![LISTENING], 50.0),
-        (said(&[], "Hello."), vec!["Hello."], start + 22.0),
+        (said(&[], "Hello."), vec!["Hello."], start + english_row),
         (loading(), vec![PREPARES, "Hello."], start + row),
         (said(&[hello()], ""), vec!["Xin chào."], start + row),
         (
             said(&[hello(), ("Yes.", whole("Vâng."))], "And now"),
             vec!["Xin chào.", "Vâng.", "And now"],
-            start + row + 10.0 + row + 10.0 + 22.0,
+            start + row + 10.0 + row + 10.0 + english_row,
         ),
         (
             said(&[hello(), ("Yes.", Vietnamese::None)], ""),
@@ -285,7 +300,6 @@ fn the_panel_says_and_does_what_the_state_allows() {
     assert!(!panel.has_attention());
     assert_eq!(hide.alphaValue(), 0.0);
 
-    // How the meeting ended: a message, and Dismiss that is always there.
     panel.show(message("Saved", Icon::Done, Controls::Outcome));
     let children = self::children(&view);
     assert_eq!(names(&children, "AXStaticText"), ["Saved"]);
@@ -296,18 +310,16 @@ fn the_panel_says_and_does_what_the_state_allows() {
     let dismiss = Retained::clone(dismiss.unwrap())
         .downcast::<NSView>()
         .unwrap();
-    assert_eq!(dismiss.alphaValue(), 1.0);
+    assert_eq!(dismiss.alphaValue(), 1.0, "always there");
     // SAFETY: a button takes a press.
     assert!(unsafe { msg_send![&*dismiss, accessibilityPerformPress] });
     assert!(matches!(
         commands.borrow().last(),
         Some(Command::Dismiss(_))
     ));
-    // While it saves there is nothing left to stop.
     panel.show(message("Saving…", Icon::Busy, Controls::Saving));
     let children = self::children(&view);
     assert_eq!(names(&children, "AXButton"), ["Hide Captions"]);
-    // A message needs the room of the other buttons, and captions go on below it.
     panel.show(Content {
         captions: sample_line(0).captions,
         ..message("Lost.", Icon::Warning, Controls::Meeting)
@@ -351,7 +363,6 @@ fn text_fields(panel: &LivePanel) -> Vec<Retained<NSTextField>> {
     fields
 }
 
-/// Writes what the panel looks like, when `TURNLILT_PICTURES` names a folder. Nothing shows it.
 fn picture(panel: &LivePanel, name: &str) {
     let Some(folder) = std::env::var_os("TURNLILT_PICTURES") else {
         return;
@@ -364,8 +375,9 @@ fn picture(panel: &LivePanel, name: &str) {
         let file = Path::new(&folder).join(format!("panel-{name}-{look}.png"));
         let file = NSString::from_str(file.to_str().unwrap());
         let size = NSSize::new(panel.width(), panel.height());
+        const PNG: usize = 4;
         // SAFETY: plain methods of NSView, NSAppearance and NSBitmapImageRep with their documented
-        // types. 4 is the type of a PNG.
+        // types.
         unsafe {
             let appearance: Option<Retained<AnyObject>> = msg_send![
                 objc2::class!(NSAppearance),
@@ -381,7 +393,7 @@ fn picture(panel: &LivePanel, name: &str) {
             let () = msg_send![&view, cacheDisplayInRect: bounds, toBitmapImageRep: &*image];
             let none = objc2_foundation::NSDictionary::<NSString, AnyObject>::new();
             let data: Option<Retained<AnyObject>> =
-                msg_send![&image, representationUsingType: 4_usize, properties: &*none];
+                msg_send![&image, representationUsingType: PNG, properties: &*none];
             let written: bool = msg_send![&data.unwrap(), writeToFile: &*file, atomically: true];
             assert!(written);
             let () = msg_send![&view, setAppearance: None::<&AnyObject>];
@@ -389,7 +401,6 @@ fn picture(panel: &LivePanel, name: &str) {
     }
 }
 
-/// The owner's trial: a long sentence lost its beginning.
 fn a_long_sentence_shows_whole_in_every_size() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, _) = panel(profile.path());
@@ -415,22 +426,20 @@ fn a_long_sentence_shows_whole_in_every_size() {
             let bounds = NSRect::new(NSPoint::ZERO, NSSize::new(size.width, f64::MAX));
             assert!(cell.cellSizeForBounds(bounds).height <= size.height);
         }
-        // Only what is being said is cut, to its newest rows.
         for field in &drawn[..2] {
             let stage = stage_of(field);
             let frame = field.frame();
             assert!(frame.origin.y >= 0.0, "{size:?}");
             assert!(frame.origin.y + frame.size.height <= stage.bounds().size.height);
         }
-        let (field, clip) = (&drawn[2], stage_of(&drawn[2]));
-        let (inner, outer) = (field.frame(), clip.bounds().size.height);
+        let (being_said, clip) = (&drawn[2], stage_of(&drawn[2]));
+        let (inner, outer) = (being_said.frame(), clip.bounds().size.height);
         assert!(inner.origin.y < 0.0 && inner.size.height > outer);
         assert_eq!(inner.origin.y + inner.size.height, outer, "its end shows");
         picture(&panel, &format!("long-{size:?}"));
     }
-    // The journeys wait for these heights.
     panel.show(sample_line(0));
-    assert_eq!(panel.height(), 116.0);
+    assert_eq!(panel.height(), 116.0, "a journey waits for this height");
     let part = |index: usize| (LINES[index].0, Vietnamese::Partial("Nếu".into()));
     let done = |index: usize| (LINES[index].0, whole(LINES[index].1));
     for lines in [
@@ -440,11 +449,9 @@ fn a_long_sentence_shows_whole_in_every_size() {
     ] {
         panel.show(said(&lines, ""));
     }
-    assert_eq!(panel.height(), 300.0);
+    assert_eq!(panel.height(), 300.0, "a journey waits for this height");
 }
 
-/// Nothing jumps while a translation is being written, and the panel is not higher than the call can
-/// bear.
 fn the_panel_keeps_room_for_the_translation_and_has_a_limit() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, _) = panel(profile.path());
@@ -463,10 +470,10 @@ fn the_panel_keeps_room_for_the_translation_and_has_a_limit() {
     panel.show(said(&[(english, whole(vietnamese))], ""));
     assert!((height..=height + 29.0).contains(&panel.height()));
 
-    // Vietnamese that is shorter than its English leaves room, but moves nothing.
     panel.show(sample_line(0));
     panel.show(said(&[(english, Vietnamese::Awaited)], ""));
-    panel.show(said(&[(english, whole("Ngắn."))], ""));
+    let shorter_than_its_english = whole("Ngắn.");
+    panel.show(said(&[(english, shorter_than_its_english)], ""));
     assert_eq!(panel.height(), height);
 
     let endless = "This never ends and ".repeat(60);
@@ -478,8 +485,6 @@ fn the_panel_keeps_room_for_the_translation_and_has_a_limit() {
     assert_eq!(clip.origin.y + clip.size.height, stage.bounds().size.height);
 }
 
-/// The order of a real sentence: English while it is said, then the Vietnamese as it is written, and
-/// its end. All of it comes through the rules in the core.
 fn a_translation_is_written_in_its_place_word_by_word() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, _) = panel(profile.path());
@@ -487,6 +492,7 @@ fn a_translation_is_written_in_its_place_word_by_word() {
     captions.set_vietnamese(true);
     let mut segments = Vec::new();
     let mut say = |captions: &mut Captions, id: u64, text: &str, is_final| {
+        let after_a_long_pause = id.cast_signed() * 5_000_000_000;
         segments.retain(|it: &Segment| it.id != SegmentId(id));
         segments.push(Segment {
             id: SegmentId(id),
@@ -494,8 +500,8 @@ fn a_translation_is_written_in_its_place_word_by_word() {
             revision: 1 + u32::from(is_final),
             start_frame: id,
             end_frame: id + 1,
-            start_ns: id.cast_signed() * 5_000_000_000, // a long pause between them
-            end_ns: id.cast_signed() * 5_000_000_000,
+            start_ns: after_a_long_pause,
+            end_ns: after_a_long_pause,
             text: text.into(),
             language: None,
             is_final,
@@ -563,6 +569,28 @@ fn a_translation_is_written_in_its_place_word_by_word() {
     picture(&panel, "order-4-end");
 }
 
+fn voiceover_keeps_its_place_while_the_words_change() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    let view = panel.window().contentView().unwrap();
+    let texts = || {
+        let mut all = children(&view);
+        all.retain(|child| text(child, "role") == "AXStaticText");
+        all
+    };
+    let earlier = || (LINES[0].0, whole(LINES[0].1));
+    let part = Vietnamese::Partial("Khoản".into());
+    panel.show(said(&[earlier(), (LINES[1].0, part)], "And"));
+    let before = texts();
+    assert_eq!(before.len(), 3);
+    let done = (LINES[1].0, whole(LINES[1].1));
+    panel.show(said(&[earlier(), done], "And now"));
+    let after = texts();
+    assert_eq!(text(&after[1], "value"), LINES[1].1);
+    let same = |(a, b): (&Retained<AnyObject>, &Retained<AnyObject>)| ptr::eq(&**a, &**b);
+    assert!(before.iter().zip(&after).all(same), "the same elements");
+}
+
 fn stage_of(field: &NSTextField) -> Retained<NSView> {
     // SAFETY: the views live as long as the panel.
     unsafe { field.superview() }.unwrap()
@@ -580,7 +608,6 @@ fn press(panel: &LivePanel, name: &str) {
     assert!(unsafe { msg_send![&*button, accessibilityPerformPress] });
 }
 
-/// What VoiceOver reads and where it is on the screen.
 fn on_screen(panel: &LivePanel) -> Vec<(String, f64)> {
     let fields = text_fields(panel).into_iter();
     fields
@@ -609,7 +636,6 @@ fn scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile() {
     );
     picture(&panel, "history");
 
-    // The meeting goes on: two more sentences, and one far above gets its Vietnamese.
     let height = panel.height();
     let mut later = talk(11);
     later.captions.speaking = "Something new".into();
@@ -631,8 +657,8 @@ fn scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile() {
     assert_eq!(button(&panel, back).unwrap().alphaValue(), 1.0);
     picture(&panel, "history-new");
 
-    // To the first sentence, which still waits.
-    wheel(&panel, 100_000, false);
+    let to_the_start = 100_000;
+    wheel(&panel, to_the_start, false);
     let shown = on_screen(&panel);
     assert_eq!(shown[0], (LINES[0].0.to_owned(), 0.0));
     assert_eq!(shown[1].0, WAITS);
@@ -648,24 +674,19 @@ fn scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile() {
     press(&panel, "Back to now");
     assert_eq!(on_screen(&panel).last().unwrap().0, "Something new");
     assert!(button(&panel, "Back to now").is_none());
-    // The way down ends there too.
     wheel(&panel, 500, false);
-    wheel(&panel, -100_000, false);
+    let to_the_end = -100_000;
+    wheel(&panel, to_the_end, false);
     assert!(button(&panel, "Back to now").is_none());
 
-    // Without Vietnamese there is only English.
     later.style.vietnamese = false;
     later.captions.translates = false;
     panel.show(later.clone());
     wheel(&panel, 60, false);
     let shown = on_screen(&panel);
-    assert!(
-        shown
-            .iter()
-            .all(|it| LINES.iter().any(|line| line.0 == it.0))
-    );
+    let is_english = |it: &(String, f64)| LINES.iter().any(|line| line.0 == it.0);
+    assert!(shown.iter().all(is_english));
     picture(&panel, "history-english");
-    // The history goes with the meeting.
     panel.show(message("Saved", Icon::Done, Controls::Outcome));
     assert_eq!((on_screen(&panel).len(), panel.height()), (1, 50.0));
     for size in SIZES {
@@ -677,8 +698,7 @@ fn scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile() {
     }
 }
 
-/// The same meeting after this sentence became the end of the one before it.
-fn joined(content: &Content, index: usize) -> Content {
+fn joined_to_the_one_before(content: &Content, index: usize) -> Content {
     let mut content = content.clone();
     let sentences = &mut content.captions.sentences;
     let end = sentences.remove(index);
@@ -695,14 +715,15 @@ fn joined(content: &Content, index: usize) -> Content {
 fn a_sentence_that_a_pause_cut_joins_without_a_jump() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, _) = panel(profile.path());
-    // Each pair above, on and across the upper edge of the list.
-    for (end, up) in (1..8).flat_map(|end| [60, 130, 200].map(|up| (end, up))) {
+    let above_on_and_across_the_upper_edge =
+        (1..8).flat_map(|end| [60, 130, 200].map(|up| (end, up)));
+    for (end, up) in above_on_and_across_the_upper_edge {
         let meeting = talk(9);
         panel.show(meeting.clone());
         wheel(&panel, up, false);
         let height = panel.height();
         let before = on_screen(&panel);
-        panel.show(joined(&meeting, end));
+        panel.show(joined_to_the_one_before(&meeting, end));
         let after = on_screen(&panel);
         assert_eq!(after.last(), before.last(), "{end} {up}");
         assert_eq!(panel.height(), height);
@@ -710,7 +731,6 @@ fn a_sentence_that_a_pause_cut_joins_without_a_jump() {
         press(&panel, "Back to now");
     }
 
-    // The live view: the first part stands until the translation of both is there.
     let first = (
         "We need one more person.",
         whole("Mình cần thêm một người nữa."),
@@ -739,12 +759,11 @@ fn a_sentence_that_a_pause_cut_joins_without_a_jump() {
 fn a_message_moves_nothing_while_the_user_reads_back() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, _) = panel(profile.path());
-    // Where each text is in the panel.
-    let places = || -> Vec<(String, f64)> {
+    let places_of_captions = || -> Vec<(String, f64)> {
         let mut fields = text_fields(&panel);
-        // The message itself is not in the part with the captions.
         let view = panel.window().contentView().unwrap();
-        fields.retain(|it| stage_of(it) != view);
+        let is_the_message = |it: &NSTextField| stage_of(it) == view;
+        fields.retain(|it| !is_the_message(it));
         let place = |it: &Retained<NSTextField>| {
             let y = it.frame().origin.y + stage_of(it).frame().origin.y;
             (it.stringValue().to_string(), y)
@@ -753,14 +772,14 @@ fn a_message_moves_nothing_while_the_user_reads_back() {
     };
     panel.show(talk(9));
     wheel(&panel, 60, false);
-    let (before, height) = (places(), panel.height());
+    let (before, height) = (places_of_captions(), panel.height());
     let long = "Vietnamese isn’t available. Captions go on in English. ".repeat(2);
     for words in ["Lost.", NO_VIETNAMESE, &long] {
         panel.show(Content {
             captions: talk(9).captions,
             ..message(words, Icon::Warning, Controls::Meeting)
         });
-        let shown = places();
+        let shown = places_of_captions();
         assert!(
             shown.len() > 2 && shown.iter().all(|it| before.contains(it)),
             "{words}"
@@ -769,33 +788,33 @@ fn a_message_moves_nothing_while_the_user_reads_back() {
         picture(&panel, "history-message");
         panel.show(talk(9));
         assert_eq!(
-            (places(), panel.height()),
+            (places_of_captions(), panel.height()),
             (before.clone(), height),
             "{words}"
         );
     }
 
-    // One that is higher than a short history gives all of its room back.
     let short = || sized(TextSize::S, sample_line(0));
     panel.show(message("Saved", Icon::Done, Controls::Outcome));
     panel.show(short());
     wheel(&panel, 60, false);
-    let (before, height) = (places(), panel.height());
+    let (before, height) = (places_of_captions(), panel.height());
+    let higher_than_the_history = long.repeat(3);
     panel.show(Content {
         captions: short().captions,
         style: short().style,
-        ..message(&long.repeat(3), Icon::Warning, Controls::Meeting)
+        ..message(&higher_than_the_history, Icon::Warning, Controls::Meeting)
     });
     assert!(panel.height() > height);
     panel.show(short());
-    assert_eq!((places(), panel.height()), (before, height));
+    assert_eq!((places_of_captions(), panel.height()), (before, height));
 }
 
 fn the_history_works_without_a_pointer_and_ends_when_the_panel_hides() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, commands) = panel(profile.path());
     let window = panel.window();
-    window.setAlphaValue(0.0); // nobody sees this test
+    keep_unseen(window);
     panel.render(Presentation::Visible, talk(30), 1);
     let is_back = || button(&panel, "Back to now").is_none();
     let live = on_screen(&panel);
@@ -821,8 +840,13 @@ fn the_history_works_without_a_pointer_and_ends_when_the_panel_hides() {
 
     for hidden in [Presentation::HiddenByUser, Presentation::HiddenForSharing] {
         press(&panel, "Earlier Sentences");
+        window.setAnimationBehavior(NSWindowAnimationBehavior::UtilityWindow);
         panel.render(hidden, talk(30), 1);
         assert!(is_back());
+        if hidden == Presentation::HiddenForSharing {
+            let fade = window.animationBehavior();
+            assert_eq!(fade, NSWindowAnimationBehavior::None);
+        }
         panel.render(Presentation::Visible, talk(30), 1);
         assert_eq!(
             on_screen(&panel),
@@ -862,23 +886,22 @@ unsafe extern "C" {
     fn CFRelease(object: *mut CGEvent);
 }
 
-/// What macOS sends when the user scrolls by so many points over the panel, or when the movement
-/// goes on by itself after that.
-fn wheel(panel: &LivePanel, points: i32, goes_on: bool) {
+fn wheel(panel: &LivePanel, points: i32, goes_on_by_itself: bool) {
+    const IN_POINTS: u32 = 0;
+    const MOMENTUM_PHASE: u32 = 123;
+    const GOES_ON: i64 = 2;
     let view = panel.window().contentView().unwrap();
-    // The event goes to the view under the pointer first.
     view.layoutSubtreeIfNeeded();
-    let target = view.hitTest(NSPoint::new(120.0, 70.0)).unwrap_or(view);
-    // SAFETY: an event in points, 0, with one wheel, sent and released here. Field 123 says that a
-    // movement goes on, and 2 is the value for that.
+    let under_the_pointer = view.hitTest(NSPoint::new(120.0, 70.0)).unwrap_or(view);
+    // SAFETY: an event with one wheel, sent and released here.
     unsafe {
-        let event = CGEventCreateScrollWheelEvent2(ptr::null(), 0, 1, points, 0, 0);
+        let event = CGEventCreateScrollWheelEvent2(ptr::null(), IN_POINTS, 1, points, 0, 0);
         assert!(!event.is_null());
-        if goes_on {
-            CGEventSetIntegerValueField(event, 123, 2);
+        if goes_on_by_itself {
+            CGEventSetIntegerValueField(event, MOMENTUM_PHASE, GOES_ON);
         }
         let shown: Option<Retained<NSEvent>> = msg_send![NSEvent::class(), eventWithCGEvent: event];
-        target.scrollWheel(&shown.unwrap());
+        under_the_pointer.scrollWheel(&shown.unwrap());
         CFRelease(event);
     }
 }
@@ -890,7 +913,7 @@ fn the_panel_grows_with_the_text_size() {
     for size in SIZES {
         let lines = [("Hello.", whole("Xin chào.")), ("Yes.", whole("Vâng."))];
         let content = sized(size, said(&lines, "And now"));
-        panel.window().setAlphaValue(0.0); // nobody sees this test
+        keep_unseen(panel.window());
         panel.render(Presentation::Visible, content, 1);
         picture(&panel, &format!("size-{size:?}"));
         sizes.push((panel.window().frame().size.width, panel.height()));
@@ -933,14 +956,13 @@ fn the_buttons_for_the_captions_say_what_they_do() {
         StyleChange::Vietnamese,
     ];
     assert_eq!(*commands.borrow(), changes.map(Command::ChangeStyle));
-    // None of them covers another one, also in the narrowest panel.
-    let narrow = CaptionStyle {
+    let narrowest = CaptionStyle {
         size: TextSize::S,
         opacity: Opacity::Percent80,
         vietnamese: false,
     };
     panel.show(Content {
-        style: narrow,
+        style: narrowest,
         microphone: true,
         ..said(&[("Hello.", Vietnamese::None)], "")
     });
@@ -953,17 +975,16 @@ fn the_buttons_for_the_captions_say_what_they_do() {
     assert!(left >= 18.0, "the first one starts at {left}");
     for pair in shown.windows(2) {
         let end = pair[0].frame().origin.x + pair[0].frame().size.width;
-        // AppKit's frame has a margin around what it draws.
-        assert!(end <= pair[1].frame().origin.x + 14.0);
+        let margins_of_appkit = 14.0;
+        assert!(end <= pair[1].frame().origin.x + margins_of_appkit);
     }
     // SAFETY: a plain getter of NSControl.
     let enabled = |view: &NSView| -> bool { unsafe { msg_send![view, isEnabled] } };
     assert!(!enabled(&shown[1]) && enabled(&shown[2]));
 }
 
-/// With "Keyboard navigation" on, buttons can take the focus, and AppKit gives it to the first one
-/// that accepts it when a window appears. No process can turn that on for itself alone, so this test
-/// does both in place of AppKit.
+// Forced by macOS: no process can turn "Keyboard navigation" on for itself alone. This test gives
+// the focus to the first button of a window that appears, as AppKit then does.
 fn only_the_user_focuses_a_button_of_the_panel() {
     static IS_ON: AtomicBool = AtomicBool::new(true);
     type Getter = extern "C-unwind" fn(&NSView, Sel) -> Bool;
@@ -985,7 +1006,7 @@ fn only_the_user_focuses_a_button_of_the_panel() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, _) = panel(profile.path());
     let window = panel.window();
-    window.setAlphaValue(0.0); // nobody sees this test
+    keep_unseen(window);
     let shown = sample_line(0);
     panel.show(shown.clone());
     let hide = children(&window.contentView().unwrap())
@@ -1023,7 +1044,8 @@ fn only_the_user_focuses_a_button_of_the_panel() {
         window.selectNextKeyView(None);
         assert!(panel.has_attention(), "the user reaches the buttons");
         if appearance == 1 {
-            run_loop(0.3); // the buttons fade in
+            let until_the_buttons_have_faded_in = 0.3;
+            run_loop(until_the_buttons_have_faded_in);
             picture(&panel, "buttons");
         }
         panel.render(Presentation::HiddenByUser, shown.clone(), appearance);
@@ -1050,7 +1072,6 @@ fn the_first_click_counts_and_the_text_does_not_stop_a_drag() {
         let button = button.downcast::<NSView>().unwrap();
         assert!(button.acceptsFirstMouse(None));
     }
-    // AppKit starts a drag from any view that allows it.
     assert!(panel.window().isMovableByWindowBackground());
     let mut y = 4.0;
     while y < view.bounds().size.height {
@@ -1076,10 +1097,59 @@ fn a_drag_is_reported_once_when_the_button_is_released() {
         run_loop(0.01);
     }
     assert_eq!(*commands.borrow(), [Command::PanelMoved]);
-    // Without the button it is macOS that moves the panel, and nothing is saved.
     panel.window().setFrameOrigin(NSPoint::new(300.0, 200.0));
     run_loop(0.1);
-    assert_eq!(commands.borrow().len(), 1);
+    assert_eq!(commands.borrow().len(), 1, "macOS moved it, not the user");
+}
+
+fn turnlilt_moves_no_held_panel_and_saves_no_move_of_its_own() {
+    static IS_DOWN: AtomicBool = AtomicBool::new(true);
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, commands) = panel(profile.path());
+    let window = panel.window();
+    keep_unseen(window);
+    panel.use_mouse(|| IS_DOWN.load(Ordering::Relaxed));
+    let moves = || {
+        let is_move = |it: &&Command| **it == Command::PanelMoved;
+        commands.borrow().iter().filter(is_move).count()
+    };
+    let release_and_expect = |expected: usize, reason: &str| {
+        IS_DOWN.store(false, Ordering::Relaxed);
+        for _ in 0..100 {
+            run_loop(0.02);
+            if moves() > 0 {
+                break;
+            }
+        }
+        assert_eq!(moves(), expected, "{reason}");
+    };
+    panel.render(Presentation::Visible, talk(9), 1);
+    let place = window.frame();
+    IS_DOWN.store(false, Ordering::Relaxed);
+    window.setFrameOrigin(NSPoint::new(20.0, 20.0));
+    IS_DOWN.store(true, Ordering::Relaxed);
+    panel.render(Presentation::Visible, talk(9), 1);
+    assert_eq!(window.frame(), place, "Turnlilt puts it back");
+    release_and_expect(0, "the user did not move it");
+
+    IS_DOWN.store(true, Ordering::Relaxed);
+    window.setFrameOrigin(NSPoint::new(60.0, 60.0));
+    let held = window.frame();
+    panel.render(Presentation::Visible, sample_line(0), 1);
+    assert_eq!(window.frame(), held, "the user holds it");
+    release_and_expect(1, "the user moved it");
+}
+
+fn a_panel_that_leaves_keeps_its_last_words() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    keep_unseen(panel.window());
+    panel.render(Presentation::Visible, sample_line(0), 1);
+    let last = on_screen(&panel);
+    assert!(!last.is_empty());
+    panel.render(Presentation::NoMeeting, Content::default(), 2);
+    assert!(!panel.window().isVisible());
+    assert_eq!(on_screen(&panel), last);
 }
 
 fn the_shortcut_only_ever_hides() {
@@ -1096,19 +1166,18 @@ fn the_shortcut_only_ever_hides() {
     assert_eq!(commands.borrow().len(), 3);
 }
 
-/// macOS tells every app in this way that the layout changed. The test has a name of its own, so
-/// that no other app hears of a change that did not happen.
 fn a_new_keyboard_layout_is_heard_in_the_background() {
     let main = MainThreadMarker::new().unwrap();
     let _app = NSApplication::sharedApplication(main);
-    let name = NSString::from_str(&format!("turnlilt-test-{}", std::process::id()));
+    let heard_by_no_other_app = format!("turnlilt-test-{}", std::process::id());
+    let name = NSString::from_str(&heard_by_no_other_app);
     let heard = Rc::new(Cell::new(0));
     let count = Rc::clone(&heard);
     let observation = Observation::of_other_apps(main, &name, move || count.set(count.get() + 1));
     let center = NSDistributedNotificationCenter::defaultCenter();
     // SAFETY: a notification with a name and nothing else.
     let post = || unsafe { center.postNotificationName_object(&name, None) };
-    // AppKit does this when an app that was active goes to the background.
+    // Forced by AppKit: it does this when an app that was active goes to the background.
     center.setSuspended(true);
     post();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1124,7 +1193,6 @@ fn a_new_keyboard_layout_is_heard_in_the_background() {
     assert_eq!(heard.get(), 1, "nothing arrives after the end");
 }
 
-/// The menu bar item, and what it asked for so far.
 fn status_item() -> (StatusItem, Reported) {
     let main = MainThreadMarker::new().unwrap();
     let _app = NSApplication::sharedApplication(main);
@@ -1134,7 +1202,6 @@ fn status_item() -> (StatusItem, Reported) {
     (item, commands)
 }
 
-/// Shows how a meeting ended, or a menu without an ending.
 fn show_ending(item: &StatusItem, revision: u64, outcome: Option<&str>, offers_dismiss: bool) {
     let meeting = Menu {
         outcome: outcome.map(str::to_owned),
@@ -1163,8 +1230,8 @@ fn dismissed(commands: &Reported) -> Vec<Command> {
         .collect()
 }
 
-/// VoiceOver reads the menu like this, and so do apps that search menus. AppKit then acts as if the
-/// menu had opened and closed, although the user sees nothing.
+// Forced by AppKit: when VoiceOver or another app reads the menu, it acts as if the menu had opened
+// and closed, although the user sees nothing.
 fn reading_the_closed_menu_does_nothing() {
     let (item, commands) = status_item();
     show_ending(&item, 9, Some("Saved · under 1 min"), false);
@@ -1179,7 +1246,6 @@ fn reading_the_closed_menu_does_nothing() {
     );
 }
 
-/// What AppKit tells about a menu that the user opens on the screen.
 fn open_menu(item: &StatusItem) {
     let center = NSNotificationCenter::defaultCenter();
     // SAFETY: AppKit posts it on the main thread as here.
@@ -1196,16 +1262,19 @@ fn close_menu(item: &StatusItem) {
     }
 }
 
-/// The visible rows: title, where the row starts, and whether it can be chosen. AppKit gives a row
-/// without a view one fixed height.
-fn menu_rows(item: &StatusItem) -> Vec<(String, f64, bool)> {
+type TitleStartAndEnabled = (String, f64, bool);
+
+fn menu_rows(item: &StatusItem) -> Vec<TitleStartAndEnabled> {
+    let height_without_a_view = 22.0;
     let mut y = 0.0;
     let items = item.menu().itemArray();
     let visible = items.iter().filter(|it| !it.isHidden());
     visible
         .map(|it| {
             let row = (it.title().to_string(), y, it.isEnabled());
-            y += it.view().map_or(22.0, |view| view.frame().size.height);
+            y += it
+                .view()
+                .map_or(height_without_a_view, |view| view.frame().size.height);
             row
         })
         .collect()
@@ -1232,7 +1301,6 @@ fn show_menu(item: &StatusItem, meeting: &Menu, problem: Option<&str>) {
     });
 }
 
-/// No meeting, and what the menu says about the transcript.
 fn idle(speech: Option<&str>) -> Menu {
     Menu {
         offers_start: true,
@@ -1252,8 +1320,70 @@ fn recording() -> Menu {
     }
 }
 
-/// Otherwise a line that comes would put "Quit Turnlilt" under a pointer that is on its way to
-/// "Settings…".
+static CLOSED_BY_TURNLILT: AtomicUsize = AtomicUsize::new(0);
+
+define_class!(
+    // SAFETY: the method takes and returns nothing, as in NSMenu. No ivars and no Drop, so the class
+    // can take the place of NSMenu.
+    #[unsafe(super(NSMenu))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TurnliltCountingMenu"]
+    struct CountingMenu;
+
+    impl CountingMenu {
+        #[unsafe(method(cancelTracking))]
+        fn cancel_tracking(&self) {
+            CLOSED_BY_TURNLILT.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+);
+
+fn a_new_warning_closes_the_menu_before_anyone_starts() {
+    let (item, _) = status_item();
+    let menu: *const NSMenu = item.menu();
+    // SAFETY: the menu is a plain NSMenu, and the subclass has the same size.
+    unsafe { ffi::object_setClass(menu.cast_mut().cast(), CountingMenu::class()) };
+    let closed = || CLOSED_BY_TURNLILT.load(Ordering::Relaxed);
+    let words = "There will be no transcript.";
+    let warning = Menu {
+        speech: Some(Speech {
+            words: words.to_owned(),
+            is_warning: true,
+        }),
+        ..idle(None)
+    };
+    show_menu(&item, &idle(None), None);
+    open_menu(&item);
+    show_menu(&item, &idle(Some("Getting the transcript ready…")), None);
+    assert_eq!(closed(), 0, "no warning");
+    show_menu(&item, &warning, None);
+    assert_eq!(closed(), 1);
+    close_menu(&item);
+
+    show_menu(&item, &warning, None);
+    assert!(menu_rows(&item).iter().any(|(title, ..)| title == words));
+    open_menu(&item);
+    show_menu(&item, &warning, None);
+    assert_eq!(closed(), 1, "the user sees it already");
+    close_menu(&item);
+}
+
+fn the_problem_of_the_meeting_hides_the_one_of_the_app() {
+    let (item, _) = status_item();
+    let of_the_app = |item: &StatusItem| {
+        let rows = menu_rows(item).into_iter();
+        rows.filter(|(title, ..)| title == "Of the app").count()
+    };
+    show_menu(&item, &idle(None), Some("Of the app"));
+    assert_eq!(of_the_app(&item), 1);
+    let meeting = Menu {
+        problem: Some("Of the meeting".to_owned()),
+        ..idle(None)
+    };
+    show_menu(&item, &meeting, Some("Of the app"));
+    assert_eq!(of_the_app(&item), 0);
+}
+
 fn nothing_changes_in_an_open_menu() {
     let (item, commands) = status_item();
     let loading = idle(Some("Getting the transcript ready…"));
@@ -1316,7 +1446,7 @@ fn quit_takes_open_windows_off_the_screen() {
         window.setReleasedWhenClosed(false);
         window
     };
-    window.setAlphaValue(0.0); // nobody sees this test
+    keep_unseen(&window);
     window.orderFrontRegardless();
     assert!(window.isVisible() && app.windows().containsObject(&window));
     let options = LaunchOptions {
@@ -1325,6 +1455,10 @@ fn quit_takes_open_windows_off_the_screen() {
     };
     assert_eq!(Ui::new(options).quit(), QuitResponse::Quit);
     assert!(!window.isVisible());
+}
+
+fn keep_unseen(window: &NSWindow) {
+    window.setAlphaValue(0.0);
 }
 
 fn run_loop(seconds: f64) {
@@ -1347,13 +1481,14 @@ unsafe extern "C" {
     fn ReleaseEvent(event: *mut c_void);
 }
 
-/// What macOS sends for a press of a registered shortcut.
 fn press_hot_key() {
+    const HOT_KEY_PRESSED: u32 = 5;
     let mut event = ptr::null_mut();
-    // SAFETY: kEventHotKeyPressed, created, sent and released here on the main thread.
+    // SAFETY: an event that is created, sent and released here on the main thread.
     unsafe {
         let class = u32::from_be_bytes(*b"keyb");
-        assert_eq!(CreateEvent(ptr::null(), class, 5, 0.0, 0, &mut event), 0);
+        let made = CreateEvent(ptr::null(), class, HOT_KEY_PRESSED, 0.0, 0, &mut event);
+        assert_eq!(made, 0);
         SendEventToEventTarget(event, GetApplicationEventTarget());
         ReleaseEvent(event);
     }

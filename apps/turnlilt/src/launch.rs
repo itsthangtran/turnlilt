@@ -58,10 +58,9 @@ impl LaunchOptions {
                 real_inputs = true;
             } else if argument.to_string_lossy().starts_with("--") {
                 return Err("unknown option".into());
-            } // macOS adds arguments of its own, such as -AppleInterfaceStyle.
+            }
         }
-        // Most Mac volumes ignore case. Refusing a name that differs only by case is safe on the
-        // others.
+        // Forced by macOS: most volumes ignore the case of a name.
         if sample_meeting
             && profile
                 .as_ref()
@@ -74,7 +73,6 @@ impl LaunchOptions {
             (true, false) => Sound::MadeUp,
             (false, true) => Sound::Real,
             (false, false) if profile.is_some() => Sound::None,
-            // The user opened the app.
             (false, false) => Sound::Real,
         };
         Ok(Self {
@@ -93,25 +91,27 @@ impl LaunchOptions {
     }
 }
 
-/// Removes the folder again if it turns out to be the user's own.
 fn prepare_sample(profile: &Path, own: &Path) -> Result<(), String> {
     let is_new = !profile.exists();
     fs::create_dir_all(profile).map_err(|_| "the --profile directory could not be created")?;
     let same = |file: &str| {
-        let theirs = identity(&own.join(file));
-        theirs.is_some() && theirs == identity(&profile.join(file))
+        let theirs = volume_and_file_number(&own.join(file));
+        theirs.is_some() && theirs == volume_and_file_number(&profile.join(file))
     };
     if same("") || same(turnlilt_core::DATABASE_FILE) {
         if is_new {
-            let _ = fs::remove_dir(profile); // empty, or it is not ours to remove
+            remove_if_empty(profile);
         }
         return Err(NOT_SEPARATE.into());
     }
     Ok(())
 }
 
-/// The volume and file number, after symbolic links.
-fn identity(path: &Path) -> Option<(u64, u64)> {
+fn remove_if_empty(folder: &Path) {
+    let _ = fs::remove_dir(folder);
+}
+
+fn volume_and_file_number(path: &Path) -> Option<(u64, u64)> {
     fs::metadata(path).ok().map(|file| (file.dev(), file.ino()))
 }
 
@@ -180,13 +180,15 @@ mod tests {
         assert!(prepare_sample(&link, &own).is_err());
         assert!(own.exists());
 
-        // A separate folder whose store is the user's own file.
         let store = turnlilt_core::DATABASE_FILE;
-        let other = folder.path().join("other");
+        let with_the_users_store = folder.path().join("other");
         fs::write(own.join(store), "x").unwrap();
-        fs::create_dir(&other).unwrap();
-        fs::hard_link(own.join(store), other.join(store)).unwrap();
-        assert!(prepare_sample(&other, &own).is_err());
+        fs::create_dir(&with_the_users_store).unwrap();
+        fs::hard_link(own.join(store), with_the_users_store.join(store)).unwrap();
+        assert!(prepare_sample(&with_the_users_store, &own).is_err());
+
+        remove_if_empty(&own);
+        assert!(own.join(store).exists(), "a folder with a file stays");
 
         let separate = folder.path().join("separate");
         prepare_sample(&separate, &own).unwrap();

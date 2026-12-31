@@ -61,24 +61,18 @@ pub struct Ui {
     pub next_focus: Option<(WindowId, String)>,
     /// The question before something is deleted.
     pub deleting: Option<Deleting>,
-    /// The meeting that runs, and whether its audio is kept. A later change of the setting does not
-    /// count for it.
     keeps: (Generation, bool),
     /// The question about sharing that is on the screen.
     pub warning: Option<sharing_warning::Open>,
     pub(crate) problems: Problems,
-    /// Set once Quit was chosen. Nothing new is accepted from then on.
     quitting: bool,
     subscription: Option<Subscription>,
     pub(crate) saver: Option<Saver>,
-    /// Lists, opens and finds notes, so that no save waits for a search.
     pub(crate) reader: Option<Saver>,
-    /// The Vietnamese that the core stored last.
     translations: u64,
     opening: Option<Worker>,
     pub captioner: Captioner,
     countdown: Countdown,
-    /// The page of System Settings that macOS did not open.
     refused: Option<Fix>,
     /// The question whether to leave a meeting.
     pub leaving: Option<Leaving>,
@@ -91,30 +85,25 @@ pub struct Ui {
     pub keyboard_navigation: fn() -> bool,
     /// Returns whether macOS opened the page. Tests answer for macOS.
     pub open_settings_page: fn(Fix) -> bool,
-    /// Absent in tests, which have no menu bar and open no panel.
     native: Option<Native>,
 }
+
+const TITLE_WITHOUT_A_CALENDAR: &str = "Meeting";
 
 struct Native {
     app: AppHandle<Ui>,
     main: MainThreadMarker,
     status: StatusItem,
-    /// Exists once the profile is open.
     panel: Option<LivePanel>,
     shortcut: HideShortcut,
-    /// Ends the time that a saved meeting shows.
-    timer: Option<Timer>,
-    /// Changes or clears the caption.
-    captions: Option<Timer>,
-    /// Renders when a line of the menu or the panel changes although the state does not.
-    line: Option<Timer>,
-    /// Opens the menu again.
-    menu_opens: Option<Timer>,
+    countdown_timer: Option<Timer>,
+    caption_timer: Option<Timer>,
+    line_timer: Option<Timer>,
+    menu_timer: Option<Timer>,
     _keyboard: Observation,
     _sleep: Option<[Observation; 2]>,
 }
 
-/// Only the first one present is shown.
 #[derive(Debug, Default)]
 pub(crate) struct Problems {
     pub profile: Option<&'static str>,
@@ -201,9 +190,10 @@ pub fn run(options: LaunchOptions) {
     let app = App::new(spec)
         .accessory()
         .windowless()
-        // For Command-W and the editing keys. macOS shows the menus only while a window is active.
+        // Forced by macOS: Command-W and the editing keys need a menu that has them.
         .standard_menus()
-        .args([]); // Rune has flags of its own. The command line is Turnlilt's.
+        // Forced by Rune: it reads flags of its own, and the command line is Turnlilt's.
+        .args([]);
     let app = quits(app);
     let handle = app.handle();
     let app = app.init({
@@ -212,22 +202,21 @@ pub fn run(options: LaunchOptions) {
             let mut ui = Ui::new(options);
             ui.native = Some(Native::new(handle.clone()));
             ui.app = Some(handle.clone());
-            ui.open(handle);
+            ui.open_in_background(handle);
             ui
         }
     });
     app.run();
 }
 
-/// Command-Q, the menu, the Dock and logout ask first. Rune can also end the app without asking.
 pub(crate) fn quits(app: App<Ui>) -> App<Ui> {
     app.on_quit_request(|ui, _| ui.quit()).on_quit(|ui, _| {
         ui.quit();
     })
 }
 
-/// Sends a command to the state. AppKit calls back on the main thread, where the state may be in
-/// use, so the command runs in the next turn of the event loop.
+// Forced by AppKit: it calls back while the state may be in use, so a command waits for the next
+// turn of the event loop.
 fn sender(app: &AppHandle<Ui>) -> impl Fn(Command) + Clone + 'static {
     let app = app.clone();
     move |command| app.update(move |ui, tx| ui.run(command, tx))
@@ -248,10 +237,10 @@ impl Native {
             status: StatusItem::new(main, run),
             panel: None,
             shortcut: hide_shortcut(main, hide),
-            timer: None,
-            captions: None,
-            line: None,
-            menu_opens: None,
+            countdown_timer: None,
+            caption_timer: None,
+            line_timer: None,
+            menu_timer: None,
             _sleep: None,
             _keyboard: platform::observe_keyboard(main, move || keyboard(Command::KeyboardChanged)),
             app,
@@ -314,8 +303,7 @@ impl Ui {
         self.problems.first()
     }
 
-    /// Opens the profile off the main thread, because it can wait for the disk.
-    fn open(&mut self, app: AppHandle<Self>) {
+    fn open_in_background(&mut self, app: AppHandle<Self>) {
         let options = self.options.clone();
         let outages = self.sample.outages.clone();
         let opening = Worker::spawn("turnlilt-open", move || {
@@ -328,7 +316,6 @@ impl Ui {
         }
     }
 
-    /// Whether the running meeting keeps its audio.
     pub(crate) const fn keeps_audio(&self) -> bool {
         self.keeps.1
     }
@@ -348,35 +335,36 @@ impl Ui {
         };
         (self.saver, self.reader) = (Some(saver), Some(reader));
         self.captioner = Captioner::new(core.translator());
-        if let Some(app) = self.app.clone() {
-            // Subscribed first, so that no change is missed.
-            self.subscription = Some(core.on_change(move || app.update(Self::refresh)));
-        }
         if let Some(native) = &mut self.native {
             let run = Rc::new(sender(&native.app));
             native.panel = Some(LivePanel::new(native.main, core.share(), run));
             if self.options.is_sample() {
                 native.status.add_sample();
             }
-            // Straight to the core, because the Mac sleeps when these have returned.
             let (sleeps, wakes) = (core.share(), core.share());
             let observations =
                 platform::observe_sleep(move || sleeps.sleeping(), move || wakes.woke());
             native._sleep = Some(observations);
         }
-        self.core = Some(core);
-        self.refresh(tx);
+        self.subscribe_then_show(core, tx);
         self.read_note(None);
-        // A launch that cannot record needs no captions either.
-        if self.options.sound == Sound::Real
-            && let Some(state) = &self.state
-        {
+        let can_record = self.options.sound == Sound::Real;
+        if can_record && let Some(state) = &self.state {
             let app = self.app.clone();
-            self.captioner.warm_up(state, || Self::translations(app));
+            self.captioner
+                .warm_up(state, || Self::translations_to_main_thread(app));
         }
         if self.options.is_sample() {
             self.run(Command::Start, tx);
         }
+    }
+
+    fn subscribe_then_show(&mut self, core: OpenCore, tx: &mut Tx) {
+        if let Some(app) = self.app.clone() {
+            self.subscription = Some(core.on_change(move || app.update(Self::refresh)));
+        }
+        self.core = Some(core);
+        self.refresh(tx);
     }
 
     fn fail(&mut self, problem: &'static str) {
@@ -395,7 +383,7 @@ impl Ui {
         }
         let ended = self.note.follow(&state);
         let app = self.app.clone();
-        let sink = || Self::translations(app);
+        let sink = || Self::translations_to_main_thread(app);
         self.captioner.follow(&state, sink, Instant::now());
         self.keep_translations();
         self.state = Some(state);
@@ -410,8 +398,7 @@ impl Ui {
         self.render();
     }
 
-    /// Brings what the translator says to the main thread.
-    fn translations(app: Option<AppHandle<Self>>) -> TranslateSink {
+    fn translations_to_main_thread(app: Option<AppHandle<Self>>) -> TranslateSink {
         Box::new(move |event| {
             if let Some(app) = &app {
                 app.update(move |ui, _| ui.translated(event));
@@ -419,7 +406,6 @@ impl Ui {
         })
     }
 
-    /// Gives what became whole on the screen to the note.
     fn keep_translations(&mut self) {
         let whole = self.captioner.take_whole();
         if let Some(core) = &self.core {
@@ -427,7 +413,6 @@ impl Ui {
         }
     }
 
-    /// The words of the meeting that just ended are stored now, also the last ones.
     fn finish_translations(&mut self, note: &Result<Option<Note>, CoreError>) {
         let state = self.state.clone();
         let outcome = state
@@ -487,7 +472,7 @@ impl Ui {
         if let (Some(view), Some(state)) = (&native.panel, &self.state) {
             let now = Instant::now();
             let (captions, due) = self.captioner.view(presentation, now);
-            native.captions = due.map(|due| {
+            native.caption_timer = due.map(|due| {
                 let run = sender(&native.app);
                 let left = due.saturating_duration_since(now);
                 Timer::after(native.main, left, move || run(Command::CaptionsDue))
@@ -515,8 +500,6 @@ impl Ui {
         self.wait_for_line();
     }
 
-    /// The menu says how many minutes a meeting records, also while nobody speaks. The core publishes
-    /// silence at once, and it is worth a word only when it lasts.
     fn wait_for_line(&mut self) {
         let left = self.state.as_ref().and_then(|state| {
             let now = SystemTime::now();
@@ -525,15 +508,13 @@ impl Ui {
             minute.into_iter().chain(silence).min()
         });
         if let Some(native) = &mut self.native {
-            native.line = left.map(|left| {
+            native.line_timer = left.map(|left| {
                 let run = sender(&native.app);
                 Timer::after(native.main, left, move || run(Command::LineDue))
             });
         }
     }
 
-    /// Counts the time in which the panel says that a meeting was saved and the user does nothing
-    /// with it. The menu says it instead while the panel is hidden.
     fn count_down(&mut self) {
         let Some(native) = &mut self.native else {
             return;
@@ -549,13 +530,12 @@ impl Ui {
         let paused = busy || self.panel.presentation != Presentation::Visible;
         let saved = saved.map(|meeting| meeting.revision);
         let left = self.countdown.update(saved, paused, Instant::now());
-        native.timer = left.map(|left| {
+        native.countdown_timer = left.map(|left| {
             let run = sender(&native.app);
             Timer::after(native.main, left, move || run(Command::CountdownOver))
         });
     }
 
-    /// Asks the core for something and shows what became of it.
     fn meeting(&mut self, tx: &mut Tx, ask: impl FnOnce(&Core)) {
         if let Some(core) = &self.core {
             ask(core);
@@ -583,7 +563,6 @@ impl Ui {
         self.meeting(tx, |core| core.switch_meeting(from, to));
     }
 
-    /// Start comes back, so that the user can try again after changing the setting.
     fn open_fix(&mut self, tx: &mut Tx) {
         let Some(state) = self.state.clone() else {
             return;
@@ -598,7 +577,7 @@ impl Ui {
         self.refused = Some(page);
         self.render();
         if let Some(native) = &mut self.native {
-            native.menu_opens = Some(native.status.open_again());
+            native.menu_timer = Some(native.status.open_again());
         }
     }
 
@@ -623,14 +602,14 @@ impl Ui {
                     self.register_shortcut();
                 }
                 if let Some(core) = &self.core {
-                    core.meeting_offered(); // the menu has Start
+                    core.meeting_offered();
                 }
             }
             Command::MenuCloses => {
                 if let Some(core) = &self.core {
                     core.offer_ended();
                 }
-                self.render(); // the menu stood still while it was open
+                self.render();
             }
             Command::KeyboardChanged => {
                 if let Some(native) = &mut self.native {
@@ -643,7 +622,7 @@ impl Ui {
                 let setup = match self.options.sound {
                     Sound::MadeUp => sample::setup(),
                     Sound::Real => MeetingSetup {
-                        title: "Meeting".into(), // no calendar knows a better one yet
+                        title: TITLE_WITHOUT_A_CALENDAR.into(),
                         inputs: Inputs::Both,
                     },
                     Sound::None => {
@@ -740,7 +719,6 @@ impl Ui {
         }
     }
 
-    /// Reads the notes in the window again once more Vietnamese is stored.
     fn follow_translations(&mut self, tx: &mut Tx) {
         let stored = self.state.as_ref().map_or(0, |it| it.translations_revision);
         if std::mem::replace(&mut self.translations, stored) == stored {
@@ -752,7 +730,6 @@ impl Ui {
         self.read_chosen(tx);
     }
 
-    /// Reads this note for the note window, or the newest one.
     pub(crate) fn read_note(&self, note: Option<NoteId>) {
         let (Some(reader), Some(app)) = (&self.reader, self.app.clone()) else {
             return;
@@ -768,7 +745,7 @@ impl Ui {
             app.update(move |ui, _| {
                 ui.finish_translations(&note);
                 ui.note.opened(note);
-                ui.render(); // the menu has Open Note
+                ui.render();
             });
         });
     }
@@ -814,11 +791,9 @@ impl Ui {
     /// nothing the second time.
     pub fn quit(&mut self) -> QuitResponse {
         self.quitting = true;
-        // The sign in the menu bar stays until every input has closed.
-        let _status = self.native.take().map(|native| native.status);
+        let _sign_until_the_inputs_close = self.native.take().map(|native| native.status);
         platform::take_windows_off();
         self.app = None;
-        // First, so that a save that hangs keeps no input open.
         if let Some(core) = &self.core {
             core.quit();
         }

@@ -16,10 +16,8 @@ use crate::testing::{
 
 const TALL: (f32, f32) = (SIZE.0, 520.0);
 
-/// Settings in the app on a real core. The saver waits for the test, so that a test sees the time
-/// in between.
 struct Live {
-    /// Dropped first, because the window then waits for the saver.
+    // Forced by Rust: fields drop in this order, and the window waits for the saver.
     go_on: Option<Sender<()>>,
     window: Runtime<Ui>,
     core: Arc<Core>,
@@ -67,7 +65,6 @@ impl Live {
         ui.saving_shortcut || ui.settings.saving_keep_audio || ui.settings.saving_captions.is_some()
     }
 
-    /// Lets the saver work and waits for its answer.
     fn answer(&mut self) {
         assert!(self.saving());
         self.go_on = None;
@@ -302,8 +299,6 @@ fn the_controls_wait_for_the_profile() {
     assert!(controls.iter().all(|it| it.disabled));
 }
 
-/// Every state in which Settings can be, by name.
-/// A name and the state.
 type Case = (&'static str, fn() -> Ui);
 
 const STATES: [Case; 6] = [

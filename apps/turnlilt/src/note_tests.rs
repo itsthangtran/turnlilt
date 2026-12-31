@@ -24,7 +24,6 @@ fn of(transcript: &TranscriptView, ended: bool) -> Vec<Row> {
     }])
 }
 
-/// The rows in words, one per line.
 fn read(rows: &[Row]) -> Vec<String> {
     let line = |row: &Row| match &row.content {
         Content::Speaker { source, at } => format!("{} {}", clock(*at), speaker(*source)),
@@ -71,7 +70,6 @@ fn the_two_sources_are_told_apart_and_follow_the_time() {
     assert_eq!(ended.last().unwrap(), "Unconfirmed: And");
 }
 
-/// The segments are cut after each sentence, but the speaker did not stop.
 #[test]
 fn sentences_without_a_pause_are_one_passage() {
     let after = |id, source, at, words| {
@@ -97,9 +95,9 @@ fn sentences_without_a_pause_are_one_passage() {
     let settled = of(&view(2, segments.clone(), Vec::new()), false);
     assert_eq!(read(&settled)[1], "Settled: One. Two. And three.");
     assert_eq!(open[1].key, settled[1].key);
-    // After 15 seconds a new row begins, and after a pause too.
-    segments.push(after(5, OTHERS, 15, "Four."));
-    segments.push(after(6, OTHERS, 21, "Five."));
+    let after_the_longest_passage = after(5, OTHERS, 15, "Four.");
+    let after_a_pause = after(6, OTHERS, 21, "Five.");
+    segments.extend([after_the_longest_passage, after_a_pause]);
     let rows = read(&of(&view(3, segments, Vec::new()), true));
     assert_eq!(
         rows[4..],
@@ -107,13 +105,13 @@ fn sentences_without_a_pause_are_one_passage() {
     );
 }
 
-/// Lost audio has no frames, so the segments around it touch.
 #[test]
 fn words_after_a_loss_stand_below_it() {
     for reason in [GapReason::AudioLost, GapReason::InputLost] {
         let before = said(1, MIC, 0, "Before the loss");
+        let lost_audio_has_no_frames = before.end_frame;
         let after = Segment {
-            start_frame: before.end_frame,
+            start_frame: lost_audio_has_no_frames,
             ..said(2, MIC, 5, "after the loss.")
         };
         let gaps = vec![gap(MIC, 3, Some(5), reason)];
@@ -162,7 +160,6 @@ fn gaps_stand_where_words_are_missing_and_the_speaker_is_named_again() {
     assert_eq!(read(&of(&transcript, true)), expected);
 }
 
-/// A loss of audio, in milliseconds.
 fn lost(source: Source, at: i64, length: i64) -> Gap {
     Gap {
         start_ns: at * 1_000_000,
@@ -171,7 +168,6 @@ fn lost(source: Source, at: i64, length: i64) -> Gap {
     }
 }
 
-/// Everything that got no line, in milliseconds.
 fn rest_of(unmarked: &Unmarked) -> i64 {
     let all = unmarked.audio.iter().chain(&unmarked.words);
     all.sum::<Duration>().as_millis() as i64
@@ -308,9 +304,9 @@ fn a_steady_loss_that_never_gets_a_line_becomes_a_warning() {
             (total, warns),
             "{name}"
         );
-        // The warning does not wait for the end of the meeting, or for words.
-        let said = !of(&view(1, Vec::new(), gaps), false).is_empty();
-        assert_eq!(said, warns, "{name}");
+        let (no_words, ended) = (Vec::new(), false);
+        let warns_already = !of(&view(1, no_words, gaps), ended).is_empty();
+        assert_eq!(warns_already, warns, "{name}");
     }
 }
 
@@ -325,7 +321,6 @@ fn an_input_that_returns_says_when_and_one_that_does_not_never_claims_it() {
     assert_eq!(words(Some(600)), returned);
 }
 
-/// The panel and the header of the note count in the store, this line counts by itself.
 #[test]
 fn a_short_loss_has_the_same_length_everywhere() {
     let mut gaps: Vec<_> = (0..95).map(|it| lost(MIC, 5000 + it * 1000, 20)).collect();
@@ -663,8 +658,6 @@ fn an_outcome_names_the_state_only_when_nothing_is_missing() {
     }
 }
 
-// Vietnamese
-
 fn place(segment: u64, range: std::ops::Range<usize>) -> Place {
     Place {
         segment: SegmentId(segment),
@@ -682,11 +675,11 @@ fn sentence(at: i64, places: Vec<Place>, english: &str, vietnamese: Option<&str>
     }
 }
 
-/// Four sentences of the call. The third one goes on in the next segment.
 fn translated() -> (TranscriptView, Vec<Sentence>) {
     let words = "Good morning. Shall we start? We ship it";
     let mut next = said(2, OTHERS, 7, "on Monday. Then we rest.");
-    next.start_frame = 7 * 48_000; // it follows at once
+    let end_of_the_first = 7 * 48_000;
+    next.start_frame = end_of_the_first;
     let transcript = view(1, vec![said(1, OTHERS, 4, words), next], Vec::new());
     let sentences = vec![
         sentence(4, vec![place(1, 0..13)], "Good morning.", None),
@@ -742,7 +735,6 @@ fn a_note_without_vietnamese_reads_as_it_did_before() {
         sentences,
     };
     let words = |rows: Vec<Row>| read(&rows);
-    // Joined by the core, the sentence is still cut only where the store cut it.
     sentences[2] = sentence(4, vec![place(1, 30..40)], "We ship it", None);
     sentences.insert(3, sentence(7, vec![place(2, 0..10)], "on Monday.", None));
     assert_eq!(words(rows(&[part(&sentences)])), words(rows(&[part(&[])])));
@@ -774,8 +766,8 @@ fn the_list_calls_near_days_by_their_name() {
         assert_eq!(UTC.near_date(START - ago * DAY, START), expected);
     }
     assert_eq!(UTC.near_date(START, START + 100 * DAY), "14 Dec 2026");
-    // Just after midnight, a meeting of an hour ago was yesterday.
     let midnight = START + 14 * 3_600_000;
-    assert_eq!(UTC.near_date(midnight - 1, midnight), "Mon");
+    let just_before = midnight - 1;
+    assert_eq!(UTC.near_date(just_before, midnight), "Mon");
     assert_eq!(UTC.until_midnight(START), 14 * 3_600_000);
 }

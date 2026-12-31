@@ -47,7 +47,6 @@ fn folder(id: FolderId, name: &str) -> Folder {
     }
 }
 
-/// The Library of the design's Home, with a meeting that records.
 fn library() -> Ui {
     let mut ui = ui(Path::new("none"));
     ui.note.offset = Some(0);
@@ -209,6 +208,34 @@ fn every_page_says_what_is_there_in_every_look() {
 }
 
 #[test]
+fn the_page_says_that_it_is_empty_only_after_the_first_answer() {
+    for is_read in [false, true] {
+        let mut ui = ui(Path::new("none"));
+        ui.library.is_read = is_read;
+        let says_empty = words(&shown(ui, LIGHT))
+            .iter()
+            .any(|it| it == "Your meeting notes appear here.");
+        assert_eq!(says_empty, is_read);
+    }
+}
+
+#[test]
+fn tab_passes_the_list_with_one_press() {
+    let mut window = shown(library(), LIGHT);
+    let row = |number: u8| format!("note-{}", hex(&[number; 16]));
+    let first = row(5);
+    window.update(|_, tx| tx.focus(first.clone(), true));
+    settle(&mut window);
+    window.key(KeyEvent::from(Key::Down));
+    settle(&mut window);
+    assert_eq!(focused(&window), Some(row(4)));
+    window.key(KeyEvent::from(Key::Tab));
+    settle(&mut window);
+    let after = focused(&window).unwrap_or_default();
+    assert!(!after.starts_with("note-"), "{after}");
+}
+
+#[test]
 fn a_folder_and_the_rest_hold_every_meeting_once() {
     let listed = |place| at_place(place).library.shown;
     assert_eq!(listed(Place::Home), [0, 1, 2, 3, 4]);
@@ -298,7 +325,6 @@ fn escape_clears_the_search_and_stays_in_its_field() {
     assert_eq!(focused(&window).as_deref(), Some("search"));
 }
 
-/// The Library of a real core that has one meeting with this title.
 fn real_library(profile: &Path, title: &str) -> Runtime<Ui> {
     let mut ui = ui(profile);
     let core = recording_core(profile);

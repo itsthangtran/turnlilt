@@ -1,6 +1,4 @@
-//! Describes the connected displays for the core. Uses public CoreGraphics and AppKit calls and
-//! no camera.
-#![allow(unsafe_code)] // CoreGraphics functions, declared below from Apple's headers
+#![allow(unsafe_code)]
 
 use std::ptr;
 
@@ -54,8 +52,8 @@ pub fn current(main: MainThreadMarker) -> Vec<Display> {
             let source = CGDisplayMirrorsDisplay(id);
             let screen = screens.iter().find(|(screen, _)| *screen == id);
             Display {
-                id: stable_id(id),
-                // A mirrored display has no screen of its own.
+                id: id_across_connections(id),
+                // Forced by AppKit: a mirrored display has no screen of its own.
                 visible: screen.map_or_else(
                     || {
                         let bounds = CGDisplayBounds(id);
@@ -72,8 +70,7 @@ pub fn current(main: MainThreadMarker) -> Vec<Display> {
                     .iter()
                     .position(|&other| source != 0 && other == source)
                     .and_then(|index| index.try_into().ok()),
-                // The camera of a Mac with a built-in display sits in that display. An external
-                // camera cannot be matched to a display without opening it.
+                // Forced by macOS: an external camera has to be opened to find its display.
                 has_camera: CGDisplayIsBuiltin(id) != 0,
                 is_current: Some(id) == current,
             }
@@ -89,8 +86,7 @@ fn id_of(screen: &NSScreen) -> Option<DisplayId> {
     Some(unsafe { msg_send![&*number, unsignedIntValue] })
 }
 
-/// Stays the same when the display is connected again.
-fn stable_id(id: DisplayId) -> String {
+fn id_across_connections(id: DisplayId) -> String {
     let uuid = CGDisplayCreateUUIDFromDisplayID(id);
     if uuid.is_null() {
         return format!(
@@ -140,15 +136,14 @@ mod tests {
 
     #[test]
     fn a_position_survives_the_way_to_appkit_and_back() {
-        // A display above the first one has negative heights in the core.
-        let rect = Rect {
+        let above_the_first_display = Rect {
             x: 100.0,
             y: -300.0,
             width: 440.0,
             height: 215.0,
         };
-        let frame = unflip(rect, 900.0);
+        let frame = unflip(above_the_first_display, 900.0);
         assert_eq!(frame.origin.y, 985.0);
-        assert_eq!(flip(frame, 900.0), rect);
+        assert_eq!(flip(frame, 900.0), above_the_first_display);
     }
 }

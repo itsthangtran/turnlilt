@@ -5,12 +5,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// A disk that needs longer hangs.
-const LONGEST_WAIT: Duration = Duration::from_secs(5);
+const LONGEST_DISK_WAIT: Duration = Duration::from_secs(5);
 
 pub struct Worker {
     thread: JoinHandle<()>,
-    /// Closes when the work is over, however it ended.
     ended: Receiver<()>,
 }
 
@@ -26,7 +24,7 @@ impl Worker {
 
     /// Leaves the thread behind if it hangs.
     pub fn finish(self) {
-        if self.ended.recv_timeout(LONGEST_WAIT) == Err(RecvTimeoutError::Disconnected) {
+        if self.ended.recv_timeout(LONGEST_DISK_WAIT) == Err(RecvTimeoutError::Disconnected) {
             let _ = self.thread.join();
         }
     }

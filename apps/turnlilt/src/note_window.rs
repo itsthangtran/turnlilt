@@ -56,15 +56,12 @@ use turnlilt_core::{CoreError, State, UserText};
 
 pub const SIZE: (f32, f32) = (1200.0, 820.0);
 pub const MIN_SIZE: (f32, f32) = (480.0, 400.0);
-/// Times stand here, left of the words.
-const TIMES: f32 = 52.0;
-/// Where the words begin.
-const INDENT: f32 = TIMES + 8.0;
+const TIMES_WIDTH: f32 = 52.0;
+const INDENT: f32 = TIMES_WIDTH + 8.0;
 const COLUMN: f32 = 620.0;
 const EDGE: f32 = 24.0;
 const LINE: f32 = 56.0;
-/// The width of the bar beside the marked line, and of the space after it.
-const BAR: f32 = 3.0;
+const MARK_WIDTH: f32 = 3.0;
 
 /// The line at which a note opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,20 +70,16 @@ pub struct Goal {
     pub place: Place,
 }
 
-/// What the window shows of one note, the newest one like any other.
 #[derive(Clone, Default)]
 struct Page {
-    /// `None` until it is read, and while the meeting is on.
     stored: Option<NoteSummary>,
     unreadable: bool,
     rows: Vec<Row>,
     goal: Option<Goal>,
-    /// The key of the row with the goal. It is marked.
     target: Option<String>,
 }
 
 impl Page {
-    /// What was read before stays when the note cannot be read again.
     fn open(&mut self, note: Result<Note, CoreError>) {
         match note {
             Ok(note) => {
@@ -115,22 +108,14 @@ impl Page {
 /// chose.
 #[derive(Default)]
 pub struct NotePane {
-    /// From the Library.
     chosen: Option<(NoteId, Page)>,
-    /// The live or the newest note.
     newest: Page,
-    /// Counts what was chosen, so that the window goes to its line each time.
     jumps: u64,
-    /// The newest state of the core.
     state: Option<Arc<State>>,
     live: Option<Live>,
-    /// How the meeting ended whose live words are shown. Dismissing the outcome keeps them.
     ended: Option<Outcome>,
-    /// The store has not finished the note of that meeting.
     unfinished: bool,
-    /// The title of the meeting that was on when the core broke.
     broken: Option<String>,
-    /// Seconds east of UTC, for tests. `None` follows macOS.
     pub(crate) offset: Option<i32>,
 }
 
@@ -157,7 +142,6 @@ impl NotePane {
             note::settle(&mut self.newest.rows);
         }
         let shown = self.live.as_ref().map(|live| live.generation);
-        // A meeting that never records leaves the note that was there.
         self.state = Some(Arc::clone(state));
         if self.records() && shown != Some(new.generation) {
             self.clear();
@@ -183,7 +167,6 @@ impl NotePane {
         self.state.as_ref().map(|state| &state.meeting)
     }
 
-    /// A meeting that is stopped before it records never gets a start.
     fn started(&self) -> Option<SystemTime> {
         self.meeting()?.meeting.as_ref()?.started_at
     }
@@ -192,7 +175,6 @@ impl NotePane {
         self.started().is_some()
     }
 
-    /// The words of an earlier meeting do not stand under the title of the one that starts.
     fn starts(&self) -> bool {
         self.meeting().is_some_and(|it| it.phase != Phase::Idle) && self.started().is_none()
     }
@@ -216,7 +198,6 @@ impl NotePane {
         }
     }
 
-    /// Shows a saved note, also right after its meeting ended.
     fn open(&mut self, stored: Note) {
         self.clear();
         self.newest.open(Ok(stored));
@@ -295,8 +276,6 @@ impl NotePane {
         }
     }
 
-    /// Shows the newest words of the meeting that is on. A view that is older than the one shown
-    /// changes nothing.
     fn hear(&mut self, transcript: &TranscriptView) {
         let meeting = self.meeting();
         let started =
@@ -335,7 +314,6 @@ impl NotePane {
         self.records() || self.live.is_some() || newest.stored.is_some() || newest.unreadable
     }
 
-    /// `keeps_audio` tells whether the running meeting keeps its audio.
     fn header(&self, keeps_audio: bool, clock: &Clock, now: SystemTime) -> Option<Header> {
         if let Some((_, page)) = &self.chosen {
             let stored = page.stored.as_ref()?;
@@ -374,7 +352,6 @@ impl NotePane {
     }
 }
 
-/// The rows of every recording of a stored note.
 fn stored_rows(note: &Note) -> Vec<Row> {
     let sessions = note.summary.sessions.iter();
     let words = note.transcripts.iter().zip(&note.sentences);
@@ -397,16 +374,15 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let now_ms = epoch_ms(now);
     let pane = &ui.note;
     if let Some(started) = pane.started() {
-        // The line says whole minutes, so it changes once a minute.
         let passed = now_ms - epoch_ms(started);
-        cx.wake_at_unix(now_ms + 60_000 - passed.rem_euclid(60_000));
+        let next_whole_minute = now_ms + 60_000 - passed.rem_euclid(60_000);
+        cx.wake_at_unix(next_whole_minute);
     }
     let silence = pane.meeting().and_then(|it| until_silence(it, now));
     if let Some(left) = silence {
         cx.wake_at_unix(now_ms + left.as_millis() as i64 + 1);
     }
     let room = cx.window_width() - if ui.note_sidebar { sidebar::WIDTH } else { 0.0 };
-    // The words are in the middle of a wide window, with the times left of them.
     let margin = (room - 2.0 * EDGE - INDENT - COLUMN).clamp(0.0, INDENT);
     let page = page(ui, &clock, now, margin, colors);
     focus_first(row(), "transcript")
@@ -432,7 +408,7 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
     let empty = match (&header, is_chosen, pane.page().unreadable) {
         (Some(header), ..) => header.empty.clone(),
         (None, true, true) => "This note couldn’t be opened.".to_owned(),
-        (None, true, false) => String::new(), // it is being read
+        (None, true, false) => String::new(),
         (None, false, true) => "The newest note couldn’t be opened.".to_owned(),
         (None, false, false) => "Your meeting notes appear here.".to_owned(),
     };
@@ -448,14 +424,14 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
         .min_w(0.0)
         .h_full()
         .child(band(ui, &colors))
-        .children(header.map(|header| centered(top(ui, &header, &colors), margin).pb(8.0)))
+        .children(
+            header.map(|header| aligned_with_words(top(ui, &header, &colors), margin).pb(8.0)),
+        )
         .children(
             said.into_iter()
                 .flatten()
-                .map(|it| centered(it, margin).pb(8.0)),
+                .map(|it| aligned_with_words(it, margin).pb(8.0)),
         );
-    // The part for reading takes the first focus, also while it is empty. Then no key can stop the
-    // meeting before the user has moved to that button.
     let reading = col()
         .key("transcript")
         .role("region")
@@ -475,9 +451,7 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
             ),
         );
     }
-    // The live note keeps its place when it ends.
     let key = pane.chosen().map(|id| format!("rows-{}", hex(&id.0)));
-    // It appears anew for each choice, also when the note was open before.
     let jump = el().key(format!("jump-{}", pane.jumps)).on_mount(jump);
     let clock = *clock;
     page.children(is_chosen.then_some(jump)).child(
@@ -487,7 +461,6 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
                 stick_bottom: !is_chosen && pane.newest.stored.is_none(),
             })
             .scroll_anchor()
-            // An animation above the reader would move the text.
             .instant_changes()
             .child(
                 col()
@@ -498,7 +471,7 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
                     .pr(EDGE + margin)
                     .pt(4.0)
                     .pb(120.0)
-                    // One selection over all the words, so that copying keeps both languages.
+                    // Forced by Rune: without a group each text has a selection of its own.
                     .selection_group(true)
                     .growth(GrowthSpec::default())
                     .virtual_rows(
@@ -516,7 +489,6 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
     )
 }
 
-/// Goes to the marked line and says it, or to the beginning.
 fn jump(ui: &mut Ui, tx: &mut Tx) {
     let page = ui.note.page();
     let target = page.target.as_ref();
@@ -529,7 +501,6 @@ fn jump(ui: &mut Ui, tx: &mut Tx) {
     }
 }
 
-/// Beside the window's own buttons: the way to the Library, and what can be done with a saved note.
 fn band(ui: &Ui, colors: &Colors) -> El {
     let saved = ui.note.saved().map(|note| {
         let id = note.id;
@@ -603,8 +574,7 @@ fn format_of(picked: &str) -> Option<Format> {
     formats.find(|it| it.extension() == picked)
 }
 
-/// Lines up with the words. `margin` is as wide as the times, where the window has room for it.
-fn centered(content: El, margin: f32) -> El {
+fn aligned_with_words(content: El, margin: f32) -> El {
     row().w_full().pl(EDGE).pr(EDGE).justify_center().child(
         row()
             .grow(1.0)
@@ -677,7 +647,6 @@ fn top(ui: &Ui, header: &Header, colors: &Colors) -> El {
         )
 }
 
-/// Shows where the note is filed, and moves it.
 fn folder_button(ui: &Ui, note: &NoteSummary, colors: &Colors) -> El {
     let id = note.id;
     let folder = note.folder.and_then(|it| ui.library.folder_name(it));
@@ -746,11 +715,10 @@ fn line(row_: &Row, is_target: bool, clock: &Clock, colors: &Colors) -> El {
 
 fn margin_text(words: String, colors: &Colors) -> El {
     row()
-        .w(TIMES)
+        .w(TIMES_WIDTH)
         .child(text(words).font(TIME).color(colors.base.text_tertiary))
 }
 
-/// What VoiceOver calls the line that a search or a quote points at.
 const MARKED: &str = "Marked line";
 
 fn speech(
@@ -787,13 +755,12 @@ fn speech(
         .children(before.map(|before| words_in(before, settled)))
         .child(words_in(words, color))
         .children(vietnamese.map(|it| {
-            // The accent behind the line that was looked for takes some contrast away.
-            let color = if is_target {
+            let readable = if is_target {
                 colors.base.text_secondary
             } else {
                 colors.base.text_tertiary
             };
-            words_in(it, color).font(TRANSLATION)
+            words_in(it, readable).font(TRANSLATION)
         }))
         .children((state == SpeechState::Unconfirmed).then(|| {
             text("Not confirmed")
@@ -802,16 +769,19 @@ fn speech(
         }));
     let line = row().w_full().pb(4.0);
     let line = if is_target {
-        let bar = el().w(BAR).radius(BAR / 2.0).fill(colors.base.accent);
-        line.pl(INDENT - 2.0 * BAR)
-            .gap(BAR)
+        let bar = el()
+            .w(MARK_WIDTH)
+            .radius(MARK_WIDTH / 2.0)
+            .fill(colors.base.accent);
+        line.pl(INDENT - 2.0 * MARK_WIDTH)
+            .gap(MARK_WIDTH)
             .child(bar)
             .child(bubble.role("group").label_static(MARKED))
     } else {
         line.pl(INDENT).child(bubble)
     };
-    // Words that still change may grow or vanish, so the reading position never holds on to them.
-    if state == SpeechState::Open && before.is_none() {
+    let may_grow_or_vanish = state == SpeechState::Open && before.is_none();
+    if may_grow_or_vanish {
         line.no_scroll_anchor()
     } else {
         line
@@ -838,7 +808,6 @@ const NOT_EXPORTED: &str = "Couldn’t save the file. Try again, or choose anoth
 const NO_DIALOG: &str = "The save dialog couldn’t open. Try again.";
 
 impl Ui {
-    /// The title and the text of the note on the screen.
     fn note_text(&self, format: Format) -> Option<(String, String)> {
         let note = self.note.saved()?;
         let clock = Clock {

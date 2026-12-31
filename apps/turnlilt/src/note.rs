@@ -18,8 +18,6 @@ use crate::meeting_text::{
     records_nothing, silence, size, waiting,
 };
 
-// Time of day
-
 /// How the user reads a time of day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Clock {
@@ -59,7 +57,6 @@ impl Clock {
         format!("{}:{minute:02} {half}", (hour + 11) % 12 + 1)
     }
 
-    /// Days since 1970 where the user is.
     fn day(&self, ms: i64) -> i64 {
         (ms + i64::from(self.local(ms).offset) * 1000).div_euclid(86_400_000)
     }
@@ -68,7 +65,6 @@ impl Clock {
         DAYS[self.day(ms).rem_euclid(7) as usize]
     }
 
-    /// "Mon, 14 Dec", with the year when it is not the current one.
     fn date(&self, ms: i64, now: i64) -> String {
         format!("{}, {}", self.weekday(ms), self.short_date(ms, now))
     }
@@ -115,8 +111,6 @@ fn from_start(ns: i64) -> Duration {
     Duration::from_nanos(ns.max(0).unsigned_abs())
 }
 
-// Rows
-
 /// One recording of the note.
 #[derive(Debug, Clone, Copy)]
 pub struct Part<'a> {
@@ -158,7 +152,6 @@ impl Row {
 
 /// The row that has the words at `spot`.
 pub fn row_at<'a>(rows: &'a [Row], spot: &Spot) -> Option<&'a Row> {
-    // Vietnamese that came in between can have joined the sentence to the one before it.
     let near = |it: &&Spot| {
         it.part == spot.part
             && it.place.segment == spot.place.segment
@@ -247,8 +240,8 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
     let mut unmarked = Unmarked::default();
     for (index, part) in parts.iter().enumerate() {
         let more = part_rows(index, part, &mut rows);
-        // A running meeting has no end yet to state a total at, but a warning cannot wait.
-        if part.ended || more.warns {
+        let has_a_total = part.ended;
+        if has_a_total || more.warns {
             for source in 0..2 {
                 unmarked.audio[source] += more.audio[source];
                 unmarked.words[source] += more.words[source];
@@ -262,35 +255,24 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
     rows
 }
 
-// Which gaps get a line
-
-/// A loss of less than this costs no word. A syllable takes about twice as long, and the voice
-/// detector needs 96 ms of speech to call anything speech. Speech goes on across it.
-const WORD_NS: i64 = SHORT_LOSS.as_nanos() as i64;
+const SHORTEST_WORD_NS: i64 = SHORT_LOSS.as_nanos() as i64;
 const NEAR_NS: i64 = NEAR_LOSS.as_nanos() as i64;
-/// So much without a line in one source is a warning after all, however evenly it is spread. The
-/// same limit as for missing words and missing audio.
-const TOO_MUCH: Duration = Duration::from_secs(1);
+const TOO_MUCH_UNMARKED: Duration = Duration::from_secs(1);
 
-/// A gap with a line of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Mark<'a> {
-    /// The first one of a burst.
     gap: &'a Gap,
-    /// How much is missing, without what was heard in between. `None` while it goes on.
     lost_ns: Option<i64>,
-    /// Start of the last loss of a burst.
     burst: Option<i64>,
 }
 
-/// Decides for a running and for a saved meeting which gaps the reader sees. Returns them in order,
-/// and what is missing in all the others. A later gap never takes a line away.
 fn marks(gaps: &[Gap]) -> (Vec<Mark<'_>>, Unmarked) {
     let mut marks: Vec<Mark> = Vec::new();
     let mut short: Vec<(&Gap, i64)> = Vec::new();
     for gap in gaps {
         let lost_ns = gap.end.map(|(_, end)| (end - gap.start_ns).max(0));
-        let Some(lost) = lost_ns.filter(|lost| *lost < WORD_NS && is_loss(gap.reason)) else {
+        let Some(lost) = lost_ns.filter(|lost| *lost < SHORTEST_WORD_NS && is_loss(gap.reason))
+        else {
             marks.push(Mark {
                 gap,
                 lost_ns,
@@ -313,7 +295,7 @@ fn marks(gaps: &[Gap]) -> (Vec<Mark<'_>>, Unmarked) {
         let first_near = short.partition_point(|(it, _)| !near(it.start_ns));
         let together = short[first_near..].iter().filter(|(it, _)| alike(it));
         let lost: i64 = together.map(|(_, lost)| lost).sum();
-        if lost >= WORD_NS {
+        if lost >= SHORTEST_WORD_NS {
             let recent = short.split_off(first_near);
             let (burst, others): (Vec<_>, Vec<_>) =
                 recent.into_iter().partition(|(it, _)| alike(it));
@@ -338,7 +320,6 @@ fn unmarked(short: &[(&Gap, i64)]) -> Unmarked {
             GapReason::AudioLost => (&mut unmarked.audio[source], &mut until[0][source]),
             _ => (&mut unmarked.words[source], &mut until[1][source]),
         };
-        // Losses can overlap. The sentence about the whole meeting counts such time once, too.
         let end = gap.start_ns + length;
         *lost += from_start(end - gap.start_ns.max(*until));
         *until = end.max(*until);
@@ -346,12 +327,10 @@ fn unmarked(short: &[(&Gap, i64)]) -> Unmarked {
     let both = unmarked.audio.iter().zip(&unmarked.words);
     unmarked.warns = both
         .map(|(audio, words)| *audio + *words)
-        .any(|it| it >= TOO_MUCH);
+        .any(|it| it >= TOO_MUCH_UNMARKED);
     unmarked
 }
 
-/// Something is missing in between. The others say what became of an input or of the end, and that
-/// matters however short it is.
 const fn is_loss(reason: GapReason) -> bool {
     match reason {
         GapReason::AudioLost
@@ -362,17 +341,15 @@ const fn is_loss(reason: GapReason) -> bool {
     }
 }
 
-/// Whether any words could become text. If not, the window says it once instead of in rows.
-fn hears(transcript: &TranscriptView) -> bool {
+fn can_have_words(transcript: &TranscriptView) -> bool {
     let mut gaps = transcript.gaps.iter();
     !transcript.segments.is_empty()
         || transcript.gaps.is_empty()
         || gaps.any(|gap| gap.reason != GapReason::NoEngine)
 }
 
-/// Returns what is missing without a line.
 fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> Unmarked {
-    if !hears(part.transcript) {
+    if !can_have_words(part.transcript) {
         return Unmarked::default();
     }
     let mut segments = part.transcript.segments.iter().peekable();
@@ -385,7 +362,6 @@ fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> Unmarked {
         }
         rows.push(gap_row(index, part, mark));
         speeches.speaker = None;
-        // Lost audio has no frames, so what comes after it seems to follow at once.
         speeches.passages[mark.gap.source as usize] = None;
     }
     for segment in segments {
@@ -397,9 +373,6 @@ fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> Unmarked {
     unmarked
 }
 
-/// What one speaker says without a pause, in one row. The speech engine ends a segment after each
-/// sentence, and the next one then begins on the same frame. A sentence with Vietnamese has a row of
-/// its own, so that its translation is right under it.
 #[derive(Clone, Copy)]
 struct Passage {
     row: usize,
@@ -407,32 +380,27 @@ struct Passage {
     end_frame: u64,
 }
 
-/// A longer passage is hard to read, so the next sentence gets a new row.
+const MOST_SEGMENTS_OF_A_SENTENCE: usize = 20;
 const LONGEST_PASSAGE_NS: i64 = 15_000_000_000;
 
 #[derive(Default)]
 struct Speeches {
-    /// Who spoke last.
     speaker: Option<Source>,
-    /// The last passage of each source, in the order of [`Source::ALL`].
     passages: [Option<Passage>; 2],
 }
 
-/// Words that are shown together: a sentence with its Vietnamese, or everything up to the next one.
 struct Piece {
     text: UserText,
     vietnamese: Option<UserText>,
     begins: Vec<Place>,
 }
 
-/// What begins in this segment. Words that finish a sentence of an earlier one are with that one.
 fn pieces(part: &Part, segment: &Segment) -> Vec<Piece> {
     let whole = |begins| Piece {
         text: segment.text.clone(),
         vietnamese: None,
         begins,
     };
-    // They are in the order of the segments, but not every segment has one.
     let is_here = |it: &&Sentence| it.places[0].segment == segment.id;
     let first = part
         .sentences
@@ -445,7 +413,7 @@ fn pieces(part: &Part, segment: &Segment) -> Vec<Piece> {
     let continues = part.sentences[..first]
         .iter()
         .rev()
-        .take(20) // a sentence in more parts would take minutes
+        .take(MOST_SEGMENTS_OF_A_SENTENCE)
         .any(|it| it.places[1..].iter().any(|it| it.segment == segment.id));
     if !continues && here.clone().all(|it| it.vietnamese.is_none()) {
         return vec![whole(here.map(begins).collect())];
@@ -495,7 +463,6 @@ impl Speeches {
             begins,
         } = piece;
         let begins = begins.into_iter().map(|place| Spot { part: index, place });
-        // Also when the other side said something in between, so that no sentence is torn apart.
         let passage = &mut self.passages[segment.source as usize];
         if let Some(passage) = passage
             && vietnamese.is_none()
@@ -533,7 +500,6 @@ impl Speeches {
             start_ns: segment.start_ns,
             end_frame: segment.end_frame,
         });
-        // The first row of a segment has the same key as while the meeting was live.
         let key = match number {
             0 => format!("speech-{index}-{id}"),
             _ => format!("speech-{index}-{id}-{number}"),
@@ -574,8 +540,7 @@ pub const fn speaker(source: Source) -> &'static str {
     }
 }
 
-/// A stop of up to this long is called brief.
-const BRIEF: Duration = Duration::from_secs(5);
+const LONGEST_BRIEF_STOP: Duration = Duration::from_secs(5);
 
 /// Says what is missing and never guesses: missing words are not called missing audio.
 pub fn gap_text(gap: &Missing, clock: &Clock) -> String {
@@ -589,13 +554,12 @@ pub fn gap_text(gap: &Missing, clock: &Clock) -> String {
             } else {
                 "System audio"
             };
-            // Only an input that records again has an end.
             let back = gap
                 .length
                 .map(|it| clock.time(gap.at + it.as_millis() as i64));
             let what = match back {
                 None => format!("{input} stopped at {at}"),
-                Some(back) if back == at && gap.length <= Some(BRIEF) => {
+                Some(back) if back == at && gap.length <= Some(LONGEST_BRIEF_STOP) => {
                     format!("{input} stopped briefly at {at}")
                 }
                 Some(back) if back == at => format!("{input} stopped and returned at {at}"),
@@ -641,8 +605,6 @@ pub fn unmarked_text(gaps: &Unmarked) -> String {
     text
 }
 
-// Header
-
 #[derive(Clone, PartialEq, Eq)]
 pub struct Message {
     pub sign: Icon,
@@ -665,7 +627,6 @@ pub struct Header {
     pub empty: String,
 }
 
-// Both can name a meeting, so neither prints its words.
 impl fmt::Debug for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Message")
@@ -719,7 +680,6 @@ pub fn live_header(
             detail: None,
         }),
         Some(Problem::InputMissing { source }) if state.phase == Phase::Recording => {
-            // The line above already says that nothing is being recorded.
             let rest = match source {
                 _ if records_nothing(state) => also_lost(state),
                 Source::Microphone => Some("Others are still being recorded. Your voice isn’t."),
@@ -819,7 +779,6 @@ pub fn stored_header(
     let last = note.sessions.last();
     let date = clock_.date(started(note), epoch_ms(now));
     let date = format!("{date} · {}", times(note, clock_));
-    // Words that are missing always say what became of the audio.
     let more = last.map(|it| {
         let lost = audio_lost(it.audio, &it.missing);
         let lost = lost.filter(|_| it.state != SessionState::WordsMissing);
