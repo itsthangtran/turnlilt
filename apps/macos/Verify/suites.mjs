@@ -65,5 +65,6 @@ export function judge(id, code, output) {
     ['log-written', output.trim() !== ''],
   ];
   const failed = checks.find(([, ok]) => !ok);
-  return { outcome: failed ? 'fail' : 'pass', ...(failed && { failedCheck: failed[0] }), ...counts, log };
+  const failedTests = runsTests ? [...output.matchAll(/^test (\S+)(?: - should panic)? \.\.\. FAILED\r?$/gm)].map(([, name]) => name) : [];
+  return { outcome: failed ? 'fail' : 'pass', ...(failed && { failedCheck: failed[0], failedTests }), ...counts, log };
 }

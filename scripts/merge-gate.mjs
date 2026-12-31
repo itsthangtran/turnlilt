@@ -12,7 +12,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { isPrivate } from './check-repository-rules.mjs';
-import { Unreadable, faultsBetween, readFaults, touchedFaults } from './needed-faults.mjs';
+import { NIGHT_TITLE, Unreadable, faultsBetween, nightLine, readFaults, readNightLine, touchedFaults } from './needed-faults.mjs';
 
 const USAGE = `usage:
   merge-gate.mjs verdict <pr> --result pass --manifest <path> --checks <ids> [--risks <ids>] [--faults <path>]... [--replace-fail] [--dry-run]
@@ -36,6 +36,8 @@ risk     Prints the risk of the changed files, then why it is high or which jour
 verdict  Checks the evidence for that risk at the pull request's head commit. A run must be clean and
          passing. --no-app-change is for files that the journeys cannot observe, from a clean checkout
          of the head commit. A change to a check stays high, also without a run.
+         It says when no rule names a changed file, and when the last night run missed a fault, did not
+         finish, or is older than the last change of shared code on main.
          It posts the commit status verify/mac-local and keeps a record in .evidence/verdicts/ of
          the main checkout, which every worktree shares.
 merge    Squashes the exact commit that has a passing verdict and green required checks. It checks
@@ -58,8 +60,9 @@ docs/verification.md has the rules for each risk and for the hosted macOS jobs.
                 high risk needs them.
 --faults        The manifest of a "verify.sh faults" run, of this commit or an earlier one. Name every run
                 that counts, also one that missed a fault. A pass of high risk needs a caught result for
-                each fault that the change touches. An earlier result counts while nothing that decides
-                the fault has changed since. scripts/needed-faults.mjs has the rules for both.
+                each fault that the change needs. An earlier result counts while the changes since then
+                do not need the fault again. scripts/needed-faults.mjs has the rule for both. A result
+                for a fault of a suite counts only with the names of the tests that failed.
 --replace-fail  Needed for a pass on a commit that has a fail. It says that the verifier resolved the
                 reason for the fail, which a journey run may not cover. With a manifest, the run
                 must also have finished after the fail.
@@ -139,8 +142,8 @@ const REFUSALS = {
   'suite-unknown': `the manifest has a result for a suite that ${SUITE_LIST} at the head commit does not list`,
   'results-unproven': 'the manifest does not show every listed suite passing, with tests run and none failed or skipped',
   'faults-unreadable': 'the lists of faults, suites and journeys at the head commit do not fit together; run verify.sh self-test',
-  'faults-missing': 'no result counts for a planted fault that this change touches; run what the faults command lists',
-  'fault-missed': 'a planted fault that this change touches was missed, and nothing that decides it has changed since; make its check stronger',
+  'faults-missing': 'no result counts for a planted fault that this change needs; run what the faults command lists',
+  'fault-missed': 'a planted fault that this change needs was missed, and no later change needs it again; make its check stronger',
   'commit-unknown': 'the commit of a faults run is not in this repository, so what changed since is unknown',
   'risk-unnamed': 'a pass of high risk names the risks that the review tested; add --risks',
   'missing-file': 'an evidence file is missing',
@@ -206,7 +209,7 @@ function readPullRequest(io, number) {
   const pr = get(io, `${api}/pulls/${number}`);
   if (pr.state !== 'open') refuse('not-open');
   requireMainCopy(io, api);
-  return { number, api, repo: repo.full_name, ownerId: repo.owner.id, data: pr, head: pr.head.sha };
+  return { number, api, repo: repo.full_name, ownerId: repo.owner.id, owner: repo.owner.login, data: pr, head: pr.head.sha };
 }
 
 /** The hash Git gives this file's content. */
@@ -316,14 +319,14 @@ function readFaultRun(file) {
 
 /**
  * The planted faults of the commit `to`, by what a change since `from` needs: `run` at this commit, `reused`
- * from an earlier one, `missing`, or left for the `night`.
+ * from an earlier one, `missing`, or left for the `night`. `unnamed` has the changed files without a rule.
  */
 function judgeFaults(io, from, to, faultRuns) {
   const { all, touched } = faultsBetween(io.git);
-  let list, needed;
+  let list, needed, unnamed;
   try {
     list = all(to);
-    needed = touched(from, to);
+    ({ ids: needed, unnamed } = touched(from, to));
   } catch (error) {
     if (error instanceof Unreadable) refuse('faults-unreadable', error.message);
     throw error;
@@ -334,25 +337,60 @@ function judgeFaults(io, from, to, faultRuns) {
     } catch {
       refuse('commit-unknown', commit.slice(0, 7));
     }
-    const outdated = new Set(touched(commit, to));
+    const outdated = new Set(touched(commit, to).ids);
     return faults.filter(({ id }) => !outdated.has(id)).map((fault) => ({ ...fault, commit }));
   });
-  const missed = results.find(({ id, outcome }) => outcome !== 'caught' && needed.includes(id));
-  if (missed) refuse('fault-missed', missed.id);
-  const caught = (id) => results.filter((result) => result.id === id && result.failedCheck === list.get(id).check);
+  // Judged again by the list at `to`, also when the run called the fault caught.
+  const isCaught = ({ id, outcome, failedCheck, failedTests }) => {
+    const { check, test } = list.get(id);
+    return outcome === 'caught' && failedCheck === check && (!test || failedTests.includes(test));
+  };
+  // A run from before the names were recorded can have called a fault caught because of another test.
+  const isUnnamed = ({ id, outcome, failedTests }) => outcome === 'caught' && list.get(id).suite && !Array.isArray(failedTests);
+  const counting = results.filter((result) => needed.includes(result.id) && !isUnnamed(result));
+  const missed = counting.find((result) => !isCaught(result));
+  if (missed) refuse('fault-missed', [missed.id, ...missed.failedTests?.length ? ['but these tests failed:', ...missed.failedTests.slice(0, 3)] : []].join(' '));
+  const caught = (id) => counting.filter((result) => result.id === id);
   const isRun = (id) => caught(id).some(({ commit }) => commit === to);
   return {
     run: needed.filter(isRun),
     reused: needed.filter((id) => !isRun(id) && caught(id).length),
     missing: needed.filter((id) => !caught(id).length),
     night: [...list.keys()].filter((id) => !needed.includes(id)),
+    unnamed,
   };
 }
 
-/** Requires a result that counts for each fault that this pull request touches. */
+/** The commit of main that this pull request builds on. */
+const mergeBase = (io, pr) => get(io, `${pr.api}/compare/${BASE}...${pr.head}`).merge_base_commit.sha;
+
+/**
+ * What the night run leaves unproven on the commit `base` of main, or null. It refuses nothing: a merge may
+ * wait for the night, but a night that found something or did not run must not go unnoticed. Only an issue
+ * of the owner counts, because anybody can open one.
+ */
+function nightNote(io, api, login, base) {
+  const issue = getPages(io, `${api}/issues?state=all&creator=${encodeURIComponent(login)}`).flat()
+    .find(({ title, user, pull_request: isPull }) => title === NIGHT_TITLE && user.login === login && !isPull);
+  const last = readNightLine(issue?.body);
+  if (!last) return 'no finished run is reported yet';
+  const at = `the last run, at ${last.commit.slice(0, 7)},`;
+  const notes = [];
+  if (last.missed.length) notes.push(`${at} missed ${last.missed.join(' ')}`);
+  else if (last.failed) notes.push(`${at} failed without a planted fault`);
+  if (last.left) notes.push(`${at} left ${last.left} faults`);
+  try {
+    const { shared } = faultsBetween(io.git).touched(last.commit, base);
+    if (shared.length) notes.push(`since ${at} shared code has changed on ${BASE}: ${shared.slice(0, 3).join(' ')}${shared.length > 3 ? ' …' : ''}`);
+  } catch {
+    notes.push(`since ${at} something has changed on ${BASE} that cannot be read here`);
+  }
+  return notes.join('; ') || null;
+}
+
+/** Requires a result that counts for each fault that this pull request needs. */
 function requireFaults(io, pr, faultRuns) {
-  const base = get(io, `${pr.api}/compare/${BASE}...${pr.head}`).merge_base_commit.sha;
-  const { missing, ...judged } = judgeFaults(io, base, pr.head, faultRuns);
+  const { missing, ...judged } = judgeFaults(io, mergeBase(io, pr), pr.head, faultRuns);
   if (missing.length) refuse('faults-missing', `${missing.length}: ${missing.slice(0, 5).join(' ')}${missing.length > 5 ? ' …' : ''}`);
   return judged;
 }
@@ -411,7 +449,9 @@ function statusFor({ result, risk, manifestSha256, machine, screen, noAppChange,
   return { state: result === 'pass' ? 'success' : 'failure', context: CONTEXT, description };
 }
 
-const FAULT_TEXT = { run: 'run at this commit', reused: 'reused from earlier commits', night: 'left for the night' };
+const FAULT_TEXT = {
+  run: 'Faults run at this commit', reused: 'Faults reused from earlier commits', night: 'Faults left for the night', unnamed: 'Changed files that no rule names',
+};
 
 const verdictsDir = (io) => path.join(io.root, '.evidence/verdicts');
 const recordFile = (io, number) => path.join(verdictsDir(io), `pr-${number}.json`);
@@ -464,9 +504,11 @@ function verdict(io, number, { result, manifest: manifestFile, noAppChange, chec
       record.faultRuns = faultRuns.map((faultRun) => ({ manifest: fromRoot(faultRun), sha256: faultRun.hash }));
     }
     requireNoStandingFail(io, pr, { proof, replaceFail });
+    record.night = nightNote(io, pr.api, pr.owner, mergeBase(io, pr)) ?? undefined;
   }
   const status = statusFor(record);
-  for (const [kind, ids] of Object.entries(record.faults ?? {})) io.say(`Faults ${FAULT_TEXT[kind]}: ${ids.length ? ids.join(' ') : 'none'}`);
+  for (const [kind, ids] of Object.entries(record.faults ?? {})) io.say(`${FAULT_TEXT[kind]}: ${ids.length ? ids.join(' ') : 'none'}`);
+  if (record.night) io.say(`Night run: ${record.night}.`);
   if (dryRun) {
     io.say(`Dry run: would post ${status.state} on ${pr.head}: ${status.description}`);
     return;
@@ -685,9 +727,13 @@ function merge(io, number, { dryRun }) {
   const { subject, body: message } = squashMessage(io, pr);
   const inGuest = proof?.machine === 'guest';
   const { faults, risks } = record;
+  const night = nightNote(io, pr.api, pr.owner, mergeBase(io, pr)); // It may have run since the verdict.
+  if (night) io.say(`Night run: ${night}.`);
   const verified = [
     ...(inGuest ? ['Verified in a macOS guest.'] : []),
     ...(faults ? [`Planted faults: ${faults.run.length} run, ${faults.reused.length} reused, ${faults.night.length} left for the night.`] : []),
+    ...(faults?.unnamed.length ? [postable(`No rule names these files: ${faults.unnamed.join(' ')}`)] : []),
+    ...(night ? [postable(`Night run: ${night}.`)] : []),
     ...(risks ? [postable(`Risks tested: ${risks.join(', ')}.`)] : []),
   ].join('\n');
   const body = `${message}\n\n${verified}`.trim();
@@ -710,8 +756,9 @@ function listFaults(io, faultFiles) {
     io.note(`${head.slice(0, 7)} has the risk ${risk} and needs no planted fault.`);
     return;
   }
-  const { run: done, reused, missing, night } = judgeFaults(io, base, head, faultFiles.map(readFaultRun));
+  const { run: done, reused, missing, night, unnamed } = judgeFaults(io, base, head, faultFiles.map(readFaultRun));
   io.note(`${head.slice(0, 7)} still needs ${missing.length} planted faults. ${done.length} ran, ${reused.length} are reused, ${night.length} are left for the night.`);
+  if (unnamed.length) io.note(`${FAULT_TEXT.unnamed}: ${unnamed.join(' ')}`);
   for (const id of missing) io.say(id);
 }
 
@@ -794,6 +841,7 @@ const HEAD = 'a1'.repeat(20);
 const MOVED = 'b2'.repeat(20);
 const BASE_COMMIT = 'c3'.repeat(20);
 const EARLIER = 'd4'.repeat(20);
+const NIGHT = 'e5'.repeat(20);
 const PRIVATE_PATH = ['', 'Users', 'someone', 'notes'].join('/');
 const PRIVATE_EMAIL = ['someone', 'corp.com'].join('@');
 const JOURNEY_IDS = ['launch', 'quit'];
@@ -828,16 +876,21 @@ const SUITES = {
   app: { kind: 'test', log: 'app-tests.log', tests: ['apps/turnlilt'] },
 };
 const VERIFY = 'apps/macos/Verify';
-/** Three faults: one for each journey and one for the core tests. The first is in the file that the pull request changes. */
+/** The first three are the sample. The first is in the file that the pull request changes. */
 const FAULTS = {
   'ignored-quit': { journey: 'quit', check: 'ended' },
   'dock-icon': { journey: 'launch', check: 'no-icon' },
-  'failing-core': { suite: 'core', check: 'none-failed' },
+  'failing-core': { suite: 'core', check: 'none-failed', test: 'planted_failure' },
+  'slow-quit': { journey: 'quit', check: 'in-time' },
+  'lost-words': { suite: 'core', check: 'none-failed', test: 'store::tests::keeps_words' },
 };
+const SECONDS = { 'ignored-quit': 10, 'dock-icon': 10, 'failing-core': 5, 'slow-quit': 90, 'lost-words': 40 };
 const PATCHED = {
   'ignored-quit': 'apps/turnlilt/src/app.rs',
   'dock-icon': 'apps/turnlilt/src/launch.rs',
   'failing-core': 'core/crates/turnlilt-core/tests/planted.rs',
+  'slow-quit': 'apps/turnlilt/src/windows.rs',
+  'lost-words': 'core/crates/turnlilt-core/src/store.rs',
 };
 const journeysText = (steps = {}, helper = 'const WAIT = 1;') => `${helper}
 
@@ -857,6 +910,10 @@ const CAPTURE_SUITES = {
   capture: { kind: 'test', log: 'capture-tests.log' },
   'capture-lint': { kind: 'command', log: 'capture-lint.log' },
 };
+
+const nightIssue = (result = {}) => ({
+  title: NIGHT_TITLE, user: { login: 'o' }, body: `Text.\n\n${nightLine({ commit: NIGHT, failed: false, missed: [], left: 0, ...result })}\n`,
+});
 
 /** An acceptable pull request, its evidence and a fake gh and git. A case then breaks one thing. */
 function fakeWorld(dir) {
@@ -878,9 +935,13 @@ function fakeWorld(dir) {
     checkRuns: [{ id: 10, name: 'Core', status: 'completed', conclusion: 'success', app: { id: 5 } }],
     statuses: [],
     checkout: { head: HEAD, changes: '' },
-    knownCommits: [HEAD, EARLIER, BASE_COMMIT],
+    knownCommits: [HEAD, EARLIER, BASE_COMMIT, NIGHT],
     since: [], // what changed from EARLIER to HEAD
-    sources: { 'faults.json': JSON.stringify(FAULTS), 'suites.json': JSON.stringify(SUITES), 'journeys.mjs': journeysText() },
+    sources: { 'faults.json': JSON.stringify(FAULTS), 'suites.json': JSON.stringify(SUITES), 'journeys.mjs': journeysText(),
+      'fault-times.json': JSON.stringify({ seconds: SECONDS }) },
+    functions: { 'core/crates/turnlilt-core/src/store/tests.rs': ['keeps_words', 'counts_words'], 'apps/turnlilt/src/words.rs': ['keeps_words'] },
+    issues: [nightIssue()],
+    sinceNight: [], // what changed on main after the last night run
     older: {}, // the sources that differ at every other commit than HEAD
     patched: { ...PATCHED },
     writes: [],
@@ -915,7 +976,8 @@ function fakeWorld(dir) {
       file: path.join(folder, 'manifest.json'),
       manifest: {
         schemaVersion: 3, kind: 'faults', commit, cleanTree: true, outcome: 'pass', environment: { machine: 'guest', screen: 'unlocked' }, files: listed,
-        faults: ids.map((id) => ({ id, outcome: 'caught', expectedCheck: FAULTS[id].check, failedCheck: FAULTS[id].check })),
+        faults: ids.map((id) => ({ id, outcome: 'caught', expectedCheck: FAULTS[id].check, failedCheck: FAULTS[id].check,
+          ...(FAULTS[id].suite && { suite: FAULTS[id].suite, failedTests: ['tests::another', FAULTS[id].test] }) })),
       },
     };
   };
@@ -925,7 +987,7 @@ function fakeWorld(dir) {
     type, content: Buffer.from(typeof list === 'string' ? list : JSON.stringify(list, null, 2)).toString('base64').replace(/.{60}/g, '$&\n'),
   });
   const answers = {
-    'repos/{owner}/{repo}': () => ({ full_name: 'o/r', owner: { id: 1 } }),
+    'repos/{owner}/{repo}': () => ({ full_name: 'o/r', owner: { id: 1, login: 'o' } }),
     'repos/o/r/pulls/7': () => world.pr,
     'repos/o/r/git/trees/main:scripts': () => ({ tree: world.scripts }),
     'repos/o/r/branches/main/protection/required_status_checks': () => ({ checks: world.required }),
@@ -940,6 +1002,7 @@ function fakeWorld(dir) {
   };
   // Two pages each, so that reading only the first page is noticed.
   const pages = {
+    'repos/o/r/issues?state=all&creator=o': () => [[], world.issues],
     'repos/o/r/pulls/7/files': () => [[], world.files],
     'repos/o/r/pulls/7/commits': () => [[], world.commits],
     [`repos/o/r/commits/${HEAD}/check-runs`]: () => [{ check_runs: [] }, { check_runs: world.checkRuns }],
@@ -960,13 +1023,16 @@ function fakeWorld(dir) {
   const changed = {
     [BASE_COMMIT]: () => world.files.flatMap(({ filename, previous_filename: previous }) => [filename, ...(previous ? [previous] : [])]),
     [EARLIER]: () => world.since,
+    [NIGHT]: () => world.sinceNight,
     [HEAD]: () => [],
   };
   const readGit = {
     'cat-file': ([, commit]) => { if (!world.knownCommits.includes(commit.split('^')[0])) throw new Error('unknown commit'); return ''; },
     diff: ([, , , from]) => changed[from]().map((file) => `${file}\0`).join(''),
-    grep: ([, , commit]) => Object.entries(world.patched).flatMap(([id, file]) => ['--- a', '+++ b']
-      .map((side) => `${commit}:${VERIFY}/patches/${id}.patch:${side}/${file}\n`)).join(''),
+    grep: ([, , commit, , folder]) => (folder === `${VERIFY}/patches`
+      ? Object.entries(world.patched).flatMap(([id, file]) => [`--- a/${file}`, `+++ b/${file}`, ...(id === 'failing-core' ? ['+fn planted_failure() {'] : [])]
+        .map((line) => `${commit}:${VERIFY}/patches/${id}.patch:${line}\n`))
+      : Object.entries(world.functions).flatMap(([file, names]) => names.map((name) => `${commit}:${file}:    fn ${name}() {\n`))).join(''),
     show: ([object]) => {
       const [commit, file] = object.split(':');
       const name = path.basename(file);
@@ -1044,20 +1110,39 @@ const earlierFaults = (files, older = {}, ids = Object.keys(FAULTS)) => (world) 
   Object.assign(world.older, older);
 };
 const faultManifest = (change) => (world) => change(world.faultRuns[0].manifest, world);
+/** A change of the store, with this result for the fault that breaks it. */
+const coreFault = (change) => (world) => {
+  changes(PATCHED['lost-words'])(world);
+  change(world.faultRuns[0].manifest.faults.find(({ id }) => id === 'lost-words'));
+};
 const REVIEWED = (world) => [...withManifest(world), '--checks', `journeys,${CHECKS_CHANGED}`];
-// What decides ignored-quit, each changed after its result.
-const OUTDATED = [
-  ['the file that the fault breaks', ['apps/turnlilt/src/app.rs']],
-  ['the patch', [`${VERIFY}/patches/ignored-quit.patch`]],
-  ['its journey', [`${VERIFY}/journeys.mjs`], { 'journeys.mjs': journeysText({ quit: 'run: 3,' }) }],
-  ['what the journeys share', [`${VERIFY}/journeys.mjs`], { 'journeys.mjs': journeysText({}, 'const WAIT = 2;') }],
-  ['journeys that cannot be read as they were', [`${VERIFY}/journeys.mjs`], { 'journeys.mjs': 'export {};' }],
-  ['the check that must fail', [`${VERIFY}/faults.json`], { 'faults.json': JSON.stringify({ ...FAULTS, 'ignored-quit': { journey: 'quit', check: 'other' } }) }],
-  ['the fault, which is new in the list', [`${VERIFY}/faults.json`], { 'faults.json': JSON.stringify({ 'dock-icon': FAULTS['dock-icon'] }) }],
-  ['what the sample meeting says', ['apps/turnlilt/src/sample_speech.rs']],
-  ...[`${VERIFY}/verify.mjs`, `${VERIFY}/TurnliltApp.swift`, `${VERIFY}/new.mjs`, `${VERIFY}/suites.json`, 'apps/macos/scripts/verify.sh', 'apps/turnlilt/scripts/build.sh',
-    'apps/turnlilt/build.rs', 'apps/turnlilt/Cargo.toml', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/fetch-models.mjs', 'scripts/new.mjs',
-    'core/crates/turnlilt-core/models.json', 'core/crates/new/src/lib.rs', '.gitignore', 'new-place/a.rs'].map((file) => [`the shared file ${file}`, [file]]),
+const ALL = Object.keys(FAULTS).join(' ');
+const SAMPLE = 'ignored-quit dock-icon failing-core';
+const listOf = (faults) => ({ 'faults.json': JSON.stringify({ ...FAULTS, ...faults }) });
+// [what changed after every fault ran, the files, the faults that this change needs again, sources as they were]
+const NEEDS = [
+  ['nothing', [], ''],
+  ['documents and workflows', ['docs/a.md', '.github/workflows/ci.yml', 'scripts/night.mjs', `${VERIFY}/fault-times.json`], ''],
+  ['another file of the app', ['apps/turnlilt/src/menu.rs'], ''],
+  ['the file that a fault breaks', ['apps/turnlilt/src/app.rs'], 'ignored-quit'],
+  ['a patch', [`${VERIFY}/patches/slow-quit.patch`], 'slow-quit'],
+  ['a file of the core that no fault breaks', ['core/crates/turnlilt-core/src/clock.rs'], 'failing-core'],
+  ['the file with the test of a fault', ['core/crates/turnlilt-core/src/store/tests.rs'], 'failing-core lost-words'],
+  ['a file of another crate with a test of the same name', ['apps/turnlilt/src/words.rs'], ''],
+  ['a journey', [`${VERIFY}/journeys.mjs`], 'ignored-quit slow-quit', { 'journeys.mjs': journeysText({ quit: 'run: 3,' }) }],
+  ['what the journeys share', [`${VERIFY}/journeys.mjs`], 'ignored-quit dock-icon', { 'journeys.mjs': journeysText({}, 'const WAIT = 2;') }],
+  ['journeys that cannot be read as they were', [`${VERIFY}/journeys.mjs`], ALL, { 'journeys.mjs': 'export {};' }],
+  ['the check that must fail', [`${VERIFY}/faults.json`], 'slow-quit', listOf({ 'slow-quit': { journey: 'quit', check: 'other' } })],
+  ['the test that must fail', [`${VERIFY}/faults.json`], 'lost-words', listOf({ 'lost-words': { ...FAULTS['lost-words'], test: 'store::tests::counts_words' } })],
+  ['a fault that is new in the list', [`${VERIFY}/faults.json`], 'slow-quit', listOf({ 'slow-quit': undefined })],
+  ['the command of a suite', [`${VERIFY}/suites.json`], 'failing-core lost-words', { 'suites.json': JSON.stringify({ ...SUITES, core: { ...SUITES.core, args: ['test'] } }) }],
+  ...['TurnliltApp.swift', 'TurnliltVerify.swift', 'drive.mjs', 'screenshot.mjs', 'pointer.mjs'].map((name) => [`${name}, which only the journeys use`, [`${VERIFY}/${name}`], 'ignored-quit dock-icon']),
+  ['what the sample meeting says', ['apps/turnlilt/src/sample_speech.rs'], 'ignored-quit dock-icon'],
+  ...[`${VERIFY}/processes.mjs`, 'apps/turnlilt/scripts/build.sh', 'apps/turnlilt/build.rs', 'apps/turnlilt/Cargo.toml', 'Cargo.toml', 'Cargo.lock',
+    'rust-toolchain.toml', 'scripts/fetch-models.mjs', 'core/crates/turnlilt-core/models.json'].map((file) => [`the shared file ${file}`, [file], SAMPLE]),
+  ...[`${VERIFY}/new.mjs`, 'scripts/new.mjs', 'core/crates/new/src/lib.rs', '.gitignore', 'new-place/a.rs'].map((file) => [`${file}, which no rule names`, [file], SAMPLE]),
+  ...['verify.mjs', 'checkout.mjs', 'suites.mjs', 'faults.mjs'].map((name) => [`${name}, which plants and judges`, [`${VERIFY}/${name}`], ALL]),
+  ['verify.sh', ['apps/macos/scripts/verify.sh'], ALL],
 ];
 
 // [refusal code, what is planted, how, arguments when not a pass with the manifest]
@@ -1161,16 +1246,27 @@ const VERDICT_CASES = [
   ['risk-unnamed', 'high risk without the risks that were tested', () => {}, (w) => withManifest(w).filter((it) => !RISKS.includes(it))],
   ['faults-missing', 'high risk without any run of faults', (w) => { w.faultRuns = []; }],
   ['faults-missing', 'needed fault that the run left out', (w) => { w.faultRuns = [w.faultRun('faults', HEAD, ['dock-icon', 'failing-core'])]; }],
-  ['faults-missing', 'changed harness with the result of one fault', (w) => {
+  ['faults-missing', 'changed way to plant a fault with only the sample', (w) => {
     changes(`${VERIFY}/verify.mjs`)(w);
-    w.faultRuns = [w.faultRun('faults', HEAD, ['ignored-quit'])];
+    w.faultRuns = [w.faultRun('faults', HEAD, ['ignored-quit', 'dock-icon', 'failing-core'])];
   }, REVIEWED],
-  ['faults-missing', 'changed core test without the faults of the core tests', (w) => {
-    changes('core/crates/turnlilt-core/src/store/tests.rs')(w);
+  ['faults-missing', 'changed driver without the sample of the journeys', (w) => {
+    changes(`${VERIFY}/drive.mjs`)(w);
+    w.faultRuns = [w.faultRun('faults', HEAD, ['ignored-quit', 'failing-core'])];
+  }, REVIEWED],
+  ['faults-missing', 'file that no rule names without the sample', (w) => {
+    changes('new-place/a.rs')(w);
     w.faultRuns = [w.faultRun('faults', HEAD, ['ignored-quit', 'dock-icon'])];
   }],
-  ['faults-missing', 'fault that failed at another check', faultManifest((m) => { m.faults[0].failedCheck = 'other'; })],
-  ...OUTDATED.map(([name, files, older]) => ['faults-missing', `result from before a change of ${name}`, earlierFaults(files, older), REVIEWED]),
+  ['faults-missing', 'changed core test without the fault that it must catch', (w) => {
+    changes('core/crates/turnlilt-core/src/store/tests.rs')(w);
+    w.faultRuns = [w.faultRun('faults', HEAD, ['ignored-quit', 'dock-icon', 'failing-core', 'slow-quit'])];
+  }],
+  ['faults-missing', 'result from before a change of what the fault breaks', earlierFaults(['apps/turnlilt/src/app.rs'])],
+  ['faults-missing', 'fault of a suite from a run that did not record the failed tests', coreFault((fault) => { delete fault.failedTests; })],
+  ['fault-missed', 'fault of a suite where only another test failed', coreFault((fault) => { fault.failedTests = ['tests::another']; })],
+  ['fault-missed', 'fault of a suite where the test failed under another name', coreFault((fault) => { fault.failedTests = ['other::tests::keeps_words']; })],
+  ['fault-missed', 'fault that failed at another check', faultManifest((m) => { m.faults[0].failedCheck = 'other'; })],
   ['fault-missed', 'missed fault', faultManifest((m) => {
     m.outcome = 'fail';
     Object.assign(m.faults[0], { outcome: 'missed', failedCheck: null });
@@ -1194,6 +1290,11 @@ const VERDICT_CASES = [
     ['a fault of an unknown journey', (w) => { w.sources['faults.json'] = JSON.stringify({ ...FAULTS, 'dock-icon': { journey: 'other', check: 'a' } }); }],
     ['a fault of an unknown suite', (w) => { w.sources['faults.json'] = JSON.stringify({ ...FAULTS, 'failing-core': { suite: 'other', check: 'a' } }); }],
     ['a suite without its tests', (w) => { w.sources['suites.json'] = JSON.stringify({ ...SUITES, core: { ...SUITES.core, tests: undefined } }); }],
+    ['a named test that no longer exists', (w) => { w.functions = {}; }],
+    ['a named test that only another crate has', (w) => { delete w.functions['core/crates/turnlilt-core/src/store/tests.rs']; }],
+    ['a fault of a suite that names no test', (w) => Object.assign(w.sources, listOf({ 'lost-words': { suite: 'core', check: 'none-failed' } }))],
+    ['a fault of a journey that names a test', (w) => Object.assign(w.sources, listOf({ 'slow-quit': { ...FAULTS['slow-quit'], test: 'keeps_words' } }))],
+    ['times that are not numbers', (w) => { w.sources['fault-times.json'] = '{"seconds":{"slow-quit":"1"}}'; }],
     ['no journeys', (w) => { w.sources['journeys.mjs'] = 'export {};'; }],
   ].map(([name, plant]) => ['faults-unreadable', name, plant]),
   ['private-text', 'machine path in the reason', docsChange, () => [...PASS, '--no-app-change', `see ${PRIVATE_PATH}`]],
@@ -1239,8 +1340,8 @@ const MERGE_CASES = [
   ['tampered-evidence', 'evidence of a fault changed after the verdict', (w) => fs.writeFileSync(path.join(path.dirname(w.faultRuns[0].file), 'ignored-quit/journey.json'), 'Ignored-quit')],
   ['faults-missing', 'record without the run of faults', (w) => editRecord(w, { faultRuns: undefined })],
   ['faults-missing', 'journey changed behind a reused result', (w) => { w.older['journeys.mjs'] = journeysText({ quit: 'run: 3,' }); w.since = [`${VERIFY}/journeys.mjs`]; }, 'reused'],
-  ['status-mismatch', 'record with other counts of faults', (w) => editRecord(w, { faults: { run: ['ignored-quit'], reused: ['dock-icon'], night: ['failing-core'] } })],
-  ['status-mismatch', 'record that names other faults', (w) => editRecord(w, { faults: { run: ['dock-icon'], reused: [], night: ['ignored-quit', 'failing-core'] } })],
+  ['status-mismatch', 'record with other counts of faults', (w) => editRecord(w, { faults: { run: ['ignored-quit'], reused: ['dock-icon'], night: ['failing-core'], unnamed: [] } })],
+  ['status-mismatch', 'record that names other faults', (w) => editRecord(w, { faults: { run: ['dock-icon'], reused: [], night: ['ignored-quit', 'failing-core', 'slow-quit', 'lost-words'], unnamed: [] } })],
   ['risk-unnamed', 'record without the tested risks', (w) => editRecord(w, { risks: [] })],
   ['manifest-unreadable', 'evidence removed after the verdict', (w) => fs.rmSync(w.file('manifest.json'))],
   ['checks-unreviewed', 'script change behind a verdict without it', changes('scripts/x.mjs')],
@@ -1473,7 +1574,7 @@ function selfTest() {
       test(`accepted ${kind} control`, (world) => {
         accept(world, kind);
         const proof = kind === 'docs' ? 'documents only, no app change (documentation)'
-          : `${kind === 'normal' ? 'normal' : 'high'} risk, manifest ${sha256(fs.readFileSync(world.file('manifest.json'))).slice(0, 16)}, screen locked${kind === 'normal' ? '' : ', faults 1+0, 2 at night'}`;
+          : `${kind === 'normal' ? 'normal' : 'high'} risk, manifest ${sha256(fs.readFileSync(world.file('manifest.json'))).slice(0, 16)}, screen locked${kind === 'normal' ? '' : ', faults 1+0, 4 at night'}`;
         expectWrites(world, ['api', '--method', 'POST', `repos/o/r/statuses/${HEAD}`,
           '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', `description=pass, ${proof}, checks launch quit`]);
         world.writes = [];
@@ -1482,7 +1583,7 @@ function selfTest() {
         run(world.io, MERGE);
         expectWrites(world, ['pr', 'merge', '7', '--repo', 'o/r', '--squash', '--match-head-commit', HEAD,
           '--subject', 'test: sample (#7)', '--body', kind === 'manifest'
-            ? 'Why.\n\nPlanted faults: 1 run, 0 reused, 2 left for the night.\nRisks tested: late-quit.' : 'Why.']);
+            ? 'Why.\n\nPlanted faults: 1 run, 0 reused, 4 left for the night.\nRisks tested: late-quit.' : 'Why.']);
       });
       const again = (world) => (kind === 'docs' ? DOCS_ONLY : withManifest(world));
       const finish = (world, time) => {
@@ -1659,7 +1760,7 @@ function selfTest() {
     };
     test('accepted run in a guest, which every public text names', (world) => {
       run(world.io, inGuest(world));
-      expect(world.statuses[0].description.endsWith(', in a macOS guest, screen locked, faults 1+0, 2 at night, checks launch quit'), `posted ${world.statuses[0].description}`);
+      expect(world.statuses[0].description.endsWith(', in a macOS guest, screen locked, faults 1+0, 4 at night, checks launch quit'), `posted ${world.statuses[0].description}`);
       world.writes = [];
       run(world.io, [...MERGE, '--dry-run']);
       run(world.io, MERGE);
@@ -1694,25 +1795,59 @@ function selfTest() {
       run(world.io, REVIEWED(world));
       run(world.io, MERGE);
     });
-    for (const [name, files, older] of [
-      ['nothing', []],
-      ['documents and workflows', ['docs/a.md', '.github/workflows/ci.yml', 'scripts/night.mjs']],
-      ['another file of the app', ['apps/turnlilt/src/menu.rs']],
-      ['the core and its tests', ['core/crates/turnlilt-core/src/store.rs', 'core/crates/turnlilt-core/src/store/tests.rs']],
-      ['the patch of another fault', [`${VERIFY}/patches/dock-icon.patch`]],
-      ['another journey', [`${VERIFY}/journeys.mjs`], { 'journeys.mjs': journeysText({ launch: 'run: 3,' }) }],
-      ['another entry of the list', [`${VERIFY}/faults.json`], { 'faults.json': JSON.stringify({ ...FAULTS, 'dock-icon': { journey: 'launch', check: 'other' } }) }],
-    ]) {
-      test(`accepted result from before a change of ${name}`, (world) => {
+    for (const [name, files, needed, older] of NEEDS) {
+      test(`faults needed again after a change of ${name}`, (world) => {
+        // main is far behind, so that the pull request itself needs every fault.
+        changes(`${VERIFY}/verify.mjs`)(world);
         earlierFaults(files, older)(world);
-        // Those that the later change touches ran again.
-        world.faultRuns.push(world.faultRun('faults', HEAD, ['dock-icon', 'failing-core']));
         saveManifest(world);
-        run(world.io, REVIEWED(world));
-        expect(readRecord(world.io, 7).faults.reused.join() === 'ignored-quit', 'did not reuse the result');
-        expect(world.said.some((line) => line === 'Faults reused from earlier commits: ignored-quit'), 'did not name the reused fault');
+        run(world.io, ['faults', ...faultOptions(world)]);
+        expect(world.said.join(' ') === needed, `needs ${world.said.join(' ')}`);
+        const isUnnamed = world.noted.some((line) => line === `Changed files that no rule names: ${files[0]}`);
+        expect(isUnnamed === name.endsWith('which no rule names'), 'named the file wrongly');
+      });
+    }
+    test('accepted result from before a change of shared code', (world) => {
+      earlierFaults(['Cargo.lock', PATCHED['dock-icon']])(world);
+      changes('apps/turnlilt/src/windows.rs', ...world.since)(world);
+      world.faultRuns.push(world.faultRun('faults', HEAD, ['ignored-quit', 'dock-icon', 'failing-core']));
+      saveManifest(world);
+      run(world.io, withManifest(world));
+      expect(world.said.some((line) => line === 'Faults reused from earlier commits: slow-quit'), 'did not name the reused fault');
+      run(world.io, MERGE);
+      expect(world.writes.at(-1).at(-1).includes(', 1 reused, '), 'did not say so');
+    });
+    test('accepted change of a file that no rule names', (world) => {
+      changes('new-place/a.rs')(world);
+      saveManifest(world);
+      run(world.io, withManifest(world));
+      expect(world.said.some((line) => line === 'Changed files that no rule names: new-place/a.rs'), 'the verdict does not name it');
+      run(world.io, MERGE);
+      expect(world.writes.at(-1).at(-1).includes('\nNo rule names these files: new-place/a.rs\n'), 'the merge does not name it');
+    });
+    const on = 'the last run, at e5e5e5e,';
+    for (const [name, plant, text] of [
+      ['that caught every fault', () => {}],
+      ['followed by a change of one file of the app', (w) => { w.sinceNight = ['apps/turnlilt/src/app.rs', 'docs/a.md']; }],
+      ['that missed a fault', (w) => { w.issues = [nightIssue({ missed: ['slow-quit', 'dock-icon'] })]; }, `${on} missed slow-quit dock-icon`],
+      ['that failed without a fault', (w) => { w.issues = [nightIssue({ failed: true })]; }, `${on} failed without a planted fault`],
+      ['that did not finish', (w) => { w.issues = [nightIssue({ left: 9 })]; }, `${on} left 9 faults`],
+      ['before a change of shared code', (w) => { w.sinceNight = ['docs/a.md', 'Cargo.lock']; }, `since ${on} shared code has changed on main: Cargo.lock`],
+      ['of a commit that is not here', (w) => { w.sinceNight = null; }, `since ${on} something has changed on main that cannot be read here`],
+      ['that never ran', (w) => { w.issues = []; }, 'no finished run is reported yet'],
+      ['in an issue without a result', (w) => { w.issues[0].body = null; }, 'no finished run is reported yet'],
+      ['in an issue of someone else', (w) => { w.issues[0].user.login = 'stranger'; }, 'no finished run is reported yet'],
+      ['in a pull request', (w) => { w.issues[0].pull_request = {}; }, 'no finished run is reported yet'],
+    ]) {
+      test(`verdict after a night run ${name}`, (world) => {
+        plant(world);
+        accept(world);
+        const line = text && `Night run: ${text}.`;
+        const said = () => world.said.filter((it) => it.startsWith('Night run')).join();
+        expect(said() === (line ?? ''), `said ${said()}`);
         run(world.io, MERGE);
-        expect(world.writes.at(-1).at(-1).includes(', 1 reused, '), 'did not say so');
+        const written = world.writes.at(-1).at(-1);
+        expect(line ? written.includes(`\n${line}\n`) : !written.includes('Night run'), `wrote ${written}`);
       });
     }
     test('accepted run that missed only a fault that this change does not touch', (world) => {
@@ -1731,7 +1866,7 @@ function selfTest() {
         run(world.io, ['faults', ...options]);
         return world.said.join(' ');
       };
-      expect(listed() === Object.keys(FAULTS).join(' '), 'did not list every fault');
+      expect(listed() === SAMPLE, 'did not list the sample');
       world.faultRuns = [world.faultRun('faults', HEAD, ['dock-icon'])];
       saveManifest(world);
       expect(listed(...faultOptions(world)) === 'ignored-quit failing-core', 'did not leave out the result');
@@ -1741,23 +1876,36 @@ function selfTest() {
     });
     test('planted faults of this checkout', () => {
       const read = (file) => fs.readFileSync(path.join(REPOSITORY, file), 'utf8');
+      const tracked = execute('git', ['-C', REPOSITORY, 'ls-files', '-z']).split('\0').filter(Boolean);
       const patches = fs.readdirSync(path.join(REPOSITORY, VERIFY, 'patches')).map((name) => `${VERIFY}/patches/${name}`);
-      const now = readFaults(read, patches.flatMap((patch) => read(patch).split('\n').map((line) => [patch, line])));
-      const touched = (file, before = now) => touchedFaults([file], before, now);
+      const now = readFaults(read, patches.flatMap((patch) => read(patch).split('\n').filter((line) => /^(?:--- a|\+\+\+ b)\/|^\+\s*fn /.test(line)).map((line) => [patch, line])),
+        tracked.filter((file) => /^(?:apps|core)\/.*\.rs$/.test(file)).flatMap((file) => read(file).split('\n').filter((line) => /^\s*fn /.test(line)).map((line) => [file, line])));
+      const reach = (file, before = now) => touchedFaults([file], before, now);
+      const touched = (...args) => reach(...args).ids;
       const ids = [...now.faults.keys()];
       expect(ids.length > 100 && now.journeys.size > 30, 'found too few faults or journeys');
-      for (const [id, { patch, breaks, suite, journey }] of now.faults) {
+      for (const [id, { patch, breaks, testFiles, suite, journey }] of now.faults) {
         expect(touched(patch).includes(id) && breaks.size && [...breaks].every((file) => touched(file).includes(id)), `${id} ignores its patch or what it breaks`);
         const changedJourney = { ...now, journeys: new Map([...now.journeys, [journey, 'changed']]) };
         expect(suite || touched(`${VERIFY}/journeys.mjs`, changedJourney).includes(id), `${id} ignores its journey`);
-        expect(!suite || now.suites[suite].tests.every((tests) => touched(tests.endsWith('.mjs') ? tests : `${tests}/src/new_tests.rs`).includes(id)), `${id} ignores its tests`);
+        expect(testFiles.every((file) => touched(file).includes(id)), `${id} ignores its test`);
       }
-      const tracked = execute('git', ['-C', REPOSITORY, 'ls-files', '-z']).split('\0').filter(Boolean);
       const crates = new Set(Object.values(now.suites).flatMap(({ tests }) => tests));
       for (const tests of crates) expect(tracked.some((file) => file === tests || file === `${tests}/Cargo.toml`), `${tests} is not a script or a crate`);
       const shared = tracked.filter((file) => /(?:^|\/)(?:Cargo\.(?:toml|lock)|build\.(?:rs|sh)|models\.json|rust-toolchain\.toml)$|\.swift$/.test(file) && !/^experiments\/|launch-check/.test(file));
       expect(shared.length > 12, 'found too few shared files');
-      for (const file of [...shared, 'new.rs', 'core/new.rs']) expect(touched(file).length === ids.length, `${file} does not touch every fault`);
+      const sampled = ids.filter((id) => now.sample.has(id));
+      const forJourneys = sampled.filter((id) => now.faults.get(id).journey);
+      for (const file of shared) {
+        expect(touched(file).join() === (file.endsWith('.swift') ? forJourneys : sampled).join(), `${file} does not need the sample`);
+        expect(!reach(file).unnamed.length, `no rule names ${file}`);
+      }
+      for (const file of ['new.rs', 'core/new.rs']) expect(touched(file).join() === sampled.join() && reach(file).unnamed.join() === file, `${file} is not reported`);
+      // Each suite and journey that has a fault, and each check that ends a suite, stays proven.
+      const covered = (key) => (list) => new Set(list.map((id) => now.faults.get(id)[key]).filter(Boolean)).size;
+      for (const key of ['suite', 'journey']) expect(covered(key)(sampled) === covered(key)(ids), `the sample leaves out a ${key}`);
+      const checks = (list) => new Set(list.map((id) => now.faults.get(id)).filter(({ suite }) => suite).map(({ check }) => check)).size;
+      expect(checks(sampled) === checks(ids) && sampled.length < ids.length / 2, 'the sample leaves out a check, or is no sample');
     });
     test('risk of what nobody has named', () => {
       const tracked = execute('git', ['-C', REPOSITORY, 'ls-files', '-z']).split('\0').filter(Boolean);

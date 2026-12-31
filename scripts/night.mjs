@@ -1,14 +1,15 @@
-// The night run of every planted fault on main, and the one issue that a failed night opens or updates
-// (docs/verification.md, "The night run"). Nothing here is scheduled: a person starts it.
+// The night run of every planted fault on main, and the one issue with its last result, which the merge gate
+// reads (docs/verification.md, "The night run"). Nothing here is scheduled: a person starts it.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { isPrivate } from './check-repository-rules.mjs';
+import { NIGHT_TITLE, nightLine, readNightLine } from './needed-faults.mjs';
 
 const USAGE = `usage:
   night.mjs faults --until <HH:MM>    in a macOS guest: plant every fault on main
-  night.mjs report -                  read the result of "faults" and open or update the issue if it failed
+  night.mjs report -                  read the result of "faults" and write it to the issue of the night run
   night.mjs report <title> <text>     open or update the issue with this title
   night.mjs --self-test
 
@@ -18,11 +19,11 @@ hour. The next night goes on with the rest if main is still the same, and starts
 another session runs, it stops at once and leaves that session alone.
 
 The guest needs no GitHub login. It writes one line of JSON, and everything else to standard error, so
-pipe it to "report -" on a machine that has one.
+pipe it to "report -" on a machine that has the login of the repository owner. The issue is open while
+something is wrong, and closed after a night that caught every fault.
 
 Exit codes: 0 done or nothing to do, 1 a night that failed, 2 it could not run, 64 wrong usage.`;
 
-const TITLE = 'Night run: planted faults on main';
 const STATE = '.evidence/night.json';
 const MINUTE = 60_000;
 const LAST_FAULT = 10 * MINUTE; // The longest fault took 7 minutes.
@@ -57,8 +58,10 @@ function problemOf(manifest) {
   if (outcome === 'environment') return `The run stopped: ${reason}.`;
   const missed = (faults ?? []).filter((fault) => fault.outcome !== 'caught');
   if (missed.length) {
-    return `Missed planted faults:\n${missed.map(({ id, suite, journey, expectedCheck, failedCheck }) =>
-      `- \`${id}\`: ${suite ?? journey} ${failedCheck ? `failed at \`${failedCheck}\`` : 'passed'}, expected a failure at \`${expectedCheck}\``).join('\n')}`;
+    return `Missed planted faults:\n${missed.map(({ id, suite, journey, expectedCheck, expectedTest, failedCheck, failedTests }) => {
+      const place = (check, tests) => `\`${check}\`${tests?.length ? ` in ${tests.map((name) => `\`${name}\``).join(', ')}` : ''}`;
+      return `- \`${id}\`: ${suite ?? journey} ${failedCheck ? `failed at ${place(failedCheck, failedTests)}` : 'passed'}, expected a failure at ${place(expectedCheck, expectedTest && [expectedTest])}`;
+    }).join('\n')}`;
   }
   const failed = journeys.filter((journey) => journey.outcome !== 'pass');
   return failed.length ? `Without any fault, these failed: ${failed.map(({ id, failedCheck }) => `${id} at ${failedCheck}`).join(', ')}.`
@@ -90,12 +93,20 @@ function faults(io, until) {
   // Without a manifest the run did not begin, for example because another session holds the lock.
   if (!manifest) return quiet(`verify.sh did not start a run and ended with ${code}, so nothing was tested`);
   if (manifest.outcome === 'interrupted') return quiet('the run was interrupted, so it counts for nothing');
-  if (manifest.outcome !== 'environment') io.write(STATE, JSON.stringify({ commit, left: manifest.notRun ?? [] }));
+  let record;
+  if (manifest.outcome !== 'environment') {
+    // The second half of a round must not hide what the first one missed.
+    const before = state?.commit === commit ? state : { missed: [], failed: false };
+    const missed = [...before.missed, ...(manifest.faults ?? []).filter((fault) => fault.outcome !== 'caught').map(({ id }) => id)];
+    const next = { commit, left: manifest.notRun ?? [], missed, failed: before.failed || manifest.outcome === 'fail' };
+    io.write(STATE, JSON.stringify(next));
+    record = { ...next, left: next.left.length };
+  }
   if (manifest.notRun?.length) io.note(`${manifest.notRun.length} faults are left for the next night`);
   const problem = problemOf(manifest);
-  if (!problem) return quiet(`caught ${manifest.faults.length} faults at ${commit}`);
+  if (!problem) return { ...quiet(`caught ${manifest.faults.length} faults at ${commit}`), record };
   const text = isPrivate(problem) ? 'The run failed. Its reason has a private value, so read the manifest in the guest.' : problem;
-  return { failed: true, title: TITLE, text: `Commit ${commit}.\n\n${text}` };
+  return { failed: true, record, text: `Commit ${commit}.\n\n${text}` };
 }
 
 /** Opens one issue for each title. Only an issue of the owner or of the CI counts: anybody can open one here. */
@@ -110,6 +121,27 @@ function report(io, title, text) {
   io.note(open ? `updated issue #${open.number}` : 'opened an issue');
 }
 
+/** Writes the result of a night to its issue. The merge gate believes only an issue of the owner. */
+function reportNight(io, { failed, record, text = '' }) {
+  if (!failed && !record) return;
+  const body = record ? `The last night run of the planted faults on \`main\`. \`scripts/night.mjs\` writes this text, and the merge gate reads the next line.\n\n${nightLine(record)}`
+    : 'No night run of the planted faults has finished yet.';
+  if (isPrivate(`${body}\n${text}`)) throw new Stopped('the report has a private value');
+  const { owner } = JSON.parse(io.gh('repo', 'view', '--json', 'owner'));
+  let issue = JSON.parse(io.gh('issue', 'list', '--state', 'all', '--limit', '1000', '--json', 'number,title,author,state'))
+    .find(({ title, author }) => title === NIGHT_TITLE && author.login === owner.login);
+  if (!issue) {
+    const [, number] = /\/issues\/(\d+)\s*$/.exec(io.gh('issue', 'create', '--title', NIGHT_TITLE, '--body', body)) ?? [];
+    if (!number) throw new Error('GitHub did not name the new issue');
+    issue = { number, state: 'OPEN' };
+  } else if (record) io.gh('issue', 'edit', String(issue.number), '--body', body);
+  if (text) io.gh('issue', 'comment', String(issue.number), '--body', text);
+  const isBad = failed || record.failed;
+  if (isBad && issue.state !== 'OPEN') io.gh('issue', 'reopen', String(issue.number));
+  if (!isBad && !record.left && issue.state === 'OPEN') io.gh('issue', 'close', String(issue.number));
+  io.note(`updated issue #${issue.number}`);
+}
+
 function reportResult(io, input) {
   let result;
   try {
@@ -117,10 +149,10 @@ function reportResult(io, input) {
   } catch {
     // Handled like any other text that is not a result.
   }
-  if (typeof result?.failed !== 'boolean') throw new Stopped('the night run gave no result, so it is unknown what it found');
-  if (!result.failed) return 0;
-  report(io, result.title, result.text);
-  return 1;
+  const isRecord = result?.record === undefined || (Array.isArray(result.record?.missed) && readNightLine(nightLine(result.record)));
+  if (typeof result?.failed !== 'boolean' || !isRecord) throw new Stopped('the night run gave no result, so it is unknown what it found');
+  reportNight(io, result);
+  return result.failed ? 1 : 0;
 }
 
 function main(io, [command, ...args]) {
@@ -182,7 +214,7 @@ function fakeWorld() {
       if (args[0] === 'repo') return JSON.stringify({ owner: { login: 'owner' } });
       if (args[1] === 'list') return JSON.stringify(world.issues);
       world.calls.push(args);
-      return '';
+      return args[1] === 'create' ? 'https://github.com/o/r/issues/9\n' : '';
     },
     read: (file) => world.files[file] ?? null,
     write: (file, text) => { world.files[file] = text; },
@@ -236,11 +268,13 @@ function selfTest() {
 
   test('new main', (world) => {
     world.runs = [PASSED];
-    expect(!night(world).failed, 'failed');
+    const { failed, record } = night(world);
+    expect(!failed && JSON.stringify(record) === JSON.stringify({ commit: NEW, left: 0, missed: [], failed: false }), `recorded ${JSON.stringify(record)}`);
     const [{ args, head }] = world.verified;
     expect(head === NEW, 'did not test the newest main');
     expect(args.join(' ') === `faults --until ${new Date(2026, 0, 2, 5, 50).toISOString()}`, `ran ${args.join(' ')}`);
-    expect(!night(world).failed && world.verified.length === 1, 'ran again although main has not changed');
+    const again = night(world);
+    expect(!again.failed && !again.record && world.verified.length === 1, 'ran again although main has not changed');
     world.main = OLD;
     world.runs = [PASSED];
     night(world);
@@ -248,23 +282,34 @@ function selfTest() {
   });
   test('night that ends early', (world) => {
     world.runs = [{ ...PASSED, notRun: ['three', 'four'] }, PASSED];
-    expect(!night(world).failed, 'called an early end a failure');
-    night(world);
+    const first = night(world);
+    expect(!first.failed && first.record.left === 2, 'called an early end a failure, or did not say what is left');
+    expect(night(world).record.left === 0, 'did not finish the round');
     expect(world.verified[1].args.slice(3).join() === 'three,four', 'did not go on with the rest');
     night(world);
     expect(world.verified.length === 2, 'ran again after the rest');
   });
-  test('rest of an older main', (world) => {
-    world.files[STATE] = JSON.stringify({ commit: OLD, left: ['three'] });
-    world.runs = [PASSED];
+  test('fault missed in the first half of a round', (world) => {
+    world.runs = [{ outcome: 'fail', faults: [{ ...caught('one'), outcome: 'missed', failedCheck: null }], notRun: ['two'] }, PASSED];
     night(world);
-    expect(world.verified[0].args.length === 3, 'did not start again with every fault');
+    const { failed, record } = night(world);
+    expect(!failed && record.failed && record.missed.join() === 'one' && record.left === 0, 'the second half hides it');
+  });
+  test('rest of an older main', (world) => {
+    world.files[STATE] = JSON.stringify({ commit: OLD, left: ['three'], missed: ['three'], failed: true });
+    world.runs = [PASSED];
+    const { record } = night(world);
+    expect(world.verified[0].args.length === 3 && !record.failed && !record.missed.length, 'did not start again with every fault');
   });
   test('missed fault', (world) => {
     world.runs = [{ outcome: 'fail', faults: [caught('one'), { ...caught('two'), outcome: 'missed', failedCheck: null }] }];
-    const { failed, title, text } = night(world);
-    expect(failed && title === TITLE && text.includes(NEW) && text.includes('`two`: launch passed') && !text.includes('`one`'), `reported ${text}`);
+    const { failed, record, text } = night(world);
+    expect(failed && record.missed.join() === 'two' && text.includes(NEW) && text.includes('`two`: launch passed') && !text.includes('`one`'), `reported ${text}`);
     expect(!night(world).failed && world.verified.length === 1, 'reported the same commit twice');
+  });
+  test('fault of a suite where another test failed', (world) => {
+    world.runs = [{ outcome: 'fail', faults: [{ id: 'one', outcome: 'missed', suite: 'core', expectedCheck: 'none-failed', expectedTest: 'a::b', failedCheck: 'none-failed', failedTests: ['c::d'] }] }];
+    expect(night(world).text.includes('core failed at `none-failed` in `c::d`, expected a failure at `none-failed` in `a::b`'), 'did not name both tests');
   });
   test('failure without a fault', (world) => {
     world.runs = [{ outcome: 'fail', journeys: [{ id: 'launch', outcome: 'fail', failedCheck: 'icon' }] }];
@@ -276,7 +321,8 @@ function selfTest() {
   });
   test('run that the environment stopped', (world) => {
     world.runs = [{ outcome: 'environment', reason: 'x.patch no longer applies' }, PASSED];
-    expect(night(world).text.includes('x.patch no longer applies'), 'did not say why');
+    const { text, record } = night(world);
+    expect(text.includes('x.patch no longer applies') && !record, 'did not say why, or recorded a result');
     night(world);
     expect(world.verified.length === 2, 'did not try again');
   });
@@ -304,28 +350,44 @@ function selfTest() {
     test(`arguments ${args.join(' ')}`, (world) => stops(world, args, UsageError));
   }
 
-  const failure = JSON.stringify({ failed: true, title: 'A', text: 'B' });
-  const issue = (number, title, login) => ({ number, title, author: { login } });
-  test('first failure', (world) => {
-    world.text = failure;
-    world.issues = [issue(4, 'A stranger', 'owner'), issue(5, 'A', 'stranger')];
-    expect(main(world.io, ['report', '-']) === 1, 'did not fail');
-    expect(world.calls.join() === 'issue,create,--title,A,--body,B', `called ${world.calls}`);
-  });
-  for (const login of ['owner', 'app/github-actions']) {
-    test(`next failure with an issue of ${login}`, (world) => {
-      world.issues = [issue(5, 'A', 'stranger'), issue(6, 'A', login)];
-      main(world.io, ['report', 'A', 'B']);
-      expect(world.calls.join() === 'issue,comment,6,--body,B', `called ${world.calls}`);
+  const issue = (number, title, login, state = 'OPEN') => ({ number, title, author: { login }, state });
+  const [GOOD, BAD] = [{ commit: NEW, left: 0, missed: [], failed: false }, { commit: NEW, left: 0, missed: ['one'], failed: true }];
+  const theirs = issue(5, NIGHT_TITLE, 'stranger');
+  for (const [name, issues, result, calls] of [
+    ['first good night', [theirs], { failed: false, record: GOOD }, ['create', 'close 9']],
+    ['first failed night', [theirs, issue(4, 'Other', 'owner')], { failed: true, record: BAD, text: 'B' }, ['create', 'comment 9']],
+    ['good night after a failed one', [issue(6, NIGHT_TITLE, 'owner')], { failed: false, record: GOOD }, ['edit 6', 'close 6']],
+    ['next good night', [theirs, issue(6, NIGHT_TITLE, 'owner', 'CLOSED')], { failed: false, record: GOOD }, ['edit 6']],
+    ['failed night after a good one', [issue(6, NIGHT_TITLE, 'owner', 'CLOSED')], { failed: true, record: BAD, text: 'B' }, ['edit 6', 'comment 6', 'reopen 6']],
+    ['good second half after a missed fault', [issue(6, NIGHT_TITLE, 'owner')], { failed: false, record: BAD }, ['edit 6']],
+    ['unfinished night', [issue(6, NIGHT_TITLE, 'owner')], { failed: false, record: { ...GOOD, left: 3 } }, ['edit 6']],
+    ['night that the environment stopped', [issue(6, NIGHT_TITLE, 'owner', 'CLOSED')], { failed: true, text: 'B' }, ['comment 6', 'reopen 6']],
+    ['night without anything to do', [], { failed: false }, []],
+  ]) {
+    test(`report of a ${name}`, (world) => {
+      Object.assign(world, { text: `${JSON.stringify(result)}\n`, issues });
+      expect(main(world.io, ['report', '-']) === Number(result.failed), 'ended with the wrong code');
+      const made = world.calls.map(([, verb, number]) => (verb === 'create' ? verb : `${verb} ${number}`));
+      expect(made.join() === calls.join(), `called ${made}`);
+      const body = world.calls.find(([, verb]) => ['create', 'edit'].includes(verb))?.at(-1);
+      expect(!result.record || JSON.stringify(readNightLine(body)) === JSON.stringify({ commit: NEW, failed: result.record.failed, missed: result.record.missed, left: result.record.left }), `wrote ${body}`);
+      expect(!result.text || world.calls.some((call) => call[1] === 'comment' && call.at(-1) === 'B'), 'left out the text');
     });
   }
-  test('good night', (world) => {
-    world.text = '{"failed":false}\n';
-    expect(main(world.io, ['report', '-']) === 0 && !world.calls.length, 'wrote to GitHub');
-  });
-  for (const text of ['', 'null', '{}', 'ssh: lost']) {
+  for (const [title, login, call] of [['A stranger', 'owner', 'issue,create,--title,A,--body,B'], ['A', 'owner', 'issue,comment,6,--body,B'], ['A', 'app/github-actions', 'issue,comment,6,--body,B']]) {
+    test(`report of a text with the issue "${title}" of ${login}`, (world) => {
+      world.issues = [issue(5, 'A', 'stranger'), issue(6, title, login)];
+      main(world.io, ['report', 'A', 'B']);
+      expect(world.calls.join() === call, `called ${world.calls}`);
+    });
+  }
+  for (const text of ['', 'null', '{}', 'ssh: lost', '{"failed":false,"record":{"commit":"x","missed":[]}}']) {
     test(`result ${JSON.stringify(text)}`, (world) => stops(Object.assign(world, { text }), ['report', '-']));
   }
+  test('private text of a night', (world) => {
+    const text = JSON.stringify({ failed: true, record: BAD, text: ['', 'Users', 'someone', 'a'].join('/') });
+    stops(Object.assign(world, { text }), ['report', '-']);
+  });
   test('private report', (world) => stops(world, ['report', 'A', ['', 'Users', 'someone', 'a'].join('/')]));
   return { problems, count };
 }

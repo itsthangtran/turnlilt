@@ -7,7 +7,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { deflateSync } from 'node:zlib';
 
-import { FAULTS } from './faults.mjs';
+import { FAULTS, judgeFault } from './faults.mjs';
 import { JOURNEYS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNERS, machineFrom } from './machine.mjs';
 import { pointerInTheWay } from './pointer.mjs';
@@ -43,6 +43,23 @@ function testPatches(report) {
     report(`${id}.patch applies`, capture('/usr/bin/git', ['apply', '--check', path.join(patches, `${id}.patch`)],
       { cwd: path.join(import.meta.dirname, '../../..') }) !== null);
   }
+}
+
+/** A fault of a suite counts only when the test that it names failed. */
+function testFaultVerdicts(report) {
+  const fault = { suite: 'core', check: 'none-failed', test: 'store::tests::keeps_words' };
+  const output = (...names) => `running 3 tests\n${names.map((name) => `test ${name} ... FAILED\n`).join('')}test store::tests::opens ... ok\n`
+    + `test result: FAILED. ${3 - names.length} passed; ${names.length} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n`;
+  const inSuite = (...names) => judgeFault('lost-words', fault, judge('core', 101, output(...names)));
+  report('a fault is caught by the test that it names', inSuite(fault.test).caught);
+  report('a fault is caught when other tests fail too', inSuite('store::tests::flaky', fault.test).caught);
+  const other = inSuite('store::tests::flaky');
+  report('a fault is missed when only another test fails, and the line names it', !other.caught && other.line.includes('in store::tests::flaky, expected'));
+  report('a fault is missed when the test fails in another module', !inSuite('other::tests::keeps_words').caught);
+  report('a fault is missed when its suite passes', !judgeFault('lost-words', fault, { outcome: 'pass' }).caught);
+  report('a fault is missed at another check', !judgeFault('lost-words', fault, { failedCheck: 'tests-ran', failedTests: [fault.test] }).caught);
+  const inJourney = (failedCheck) => judgeFault('icon', { journey: 'launch', check: 'no-icon' }, { failedCheck }).caught;
+  report('a fault of a journey needs only its check', inJourney('no-icon') && !inJourney('menu'));
 }
 
 /** Without names, every fault runs. A list that got lost must not mean that, and must not pass. */
@@ -336,6 +353,7 @@ export async function selfTest(turnlilt, root) {
     report(`${id} has a planted fault`, Object.values(FAULTS).some(({ suite }) => suite === id));
   }
   testPatches(report);
+  testFaultVerdicts(report);
   testFaultList(report);
   testMicrophone(report);
   testMachine(report, turnlilt);

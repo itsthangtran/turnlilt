@@ -167,15 +167,17 @@ apps/macos/scripts/verify.sh faults --until 2026-01-31T05:30:00Z   # start no ot
 apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
 
-A merge needs only the faults that the change touches. `node scripts/merge-gate.mjs faults` prints them, and leaves out
-those with a result that still counts when you name earlier runs with `--faults <manifest>`. Pipe the list to `faults -`. It
-prints nothing when no fault is left, and `faults -` then ends with 64 and runs nothing. After a deadline, `notRun` in the manifest names the
+A merge needs only the faults of what the change touches, and a sample for shared code. `node scripts/merge-gate.mjs faults`
+prints them, and leaves out those with a result that still counts when you name earlier runs with `--faults <manifest>`.
+Pipe the list to `faults -`. It prints nothing when no fault is left, and `faults -` then ends with 64 and runs nothing.
+After a deadline, `notRun` in the manifest names the
 faults that are left. See [which faults a change needs](../../../docs/verification.md#which-faults-a-change-needs) and
 [the night run](../../../docs/verification.md#the-night-run).
 
 `faults` works in a disposable copy of the source. It first runs the journeys or tests there without a fault, and they must
-pass. Then it plants each fault in turn, requires the journey or suite to fail at the named check, and restores the copy. A
-patch that no longer applies exits 2. Update that patch to break the same behavior in the new source.
+pass. Then it plants each fault in turn, requires the journey or suite to fail at the named check, and restores the copy. In a
+suite, the `test` that the fault names in `faults.json` must be among those that failed. A patch that no longer applies
+exits 2. Update that patch to break the same behavior in the new source.
 
 To be fast, these builds leave out link-time optimization and reuse what earlier builds left, also the ones without a fault.
 Only `ring-memory` keeps the optimization of a release, because its fault does not show without it. So `faults` proves

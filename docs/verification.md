@@ -91,7 +91,7 @@ What a pull request needs depends on its changed files. `scripts/merge-gate.mjs`
 
 | Risk | Files | Needed before a merge |
 | --- | --- | --- |
-| High | Every file that the next two rows do not name. That includes a new file or folder, capture, sessions, the store, the runtime, speech, permissions, the panel, build scripts, dependencies, the harness, the gate, workflows and this document. | A separate session reviews the change and names the risks that it tested. It checks the exact commit with a complete `apps/macos/scripts/verify.sh run`, or without one if the app journeys cannot observe any changed file. Each [planted fault that the change touches](#which-faults-a-change-needs) has a result that counts. The required CI jobs and the hosted macOS jobs are green. |
+| High | Every file that the next two rows do not name. That includes a new file or folder, capture, sessions, the store, the runtime, speech, permissions, the panel, build scripts, dependencies, the harness, the gate, workflows and this document. | A separate session reviews the change and names the risks that it tested. It checks the exact commit with a complete `apps/macos/scripts/verify.sh run`, or without one if the app journeys cannot observe any changed file. Each [planted fault that the change needs](#which-faults-a-change-needs) has a result that counts. The required CI jobs and the hosted macOS jobs are green. |
 | Normal | The files listed one by one under `NORMAL` in the gate. They hold only texts, colors and sizes, and decide nothing. | A clean `verify.sh run` with at least the journeys that the list names for each file. All CI jobs are green, and a hosted macOS job without a runner needs a complete run. The author may record the verdict. |
 | Documents | `docs/` without this document, `plans/` and `README.md`. Not a file that instructs agents, such as `AGENTS.md` or `CLAUDE.md` in any folder. | The repository rules pass in CI. The other CI jobs do nothing for such a change. The author may record the verdict with `--no-app-change`. |
 
@@ -103,25 +103,35 @@ Record the result with the gate's `verdict` command. Its `merge` command accepts
 
 ### Which faults a change needs
 
-`scripts/needed-faults.mjs` compares the head commit with `main`. A changed file touches these faults, and one that no row names touches all of them:
+`scripts/needed-faults.mjs` compares the head commit with `main`. What a fault breaks, and the journey or test that must catch it, need exactly that fault again. Shared code needs a **sample**: the fastest fault of every suite and journey, and at least one for each check that can end a suite. The sample proves before the merge that each of them can still fail. The other faults run at night, so a check that became weak may be found the next day.
 
 | Changed file | Faults |
 | --- | --- |
-| A file that a planted fault breaks | That fault, in addition to the rows below |
+| A file that a planted fault breaks, or that holds the test it names | That fault, in addition to the rows below |
 | The patch of a fault, or its entry in `faults.json` | That fault |
-| One journey in `journeys.mjs` | Those of the journey |
-| The rest of `journeys.mjs`, or `sample*.rs`, which has the made-up meeting | Those of every journey |
-| Rust, C++ or Markdown in the crate of a test suite, or a script that a suite runs | Those of the suite |
+| One journey in `journeys.mjs`, an entry in `suites.json`, or a script that a suite runs | Those of the journey or suite |
+| Rust, C++ or Markdown in the crate of a test suite | The sample of its suites |
+| What only the journeys use: the Swift driver, `drive.mjs`, `screenshot.mjs`, `pointer.mjs`, the rest of `journeys.mjs`, and `sample*.rs`, which has the made-up meeting | The sample of the journeys |
+| Other shared code, such as a build script, a `Cargo.toml`, `Cargo.lock`, a model or `processes.mjs` | The whole sample |
+| A file that no rule names, such as one in a new place | The whole sample. The verdict and the squash message name the file, so that somebody adds a rule. |
+| How a fault is planted, built and judged: `verify.mjs`, `checkout.mjs`, `suites.mjs`, `faults.mjs` and `verify.sh` | All, because a mistake there can call any fault caught |
 | Documents, plans, workflows, experiments, the formal model, and the scripts that the file names | None |
-| Everything else, such as the harness, a build script, a `Cargo.toml`, `Cargo.lock`, a model or a new place | All |
+
+The sample comes from the times in `fault-times.json`, so everybody gets the same one. After a round of all faults, renew them with `node scripts/needed-faults.mjs times <manifest>`. A fault without a time is in the sample only if nothing else covers its suite or journey.
+
+**A fault of a test suite names its test.** Any failed test ends a suite at the check `none-failed`, also a flaky one. So such a fault has a `test` in `faults.json`, which shows what the patch breaks. It is caught only when that test is among those that failed. Otherwise it is missed, and the line names what failed instead. Take the name from the log of a real run, and never name a flaky test. The gate refuses a list that names a test that does not exist.
 
 `node scripts/merge-gate.mjs faults` prints the list for the commit of the current directory. The gate computes it again and refuses a pass while one fault has no result that counts.
 
-A result of an earlier commit counts when the same table says that nothing changed since then touches the fault. So after a fix on a verified branch only three things are needed again: the review of the difference, the faults that the fix touches, and the complete run. Name every run of faults with `--faults`, also one that missed a fault. A run that did not finish, or from a changed checkout, never counts.
+A result of an earlier commit counts when the same table says that the changes since then do not need the fault again. So after a fix on a verified branch only three things are needed again: the review of the difference, the faults that the fix needs, and the complete run. A result for a fault of a suite counts only if its run recorded the names of the failed tests. Name every run of faults with `--faults`, also one that missed a fault. A run that did not finish, or from a changed checkout, never counts.
 
 The public status shows the numbers. `faults 12+8, 107 at night` means that 12 ran at this commit, 8 results are from earlier ones, and 107 are left for the night. The record in `.evidence/verdicts/` has the names, and the squash message has the numbers and the tested risks.
 
-**What this can miss.** A change elsewhere in the app can hide a fault from its journey, although neither the broken file nor the journey changed. The same holds for a change in the core and a test of the app. Only the night run sees that, after the merge.
+**What this can miss.** Three things show only at night, after the merge:
+
+- A change of shared code weakens one check of a journey, and the sample has another fault of that journey.
+- A change elsewhere in the app hides a fault from its journey, although neither the broken file nor the journey changed. The same holds for a change in the core and a test of the app.
+- A change of what several tests share weakens a test in another file.
 
 ### The night run
 
@@ -131,11 +141,13 @@ Every planted fault runs on `main` in a macOS guest, outside working hours. A pe
 node scripts/night.mjs faults --until 06:00 | node scripts/night.mjs report -
 ```
 
-The guest needs no GitHub login. Run the first half there and the second on a machine that has one. The script does nothing when `main` has not changed since the last night, and starts no fault in the last 10 minutes before the set hour. The rest follows the next night if `main` is still the same. It never waits for the lock of another session or takes it.
+The guest needs no GitHub login. Run the first half there and the second on a machine with the login of the repository owner, also after a good night. The script does nothing when `main` has not changed since the last night, and starts no fault in the last 10 minutes before the set hour. The rest follows the next night if `main` is still the same. It never waits for the lock of another session or takes it.
 
 The core tests on Windows run from the schedule of `ci.yml`, once a night, if `main` has changed.
 
-A failure of either opens an issue, or adds a comment to the open one. It blocks no merge by itself. Treat a missed fault as a weak check and repair it. Nobody is told when a night was not started.
+The issue "Night run: planted faults on main" holds the commit and the result of the last night. It is open while something is wrong, and closed after a round that caught every fault. A failure on Windows opens an issue of its own. Neither blocks a merge by itself. Treat a missed fault as a weak check and repair it.
+
+**A skipped night is not silent.** Every passing verdict and every squash message say when the last night missed a fault, failed or did not finish, when shared code has changed on `main` since then, and when no night was ever reported. The gate reads that from the issue, and believes only one that the repository owner opened.
 
 ### Runs in a macOS guest
 

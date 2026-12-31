@@ -1,5 +1,5 @@
 // The journeys: what a user does, and what must be true afterwards. Each check has a stable ID,
-// and the first failed check ends its journey. `t` is the Journey object from verify.mjs.
+// and the first failed check ends its journey. `t` is the Journey object from drive.mjs.
 
 const SETTINGS = 'Settings…';
 const QUIT = 'Quit Turnlilt';

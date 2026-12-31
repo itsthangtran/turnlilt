@@ -33,9 +33,10 @@ CI runs each check below on every pull request. Each script also runs locally wi
 | Copied design files match the artifacts | `scripts/design-snapshot.mjs --check` |
 | Merge only with a verdict for the exact head commit, from a clean, passing journey run whose evidence still matches. The run is complete unless every changed file is a document or named as normal risk. | `scripts/merge-gate.mjs merge`, which reads the `verify/mac-local` status |
 | A new file or folder is high risk | `scripts/merge-gate.mjs --self-test`. Which files are named as normal is judgment. |
-| A change of high risk has a result for every planted fault that it touches. An earlier result counts only while nothing that decides the fault has changed. | `scripts/merge-gate.mjs`, with the table in `scripts/needed-faults.mjs`: `faults-missing`, `fault-missed` |
+| A change of high risk has a result for every planted fault that it needs: exactly those of what it changes, and a sample for shared code. An earlier result counts until a later change needs the fault again. | `scripts/merge-gate.mjs`, with the rules in `scripts/needed-faults.mjs`: `faults-missing`, `fault-missed` |
+| A planted fault of a test suite is caught only by the test that it names | `apps/macos/scripts/verify.sh faults`. `scripts/merge-gate.mjs` judges it again and refuses a named test that does not exist: `faults-unreadable`. |
 | The review of a change of high risk names the risks that it tested | `scripts/merge-gate.mjs`: `risk-unnamed`. Whether they were the right ones is judgment. |
-| All planted faults run at night when `main` has changed. A failure opens one issue. | `scripts/night.mjs`, which a person starts. That it was started is judgment. |
+| All planted faults run at night when `main` has changed. One issue holds the result. | `scripts/night.mjs`, which a person starts. `scripts/merge-gate.mjs` says in each verdict when a night missed a fault or did not run since shared code changed, and refuses nothing. |
 | All journeys and faults at the end of a milestone | Judgment |
 | The core tests pass on Windows | `ci.yml`, at night on `main`. It opens an issue and blocks no merge. |
 | One pull request for each part that works on its own, a review of its risks before the last commit, and one verification after all fixes | Judgment |
