@@ -132,7 +132,7 @@ function unsafeFollows(code, i) {
     if (text === 'unsafe') return true;
     if (['(', '[', '{'].includes(text)) depth++;
     else if ([')', ']', '}'].includes(text)) {
-      if (--depth < 0 || (depth === 0 && text === '}' && !['else', '.', '?', '='].includes(code[i + 1]?.text))) return false;
+      if (--depth < 0 || (depth === 0 && text === '}' && !['else', '.', '?', '=', '|', 'if'].includes(code[i + 1]?.text))) return false;
     } else if (text === ';' && depth === 0) return false;
   }
   return false;

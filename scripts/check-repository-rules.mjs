@@ -4,7 +4,6 @@
 //
 //   node scripts/check-repository-rules.mjs              check this repository
 //   node scripts/check-repository-rules.mjs --self-test  plant every violation and require its detection
-//   node scripts/check-repository-rules.mjs --update-comments  drop removed comments from old-comments.json
 //
 // Swift and Rust comments and strings are checked like code. Skipping them would hide
 // NSClassFromString("URLSession"). The only exceptions: the Markdown rule skips code blocks and code
@@ -17,7 +16,6 @@
 // CI logs are public. Only say() prints, and describe() formats every violation. Both withhold
 // private values, whatever a rule returns.
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,26 +36,6 @@ const plantInAnApp = (name) => (id) => [`apps/turnlilt/src/${name}-${id}.rs`, `a
 const inOurRust = (file) => /^(?:core|apps)\//.test(file) && file.endsWith('.rs');
 const inAnyFile = () => true;
 const lineAt = (text, index) => text.slice(0, index).split('\n').length;
-
-// For each Rust file, one hash for every comment line that was there before the rule.
-const OLD_COMMENTS = 'scripts/old-comments.json';
-const UPDATE_COMMENTS = 'node scripts/check-repository-rules.mjs --update-comments';
-const commentHash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 12);
-const readOldComments = (repo) => JSON.parse(repo.files.get(OLD_COMMENTS)?.text ?? '{}');
-
-/** Splits the refused comments of one Rust file into old ones and new ones, and counts the old ones that are gone. */
-function compareComments(file, repo, listed) {
-  const left = [...listed];
-  const added = [];
-  const kept = [];
-  for (const comment of rustComments(file, repo).refused) {
-    const hash = commentHash(comment.text);
-    const at = left.indexOf(hash);
-    if (at < 0) added.push(comment);
-    else kept.push(...left.splice(at, 1));
-  }
-  return { added, kept, gone: left.length };
-}
 
 /** A pattern for importing any of these Swift modules, with a sample for each module. */
 const importOf = (...modules) => [
@@ -380,16 +358,8 @@ const RULES = [
     plants: commentPlants(),
     clean: commentClean(),
     *find(file, repo) {
-      if (file.path === OLD_COMMENTS) {
-        for (const name of Object.keys(readOldComments(repo))) {
-          if (repo.files.has(name)) continue;
-          yield { line: lineAt(file.text, file.text.indexOf(JSON.stringify(name))), what: `${name} is not a tracked file any more`, instead: `Run ${UPDATE_COMMENTS}.` };
-        }
-      }
       if (!file.path.endsWith('.rs')) return;
-      const { added, gone } = compareComments(file, repo, readOldComments(repo)[file.path] ?? []);
-      for (const comment of added) yield { line: comment.line, what: 'new or changed comment' };
-      if (gone) yield { line: 1, what: `${gone} old comment lines of this file are gone, so its count must go down`, instead: `Run ${UPDATE_COMMENTS}.` };
+      for (const comment of rustComments(file, repo).refused) yield { line: comment.line, what: 'comment that is not allowed' };
     },
   },
   {
@@ -467,22 +437,13 @@ function commentPlants() {
     ['let a = r#"one " two"#; // after a raw string', 2],
     ['let a = "https://example.com \\" //"; // after a string', 2],
   ];
-  const listed = `{\n  "core/comments/swapped.rs": ${JSON.stringify([commentHash('// old')])},\n`
-    + `  "core/comments/removed.rs": ${JSON.stringify([commentHash('// old')])},\n`
-    + `  "core/comments/kept.rs": ${JSON.stringify([commentHash('// old')])},\n`
-    + `  "core/comments/missing.rs": ${JSON.stringify([commentHash('// old')])}\n}\n`;
   return [
     ...refused.map(([text, line], i) => ({ path: `core/comments/plant-${i}.rs`, text: `first();\n${text}\n`, line })),
-    // An old comment that changed is a new one and one that is gone.
-    { path: 'core/comments/swapped.rs', text: 'first();\n// new\n', line: 2 },
-    { path: 'core/comments/swapped.rs', line: 1 },
-    { path: 'core/comments/removed.rs', text: 'fn a() {}\n', line: 1 },
     // Four lines are too long for the short forms, so each is refused.
     { path: 'core/comments/long.rs', text: '// Forced by macOS: one\n// two\n// three\n// four\nfn a() {}\n', line: 1 },
     ...[2, 3, 4].map((line) => ({ path: 'core/comments/long.rs', line })),
     // A link in a refused comment is still a network address.
     { path: 'apps/turnlilt/src/comment-link.rs', text: 'fn a() {} // https://example.com/a\n', line: 1, both: 'no-network-api' },
-    { path: OLD_COMMENTS, text: listed, line: 5 },
   ];
 }
 
@@ -493,6 +454,9 @@ function commentClean() {
     '/// # Safety\n/// One.\nunsafe fn a() {}',
     '// SAFETY: zero is valid.\nlet a: [u8; 4] = unsafe { std::mem::zeroed() };',
     '// SAFETY: one.\nf([0; 4], unsafe { g() });',
+    'match a {\n    // SAFETY: one.\n    Foo { b } | Bar { b } => unsafe { c(b) },\n}',
+    'match a {\n    // SAFETY: one.\n    Foo { b } if b => unsafe { c(b) },\n}',
+    'match a {\n    // SAFETY: one.\n    Foo { b } => unsafe { c(b) },\n}',
     '// SAFETY: one.\nlet a = if b { [0; 4] } else { unsafe { c() } };',
     '// SPDX-License-Identifier: MIT\n// Copyright 2026 Example\nfn a() {}',
     '// Forced by macOS: a menu keeps its width.\n// Measure it first.\nfn a() {}',
@@ -513,7 +477,6 @@ function commentClean() {
       text: '// AppKit sets this order: https://example.com/order\nfn a() {}\n// Forced by macOS: see https://example.com/a\nfn b() {}\n'
         + '// SAFETY: see https://example.com/b\nunsafe { c() };\n/// See https://example.com/c\npub fn d() {}\n',
     },
-    { path: 'core/comments/kept.rs', text: 'fn a() {\n        // old\n}\n' },
     { path: 'core/comments/src/lib.rs', text: '//! A library.\npub mod open;\nmod closed;\n' },
     { path: 'core/comments/src/open.rs', text: '//! A public module.\n' },
   ];
@@ -728,28 +691,9 @@ function selfTest() {
   return problems;
 }
 
-/** Drops the old comments that are gone. It never adds one, so a new comment stops it. */
-function updateComments(root) {
-  const repo = readRepository(root);
-  const listed = readOldComments(repo);
-  const next = {};
-  const problems = [];
-  let dropped = Object.entries(listed).reduce((sum, [, hashes]) => sum + hashes.length, 0);
-  for (const file of repo.files.values()) {
-    if (!file.path.endsWith('.rs')) continue;
-    const { added, kept } = compareComments(file, repo, listed[file.path] ?? []);
-    problems.push(...added.map((comment) => `${shownPath(file)}:${comment.line}: new or changed comment`));
-    if (kept.length) next[file.path] = kept;
-    dropped -= kept.length;
-  }
-  if (problems.length) return { problems };
-  fs.writeFileSync(path.join(root, OLD_COMMENTS), `${JSON.stringify(next, null, 1)}\n`);
-  return { problems, dropped };
-}
-
 function main(args) {
-  if (args.length > 1 || (args[0] && !['--self-test', '--update-comments'].includes(args[0]))) {
-    console.error('usage: check-repository-rules.mjs [--self-test | --update-comments]');
+  if (args.length > 1 || (args[0] && args[0] !== '--self-test')) {
+    console.error('usage: check-repository-rules.mjs [--self-test]');
     process.exit(2);
   }
   try {
@@ -758,14 +702,6 @@ function main(args) {
       for (const p of problems) say(`FAIL ${p}`);
       if (problems.length) process.exit(1);
       say(`Repository rules self-test passed: ${RULES.length} rules.`);
-    } else if (args[0] === '--update-comments') {
-      const { problems, dropped } = updateComments(ROOT);
-      for (const p of problems) say(p);
-      if (problems.length) {
-        say(`${OLD_COMMENTS} is unchanged: the count cannot go up and no file can be added. Remove these comments first.`);
-        process.exit(1);
-      }
-      say(`Dropped ${dropped} comment lines from ${OLD_COMMENTS}.`);
     } else {
       const { files, violations } = check(ROOT);
       for (const v of violations) say(describe(v));
