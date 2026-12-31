@@ -4,11 +4,15 @@
 //   node scripts/check-app-dependencies.mjs            every crate that is built into the app, with its license
 //   node scripts/check-app-dependencies.mjs --bundle A the finished Turnlilt.app: linked frameworks, imported
 //                                                      functions and the oldest macOS that its programs accept,
-//                                                      and that the caption helper does not copy its model into memory
+//                                                      that the caption helper does not copy its model into memory,
+//                                                      and that both helpers end with the app while they load,
+//                                                      and while they compute if their model is in the bundle
 //
 // The core has its own, stricter gate: scripts/check-core-dependencies.mjs.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { inspectMemory, memoryClean, memoryPlants, memoryProblems } from './caption-memory.mjs';
 
@@ -34,6 +38,8 @@ const REVIEWED = new Set([
   'objc2-quartz-core',
   // our own capture crate and the system frameworks that it calls
   'turnlilt-capture-macos', 'mach2', 'objc2-av-foundation', 'objc2-core-audio', 'objc2-core-audio-types',
+  // our own crate that starts and ends the helper programs of the next two
+  'turnlilt-helper',
   // our own caption crate, which runs llama.cpp in a helper program that CMake builds
   'turnlilt-caption',
   // our own speech crate, and the engine with what builds it. Only the helper program links the engine.
@@ -41,7 +47,7 @@ const REVIEWED = new Set([
   'thiserror-impl', 'proc-macro2', 'quote', 'syn', 'unicode-ident', 'serde_json', 'serde_core', 'itoa', 'memchr', 'zmij',
 ]);
 
-const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-speech', 'turnlilt-caption']);
+const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-helper', 'turnlilt-speech', 'turnlilt-caption']);
 
 const LICENSES = new Set([
   'MIT', 'Zlib', 'MIT OR Apache-2.0', 'MIT/Apache-2.0', 'Zlib OR Apache-2.0 OR MIT', 'MIT OR Apache-2.0 OR Zlib',
@@ -90,10 +96,11 @@ function inspectGraph(out) {
 }
 
 // `needs` proves that the right program was read. Only the app gets Rune's network status.
+const SPEECH_HELPER = 'Contents/Helpers/turnlilt-speech-engine';
 const CAPTION_HELPER = 'Contents/Helpers/turnlilt-caption-engine';
 const PROGRAMS = [
   { file: 'Contents/MacOS/Turnlilt', needs: '/AppKit.framework/', status: true },
-  { file: 'Contents/Helpers/turnlilt-speech-engine', needs: '/Metal.framework/', status: false },
+  { file: SPEECH_HELPER, needs: '/Metal.framework/', status: false },
   { file: CAPTION_HELPER, needs: '/Metal.framework/', status: false },
 ];
 
@@ -117,6 +124,98 @@ function inspectSource(files) {
     .map(({ path }) => `${path}: asks for the network status, which starts Rune's monitor`);
   if (!files.length) problems.push('no source of the app was found, so nothing was checked');
   return { count: files.length, problems };
+}
+
+const ENDS_WITHIN = 2000;
+const LOADS_WITHIN = 300_000;
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** Closes the input of a helper, as the end of the app does, and says whether it ends by itself. */
+async function endsWithTheApp(helper) {
+  const ended = helper.exitCode === null && helper.signalCode === null ? once(helper, 'exit') : [helper.exitCode, helper.signalCode];
+  const timer = setTimeout(() => helper.kill('SIGKILL'), ENDS_WITHIN);
+  helper.stdin.end();
+  const [code, signal] = await ended;
+  clearTimeout(timer);
+  return signal === null && code === 0;
+}
+
+/** The model never comes. A byte that waits in the pipe must not hide its end. */
+async function endsWhileLoading(program, model, bytes) {
+  const helper = spawn(program, [model], { env: {}, stdio: ['pipe', 'ignore', 'ignore'] });
+  helper.stdin.on('error', () => {});
+  helper.stdin.write(Buffer.alloc(bytes));
+  await pause(200);
+  return endsWithTheApp(helper);
+}
+
+const number = (n) => { const bytes = Buffer.alloc(4); bytes.writeUInt32LE(n); return bytes; };
+/** Half a minute of a tone that swells, for the speech helper to recognize. */
+function longAudio() {
+  const samples = Float32Array.from({ length: 30 * 16000 }, (_, i) => 0.3 * Math.sin(i / 9) * Math.sin(i / 1500));
+  return Buffer.concat([Buffer.from([2]), number(0), number(samples.length), Buffer.from(samples.buffer)]);
+}
+function longText() {
+  const [system, user] = ['Translate into Vietnamese.', 'We can expand to half of the users on Friday, but please keep the old version. '.repeat(8)];
+  return Buffer.concat([number(system.length), number(user.length), Buffer.from(system + user)]);
+}
+
+/** Counts whole answers after the one that says that the model has loaded. 2 is a part of an answer. */
+function answers(output) {
+  let count = 0;
+  for (let at = 5; at + 5 <= output.length; at += 5 + output.readUInt32LE(at + 1)) if (output[at] !== 2) count += 1;
+  return count;
+}
+
+const REQUESTS = 4;
+
+/** Loads the real model. With a request, the app ends while the helper computes and others still wait. */
+async function endsOnceLoaded(program, model, request) {
+  const helper = spawn(program, [model], { env: {}, stdio: ['pipe', 'pipe', 'ignore'] });
+  helper.stdin.on('error', () => {});
+  let output = Buffer.alloc(0);
+  const loaded = new Promise((resolve) => {
+    helper.stdout.on('data', (data) => { output = Buffer.concat([output, data]); if (output.length >= 5) resolve(true); });
+    helper.once('exit', () => resolve(false));
+    setTimeout(resolve, LOADS_WITHIN, false).unref();
+  });
+  if (!await loaded) { helper.kill('SIGKILL'); return false; }
+  if (request) {
+    await new Promise((resolve) => { helper.stdin.write(Buffer.concat(Array(REQUESTS).fill(request)), resolve); });
+    await pause(100);
+    if (answers(output) === REQUESTS) throw new Error(`${program} answered before the app could end, so nothing was checked`);
+  }
+  const closed = once(helper, 'close');
+  const ended = await endsWithTheApp(helper);
+  await closed;
+  return ended && answers(output) < REQUESTS;
+}
+
+async function inspectEnds(bundle) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'turnlilt-helper-ends-'));
+  try {
+    const never = path.join(folder, 'voice.gguf');
+    run('mkfifo', [never]);
+    if (await endsWhileLoading('/bin/sleep', '60', 0)) return ['a program that ignores the end of the app was not noticed'];
+    const resources = path.join(bundle, 'Contents/Resources');
+    const problems = [];
+    for (const [file, noModel, model, needed, request] of [
+      [SPEECH_HELPER, folder, path.join(resources, 'speech'), 'speech.gguf', longAudio()],
+      [CAPTION_HELPER, never, path.join(resources, 'caption/translate.gguf'), '', longText()],
+    ]) {
+      const program = path.join(bundle, file);
+      const expect = (ended, when) => { if (!ended) problems.push(`${file} does not end with the app ${when}`); };
+      expect(await endsWhileLoading(program, noModel, 0), 'while it loads');
+      expect(await endsWhileLoading(program, noModel, 1), 'while it loads, once a byte has arrived');
+      if (fs.existsSync(path.join(model, needed))) {
+        expect(await endsOnceLoaded(program, model), 'once it has loaded');
+        expect(await endsOnceLoaded(program, model, request), 'while it computes');
+      } else console.log(`note ${file}: its model is not in the bundle, so its end while it computes was not tried`);
+    }
+    return problems;
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 /** Each plant must be reported, or the gate is not detecting anything. */
@@ -179,6 +278,9 @@ try {
     const memory = await inspectMemory(path.join(bundle, CAPTION_HELPER));
     problems.push(...memory.problems.map((problem) => `${CAPTION_HELPER} ${problem}`));
     if (!memory.problems.length) console.log(`ok   caption helper with a made-up model: ${Math.round(memory.footprint / 1e6)} MB of its own, ${Math.round(memory.resident / 1e6)} MB with the mapped file`);
+    const ends = await inspectEnds(bundle);
+    problems.push(...ends);
+    if (!ends.length) console.log('ok   both helpers end with the app');
   }
   for (const problem of problems) console.log(`FAIL ${problem}`);
   if (problems.length) process.exitCode = 1;

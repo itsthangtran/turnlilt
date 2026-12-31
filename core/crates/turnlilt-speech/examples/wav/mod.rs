@@ -1,20 +1,19 @@
-//! Reads 16-bit mono WAV files.
-
 use std::{error, fs};
 
-/// The sample rate and the samples.
 pub fn read(file: &str) -> Result<(u32, Vec<f32>), Box<dyn error::Error>> {
     let bytes = fs::read(file)?;
     let number = |at: usize| u32::from_le_bytes(*bytes[at..].first_chunk().expect("a WAV file"));
-    // Chunks: name, size, content.
-    let (mut at, mut rate) = (12, 0);
-    while &bytes[at..at + 4] != b"data" {
-        if &bytes[at..at + 4] == b"fmt " {
-            rate = number(at + 12);
+    let name = |chunk: usize| &bytes[chunk..chunk + 4];
+    let size = |chunk: usize| number(chunk + 4) as usize;
+    let content = |chunk: usize| chunk + 8;
+    let (mut chunk, mut rate) = (12, 0);
+    while name(chunk) != b"data" {
+        if name(chunk) == b"fmt " {
+            rate = number(content(chunk) + 4);
         }
-        at += 8 + number(at + 4) as usize;
+        chunk = content(chunk) + size(chunk);
     }
-    let data = &bytes[at + 8..][..number(at + 4) as usize];
+    let data = &bytes[content(chunk)..][..size(chunk)];
     let samples = (data.as_chunks().0.iter())
         .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.0)
         .collect();

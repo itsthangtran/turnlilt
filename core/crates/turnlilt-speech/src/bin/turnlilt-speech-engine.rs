@@ -1,13 +1,11 @@
-//! Loads the models from the folder in its only argument and reports that with an empty answer. Then
-//! it answers requests on standard input until the app closes it. Opens no device, writes no meeting
-//! content to a file and has no network code. The app starts it without environment variables,
-//! because some of them make the runtime write what it hears and recognizes.
-
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::collections::HashMap;
+    use std::os::unix::process::CommandExt;
     use std::path::PathBuf;
-    use std::{env, io};
+    use std::process::{self, Command};
+    use std::sync::mpsc::{self, Receiver};
+    use std::{env, io, thread};
 
     use transcribe_cpp::{Error, Model, RunOptions, Session, Transcript, VadSession};
     use turnlilt_speech::protocol::{self, Request};
@@ -28,17 +26,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    fn requests_while_the_app_lives() -> io::Result<Receiver<Request<'static>>> {
+        let (request, requests) = mpsc::channel();
+        thread::Builder::new().spawn(move || {
+            let mut input = io::stdin().lock();
+            while let Ok(Some(next)) = protocol::read_request(&mut input) {
+                if request.send(next).is_err() {
+                    return;
+                }
+            }
+            end_at_once();
+        })?;
+        Ok(requests)
+    }
+
+    // Forced by ggml: an exit runs its destructors, which abort while a model is loaded. Another
+    // program in the place of this one runs none.
+    fn end_at_once() -> ! {
+        let _failed = Command::new("/usr/bin/true").exec();
+        process::exit(1)
+    }
+
+    fn compile_code_for_the_gpu(session: &mut Session) -> Result<(), Error> {
+        transcribe(session, &[0.0; RATE as usize], None).map(drop)
+    }
+
+    let requests = requests_while_the_app_lives()?;
     transcribe_cpp::disable_logging();
     let models = PathBuf::from(env::args_os().nth(1).ok_or("usage: <model folder>")?);
     let voice = Model::load(models.join(VOICE_MODEL))?;
     let mut detectors: HashMap<u32, VadSession> = HashMap::new();
     let mut session = Model::load(models.join(SPEECH_MODEL))?.session()?;
-    // The first run compiles code for the GPU. Better now than in the first sentence.
-    transcribe(&mut session, &[0.0; RATE as usize], None)?;
+    compile_code_for_the_gpu(&mut session)?;
 
-    let (mut input, mut output) = (io::stdin().lock(), io::stdout().lock());
+    let mut output = io::stdout().lock();
     protocol::write_answer(&mut output, Some(&[]))?;
-    while let Some(request) = protocol::read_request(&mut input)? {
+    for request in requests {
         let answer = match request {
             Request::Detect {
                 detector,
@@ -48,7 +71,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if fresh {
                     detectors.insert(detector, voice.vad_session()?);
                 }
-                // Without its history, after a restart, the detector starts again.
                 let detector = match detectors.entry(detector) {
                     std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                     std::collections::hash_map::Entry::Vacant(entry) => {
@@ -63,13 +85,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ok()
                     .map(|transcript| {
                         let ms = |time: i64| u32::try_from(time).ok();
-                        let times = transcript.words.iter();
+                        let words = transcript.words.iter();
+                        let times_of_all_words = words
+                            .map(|word| Some((ms(word.t0_ms)?, ms(word.t1_ms)?)))
+                            .collect::<Option<_>>();
                         protocol::words(&Words {
-                            // Without the time of one word, those of the others mean nothing.
-                            times: times
-                                .map(|word| Some((ms(word.t0_ms)?, ms(word.t1_ms)?)))
-                                .collect::<Option<_>>()
-                                .unwrap_or_default(),
+                            times: times_of_all_words.unwrap_or_default(),
                             text: transcript.text.into(),
                             language: transcript.language,
                         })
@@ -83,6 +104,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    // Turnlilt ships for macOS only, so other systems build no model runtime.
-    std::process::exit(1);
+    const NO_MODEL_RUNTIME_ON_THIS_SYSTEM: i32 = 1;
+    std::process::exit(NO_MODEL_RUNTIME_ON_THIS_SYSTEM);
 }

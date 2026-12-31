@@ -1,10 +1,6 @@
-//! Cuts the audio of each source into segments and has them recognized, on one thread for all
-//! sources, because a model computes one thing at a time.
-
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread;
 use std::time::{Duration, Instant};
 use std::{io, mem};
 
@@ -13,51 +9,52 @@ use turnlilt_core::audio::Resampler;
 use turnlilt_core::captions;
 use turnlilt_core::session::{Cutoff, Generation, Source};
 use turnlilt_core::speech::{SHORT_LOSS, Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink};
+use turnlilt_helper::WorkerThread;
 
 use crate::{DETECTOR_FRAME, Deadline, Engine, Failure, Limit, RATE, Words};
 
-/// How much audio of one source may wait. More is left out of the transcript.
 const QUEUE_SECONDS: usize = 10;
-/// The same while the engine loads: all audio of the longest load, and what comes in while it is
-/// worked through.
 const QUEUE_SECONDS_LOADING: usize = 40;
-/// Ends the work early enough for the last event to arrive within the limit given to Stop.
-const MARGIN: Duration = Duration::from_millis(500);
-/// No single call may take longer. Shorter than the queue, so that one stuck call loses no other
-/// audio.
+const TIME_FOR_THE_LAST_EVENT: Duration = Duration::from_millis(500);
 const CALL_LIMIT: Duration = Duration::from_secs(9);
-/// Loading reads about 500 MB and compiles code for the GPU. The slowest seen took 6.5 s, on a very
-/// busy Mac with an M1 Max. A slower Mac gets more than four times that.
 const LOAD_LIMIT: Duration = Duration::from_secs(30);
-/// An engine that cannot start or keeps crashing is started again after this time, not for every
-/// piece of audio.
+const SLOWEST_LOAD_SEEN: Duration = Duration::from_millis(6500);
 const RETRY_AFTER: Duration = Duration::from_secs(10);
-/// So many failed calls in a row mean that the engine does not work.
-const FAILURES: u8 = 2;
+const FAILURES_OF_A_BROKEN_ENGINE: u8 = 2;
+const _: () = assert!(
+    CALL_LIMIT.as_secs() < QUEUE_SECONDS as u64,
+    "one stuck call must lose no other audio"
+);
+const _: () = assert!(
+    LOAD_LIMIT.as_secs() < QUEUE_SECONDS_LOADING as u64,
+    "all audio of the longest load must fit"
+);
+const _: () = assert!(
+    LOAD_LIMIT.as_millis() > 4 * SLOWEST_LOAD_SEEN.as_millis(),
+    "a slower Mac must have the time to load"
+);
 
-// Where a segment begins and ends (docs/architecture/speech.md).
 const SPEECH: f32 = 0.5;
 const QUIET: f32 = 0.35;
-const FRAMES_TO_START: usize = 3; // 96 ms
-const FRAMES_TO_END: usize = 19; // 608 ms
-/// After this much quiet the sentence may be over, so the open segment is read at once. The last
-/// word is whole by then.
-const FRAMES_TO_READ: usize = 6; // 192 ms
+const FRAME_MS: usize = DETECTOR_FRAME * 1000 / RATE as usize;
+const FRAMES_TO_START: usize = 96 / FRAME_MS;
+const FRAMES_TO_END: usize = 608 / FRAME_MS;
+const FRAMES_TO_READ: usize = 192 / FRAME_MS;
 const PREROLL: usize = RATE as usize * 3 / 10;
-/// Speech without a pause is cut here, at the quietest moment of its last seconds. Most sentences
-/// end within that time.
-const LONGEST: usize = RATE as usize * 15;
+const LONGEST_SEGMENT: usize = RATE as usize * 15;
 const CUT_WITHIN: usize = RATE as usize * 7;
-/// Long enough to prefer the pause after a sentence to the one at a comma, or to a short loss.
 const CUT_QUIET: usize = RATE as usize / 5;
 const CUT_STEP: usize = RATE as usize / 100;
-/// Audio before the first partial of a segment. With less of it the first words are wrong more often.
-const FIRST_PARTIAL: usize = RATE as usize;
-/// New audio between two partials, if the Mac is fast enough. See [`pause_after`].
-const PARTIAL_EVERY: usize = RATE as usize / 2;
+const _: () = assert!(
+    (CUT_QUIET * 1000 / RATE as usize) as u128 > SHORT_LOSS.as_millis(),
+    "the silence for a short loss must not look like the pause after a sentence"
+);
+const AUDIO_BEFORE_FIRST_PARTIAL: usize = RATE as usize;
+const LEAST_AUDIO_BETWEEN_PARTIALS: usize = RATE as usize / 2;
 
 pub struct SpeechWorker {
     shared: Arc<Shared>,
+    _waited_for: WorkerThread,
 }
 
 #[derive(Default)]
@@ -69,23 +66,17 @@ struct Shared {
 #[derive(Default)]
 struct Queues {
     sessions: Vec<SessionQueue>,
-    /// Callers that wait for a loaded engine.
     prepares: Vec<SpeechAnswer>,
-    /// The engine is not needed any more, unless a session begins.
     release: bool,
-    /// It was prepared for a session that has not begun.
-    keep: bool,
-    /// Ends the load that runs. Stays until its waiting audio was taken over.
+    prepared_for_a_session: bool,
     loading: Option<Deadline>,
     closing: bool,
 }
 
-/// The callers' side of a session. The thread never holds the lock while it computes.
 struct SessionQueue {
     generation: Generation,
     deadline: Deadline,
-    /// `None` once the thread has taken it over.
-    session: Option<Session>,
+    not_taken_over: Option<Session>,
     inputs: Vec<InputQueue>,
 }
 
@@ -93,10 +84,8 @@ struct InputQueue {
     source: Source,
     rate: u32,
     audio: Audio,
-    /// After the last offered frame, queued or left out.
-    offered: u64,
-    /// The first frame that was left out since the last queued one.
-    left_out: Option<u64>,
+    offered_to: u64,
+    left_out_from: Option<u64>,
     cutoff: Option<u64>,
 }
 
@@ -109,10 +98,8 @@ struct Audio {
 struct Batch {
     frame: u64,
     frames: usize,
-    /// How much capture lost right before.
-    lost: Duration,
-    /// The frames from here to `frame` were left out.
-    left_out: Option<u64>,
+    lost_before: Duration,
+    left_out_from: Option<u64>,
 }
 
 impl SpeechWorker {
@@ -126,27 +113,27 @@ impl SpeechWorker {
         retry_after: Duration,
     ) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
-        thread::Builder::new()
-            .name("turnlilt-speech".into())
-            .spawn({
-                let shared = Arc::clone(&shared);
-                move || {
-                    run(Supervisor {
-                        engine,
-                        shared: &shared,
-                        call_limit,
-                        retry_after,
-                        loaded: false,
-                        cut: false,
-                        retry_at: None,
-                    });
-                }
-            })?;
-        Ok(Self { shared })
+        let thread = WorkerThread::start("turnlilt-speech", {
+            let shared = Arc::clone(&shared);
+            move || {
+                run(Supervisor {
+                    engine,
+                    shared: &shared,
+                    call_limit,
+                    retry_after,
+                    loaded: false,
+                    ended_early: false,
+                    retry_at: None,
+                });
+            }
+        })?;
+        Ok(Self {
+            shared,
+            _waited_for: thread,
+        })
     }
 
-    /// Changes the queue of one session and wakes the thread. Does nothing once it has ended.
-    fn with(
+    fn change_session(
         &self,
         generation: Generation,
         change: impl FnOnce(&mut SessionQueue, Option<&Deadline>),
@@ -167,13 +154,13 @@ impl Speech for SpeechWorker {
     fn prepare(&self, answer: SpeechAnswer) {
         let mut queues = self.shared.lock();
         queues.prepares.push(answer);
-        (queues.keep, queues.release) = (true, false);
+        (queues.prepared_for_a_session, queues.release) = (true, false);
         self.shared.wake.notify_one();
     }
 
     fn release(&self) {
         let mut queues = self.shared.lock();
-        queues.keep = false;
+        queues.prepared_for_a_session = false;
         if queues.sessions.is_empty() {
             queues.release = true;
             if let Some(loading) = &queues.loading {
@@ -196,8 +183,8 @@ impl Speech for SpeechWorker {
                 sink,
                 language: language.map(str::to_owned),
                 deadline: deadline.clone(),
-                works: Cell::new(None),
-                failures: Cell::default(),
+                said_works: Cell::new(None),
+                failures_in_a_row: Cell::default(),
             },
             inputs: inputs
                 .iter()
@@ -205,19 +192,19 @@ impl Speech for SpeechWorker {
                 .collect(),
         };
         let mut queues = self.shared.lock();
-        (queues.keep, queues.release) = (false, false);
+        (queues.prepared_for_a_session, queues.release) = (false, false);
         queues.sessions.push(SessionQueue {
             generation,
             deadline,
-            session: Some(session),
+            not_taken_over: Some(session),
             inputs: inputs
                 .iter()
                 .map(|&(source, rate)| InputQueue {
                     source,
                     rate,
                     audio: Audio::default(),
-                    offered: 0,
-                    left_out: None,
+                    offered_to: 0,
+                    left_out_from: None,
                     cutoff: None,
                 })
                 .collect(),
@@ -233,7 +220,7 @@ impl Speech for SpeechWorker {
         lost: Duration,
         samples: &[f32],
     ) {
-        self.with(generation, |session, loading| {
+        self.change_session(generation, |session, loading| {
             let seconds = match loading {
                 Some(_) => QUEUE_SECONDS_LOADING,
                 None => QUEUE_SECONDS,
@@ -245,12 +232,12 @@ impl Speech for SpeechWorker {
     }
 
     fn end_input(&self, generation: Generation, cutoff: Cutoff) {
-        self.with(generation, |session, _| session.end(cutoff));
+        self.change_session(generation, |session, _| session.end(cutoff));
     }
 
     fn stop(&self, generation: Generation, cutoffs: &[Cutoff], within: Duration) {
-        let end = Instant::now() + within.saturating_sub(MARGIN);
-        self.with(generation, |session, _| {
+        let end = Instant::now() + within.saturating_sub(TIME_FOR_THE_LAST_EVENT);
+        self.change_session(generation, |session, _| {
             session.deadline.set(end);
             for &cutoff in cutoffs {
                 session.end(cutoff);
@@ -266,12 +253,12 @@ impl Speech for SpeechWorker {
 }
 
 impl Drop for SpeechWorker {
-    /// Ends the thread after a running call, but does not wait for it, so that the app can quit.
     fn drop(&mut self) {
         let mut queues = self.shared.lock();
         queues.closing = true;
-        if let Some(loading) = &queues.loading {
-            loading.set(Instant::now());
+        let calls = queues.sessions.iter().map(|session| &session.deadline);
+        for running in calls.chain(&queues.loading) {
+            running.set(Instant::now());
         }
         self.shared.wake.notify_one();
     }
@@ -297,78 +284,63 @@ impl SessionQueue {
 
 impl InputQueue {
     fn offer(&mut self, frame: u64, lost: Duration, samples: &[f32], seconds: usize) {
-        self.offered = frame + samples.len() as u64;
+        self.offered_to = frame + samples.len() as u64;
         if self.audio.samples.len() + samples.len() > self.rate as usize * seconds {
-            self.left_out.get_or_insert(frame);
+            self.left_out_from.get_or_insert(frame);
             return;
         }
         self.audio.samples.extend_from_slice(samples);
         self.audio.batches.push(Batch {
             frame,
             frames: samples.len(),
-            lost,
-            left_out: self.left_out.take(),
+            lost_before: lost,
+            left_out_from: self.left_out_from.take(),
         });
     }
 }
 
-/// The thread's side of a session.
 struct Session {
     generation: Generation,
     link: Link,
     inputs: Vec<Input>,
 }
 
-/// Where the results of a session go, and until when.
 struct Link {
     sink: SpeechSink,
     language: Option<String>,
-    /// Set by Stop, possibly while the thread computes.
     deadline: Deadline,
-    /// What was said last about the engine.
-    works: Cell<Option<bool>>,
-    /// Failed calls in a row: finding speech, and recognizing it.
-    failures: Cell<[u8; 2]>,
+    said_works: Cell<Option<bool>>,
+    failures_in_a_row: Cell<[u8; 2]>,
 }
 
-/// The deadline has passed, so nothing more of this session counts.
 struct Expired;
 
-/// Counted apart, because a detector that works says nothing about the other model.
 #[derive(Clone, Copy)]
 enum Task {
     Detect,
     Transcribe,
-    /// The final recognizes the same speech again if this fails.
     TranscribeAtPause,
 }
 
-/// Loads the engine when it is needed and tells each session whether it works.
 struct Supervisor<'a, E> {
     engine: E,
     shared: &'a Shared,
-    /// [`CALL_LIMIT`] and [`RETRY_AFTER`], or less in a test.
     call_limit: Duration,
     retry_after: Duration,
     loaded: bool,
-    /// The last load had to end early, which says nothing about the engine.
-    cut: bool,
-    /// Each new session and each `prepare` ends this pause.
+    ended_early: bool,
     retry_at: Option<Instant>,
 }
 
 impl<E: Engine> Supervisor<'_, E> {
-    /// Must not be called with the queues locked, because this can take long.
     fn load(&mut self) -> bool {
-        self.cut = false;
+        self.ended_early = false;
         if self.loaded {
             return true;
         }
         if self.retry_at.is_some_and(|at| Instant::now() < at) {
             return false;
         }
-        // The time of the oldest session, the only one that is worked on. It may begin and stop while
-        // this runs.
         let end = Deadline::default();
         {
             let mut queues = self.shared.lock();
@@ -381,10 +353,9 @@ impl<E: Engine> Supervisor<'_, E> {
             queues.loading = Some(end.clone());
         }
         let limit = Limit::new(Instant::now() + LOAD_LIMIT, end.clone());
-        // The second try is for a crash while loading.
         self.loaded =
             self.engine.load(&limit) || (!limit.left().is_zero() && self.engine.load(&limit));
-        self.cut = !self.loaded && end.get().is_some_and(|at| Instant::now() >= at);
+        self.ended_early = !self.loaded && end.get().is_some_and(|at| Instant::now() >= at);
         self.retry_at = (!self.loaded).then(|| Instant::now() + self.retry_after);
         self.loaded
     }
@@ -394,26 +365,26 @@ impl<E: Engine> Supervisor<'_, E> {
         self.loaded = false;
     }
 
-    /// Runs one call and drops an answer that comes too late. A call that failed at once gets a
-    /// second try, like a load, so words are lost only if one of them fails twice in a row or a call
-    /// runs into its limit. After Stop, a call that ran out of time gets another try in the time that
-    /// is left, so that an engine that stays stuck leaves an incomplete end instead of a gap in a
-    /// complete transcript.
     fn call<T>(
         &mut self,
         link: &Link,
         task: Task,
         mut call: impl FnMut(&mut E, &Limit) -> Result<T, Failure>,
     ) -> Result<Result<T, SpeechGap>, Expired> {
-        let mut tried = false;
+        let mut second_try = false;
         loop {
             link.check()?;
             if !self.load() {
                 link.check()?;
-                // Single failures are forgotten, but a task that was broken has to succeed first.
-                let failures = link.failures.get();
-                (link.failures).set(failures.map(|n| if n < FAILURES { 0 } else { n }));
-                link.works(false);
+                let only_broken = |n| {
+                    if n < FAILURES_OF_A_BROKEN_ENGINE {
+                        0
+                    } else {
+                        n
+                    }
+                };
+                (link.failures_in_a_row).set(link.failures_in_a_row.get().map(only_broken));
+                link.say_works(false);
                 return Ok(Err(SpeechGap::NoEngine));
             }
             let limit = Limit::new(Instant::now() + self.call_limit, link.deadline.clone());
@@ -422,13 +393,14 @@ impl<E: Engine> Supervisor<'_, E> {
             self.loaded = !lost;
             link.check()?;
             let timed_out = result.is_err() && limit.left().is_zero();
-            if timed_out && link.deadline.get().is_some() {
+            let stopped = link.deadline.get().is_some();
+            if timed_out && stopped {
                 continue;
             }
-            if result.is_err() && !timed_out && !mem::replace(&mut tried, true) {
+            if result.is_err() && !timed_out && !mem::replace(&mut second_try, true) {
                 continue;
             }
-            let broken = link.count(task, result.is_ok(), timed_out);
+            let broken = link.count_and_tell_if_broken(task, result.is_ok(), timed_out);
             if broken && lost && !timed_out {
                 self.retry_at = Some(Instant::now() + self.retry_after);
             }
@@ -442,35 +414,31 @@ impl Link {
         (self.sink)(event);
     }
 
-    /// Says whether the engine works, if that is new.
-    fn works(&self, works: bool) {
-        if self.works.replace(Some(works)) != Some(works) {
+    fn say_works(&self, works: bool) {
+        if self.said_works.replace(Some(works)) != Some(works) {
             self.send(SpeechEvent::Engine { works });
         }
     }
 
-    /// One failure can be the audio. More in a row, or one call that hung, are the engine. Returns
-    /// whether this task is broken.
-    fn count(&self, task: Task, succeeded: bool, timed_out: bool) -> bool {
+    fn count_and_tell_if_broken(&self, task: Task, succeeded: bool, timed_out: bool) -> bool {
         let index = match task {
             Task::Detect => 0,
-            // One sentence that is refused says little, so it must not count twice.
             Task::TranscribeAtPause if !succeeded && !timed_out => return false,
             Task::Transcribe | Task::TranscribeAtPause => 1,
         };
-        let mut failures = self.failures.get();
-        let count = &mut failures[index];
+        let mut failures_in_a_row = self.failures_in_a_row.get();
+        let count = &mut failures_in_a_row[index];
         *count = match (succeeded, timed_out) {
             (true, _) => 0,
-            (false, true) => FAILURES,
+            (false, true) => FAILURES_OF_A_BROKEN_ENGINE,
             (false, false) => count.saturating_add(1),
         };
-        self.failures.set(failures);
-        let broken = failures[index] >= FAILURES;
+        self.failures_in_a_row.set(failures_in_a_row);
+        let broken = failures_in_a_row[index] >= FAILURES_OF_A_BROKEN_ENGINE;
         if broken {
-            self.works(false);
-        } else if failures == [0, 0] {
-            self.works(true);
+            self.say_works(false);
+        } else if failures_in_a_row == [0, 0] {
+            self.say_works(true);
         }
         broken
     }
@@ -488,42 +456,30 @@ struct Input {
     detector: u32,
     rate: u32,
     audio: Audio,
-    /// All offered frames up to the cutoff are in `audio` or done.
     ending: bool,
-    /// Left out right before the cutoff.
-    left_out: Option<(u64, u64)>,
+    left_out_before_cutoff: Option<(u64, u64)>,
     ended: bool,
 
-    // Audio with at most short losses is one run. Positions count its samples at 16 kHz.
     resampler: Resampler,
-    first_frame: u64,
-    /// After the last frame of the run. `None` before the first run.
-    next_frame: Option<u64>,
-    /// Frames of the run, with the silence in place of lost ones.
-    length: u64,
+    run_start: u64,
+    run_end: Option<u64>,
+    run_frames: u64,
     fills: VecDeque<Fill>,
-    /// How long the forgotten fills were.
-    filled: u64,
+    forgotten_silence: u64,
     samples: Vec<f32>,
-    /// Position of `samples[0]`.
-    base: usize,
+    samples_from: usize,
     judged: usize,
-    /// End of the last segment.
-    settled: usize,
-    /// The detector has heard nothing of this run.
-    fresh: bool,
+    settled_to: usize,
+    detector_is_fresh: bool,
     loud: usize,
     quiet: usize,
     open: Option<Open>,
 
     segments: u32,
-    /// Audio that the engine did not judge, reported in one piece.
-    failed: Option<(u64, u64, SpeechGap)>,
+    not_judged: Option<(u64, u64, SpeechGap)>,
 }
 
-/// Silence in the place of lost audio.
 struct Fill {
-    /// Frames of the run before it, with earlier fills.
     at: u64,
     frames: u64,
 }
@@ -531,31 +487,23 @@ struct Fill {
 struct Open {
     segment: u32,
     start: usize,
-    /// Where the detector heard speech first and last, without the quiet around it.
     spoken: (usize, usize),
-    /// End of the last frame that the detector was sure about. Before `start` if that was in the
-    /// segment that was cut.
-    sure: usize,
+    last_sure: usize,
     revision: u32,
     text: UserText,
-    /// Of the text.
     language: Option<String>,
-    /// Position up to which the last partial went.
-    tried: usize,
-    /// New audio before the next partial. `None` after one failed, to keep the time for the final.
-    pause: Option<usize>,
-    /// The speaker has just paused, and no text says so yet.
-    paused: bool,
+    read_to: usize,
+    audio_before_next_partial: Option<usize>,
+    pause_is_unread: bool,
 }
 
 impl Open {
-    /// The text has every word: it was read after the last one, and only quiet came since.
-    const fn is_read(&self) -> bool {
-        self.pause.is_some() && self.tried >= self.spoken.1 + FRAMES_TO_READ * DETECTOR_FRAME
+    const fn text_has_every_word(&self) -> bool {
+        self.audio_before_next_partial.is_some()
+            && self.read_to >= self.spoken.1 + FRAMES_TO_READ * DETECTOR_FRAME
     }
 
-    /// The text that it has now, which is not final.
-    fn revised(&self, source: Source, end_frame: u64, at_pause: bool) -> SpeechEvent {
+    fn partial(&self, source: Source, end_frame: u64, at_pause: bool) -> SpeechEvent {
         SpeechEvent::Revised {
             source,
             segment: self.segment,
@@ -581,7 +529,8 @@ fn run(mut engine: Supervisor<'_, impl Engine>) {
                     return;
                 }
                 queues.hand_over(&mut sessions);
-                if queues.release || !queues.prepares.is_empty() || next(&sessions).is_some() {
+                let has_work = session_to_work_on(&sessions).is_some();
+                if queues.release || !queues.prepares.is_empty() || has_work {
                     prepares = mem::take(&mut queues.prepares);
                     break;
                 }
@@ -603,16 +552,14 @@ fn run(mut engine: Supervisor<'_, impl Engine>) {
             engine.retry_at = None;
             let works = engine.load();
             let mut queues = shared.lock();
-            if !engine.cut || queues.release || queues.closing {
-                // The session that this was for can be over, or `release` came meanwhile.
-                queues.release |= queues.sessions.is_empty() && !queues.keep;
+            if !engine.ended_early || queues.release || queues.closing {
+                queues.release |= queues.sessions.is_empty() && !queues.prepared_for_a_session;
                 drop(queues);
                 for answer in prepares {
                     answer(works);
                 }
                 continue;
             }
-            // The time of a session was over. That one ends now, and then this loads again.
             prepares.append(&mut queues.prepares);
             queues.prepares = prepares;
         }
@@ -620,7 +567,7 @@ fn run(mut engine: Supervisor<'_, impl Engine>) {
             engine.release();
             continue;
         }
-        let Some(at) = next(&sessions) else {
+        let Some(at) = session_to_work_on(&sessions) else {
             continue;
         };
         let complete = match sessions[at].work(&mut engine) {
@@ -632,7 +579,7 @@ fn run(mut engine: Supervisor<'_, impl Engine>) {
         let idle = {
             let mut queues = shared.lock();
             (queues.sessions).retain(|queue| queue.generation != session.generation);
-            queues.sessions.is_empty() && !queues.keep
+            queues.sessions.is_empty() && !queues.prepared_for_a_session
         };
         session.link.send(SpeechEvent::Ended { complete });
         if idle {
@@ -641,20 +588,18 @@ fn run(mut engine: Supervisor<'_, impl Engine>) {
     }
 }
 
-/// The session to work on. Only the oldest, so that a call for a newer one cannot make its end
-/// late. One whose time is over needs no call.
-fn next(sessions: &[Session]) -> Option<usize> {
-    (sessions
+fn session_to_work_on(sessions: &[Session]) -> Option<usize> {
+    let expired = sessions
         .iter()
-        .position(|session| session.link.check().is_err()))
-    .or_else(|| sessions.first()?.has_work().then_some(0))
+        .position(|session| session.link.check().is_err());
+    let oldest = || sessions.first()?.has_work().then_some(0);
+    expired.or_else(oldest)
 }
 
 impl Queues {
-    /// Moves new sessions and waiting audio to the thread. Swaps buffers and copies nothing.
     fn hand_over(&mut self, sessions: &mut Vec<Session>) {
         for queue in &mut self.sessions {
-            sessions.extend(queue.session.take());
+            sessions.extend(queue.not_taken_over.take());
             let Some(session) = sessions
                 .iter_mut()
                 .find(|session| session.generation == queue.generation)
@@ -666,10 +611,15 @@ impl Queues {
                     mem::swap(&mut queue.audio, &mut input.audio);
                 }
                 input.ending = queue.audio.batches.is_empty()
-                    && queue.cutoff.is_some_and(|cutoff| queue.offered >= cutoff);
+                    && queue
+                        .cutoff
+                        .is_some_and(|cutoff| queue.offered_to >= cutoff);
                 if input.ending {
-                    let left_out = queue.left_out.take().map(|from| (from, queue.offered));
-                    input.left_out = input.left_out.or(left_out);
+                    let left_out = queue
+                        .left_out_from
+                        .take()
+                        .map(|from| (from, queue.offered_to));
+                    input.left_out_before_cutoff = input.left_out_before_cutoff.or(left_out);
                 }
             }
         }
@@ -682,14 +632,13 @@ impl Queues {
 
 impl Session {
     fn has_work(&self) -> bool {
-        self.link.works.get().is_none()
+        self.link.said_works.get().is_none()
             || self.inputs.iter().all(|input| input.ended)
-            || self.next_input().is_some()
+            || self.input_that_waits_longest().is_some()
             || self.next_partial().is_some()
     }
 
-    /// The input with the most waiting audio, or one that only has to end.
-    fn next_input(&self) -> Option<usize> {
+    fn input_that_waits_longest(&self) -> Option<usize> {
         (0..self.inputs.len())
             .filter(|&i| {
                 let input = &self.inputs[i];
@@ -704,9 +653,9 @@ impl Session {
             })
     }
 
-    /// Only used when no audio waits. After Stop the finals get all the time.
     fn next_partial(&self) -> Option<usize> {
-        if self.link.deadline.get().is_some() {
+        let stopped = self.link.deadline.get().is_some();
+        if stopped {
             return None;
         }
         (0..self.inputs.len())
@@ -717,17 +666,17 @@ impl Session {
 
     fn work(&mut self, engine: &mut Supervisor<impl Engine>) -> Result<(), Expired> {
         self.link.check()?;
-        if self.link.works.get().is_none() {
-            // A new meeting does not wait for the next retry.
+        let is_new = self.link.said_works.get().is_none();
+        if is_new {
             engine.retry_at = None;
             let works = engine.load();
             self.link.check()?;
-            self.link.works(works);
-        } else if let Some(i) = self.next_input() {
+            self.link.say_works(works);
+        } else if let Some(i) = self.input_that_waits_longest() {
             let input = &mut self.inputs[i];
             input.hear(engine, &self.link)?;
             if input.ending {
-                input.finish(engine, &self.link)?;
+                input.finish_at_cutoff(engine, &self.link)?;
             }
         } else if let Some(i) = self.next_partial() {
             self.inputs[i].partial(engine, &self.link)?;
@@ -736,56 +685,55 @@ impl Session {
     }
 }
 
+fn detector_of_its_own(generation: Generation, source: Source) -> u32 {
+    generation.0 as u32 * 2 + source as u32
+}
+
 impl Input {
     fn new(generation: Generation, source: Source, rate: u32) -> Self {
         Self {
             source,
-            // After a switch two sessions can overlap.
-            detector: generation.0 as u32 * 2 + source as u32,
+            detector: detector_of_its_own(generation, source),
             rate,
             audio: Audio::default(),
             ending: false,
-            left_out: None,
+            left_out_before_cutoff: None,
             ended: false,
             resampler: Resampler::new(rate, RATE),
-            first_frame: 0,
-            next_frame: None,
-            length: 0,
+            run_start: 0,
+            run_end: None,
+            run_frames: 0,
             fills: VecDeque::new(),
-            filled: 0,
+            forgotten_silence: 0,
             samples: Vec::new(),
-            base: 0,
+            samples_from: 0,
             judged: 0,
-            settled: 0,
-            fresh: true,
+            settled_to: 0,
+            detector_is_fresh: true,
             loud: 0,
             quiet: 0,
             open: None,
             segments: 0,
-            failed: None,
+            not_judged: None,
         }
     }
 
-    /// The accepted frame at a position of the current run. All of a fill is at the same one.
-    fn frame(&self, position: usize) -> u64 {
+    fn accepted_frame(&self, position: usize) -> u64 {
         let at = position as u64 * u64::from(self.rate) / u64::from(RATE);
         let silence = |fill: &Fill| at.saturating_sub(fill.at).min(fill.frames);
-        let silence = self.filled + self.fills.iter().map(silence).sum::<u64>();
-        let frame = self.first_frame + at - silence;
-        frame.min(self.next_frame.unwrap_or(frame))
+        let silence = self.forgotten_silence + self.fills.iter().map(silence).sum::<u64>();
+        let frame = self.run_start + at - silence;
+        frame.min(self.run_end.unwrap_or(frame))
     }
 
-    /// Puts silence in the place of lost audio, so that the engine hears the words at their true
-    /// distance. False if so much was lost that a word may be gone: then the run has to end.
-    fn fill(&mut self, lost: Duration) -> bool {
+    fn fill_short_loss(&mut self, lost: Duration) -> bool {
         let rate = u128::from(self.rate);
         let frames = |time: Duration| (time.as_nanos() * rate / 1_000_000_000) as u64;
         let second = u64::from(self.rate);
-        // Losses that begin within a second can hit the same words.
         let near = self
             .fills
             .iter()
-            .filter(|fill| self.length - fill.at < second);
+            .filter(|fill| self.run_frames - fill.at < second);
         let near: u64 = near.map(|fill| fill.frames).sum();
         let lost = frames(lost);
         if lost == 0 {
@@ -802,77 +750,78 @@ impl Input {
             left -= count;
         }
         self.fills.push_back(Fill {
-            at: self.length,
+            at: self.run_frames,
             frames: lost,
         });
-        self.length += lost;
+        self.run_frames += lost;
         true
     }
 
-    /// Forgets the fills that no position can reach any more.
-    fn forget_fills(&mut self) {
-        let base = self.base as u64 * u64::from(self.rate) / u64::from(RATE);
+    fn forget_unreachable_fills(&mut self) {
+        let samples_from = self.samples_from as u64 * u64::from(self.rate) / u64::from(RATE);
         while let Some(fill) = self.fills.front()
-            && fill.at + fill.frames <= base
-            && self.length - fill.at >= u64::from(self.rate)
+            && fill.at + fill.frames <= samples_from
+            && self.run_frames - fill.at >= u64::from(self.rate)
         {
-            self.filled += fill.frames;
+            self.forgotten_silence += fill.frames;
             self.fills.pop_front();
         }
     }
 
     fn arrived(&self) -> usize {
-        self.base + self.samples.len()
+        self.samples_from + self.samples.len()
     }
 
-    /// Works through the audio that was handed over.
     fn hear(&mut self, engine: &mut Supervisor<impl Engine>, link: &Link) -> Result<(), Expired> {
         let mut audio = mem::take(&mut self.audio);
         let mut waiting = audio.samples.as_slice();
         for batch in audio.batches.drain(..) {
             let (samples, rest) = waiting.split_at(batch.frames);
             waiting = rest;
-            if self.next_frame != Some(batch.frame) || !self.fill(batch.lost) {
+            if self.run_end != Some(batch.frame) || !self.fill_short_loss(batch.lost_before) {
                 self.end_run(engine, link)?;
-                if let Some(from) = batch.left_out {
+                if let Some(from) = batch.left_out_from {
                     self.report(link, from, batch.frame, SpeechGap::QueueFull);
                 }
-                self.first_frame = batch.frame;
+                self.run_start = batch.frame;
             }
-            self.next_frame = Some(batch.frame + batch.frames as u64);
-            self.length += batch.frames as u64;
+            self.run_end = Some(batch.frame + batch.frames as u64);
+            self.run_frames += batch.frames as u64;
             self.resampler.push(samples, &mut self.samples);
         }
         audio.samples.clear();
-        self.audio = audio; // keeps the buffers for the next swap
+        let buffers_for_the_next_swap = audio;
+        self.audio = buffers_for_the_next_swap;
         self.judge(engine, link)
     }
 
-    /// The cutoff is reached.
-    fn finish(&mut self, engine: &mut Supervisor<impl Engine>, link: &Link) -> Result<(), Expired> {
+    fn finish_at_cutoff(
+        &mut self,
+        engine: &mut Supervisor<impl Engine>,
+        link: &Link,
+    ) -> Result<(), Expired> {
         self.end_run(engine, link)?;
-        if let Some((from, to)) = self.left_out.take() {
+        if let Some((from, to)) = self.left_out_before_cutoff.take() {
             self.report(link, from, to, SpeechGap::QueueFull);
         }
         self.ended = true;
         Ok(())
     }
 
-    /// Settles everything before a jump or the cutoff, and prepares for a new run.
     fn end_run(
         &mut self,
         engine: &mut Supervisor<impl Engine>,
         link: &Link,
     ) -> Result<(), Expired> {
-        let Some(end) = self.next_frame else {
+        let Some(end) = self.run_end else {
             return Ok(());
         };
         self.resampler.finish(&mut self.samples);
         self.judge(engine, link)?;
         if self.open.is_some() {
-            self.close(self.arrived(), engine, link)?;
+            self.close_with_final(self.arrived(), engine, link)?;
         }
-        self.report_failed(link);
+        self.report_not_judged(link);
         link.send(SpeechEvent::Heard {
             source: self.source,
             through_frame: end,
@@ -880,66 +829,68 @@ impl Input {
         self.resampler.reset();
         self.samples.clear();
         self.fills.clear();
-        (self.length, self.filled) = (0, 0);
-        (self.base, self.judged, self.settled) = (0, 0, 0);
-        (self.loud, self.quiet, self.fresh) = (0, 0, true);
+        (self.run_frames, self.forgotten_silence) = (0, 0);
+        (self.samples_from, self.judged, self.settled_to) = (0, 0, 0);
+        (self.loud, self.quiet, self.detector_is_fresh) = (0, 0, true);
         Ok(())
     }
 
-    /// Finds where speech starts and ends in the new audio.
     fn judge(&mut self, engine: &mut Supervisor<impl Engine>, link: &Link) -> Result<(), Expired> {
         let frames = (self.arrived() - self.judged) / DETECTOR_FRAME;
         if frames == 0 {
             return Ok(());
         }
-        let audio = &self.samples[self.judged - self.base..][..frames * DETECTOR_FRAME];
-        let (first, detector, fresh) = (self.judged, self.detector, self.fresh);
+        let audio = &self.samples[self.judged - self.samples_from..][..frames * DETECTOR_FRAME];
+        let (first, detector, detector_is_fresh) =
+            (self.judged, self.detector, self.detector_is_fresh);
         match engine.call(link, Task::Detect, |engine, limit| {
-            engine.detect(detector, fresh, audio, limit)
+            engine.detect(detector, detector_is_fresh, audio, limit)
         })? {
             Ok(probabilities) => {
-                self.fresh = false;
-                self.report_failed(link);
+                self.detector_is_fresh = false;
+                self.report_not_judged(link);
                 for probability in probabilities {
                     self.judged += DETECTOR_FRAME;
-                    self.step(probability, engine, link)?;
+                    self.apply_to_frame_before_judged(probability, engine, link)?;
                 }
             }
             Err(reason) => {
-                // Nobody knows whether this audio has speech. What came before still counts.
                 if self.open.is_some() {
-                    self.close(first, engine, link)?;
+                    self.close_with_final(first, engine, link)?;
                 }
-                // So does speech that was too short so far to open a segment.
-                let start = (first - self.loud * DETECTOR_FRAME).max(self.settled);
+                let speech_too_short_for_a_segment = self.loud * DETECTOR_FRAME;
+                let start = (first - speech_too_short_for_a_segment).max(self.settled_to);
                 self.judged += frames * DETECTOR_FRAME;
-                self.settled = self.judged;
-                (self.loud, self.fresh) = (0, true);
-                let (from, to) = (self.frame(start), self.frame(self.judged));
-                self.fail(link, from, to, reason);
+                self.settled_to = self.judged;
+                (self.loud, self.detector_is_fresh) = (0, true);
+                let from = self.accepted_frame(start);
+                let to = self.accepted_frame(self.judged);
+                self.extend_not_judged(link, from, to, reason);
             }
         }
-        // A segment can begin this much before the detector is sure.
         let needed = match &self.open {
             Some(open) => open.start,
-            None => (self.judged)
-                .saturating_sub(PREROLL + FRAMES_TO_START * DETECTOR_FRAME)
-                .max(self.settled),
+            None => self.earliest_start_of_a_segment(),
         };
-        if self.open.is_none() && self.failed.is_none() {
+        if self.open.is_none() && self.not_judged.is_none() {
             link.send(SpeechEvent::Heard {
                 source: self.source,
-                through_frame: self.frame(needed),
+                through_frame: self.accepted_frame(needed),
             });
         }
-        self.samples.drain(..needed - self.base);
-        self.base = needed;
-        self.forget_fills();
+        self.samples.drain(..needed - self.samples_from);
+        self.samples_from = needed;
+        self.forget_unreachable_fills();
         Ok(())
     }
 
-    /// Applies the detector's answer for the frame that ends at `judged`.
-    fn step(
+    fn earliest_start_of_a_segment(&self) -> usize {
+        self.judged
+            .saturating_sub(PREROLL + FRAMES_TO_START * DETECTOR_FRAME)
+            .max(self.settled_to)
+    }
+
+    fn apply_to_frame_before_judged(
         &mut self,
         probability: f32,
         engine: &mut Supervisor<impl Engine>,
@@ -952,11 +903,9 @@ impl Input {
                 0
             };
             if self.loud == FRAMES_TO_START {
-                let start = (self.judged)
-                    .saturating_sub(PREROLL + FRAMES_TO_START * DETECTOR_FRAME)
-                    .max(self.settled);
+                let start = self.earliest_start_of_a_segment();
                 let spoken = (self.judged - FRAMES_TO_START * DETECTOR_FRAME, self.judged);
-                self.begin(link, start, spoken, self.judged, FIRST_PARTIAL);
+                self.open_segment(link, start, spoken, self.judged, AUDIO_BEFORE_FIRST_PARTIAL);
                 self.quiet = 0;
             }
             return Ok(());
@@ -967,95 +916,92 @@ impl Input {
             open.spoken.1 = self.judged;
             0
         };
-        // Speech that goes on takes back what nobody has read yet.
-        open.paused = match self.quiet {
+        open.pause_is_unread = match self.quiet {
             0 => false,
             FRAMES_TO_READ => true,
-            _ => open.paused,
+            _ => open.pause_is_unread,
         };
         if probability >= SPEECH {
-            open.sure = self.judged;
+            open.last_sure = self.judged;
         }
         if self.quiet >= FRAMES_TO_END {
-            self.close(self.judged, engine, link)?;
+            self.close_with_final(self.judged, engine, link)?;
             self.loud = 0;
-        } else if self.judged - open.start >= LONGEST {
-            self.cut(engine, link)?;
+        } else if self.judged - open.start >= LONGEST_SEGMENT {
+            self.cut_at_the_quietest_moment(engine, link)?;
         }
         Ok(())
     }
 
-    /// Opens a segment. Its first partial waits for this much audio.
-    fn begin(
+    fn open_segment(
         &mut self,
         link: &Link,
         start: usize,
         spoken: (usize, usize),
-        sure: usize,
-        pause: usize,
+        last_sure: usize,
+        audio_before_next_partial: usize,
     ) {
         self.open = Some(Open {
             segment: self.segments,
             start,
             spoken,
-            sure,
+            last_sure,
             revision: 0,
             text: UserText::default(),
             language: None,
-            tried: start,
-            pause: Some(pause),
-            paused: false,
+            read_to: start,
+            audio_before_next_partial: Some(audio_before_next_partial),
+            pause_is_unread: false,
         });
         link.send(SpeechEvent::Opened {
             source: self.source,
             segment: self.segments,
-            start_frame: self.frame(start),
+            start_frame: self.accepted_frame(start),
         });
         self.segments += 1;
     }
 
-    /// Ends the open segment at its quietest recent moment. The next one begins right there, because
-    /// the detector has already heard the words after it.
-    fn cut(&mut self, engine: &mut Supervisor<impl Engine>, link: &Link) -> Result<(), Expired> {
+    fn cut_at_the_quietest_moment(
+        &mut self,
+        engine: &mut Supervisor<impl Engine>,
+        link: &Link,
+    ) -> Result<(), Expired> {
         let Some(open) = &self.open else {
             return Ok(());
         };
-        let (sure, last) = (open.sure, open.spoken.1);
-        // A sound that the detector was never sure about ends here, or it would go on forever.
-        let at = if sure > open.start {
-            self.quietest()
+        let (last_sure, last) = (open.last_sure, open.spoken.1);
+        let has_sure_speech = last_sure > open.start;
+        let at = if has_sure_speech {
+            self.quietest_moment()
         } else {
             self.judged
         };
-        self.close(at, engine, link)?;
+        self.close_with_final(at, engine, link)?;
         self.loud = 0;
-        // The text can be stored now. Without a pause there is no other moment for that.
         link.send(SpeechEvent::Heard {
             source: self.source,
-            through_frame: self.frame(at),
+            through_frame: self.accepted_frame(at),
         });
         if last > at {
-            // At once, so that words that were already shown come back soon.
-            self.begin(link, at, (at, last), sure, 0);
+            let next_partial_at_once = 0;
+            self.open_segment(link, at, (at, last), last_sure, next_partial_at_once);
         }
         Ok(())
     }
 
-    /// The middle of the quietest moment in the last seconds.
-    fn quietest(&self) -> usize {
+    fn quietest_moment(&self) -> usize {
         let from = self.judged - CUT_WITHIN;
-        let audio = &self.samples[from - self.base..self.judged - self.base];
+        let audio = &self.samples[from - self.samples_from..self.judged - self.samples_from];
         let level = |at: usize| audio[at..at + CUT_QUIET].iter().map(|x| x * x).sum::<f32>();
         let quietest = (0..=CUT_WITHIN - CUT_QUIET)
             .step_by(CUT_STEP)
             .map(|at| (at, level(at)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        quietest.map_or(self.judged, |(at, _)| from + at + CUT_QUIET / 2)
+        let middle = |at| from + at + CUT_QUIET / 2;
+        quietest.map_or(self.judged, |(at, _)| middle(at))
     }
 
-    /// Gives the open segment its final. It is recognized once more for that, unless a text has every
-    /// word already. The segment stays open if the deadline passes first.
-    fn close(
+    fn close_with_final(
         &mut self,
         end: usize,
         engine: &mut Supervisor<impl Engine>,
@@ -1064,7 +1010,7 @@ impl Input {
         let Some(open) = &self.open else {
             return Ok(());
         };
-        let result = if open.is_read() && end >= open.spoken.1 {
+        let result = if open.text_has_every_word() && end >= open.spoken.1 {
             link.check()?;
             Ok(Words {
                 text: open.text.clone(),
@@ -1072,7 +1018,7 @@ impl Input {
                 times: Vec::new(),
             })
         } else {
-            let audio = &self.samples[open.start - self.base..end - self.base];
+            let audio = &self.samples[open.start - self.samples_from..end - self.samples_from];
             engine.call(link, Task::Transcribe, |engine, limit| {
                 engine.transcribe(audio, link.language.as_deref(), limit)
             })?
@@ -1082,7 +1028,9 @@ impl Input {
             Ok(words) => (words.text, words.language),
             Err(reason) => {
                 let (from, to) = open.spoken;
-                self.report(link, self.frame(from), self.frame(to.min(end)), reason);
+                let from = self.accepted_frame(from);
+                let to = self.accepted_frame(to.min(end));
+                self.report(link, from, to, reason);
                 (UserText::default(), None)
             }
         };
@@ -1090,23 +1038,22 @@ impl Input {
             source: self.source,
             segment,
             revision,
-            end_frame: self.frame(end),
+            end_frame: self.accepted_frame(end),
             text,
             language,
             is_final: true,
             at_pause: false,
         });
         self.open = None;
-        self.settled = end;
+        self.settled_to = end;
         Ok(())
     }
 
-    /// Whether the speaker has just paused and how much new audio the open segment has, if one of
-    /// them is a reason for a partial.
     fn partial_due(&self) -> Option<(bool, usize)> {
         let open = self.open.as_ref()?;
-        let new = self.arrived() - open.tried;
-        (new >= open.pause? || open.paused).then_some((open.paused, new))
+        let new = self.arrived() - open.read_to;
+        (new >= open.audio_before_next_partial? || open.pause_is_unread)
+            .then_some((open.pause_is_unread, new))
     }
 
     fn partial(
@@ -1115,45 +1062,44 @@ impl Input {
         link: &Link,
     ) -> Result<(), Expired> {
         let arrived = self.arrived();
-        let end_frame = self.frame(arrived);
+        let end_frame = self.accepted_frame(arrived);
         let Some(open) = &mut self.open else {
             return Ok(());
         };
-        let at_pause = mem::take(&mut open.paused);
+        let at_pause = mem::take(&mut open.pause_is_unread);
         let task = if at_pause {
             Task::TranscribeAtPause
         } else {
             Task::Transcribe
         };
-        let audio = &self.samples[open.start - self.base..];
+        let audio = &self.samples[open.start - self.samples_from..];
         let began = Instant::now();
         let result = engine.call(link, task, |engine, limit| {
             engine.transcribe(audio, link.language.as_deref(), limit)
         })?;
-        open.tried = arrived;
-        open.pause = result.is_ok().then(|| pause_after(began.elapsed()));
+        open.read_to = arrived;
+        open.audio_before_next_partial =
+            (result.is_ok()).then(|| audio_between_partials(began.elapsed()));
         let Ok(words) = result else {
             return Ok(());
         };
-        if let Some((text, end)) = finished(&words) {
+        if let Some((text, end)) = end_of_finished_sentences(&words) {
             let end = open.start + end;
-            // Times that make no sense cut nothing.
-            if (open.start + 1..=self.judged).contains(&end) {
-                self.settle_sentences(&words, text, end, at_pause, link);
+            let time_makes_sense = (open.start + 1..=self.judged).contains(&end);
+            if time_makes_sense {
+                self.settle_finished_sentences(&words, text, end, at_pause, link);
                 return Ok(());
             }
         }
         if words.text != open.text || at_pause && !words.text.as_str().is_empty() {
             open.revision += 1;
             (open.text, open.language) = (words.text, words.language);
-            link.send(open.revised(self.source, end_frame, at_pause));
+            link.send(open.partial(self.source, end_frame, at_pause));
         }
         Ok(())
     }
 
-    /// Ends the open segment after its finished sentences. The next one begins right there with the
-    /// words after them, so nothing is recognized again, and later calls get less audio.
-    fn settle_sentences(
+    fn settle_finished_sentences(
         &mut self,
         words: &Words,
         finished: usize,
@@ -1165,7 +1111,7 @@ impl Input {
             return;
         };
         let (text, rest) = words.text.as_str().split_at(finished);
-        let end_frame = self.frame(end);
+        let end_frame = self.accepted_frame(end);
         link.send(SpeechEvent::Revised {
             source: self.source,
             segment: before.segment,
@@ -1176,24 +1122,27 @@ impl Input {
             is_final: true,
             at_pause: false,
         });
-        self.settled = end;
+        self.settled_to = end;
         link.send(SpeechEvent::Heard {
             source: self.source,
             through_frame: end_frame,
         });
-        self.begin(link, end, (end, before.spoken.1.max(end)), before.sure, 0);
-        let read_to = self.frame(before.tried);
+        let spoken = (end, before.spoken.1.max(end));
+        self.open_segment(link, end, spoken, before.last_sure, 0);
+        let read_to_frame = self.accepted_frame(before.read_to);
         if let Some(open) = &mut self.open {
-            (open.tried, open.pause) = (before.tried, before.pause);
+            (open.read_to, open.audio_before_next_partial) =
+                (before.read_to, before.audio_before_next_partial);
             open.revision = 1;
             (open.text, open.language) = (rest.into(), words.language.clone());
-            link.send(open.revised(self.source, read_to, at_pause));
+            link.send(open.partial(self.source, read_to_frame, at_pause));
         }
     }
 
     fn report(&self, link: &Link, start_frame: u64, end_frame: u64, reason: SpeechGap) {
-        if start_frame == end_frame {
-            return; // only a fill, and capture reports what was lost there
+        let only_silence_for_a_loss = start_frame == end_frame;
+        if only_silence_for_a_loss {
+            return;
         }
         link.send(SpeechEvent::Gap {
             source: self.source,
@@ -1203,29 +1152,24 @@ impl Input {
         });
     }
 
-    /// Adds to the audio that was not judged. An outage gives one gap with its first reason, not one
-    /// per batch.
-    fn fail(&mut self, link: &Link, from: u64, to: u64, reason: SpeechGap) {
-        match &mut self.failed {
+    fn extend_not_judged(&mut self, link: &Link, from: u64, to: u64, reason: SpeechGap) {
+        match &mut self.not_judged {
             Some((_, end, _)) if *end == from => *end = to,
             _ => {
-                self.report_failed(link);
-                self.failed = Some((from, to, reason));
+                self.report_not_judged(link);
+                self.not_judged = Some((from, to, reason));
             }
         }
     }
 
-    fn report_failed(&mut self, link: &Link) {
-        if let Some((from, to, reason)) = self.failed.take() {
+    fn report_not_judged(&mut self, link: &Link) {
+        if let Some((from, to, reason)) = self.not_judged.take() {
             self.report(link, from, to, reason);
         }
     }
 }
 
-/// Where the finished sentences end: in the text, and as samples of the audio, between the last word
-/// and the next one. As for the captions, a sentence is finished once more words follow it. `None`
-/// if there is none, or if the times do not fit the text.
-fn finished(words: &Words) -> Option<(usize, usize)> {
+fn end_of_finished_sentences(words: &Words) -> Option<(usize, usize)> {
     let text = words.text.as_str().trim_end();
     let mut lines = captions::split(text);
     let rest = lines.pop()?;
@@ -1238,12 +1182,8 @@ fn finished(words: &Words) -> Option<(usize, usize)> {
     Some((text.len() - rest.len(), between as usize))
 }
 
-/// New audio before the next partial of the segment, after one that took this long. While both
-/// sources speak without a pause, partials take at most half of the time. A slow Mac then shows text
-/// less often and usually finishes it no later. The first partial of a segment does not wait for
-/// this, so many short segments can take more.
-fn pause_after(cost: Duration) -> usize {
-    PARTIAL_EVERY.max((4.0 * cost.as_secs_f64() * f64::from(RATE)) as usize)
+fn audio_between_partials(cost: Duration) -> usize {
+    LEAST_AUDIO_BETWEEN_PARTIALS.max((4.0 * cost.as_secs_f64() * f64::from(RATE)) as usize)
 }
 
 #[cfg(test)]

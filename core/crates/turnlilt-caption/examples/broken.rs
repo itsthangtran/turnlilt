@@ -1,9 +1,3 @@
-//! The real helper and model when things go wrong. Prints what happened and fails on a surprise.
-//!
-//!     cargo run --release -p turnlilt-caption --example broken -- <helper> <model folder> <new folder>
-//!
-//! The new folder gets copies of the model, which take space only where the disk cannot clone them.
-
 use std::error::Error;
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -22,6 +16,7 @@ use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::SegmentId;
 
 const PATIENCE: Duration = Duration::from_secs(200);
+const LONGER_THAN_THE_WORKER_WAITS_TO_RETRY: Duration = Duration::from_secs(11);
 
 struct Captions {
     worker: CaptionWorker,
@@ -64,7 +59,6 @@ impl Captions {
         Ok(self.events.recv_timeout(PATIENCE)?)
     }
 
-    /// Translates one line and prints every event up to its answer.
     fn line(&self, meeting: u64, segment: u64, text: &str) -> Result<bool, Box<dyn Error>> {
         let began = Instant::now();
         self.say(meeting, segment, text);
@@ -87,8 +81,7 @@ impl Captions {
     }
 }
 
-/// Sends a signal to the helper of this process.
-fn signal(name: &str) -> Result<(), Box<dyn Error>> {
+fn signal_own_helper(name: &str) -> Result<(), Box<dyn Error>> {
     let parent = process::id().to_string();
     let status = Command::new("/usr/bin/pkill")
         .args([name, "-P", &parent])
@@ -136,17 +129,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
     fs::remove_dir_all(&damaged)?;
 
-    // The helper reads the model from the mapped file, so a change of the file reaches it.
     let changing = scratch.join("changing");
     fs::create_dir(&changing)?;
     let model = changing.join(CAPTION_MODEL);
-    // As a build or an installation replaces it: a new file under the old name.
-    let replace = || -> std::io::Result<()> {
+    let replace_as_an_installation_does = || -> std::io::Result<()> {
         let new = changing.join("new");
         fs::copy(models.join(CAPTION_MODEL), &new)?;
         fs::rename(new, &model)
     };
-    replace()?;
+    replace_as_an_installation_does()?;
     let mut captions = Captions::new(helper, &changing)?;
     expect(captions.prepare()? == TranslationEvent::Ready, "ready")?;
 
@@ -158,13 +149,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     drop(second);
 
     println!("the model is replaced by a new file");
-    replace()?;
+    replace_as_an_installation_does()?;
     expect(captions.line(1, 2, line)?, "a line from the old file")?;
 
     println!("the model is cut off in place, which ends the helper");
     let file = fs::File::options().write(true).open(&model)?;
-    // The running helper still has the old file. Another one maps the new file.
-    captions.worker.release();
+    let end_the_helper_with_the_old_file = || captions.worker.release();
+    end_the_helper_with_the_old_file();
     thread::sleep(Duration::from_millis(500));
     expect(
         captions.prepare()? == TranslationEvent::Ready,
@@ -172,9 +163,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
     file.set_len(100_000_000)?;
     expect(!captions.line(1, 3, line)?, "a line from a cut-off file")?;
-    replace()?;
-    // The worker waits 10 seconds before it starts a helper that did not work again.
-    thread::sleep(Duration::from_secs(11));
+    replace_as_an_installation_does()?;
+    thread::sleep(LONGER_THAN_THE_WORKER_WAITS_TO_RETRY);
     expect(captions.line(1, 4, line)?, "a line once the file is whole")?;
     drop(captions);
     fs::remove_dir_all(&changing)?;
@@ -217,12 +207,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     expect(captions.line(2, 1, line)?, "the second meeting")?;
 
     println!("crash: the helper is killed between two lines");
-    signal("-ABRT")?;
+    signal_own_helper("-ABRT")?;
     thread::sleep(Duration::from_millis(500));
     expect(captions.line(2, 2, line)?, "a line after a crash")?;
 
     println!("hang: the helper is stopped");
-    signal("-STOP")?;
+    signal_own_helper("-STOP")?;
     expect(!captions.line(2, 3, line)?, "a line to a hung helper")?;
     expect(captions.line(2, 4, line)?, "a line after a hang")?;
 
@@ -240,7 +230,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     expect(text.as_str().starts_with(&shown), "a caption lost words")?;
                     shown = text.as_str().into();
                     if !signalled {
-                        signal(name)?;
+                        signal_own_helper(name)?;
                         signalled = true;
                     }
                 }
@@ -285,12 +275,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     println!("Stop during a call");
     captions.say(2, 300, line);
-    // One line is being translated and one waits.
     thread::sleep(Duration::from_millis(50));
     captions.say(2, 301, line);
     thread::sleep(Duration::from_millis(50));
-    // Words from before Stop.
-    while captions.events.try_recv().is_ok() {}
+    let words_from_before_stop = captions.events.try_iter();
+    words_from_before_stop.for_each(drop);
     captions.worker.stop();
     let late = captions.events.recv_timeout(Duration::from_secs(3));
     expect(late.is_err(), "no event after Stop")?;
@@ -302,7 +291,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     thread::sleep(Duration::from_millis(50));
     captions.worker.release();
     thread::sleep(Duration::from_millis(500));
-    expect(signal("-0").is_err(), "no helper after release")?;
+    expect(signal_own_helper("-0").is_err(), "no helper after release")?;
     println!("  the helper is gone");
     expect(captions.prepare()? == TranslationEvent::Ready, "ready")?;
     expect(captions.line(4, 1, line)?, "a line after release")?;

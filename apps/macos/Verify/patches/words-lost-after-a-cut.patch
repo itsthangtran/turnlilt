@@ -1,11 +1,11 @@
 --- a/core/crates/turnlilt-speech/src/worker.rs
 +++ b/core/crates/turnlilt-speech/src/worker.rs
-@@ -970,7 +970,7 @@
+@@ -982,7 +982,7 @@
              source: self.source,
-             through_frame: self.frame(at),
+             through_frame: self.accepted_frame(at),
          });
 -        if last > at {
 +        if last > at && self.loud > 0 {
-             // At once, so that words that were already shown come back soon.
-             self.begin(link, at, (at, last), sure, 0);
+             let next_partial_at_once = 0;
+             self.open_segment(link, at, (at, last), last_sure, next_partial_at_once);
          }

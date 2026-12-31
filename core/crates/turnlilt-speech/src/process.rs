@@ -1,11 +1,7 @@
-//! Runs the engine in a helper process and talks to it over pipes.
-
-use std::io::{self, BufReader, ErrorKind};
+use std::io::{self, ErrorKind};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread;
-use std::time::Duration;
+
+use turnlilt_helper::Helper;
 
 use crate::{DETECTOR_FRAME, Engine, Failure, Limit, Words};
 
@@ -13,23 +9,12 @@ use crate::{DETECTOR_FRAME, Engine, Failure, Limit, Words};
 pub const SPEECH_MODEL: &str = "speech.gguf";
 pub const VOICE_MODEL: &str = "voice.gguf";
 
-/// How often a running call looks whether Stop has shortened its limit.
-const LOOK_AGAIN: Duration = Duration::from_millis(100);
-
 /// An [`Engine`] in its own process. A call that fails or runs out of time ends that process, and
 /// loading starts another.
 pub struct EngineProcess {
     program: PathBuf,
     models: PathBuf,
     helper: Option<Helper>,
-}
-
-struct Helper {
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
-    /// Sends the limit of each call to the watchdog, and `None` when the call is over. Closing it
-    /// ends the process.
-    limit: Sender<Option<Limit>>,
 }
 
 impl EngineProcess {
@@ -42,35 +27,12 @@ impl EngineProcess {
         }
     }
 
-    fn start(&self) -> io::Result<Helper> {
-        let mut child = Command::new(&self.program)
-            .arg(&self.models)
-            // The runtime reads variables, and one makes it write the meeting into files.
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null()) // native code can print what it recognized
-            .spawn()?;
-        let input = child.stdin.take().expect("piped above");
-        let output = BufReader::new(child.stdout.take().expect("piped above"));
-        let (limit, limits) = mpsc::channel();
-        thread::Builder::new()
-            .name("turnlilt-speech-limit".into())
-            .spawn(move || watch(child, &limits))?;
-        Ok(Helper {
-            input,
-            output,
-            limit,
-        })
-    }
-
     fn call(&mut self, request: &protocol::Request, limit: &Limit) -> Result<Vec<u8>, Failure> {
-        // Dropping the helper after an error ends its process.
-        let mut helper = self.helper.take().ok_or(Failure::Lost)?;
-        let answer = helper
-            .within(limit, |helper| {
-                protocol::write_request(&mut helper.input, request)?;
-                protocol::read_answer(&mut helper.output)
+        let helper = self.helper.take().ok_or(Failure::Lost)?;
+        let (helper, answer) = helper
+            .within(limit, |input, output| {
+                protocol::write_request(input, request)?;
+                protocol::read_answer(output)
             })
             .map_err(|_| Failure::Lost)?;
         self.helper = Some(helper);
@@ -78,50 +40,12 @@ impl EngineProcess {
     }
 }
 
-impl Helper {
-    /// Ends the process if this is not over within the limit. An answer of `None` means that the
-    /// engine refused this audio and still works.
-    fn within(
-        &mut self,
-        limit: &Limit,
-        exchange: impl FnOnce(&mut Self) -> io::Result<Option<Vec<u8>>>,
-    ) -> io::Result<Option<Vec<u8>>> {
-        let _ = self.limit.send(Some(limit.clone()));
-        let answer = exchange(self);
-        let _ = self.limit.send(None);
-        answer
-    }
-}
-
-/// Owns the process. Ending it also ends a read or write that waits for it.
-fn watch(mut child: Child, limits: &Receiver<Option<Limit>>) {
-    let mut running: Option<Limit> = None;
-    loop {
-        let received = match &running {
-            None => limits.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            Some(limit) => limits.recv_timeout(limit.left().min(LOOK_AGAIN)),
-        };
-        match received {
-            Ok(limit) => running = limit,
-            Err(RecvTimeoutError::Timeout)
-                if running
-                    .as_ref()
-                    .is_some_and(|limit| !limit.left().is_zero()) => {}
-            Err(_) => break,
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 impl Engine for EngineProcess {
     fn load(&mut self, limit: &Limit) -> bool {
         if self.helper.is_none() {
-            let started = self.start().and_then(|mut helper| {
-                helper.within(limit, |helper| protocol::read_answer(&mut helper.output))?;
-                Ok(helper)
-            });
-            self.helper = started.ok();
+            let loaded = Helper::start(&self.program, &self.models)
+                .and_then(|helper| helper.within(limit, |_, output| protocol::read_answer(output)));
+            self.helper = loaded.ok().map(|(helper, _)| helper);
         }
         self.helper.is_some()
     }

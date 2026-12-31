@@ -14,7 +14,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -59,6 +61,18 @@ bool write_all(int out, const void * from, size_t length) {
         length -= static_cast<size_t>(put);
     }
     return true;
+}
+
+// Also ends the process while it loads or computes. Only the app holds the other end of the pipe.
+// It looks again and again, because on macOS a poll that waits misses the end while bytes are unread.
+void end_with_the_app() {
+    std::thread([] {
+        pollfd input{STDIN_FILENO, POLLHUP, 0};
+        while (poll(&input, 1, 0) <= 0) {
+            usleep(50 * 1000);
+        }
+        _exit(0);
+    }).detach();
 }
 
 // What a message is.
@@ -181,6 +195,7 @@ int main(int argc, char ** argv) {
     if (out < 0 || nothing < 0 || dup2(nothing, STDOUT_FILENO) < 0 || dup2(nothing, STDERR_FILENO) < 0) {
         return 1;
     }
+    end_with_the_app();
     llama_log_set(quiet, nullptr);
     ggml_log_set(quiet, nullptr);
     // From here on the process ends with _exit: after the model is loaded, the static destructors of

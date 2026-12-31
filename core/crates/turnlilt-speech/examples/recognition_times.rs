@@ -1,9 +1,3 @@
-//! How long the engine takes for audio of different lengths. Uses no audio device.
-//!
-//!     cargo run --release -p turnlilt-speech --example recognition_times -- <engine> <models> <file.wav>
-//!
-//! Prints one line per call: the seconds of audio, the seconds it took and the letters it found.
-
 mod wav;
 
 use std::error::Error;
@@ -15,6 +9,7 @@ use turnlilt_speech::{Deadline, Engine, EngineProcess, Limit, RATE};
 
 const LENGTHS: [usize; 8] = [1, 2, 3, 4, 6, 8, 11, 15];
 const ROUNDS: usize = 12;
+const REST_AS_IN_A_MEETING: Duration = Duration::from_millis(300);
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -42,8 +37,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let took = began.elapsed().as_secs_f64();
             let letters = words.map_or(0, |words| words.text.as_str().len());
             println!("{length}\t{took:.4}\t{letters}");
-            // The engine rests between two texts of a meeting too.
-            thread::sleep(Duration::from_millis(300));
+            thread::sleep(REST_AS_IN_A_MEETING);
         }
     }
     Ok(())

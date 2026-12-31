@@ -494,6 +494,40 @@ export const JOURNEYS = {
     },
   },
 
+  'quit-during-load': {
+    summary: 'No helper is left when the app quits or crashes while the speech and the caption model load.',
+    async run(t) {
+      // Captions load only in a launch that could record. Nothing here starts a meeting, so no input opens.
+      const loading = async (name) => {
+        const app = t.launch(t.profile(name), { args: ['--real-inputs'] });
+        const [helpers] = await Promise.all([t.holdHelpers(app), t.step(app, 'inspect')]); // opening the menu loads the engine
+        return { app, helpers };
+      };
+      const both = 'both helpers have started, so this build has the caption model';
+      const quit = await loading('quit');
+      try {
+        t.check('both-load', quit.helpers.length === 2, both);
+        const { menu } = await t.step(quit.app, 'inspect');
+        t.check('still-loading', titles(menu).includes(LOADING), 'the menu says that the transcript is not ready yet');
+        await t.quit(quit.app);
+        await t.wait(1);
+        t.check('none-after-quit', !t.anyRuns(quit.helpers), 'no helper runs a second after Quit');
+      } finally {
+        t.signal(quit.helpers, 'SIGKILL');
+      }
+      const crash = await loading('crash');
+      try {
+        t.check('both-load-again', crash.helpers.length === 2, both);
+        await t.kill(crash.app);
+        t.signal(crash.helpers, 'SIGCONT');
+        await t.wait(1);
+        t.check('none-after-crash', !t.anyRuns(crash.helpers), 'no helper runs a second after the app was killed');
+      } finally {
+        t.signal(crash.helpers, 'SIGKILL');
+      }
+    },
+  },
+
   'transcript-kept': {
     summary: 'The words of a meeting are saved, and its note opens during the meeting and after a restart.',
     core: true,
@@ -973,4 +1007,5 @@ export const FAULTS = {
   'deletes-without-asking': { journey: 'library-delete', check: 'asks-first' },
   'backup-keeps-words': { journey: 'library-delete', check: 'in-no-file' },
   'panel-takes-keyboard': { journey: 'focus', check: 'no-resign-key' },
+  'helper-outlives-quit': { journey: 'quit-during-load', check: 'none-after-quit' },
 };

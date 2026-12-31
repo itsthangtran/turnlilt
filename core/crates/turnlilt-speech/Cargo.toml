@@ -11,6 +11,7 @@ unsafe_code = "forbid"
 
 [dependencies]
 turnlilt-core.workspace = true
+turnlilt-helper.workspace = true
 
 # Only the helper program links it. Compiles C++ with CMake.
 [target.'cfg(target_os = "macos")'.dependencies]

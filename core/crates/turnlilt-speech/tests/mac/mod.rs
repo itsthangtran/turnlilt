@@ -1,6 +1,3 @@
-//! The core with its store and threads, a [`SpeechWorker`] behind [`Platform::speech`] and inputs that
-//! play samples at the speed of the clock.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -84,8 +81,8 @@ impl CaptureInput for Input {
 }
 
 fn nanos(began: Instant) -> u64 {
-    // Never zero, because the first batch began before it arrived.
-    u64::try_from(began.elapsed().as_nanos()).unwrap() + 1_000_000_000
+    const ROOM_FOR_A_BATCH_THAT_BEGAN_BEFORE: u64 = 1_000_000_000;
+    u64::try_from(began.elapsed().as_nanos()).unwrap() + ROOM_FOR_A_BATCH_THAT_BEGAN_BEFORE
 }
 
 pub struct Meeting {

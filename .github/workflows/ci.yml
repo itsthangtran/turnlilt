@@ -206,7 +206,7 @@ jobs:
       - name: Test speech
         if: needs.rules.outputs.build != 'false'
         run: |
-          cargo test --locked --no-fail-fast -p turnlilt-speech 2>&1 | tee ci-logs/speech-test.txt
+          cargo test --locked --no-fail-fast -p turnlilt-helper -p turnlilt-speech 2>&1 | tee ci-logs/speech-test.txt
           if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/speech-test.txt; then
             echo "::error::Speech tests reported skipped cases"; exit 1
           fi

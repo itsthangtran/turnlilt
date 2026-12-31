@@ -1,11 +1,3 @@
-//! Records one meeting through the core with the real engine. Plays two recordings at the speed of the
-//! clock, one for each source. Uses no audio device.
-//!
-//!     cargo build --release -p turnlilt-speech --bins
-//!     cargo run --release -p turnlilt-speech --example meeting -- <models> <mic.wav> <system.wav> <new folder>
-//!
-//! The files are 16-bit mono with the same rate. The folder gets the profile of this meeting.
-
 #[path = "../tests/mac/mod.rs"]
 mod mac;
 mod wav;
@@ -29,8 +21,8 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     mic.resize(length, 0.0);
     system.resize(length, 0.0);
 
-    // The example is one folder below the programs.
-    let helper = env::current_exe()?.with_file_name("../turnlilt-speech-engine");
+    let from_the_folder_of_the_examples = "../turnlilt-speech-engine";
+    let helper = env::current_exe()?.with_file_name(from_the_folder_of_the_examples);
     fs::create_dir(folder)?;
     let engine = EngineProcess::new(helper, PathBuf::from(models));
     let meeting = Meeting::open(Path::new(folder), rate, engine);

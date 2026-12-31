@@ -128,7 +128,7 @@ async function build(label, command, args, log, extraEnv) {
 async function removeProducts(root, extraEnv) {
   // Without `--release`, Cargo cleans the debug products only.
   for (const profile of [[], ['--release']]) {
-    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-speech', 'turnlilt-caption', 'turnlilt-capture-macos', 'turnlilt-app'].flatMap((name) => ['-p', name])],
+    const { code } = await start('cargo', ['clean', '--locked', ...profile, ...['turnlilt-core', 'turnlilt-helper', 'turnlilt-speech', 'turnlilt-caption', 'turnlilt-capture-macos', 'turnlilt-app'].flatMap((name) => ['-p', name])],
       { cwd: root, env: { ...process.env, ...extraEnv } }).done;
     throwIfInterrupted();
     if (code !== 0) throw new EnvironmentProblem('cargo clean failed; check Cargo.toml and Cargo.lock');
@@ -331,6 +331,22 @@ class Journey {
   /** The processes of the speech engine that this app started. */
   engines(app) { return processes().filter(({ ppid, command }) => ppid === app.pid && command.includes('/Contents/Helpers/')); }
   anyRuns(engines) { return processes().some(({ id }) => engines.some((engine) => engine.id === id)); }
+  /** Pauses the speech and the caption helper as soon as they start, so that they surely still load. */
+  async holdHelpers(app) {
+    const held = new Map();
+    for (let tries = 0; tries < 200 && held.size < 2; tries += 1) {
+      for (const helper of this.engines(app).filter(({ command }) => !held.has(command))) {
+        process.kill(helper.pid, 'SIGSTOP');
+        held.set(helper.command, helper);
+      }
+      await this.wait(0.05);
+    }
+    return [...held.values()];
+  }
+  /** SIGCONT lets held helpers go on. */
+  signal(helpers, name) {
+    for (const helper of helpers) if (this.anyRuns([helper])) process.kill(helper.pid, name);
+  }
   /** When the store file last changed, in milliseconds since 1970. */
   savedAt(profile) { return fs.statSync(path.join(profile, STORE)).mtimeMs; }
 

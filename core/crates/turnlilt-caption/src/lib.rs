@@ -3,54 +3,21 @@
 //!
 //! The model runs in a helper process, `turnlilt-caption-engine`. Native code that crashes or hangs
 //! then costs one line, never the recording, and can be stopped at any moment.
+//!
+//! The example `captions` reads rows of an ID, a line and up to three earlier lines, separated by
+//! tabs. It prints the ID, the translation, the seconds it took and the seconds to its first words.
+//! The example `broken` tries what can go wrong, with copies of the model in a new folder.
 
 mod process;
 mod prompt;
 mod worker;
 
 pub use process::{CAPTION_MODEL, EngineProcess};
+pub use turnlilt_helper::{Deadline, Limit};
 pub use worker::CaptionWorker;
-
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use turnlilt_core::UserText;
 use turnlilt_core::caption::Unavailable;
-
-/// Ends calls before their own time is over. Open until it is set. All clones are the same.
-#[derive(Clone, Default)]
-pub struct Deadline(Arc<Mutex<Option<Instant>>>);
-
-impl Deadline {
-    pub fn get(&self) -> Option<Instant> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Sets the deadline, or moves it to an earlier time. Never to a later one.
-    pub fn set(&self, at: Instant) {
-        let mut deadline = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        *deadline = Some(deadline.map_or(at, |known| known.min(at)));
-    }
-}
-
-/// When a call has to be over.
-#[derive(Clone)]
-pub struct Limit {
-    latest: Instant,
-    deadline: Deadline,
-}
-
-impl Limit {
-    pub fn new(latest: Instant, deadline: Deadline) -> Self {
-        Self { latest, deadline }
-    }
-
-    pub fn left(&self) -> Duration {
-        let end = self.deadline.get().unwrap_or(self.latest);
-        end.min(self.latest)
-            .saturating_duration_since(Instant::now())
-    }
-}
 
 /// Answers a message as the instructions say. Every call returns soon after nothing of its limit is
 /// left.
