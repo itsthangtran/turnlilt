@@ -76,7 +76,7 @@ fn a_save_that_hangs_keeps_neither_the_inputs_open_nor_the_app_running() {
     let saver = Saver::new(Arc::clone(&core)).unwrap();
     let (go_on, wait) = mpsc::channel::<()>();
     let (starts, started) = mpsc::channel();
-    let hang = move |_: &Core, _: &str| {
+    let hang = move |_: &Core| {
         starts.send(()).unwrap();
         wait.recv()
     };
@@ -279,7 +279,7 @@ fn a_changed_setting_does_not_count_for_the_running_meeting() {
     let mut app = recording_app(profile.path());
     let core = app.state.core.as_ref().unwrap().share();
     assert!(!app.state.keeps_audio());
-    core.set_keep_audio("test", KeepAudio::Days7).unwrap();
+    core.set_keep_audio(KeepAudio::Days7).unwrap();
     until(&core, |state| {
         state.preferences.keep_audio == KeepAudio::Days7
     });

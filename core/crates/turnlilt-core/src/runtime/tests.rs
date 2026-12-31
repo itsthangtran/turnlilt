@@ -291,7 +291,7 @@ impl Rig {
 
     fn keep_audio(&self) {
         let kept = KeepAudio::Days7;
-        self.core.set_keep_audio("keep", kept).unwrap();
+        self.core.set_keep_audio(kept).unwrap();
     }
 
     fn script(&self, source: Source, script: Script) {
@@ -436,7 +436,7 @@ fn two_sources_record_stop_and_save_every_accepted_frame() {
         rig.core.microphone_level().is_some_and(|l| l > 0.5)
     });
     // Changing the setting now is about the next recording.
-    rig.core.set_keep_audio("later", KeepAudio::Off).unwrap();
+    rig.core.set_keep_audio(KeepAudio::Off).unwrap();
     let (kind, length) = rig.stop();
     assert_eq!(kind, OutcomeKind::Saved);
     assert_close(length, 3 * SECOND);
@@ -1039,7 +1039,7 @@ fn a_client_may_call_the_core_while_it_wakes_and_hears_nothing_after_it_left() {
         move || {
             if let Some(rig) = rig.upgrade() {
                 let _ = rig.core.panel_event(PanelEvent::Hide);
-                let _ = rig.core.set_hide_shortcut("none", None);
+                let _ = rig.core.set_hide_shortcut(None);
                 let _ = seen.send(rig.core.state());
             }
         }

@@ -302,7 +302,7 @@ fn play(options: &Options) -> Result<Vec<Shown>, Box<dyn Error>> {
         vietnamese: !options.english,
         ..CaptionStyle::default()
     };
-    core.set_captions("caption-times", style)?;
+    core.set_captions(style)?;
     let changed = sender.clone();
     let _subscription = core.on_change(move || drop(changed.send(Event::Changed)));
     let mut captioner = Captioner::new(core.translator());

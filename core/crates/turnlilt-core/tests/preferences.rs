@@ -1,11 +1,12 @@
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use tempfile::TempDir;
 use turnlilt_core::{
     CaptionStyle, Core, DATABASE_FILE, Display, ErrorCode, KeepAudio, Opacity, PanelEvent,
-    Preferences, PreferencesObserver, Presentation, Rect, Shortcut, Subscription, TextSize,
+    Preferences, Presentation, Rect, Shortcut, Subscription, TextSize,
 };
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -54,19 +55,6 @@ fn database(profile: &TempDir) -> rusqlite::Connection {
     rusqlite::Connection::open(profile.path().join(DATABASE_FILE)).unwrap()
 }
 
-struct Recorder(Mutex<Sender<Preferences>>);
-
-fn recorder() -> (Arc<Recorder>, Receiver<Preferences>) {
-    let (sender, receiver) = mpsc::channel();
-    (Arc::new(Recorder(Mutex::new(sender))), receiver)
-}
-
-impl PreferencesObserver for Recorder {
-    fn preferences_changed(&self, preferences: Preferences) {
-        let _ = self.0.lock().unwrap().send(preferences);
-    }
-}
-
 #[test]
 fn empty_store_has_defaults_and_persists_explicit_values() {
     let profile = TempDir::new().unwrap();
@@ -76,15 +64,16 @@ fn empty_store_has_defaults_and_persists_explicit_values() {
         state(Some(Shortcut::DEFAULT), 0)
     );
     assert_eq!(
-        core.set_hide_shortcut("r1", Some(OTHER)).unwrap(),
+        core.set_hide_shortcut(Some(OTHER)).unwrap(),
         state(Some(OTHER), 1)
     );
+    assert_eq!(core.state().preferences, state(Some(OTHER), 1));
     drop(core);
 
     let core = Core::open(profile.path()).unwrap();
     assert_eq!(core.preferences().unwrap(), state(Some(OTHER), 1));
     assert_eq!(
-        core.set_hide_shortcut("r2", Some(OTHER)).unwrap(),
+        core.set_hide_shortcut(Some(OTHER)).unwrap(),
         state(Some(OTHER), 1),
         "repeating the stored value changes nothing"
     );
@@ -102,37 +91,12 @@ fn failed_write_reports_code_and_keeps_state() {
         .unwrap();
 
     let core = Core::open(profile.path()).unwrap();
-    let (observer, events) = recorder();
-    let _subscription = core.subscribe(observer);
-    let error = core.set_hide_shortcut("r1", Some(OTHER)).unwrap_err();
+    let error = core.set_hide_shortcut(Some(OTHER)).unwrap_err();
     assert_eq!(error.code(), ErrorCode::StoreWriteFailed);
     assert_eq!(error.code().as_str(), "store.write_failed");
-    assert_eq!(error.request_id(), Some("r1"));
-    assert_eq!(
-        core.preferences().unwrap(),
-        state(Some(Shortcut::DEFAULT), 0)
-    );
-    drop(core);
-    assert!(
-        events.try_recv().is_err(),
-        "a failed write publishes nothing"
-    );
-}
-
-#[test]
-fn invalid_request_is_rejected_without_writing() {
-    let profile = TempDir::new().unwrap();
-    let core = Core::open(profile.path()).unwrap();
-    for request_id in [String::new(), "x".repeat(129)] {
-        let error = core
-            .set_hide_shortcut(&request_id, Some(OTHER))
-            .unwrap_err();
-        assert_eq!(error.code(), ErrorCode::RequestInvalid);
-    }
-    assert_eq!(
-        core.preferences().unwrap(),
-        state(Some(Shortcut::DEFAULT), 0)
-    );
+    let unchanged = state(Some(Shortcut::DEFAULT), 0);
+    assert_eq!(core.preferences().unwrap(), unchanged);
+    assert_eq!(core.state().preferences, unchanged, "nothing is published");
 }
 
 #[test]
@@ -169,54 +133,22 @@ fn unusable_profile_location_fails_to_open() {
 fn closing_one_observer_keeps_the_other() {
     let profile = TempDir::new().unwrap();
     let core = Core::open(profile.path()).unwrap();
-    let (first, first_events) = recorder();
-    let (second, second_events) = recorder();
-    let first_subscription = core.subscribe(first);
-    let _second_subscription = core.subscribe(second);
+    let (first, first_wakes) = mpsc::channel();
+    let (second, second_wakes) = mpsc::channel();
+    let first_subscription = core.on_change(move || first.send(()).unwrap_or_default());
+    let _second_subscription = core.on_change(move || second.send(()).unwrap_or_default());
 
-    core.set_hide_shortcut("r1", Some(OTHER)).unwrap();
-    assert_eq!(
-        first_events.recv_timeout(WAIT).unwrap(),
-        state(Some(OTHER), 1)
-    );
-    assert_eq!(
-        second_events.recv_timeout(WAIT).unwrap(),
-        state(Some(OTHER), 1)
-    );
+    core.set_hide_shortcut(Some(OTHER)).unwrap();
+    first_wakes.recv_timeout(WAIT).unwrap();
+    second_wakes.recv_timeout(WAIT).unwrap();
 
     drop(first_subscription);
-    core.set_hide_shortcut("r2", None).unwrap();
-    assert_eq!(second_events.recv_timeout(WAIT).unwrap(), state(None, 2));
+    first_wakes.try_iter().for_each(drop);
+    second_wakes.try_iter().for_each(drop);
+    core.set_hide_shortcut(None).unwrap();
+    second_wakes.recv_timeout(WAIT).unwrap();
     drop(core);
-    assert!(first_events.try_recv().is_err());
-}
-
-#[test]
-fn close_drains_pending_events_in_revision_order() {
-    let profile = TempDir::new().unwrap();
-    let core = Core::open(profile.path()).unwrap();
-    let (observer, events) = recorder();
-    let _subscription = core.subscribe(observer);
-    for (index, value) in [Some(OTHER), None, Some(OTHER)].into_iter().enumerate() {
-        core.set_hide_shortcut(&format!("r{index}"), value).unwrap();
-    }
-    drop(core);
-    let revisions: Vec<u64> = events.try_iter().map(|event| event.revision).collect();
-    assert_eq!(revisions, [1, 2, 3]);
-}
-
-struct Blocking {
-    entered: Mutex<Sender<()>>,
-    release: Mutex<Receiver<()>>,
-    calls: Mutex<u32>,
-}
-
-impl PreferencesObserver for Blocking {
-    fn preferences_changed(&self, _: Preferences) {
-        *self.calls.lock().unwrap() += 1;
-        let _ = self.entered.lock().unwrap().send(());
-        let _ = self.release.lock().unwrap().recv_timeout(WAIT);
-    }
+    assert!(first_wakes.try_recv().is_err());
 }
 
 #[test]
@@ -224,15 +156,19 @@ fn cancel_waits_for_an_in_flight_callback_and_stops_later_ones() {
     let profile = TempDir::new().unwrap();
     let core = Core::open(profile.path()).unwrap();
     let (entered_tx, entered) = mpsc::channel();
-    let (release, release_rx) = mpsc::channel();
-    let observer = Arc::new(Blocking {
-        entered: Mutex::new(entered_tx),
-        release: Mutex::new(release_rx),
-        calls: Mutex::new(0),
+    let (release, release_rx) = mpsc::channel::<()>();
+    let release_rx = Mutex::new(release_rx);
+    let calls = Arc::new(AtomicU32::new(0));
+    let subscription = core.on_change({
+        let calls = Arc::clone(&calls);
+        move || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            let _ = entered_tx.send(());
+            let _ = release_rx.lock().unwrap().recv_timeout(WAIT);
+        }
     });
-    let subscription = core.subscribe(observer.clone());
 
-    core.set_hide_shortcut("r1", Some(OTHER)).unwrap();
+    core.set_hide_shortcut(Some(OTHER)).unwrap();
     entered.recv_timeout(WAIT).unwrap();
     let (returned_tx, returned) = mpsc::channel();
     let canceller = std::thread::spawn(move || {
@@ -248,38 +184,32 @@ fn cancel_waits_for_an_in_flight_callback_and_stops_later_ones() {
     returned.recv_timeout(WAIT).unwrap();
     canceller.join().unwrap();
 
-    core.set_hide_shortcut("r2", None).unwrap();
+    core.set_hide_shortcut(None).unwrap();
     drop(core);
-    assert_eq!(*observer.calls.lock().unwrap(), 1);
-}
-
-struct SelfCancelling {
-    subscription: OnceLock<Subscription>,
-    calls: Mutex<u32>,
-}
-
-impl PreferencesObserver for SelfCancelling {
-    fn preferences_changed(&self, _: Preferences) {
-        *self.calls.lock().unwrap() += 1;
-        if let Some(subscription) = self.subscription.get() {
-            subscription.cancel();
-        }
-    }
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
 #[test]
 fn callback_may_cancel_its_own_subscription_without_deadlock() {
     let profile = TempDir::new().unwrap();
     let core = Core::open(profile.path()).unwrap();
-    let observer = Arc::new(SelfCancelling {
-        subscription: OnceLock::new(),
-        calls: Mutex::new(0),
-    });
-    let _ = observer.subscription.set(core.subscribe(observer.clone()));
-    core.set_hide_shortcut("r1", Some(OTHER)).unwrap();
-    core.set_hide_shortcut("r2", None).unwrap();
+    let own = Arc::new(OnceLock::<Subscription>::new());
+    let (cancelled, cancels) = mpsc::channel();
+    let _ = own.set(core.on_change({
+        let own = Arc::clone(&own);
+        move || {
+            // A change right after the launch can come before the subscription is known.
+            if let Some(subscription) = own.get() {
+                subscription.cancel();
+                let _ = cancelled.send(());
+            }
+        }
+    }));
+    core.set_hide_shortcut(Some(OTHER)).unwrap();
+    cancels.recv_timeout(WAIT).unwrap();
+    core.set_hide_shortcut(None).unwrap();
     drop(core);
-    assert_eq!(*observer.calls.lock().unwrap(), 1);
+    assert!(cancels.try_recv().is_err());
 }
 
 #[test]
@@ -294,9 +224,8 @@ fn unusable_shortcuts_are_rejected() {
     let lowercase = Shortcut { key: 'h', ..OTHER };
     let separator = Shortcut { key: '+', ..OTHER };
     for shortcut in [plain, lowercase, separator] {
-        let error = core.set_hide_shortcut("r1", Some(shortcut)).unwrap_err();
+        let error = core.set_hide_shortcut(Some(shortcut)).unwrap_err();
         assert_eq!(error.code(), ErrorCode::RequestInvalid);
-        assert_eq!(error.request_id(), Some("r1"));
     }
     assert_eq!(core.preferences().unwrap().revision, 0);
 }
@@ -319,7 +248,7 @@ fn every_modifier_survives_a_reopen() {
     };
     for shortcut in [Some(all), Some(one), None] {
         let core = Core::open(profile.path()).unwrap();
-        core.set_hide_shortcut("r", shortcut).unwrap();
+        core.set_hide_shortcut(shortcut).unwrap();
         drop(core);
         let core = Core::open(profile.path()).unwrap();
         assert_eq!(core.preferences().unwrap().hide_shortcut, shortcut);
@@ -344,7 +273,7 @@ fn the_look_of_the_captions_survives_a_reopen() {
             vietnamese: index % 2 == 1,
         };
         let core = Core::open(profile.path()).unwrap();
-        core.set_captions("r", captions).unwrap();
+        core.set_captions(captions).unwrap();
         drop(core);
         let core = Core::open(profile.path()).unwrap();
         assert_eq!(core.preferences().unwrap().captions, captions);
@@ -357,12 +286,12 @@ fn a_drag_is_saved_per_display_and_restored() {
     let both = [display("left", 0.0), display("right", 1920.0)];
     let core = Core::open(profile.path()).unwrap();
     core.panel_frame(&both, 440.0, 200.0).unwrap();
-    let automatic = core.save_panel_placement("r0").unwrap();
+    let automatic = core.save_panel_placement().unwrap();
     assert_eq!(automatic, state(Some(Shortcut::DEFAULT), 0));
     for (frame, revision) in [(at(100.0, 200.0), 1), (at(2500.0, 600.0), 2)] {
         assert!(core.panel_moved(&both, frame));
         for _ in 0..2 {
-            assert_eq!(core.save_panel_placement("r").unwrap().revision, revision);
+            assert_eq!(core.save_panel_placement().unwrap().revision, revision);
         }
     }
     drop(core);
@@ -372,7 +301,7 @@ fn a_drag_is_saved_per_display_and_restored() {
     assert_eq!(restored, Some(at(2500.0, 600.0)));
     let fallback = core.panel_frame(&both[..1], 440.0, 200.0);
     assert_eq!(fallback, Some(at(100.0, 200.0)));
-    assert_eq!(core.save_panel_placement("r").unwrap().revision, 2);
+    assert_eq!(core.save_panel_placement().unwrap().revision, 2);
 }
 
 #[test]
@@ -391,15 +320,14 @@ fn failed_position_save_stores_nothing_and_can_be_repeated() {
     let core = Core::open(profile.path()).unwrap();
     let low = at(300.0, 400.0);
     assert!(core.panel_moved(&displays, low));
-    let error = core.save_panel_placement("r1").unwrap_err();
+    let error = core.save_panel_placement().unwrap_err();
     assert_eq!(error.code(), ErrorCode::StoreWriteFailed);
-    assert_eq!(error.request_id(), Some("r1"));
     let stored = core.preferences().unwrap();
     assert_eq!(stored, state(Some(Shortcut::DEFAULT), 0));
     let kept = core.panel_frame(&displays, 440.0, 200.0);
     assert_eq!(kept, Some(low), "the panel stays where it was dropped");
     assert!(core.panel_moved(&displays, at(300.0, 100.0)));
-    assert_eq!(core.save_panel_placement("r2").unwrap().revision, 1);
+    assert_eq!(core.save_panel_placement().unwrap().revision, 1);
 }
 
 #[test]

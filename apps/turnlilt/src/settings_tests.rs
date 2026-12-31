@@ -54,7 +54,7 @@ impl Live {
     fn pick(&mut self, control: &str, item: Option<&str>) {
         let (go_on, wait) = channel::<()>();
         let saver = self.window.state.saver.as_ref().unwrap();
-        saver.save(move |_, _| wait.recv(), |_| {});
+        saver.save(move |_| wait.recv(), |_| {});
         self.go_on = Some(go_on);
         self.window.click_by_role("combobox", control);
         self.window.resolve_popup(item).unwrap();
@@ -361,7 +361,7 @@ fn a_change_during_a_save_is_not_accepted() {
     let mut live = Live::open();
     let (go_on, wait) = channel::<()>();
     let saver = live.window.state.saver.as_ref().unwrap();
-    saver.save(move |_, _| wait.recv(), |_| {});
+    saver.save(move |_| wait.recv(), |_| {});
     live.go_on = Some(go_on);
     let shortcut = |key| Shortcut {
         key,
