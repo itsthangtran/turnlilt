@@ -19,6 +19,7 @@ const MOST_LINES: usize = 20;
 
 pub const UNREADABLE: &str = "Turnlilt couldn’t read your meetings.";
 const NOT_FOUND: &str = "Couldn’t search your meetings. Try again.";
+const GONE: &str = "This meeting was deleted.";
 const NOT_MOVED: &str = "Couldn’t move the meeting. Try again.";
 const NOT_DELETED: &str = "Couldn’t delete it. Try again.";
 const IN_USE: &str = "This meeting is still being recorded or saved. Delete it after that.";
@@ -118,8 +119,14 @@ impl Library {
     pub fn go(&mut self, place: Place) {
         self.place = place;
         self.query = TextEdit::default();
+        self.leave_gone();
         self.forget_hits();
         self.arrange();
+    }
+
+    /// What was gone no longer matters once the user goes on.
+    fn leave_gone(&mut self) {
+        self.problem.take_if(|it| *it == GONE);
     }
 
     fn forget_hits(&mut self) {
@@ -277,11 +284,27 @@ impl Ui {
         let is_live = self.library.note(id).is_some_and(NoteSummary::is_in_use);
         if is_live && self.recording_note() {
             self.note.choose(None, None);
-        } else {
-            self.note.choose(Some(id), goal);
-            self.read_chosen(tx);
+            windows::open(self, tx, WindowId::Note);
+            return;
         }
-        windows::open(self, tx, WindowId::Note);
+        self.note.choose(Some(id), goal);
+        self.read(
+            tx,
+            move |core| core.note(&id),
+            move |ui, note, tx| {
+                // The list or the result can be older than a deletion.
+                let is_gone = |error: &CoreError| error.code().as_str() == "request.invalid";
+                if note.as_ref().is_err_and(is_gone) {
+                    ui.library.problem = Some(GONE);
+                    ui.forget_note(id);
+                    ui.library.revision = None;
+                    return ui.follow_library(tx);
+                }
+                ui.library.leave_gone();
+                ui.note.chosen_opened(id, note);
+                windows::open(ui, tx, WindowId::Note);
+            },
+        );
     }
 
     fn recording_note(&self) -> bool {

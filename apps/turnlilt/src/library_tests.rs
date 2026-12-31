@@ -168,3 +168,36 @@ fn a_file_has_the_note_and_a_failure_is_told() {
 fn ids_read_the_same_in_menus_and_keys() {
     assert_eq!(hex(&NoteId([0xa1; 16]).0), "a1".repeat(16));
 }
+
+#[test]
+fn a_result_whose_meeting_was_deleted_says_so_and_leaves_the_list() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = after(profile.path(), 2);
+    let [newest, older] = [0, 1].map(|at| app.state.library.notes[at].id);
+    app.update(|ui, tx| {
+        ui.library.query = TextEdit::new("weekly");
+        ui.search(tx);
+    });
+    let found = app.state.library.found.as_ref().unwrap();
+    let hit = found.iter().position(|it| it.note == older).unwrap();
+    // The app has not heard of the deletion when the user opens the result.
+    app.state
+        .core
+        .as_ref()
+        .unwrap()
+        .delete_note(&older)
+        .unwrap();
+    app.update(|ui, tx| ui.open_hit(Hit::Note(hit), tx));
+
+    let ui = &app.state;
+    assert_eq!(ui.library.problem, Some(GONE));
+    assert!(
+        ui.note_window.is_none() && !ui.note.shows(older),
+        "no empty note"
+    );
+    assert_eq!(ui.library.notes.len(), 1);
+    assert_eq!(ui.library.found.as_ref().map(Vec::len), Some(1));
+
+    app.update(|ui, tx| ui.open_stored(newest, None, tx));
+    assert!(app.state.note.shows(newest) && app.state.library.problem.is_none());
+}
