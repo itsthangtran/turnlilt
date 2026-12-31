@@ -21,7 +21,9 @@ The second row is about what a change can break, not about folders. Examples are
 
 After a later commit, the reviewer reads the difference and the journeys run again. Never weaken a check or repeat a failed run to get a pass.
 
-**At night** `main` also runs the core on Windows and the session model with its planted faults. A pull request runs the session model only when it changes the coordinator, the model or those faults. A red night holds back no merge. Fix it, or open an issue. To run it by hand: `gh workflow run ci.yml --ref <branch>`.
+**At night** `main` also runs the core on Windows and the session model with its planted faults. A pull request runs the session model only when it changes the coordinator, the model or those faults. A red night holds back no merge. Fix it, or open an issue. To run it by hand: `gh workflow run ci.yml`.
+
+**No Mac at GitHub:** after about 15 minutes GitHub cancels a Mac job that got no runner. Start it again with `gh run rerun <run> --failed`. The merge waits: no local run replaces it.
 
 ## What a run does not prove
 
