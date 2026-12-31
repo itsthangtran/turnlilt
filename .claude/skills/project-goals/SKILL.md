@@ -5,7 +5,7 @@ description: What Turnlilt is trying to reach, what goes first when two goals co
 
 # project-goals
 
-Turnlilt helps a person who knows the subject but works in English as a second language. The [three parts](../../../docs/decisions/README.md#adr-014-three-equal-parts) are equal as a product. When one change helps one goal and harms another, the higher line wins.
+Turnlilt helps a person who knows the subject but works in English as a second language. The [three parts](../../../docs/decisions/README.md#adr-014-three-equal-parts) are equal as a product. When one change helps one goal and harms another, the higher line wins, except between 1 and 2.
 
 | | Goal | Measured by | State |
 | --- | --- | --- | --- |
