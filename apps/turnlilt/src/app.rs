@@ -183,7 +183,7 @@ pub enum Command {
     CountdownOver,
     /// The user put the panel somewhere else.
     PanelMoved,
-    /// The user is about to see the menu.
+    /// The user opened the menu on the screen.
     MenuOpens,
     /// The same letter can be on another key now.
     KeyboardChanged,
@@ -622,12 +622,12 @@ impl Ui {
                 if let Some(core) = &self.core {
                     core.meeting_offered(); // the menu has Start
                 }
-                self.render(); // the menu says how long the meeting has been recording
             }
             Command::MenuCloses => {
                 if let Some(core) = &self.core {
                     core.offer_ended();
                 }
+                self.render(); // the menu stood still while it was open
             }
             Command::KeyboardChanged => {
                 if let Some(native) = &mut self.native {

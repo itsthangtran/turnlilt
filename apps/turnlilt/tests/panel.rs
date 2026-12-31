@@ -16,8 +16,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, Imp, Sel};
 use objc2::{ClassType, Encoding, MainThreadMarker, RefEncode, ffi, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSMenuDelegate, NSMenuDidBeginTrackingNotification,
-    NSMenuDidEndTrackingNotification, NSPanel, NSTextField, NSView, NSWindow,
+    NSApplication, NSEvent, NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification,
+    NSPanel, NSTextField, NSView, NSWindow,
 };
 use objc2_foundation::{
     NSArray, NSDate, NSDistributedNotificationCenter, NSNotificationCenter, NSPoint, NSRect,
@@ -31,7 +31,7 @@ use turnlilt_app::meeting_text::{Controls, Glyph, Menu, Panel, Speech};
 use turnlilt_app::panel_content::{
     Content, LISTENING, NO_VIETNAMESE, PREPARES, SIZES, StyleChange, WAITS,
 };
-use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem, Timer};
+use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem};
 use turnlilt_app::sample_translation::LINES;
 use turnlilt_core::caption::TranslationEvent;
 use turnlilt_core::captions::{Caption, CaptionId, CaptionView, Captions, Vietnamese};
@@ -39,7 +39,7 @@ use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 23] = [
+const TESTS: [(&str, fn()); 19] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -98,32 +98,16 @@ const TESTS: [(&str, fn()); 23] = [
         a_new_keyboard_layout_is_heard_in_the_background,
     ),
     (
-        "reading_the_closed_menu_dismisses_nothing",
-        reading_the_closed_menu_dismisses_nothing,
+        "reading_the_closed_menu_does_nothing",
+        reading_the_closed_menu_does_nothing,
     ),
     (
         "closing_the_menu_dismisses_what_it_said_when_it_opened",
         closing_the_menu_dismisses_what_it_said_when_it_opened,
     ),
     (
-        "no_command_moves_while_the_menu_is_open",
-        no_command_moves_while_the_menu_is_open,
-    ),
-    (
-        "a_closed_menu_forgets_what_changed_while_it_was_open",
-        a_closed_menu_forgets_what_changed_while_it_was_open,
-    ),
-    (
-        "a_menu_that_opens_again_at_once_is_whole",
-        a_menu_that_opens_again_at_once_is_whole,
-    ),
-    (
-        "a_late_command_does_the_same_as_its_usual_row",
-        a_late_command_does_the_same_as_its_usual_row,
-    ),
-    (
-        "a_closed_menu_has_all_its_spare_rows_again",
-        a_closed_menu_has_all_its_spare_rows_again,
+        "nothing_changes_in_an_open_menu",
+        nothing_changes_in_an_open_menu,
     ),
     (
         "quit_takes_open_windows_off_the_screen",
@@ -1179,9 +1163,9 @@ fn dismissed(commands: &Reported) -> Vec<Command> {
         .collect()
 }
 
-/// VoiceOver reads the menu like this, and so do apps that search menus. AppKit then tells the
-/// delegate that the menu opened and closed, although the user sees nothing.
-fn reading_the_closed_menu_dismisses_nothing() {
+/// VoiceOver reads the menu like this, and so do apps that search menus. AppKit then acts as if the
+/// menu had opened and closed, although the user sees nothing.
+fn reading_the_closed_menu_does_nothing() {
     let (item, commands) = status_item();
     show_ending(&item, 9, Some("Saved · under 1 min"), false);
     // SAFETY: a menu answers with an array or nil.
@@ -1190,8 +1174,8 @@ fn reading_the_closed_menu_dismisses_nothing() {
     assert!(lines.is_some_and(|lines| lines.count() > 0));
     assert_eq!(
         *commands.borrow(),
-        [Command::MenuOpens, Command::MenuCloses],
-        "AppKit acts as if the menu had opened, and nothing is dismissed"
+        [],
+        "no meeting is offered, and nothing is dismissed"
     );
 }
 
@@ -1205,9 +1189,6 @@ fn open_menu(item: &StatusItem) {
 }
 
 fn close_menu(item: &StatusItem) {
-    if let Some(delegate) = item.menu().delegate() {
-        delegate.menuDidClose(item.menu());
-    }
     let center = NSNotificationCenter::defaultCenter();
     // SAFETY: as above.
     unsafe {
@@ -1271,247 +1252,30 @@ fn recording() -> Menu {
     }
 }
 
-/// A command that went while the menu was open works again when it is needed, and a menu that opens
-/// again at once has its usual rows.
-fn a_closed_menu_forgets_what_changed_while_it_was_open() {
-    let (item, _) = status_item();
-    let works = |title: &str| {
-        let row = menu_rows(&item).into_iter().find(|it| it.0 == title);
-        row.is_some_and(|it| it.2)
-    };
-    for (first, then, command) in [
-        (recording(), idle(None), "Stop Meeting"),
-        (idle(None), recording(), "Start Meeting"),
-    ] {
-        show_menu(&item, &first, None);
-        assert!(works(command));
-        open_menu(&item);
-        show_menu(&item, &then, None);
-        assert!(!works(command), "{command} has nothing to do");
-        close_menu(&item);
-        due_timers_ran();
-        show_menu(&item, &first, None);
-        assert!(works(command), "{command} works again");
-    }
-
-    let line = LOADING;
-    show_menu(&item, &idle(None), None);
-    let usual = menu_rows(&item);
-    show_menu(&item, &idle(Some(line)), None);
-    open_menu(&item);
-    show_menu(&item, &idle(None), None);
-    assert_ne!(menu_rows(&item), usual, "the line leaves its room");
-    close_menu(&item);
-    open_menu(&item);
-    assert_eq!(menu_rows(&item), usual, "before the event loop ran");
-    due_timers_ran();
-    assert_eq!(menu_rows(&item), usual);
-    close_menu(&item);
-}
-
-const LOADING: &str = "Getting the transcript ready…";
-const LONG: &str = "Turnlilt can’t transcribe on this Mac right now. Nothing of a meeting would be \
-                    kept, because Keep Audio is off.";
-
-/// On a slow Mac the user can open the menu again before the timer that tidies it has fired.
-fn a_menu_that_opens_again_at_once_is_whole() {
-    let (item, _) = status_item();
-    let (never_opened, _) = status_item();
-    let whole = |meeting: &Menu, problem| {
-        show_menu(&never_opened, meeting, problem);
-        menu_rows(&never_opened)
-    };
-    let (none, short, tall) = (idle(None), idle(Some(LOADING)), idle(Some(LONG)));
-    let records = recording();
-    for (name, first, then) in [
-        ("a line went", &short, vec![&none]),
-        ("a line came", &none, vec![&short]),
-        ("a line grew", &short, vec![&tall]),
-        ("a line grew and went", &short, vec![&tall, &none]),
-        (
-            "a line went and came back",
-            &tall,
-            vec![&none, &short, &none, &tall],
-        ),
-        ("a meeting started", &short, vec![&records]),
-        ("a meeting ended", &records, vec![&tall]),
-        ("a meeting started and ended", &none, vec![&records, &none]),
-    ] {
-        for shows_while_closed in [false, true] {
-            show_menu(&item, first, None);
-            open_menu(&item);
-            for &state in &then {
-                show_menu(&item, state, Some("A problem"));
-            }
-            close_menu(&item);
-            let mut last = whole(then.last().unwrap(), Some("A problem"));
-            if shows_while_closed {
-                show_menu(&item, first, None);
-                last = whole(first, None);
-            }
-            open_menu(&item);
-            assert_eq!(menu_rows(&item), last, "{name}: opened before the timer");
-            due_timers_ran();
-            assert_eq!(menu_rows(&item), last, "{name}: the timer moved something");
-            // The timer of the first closing must not end the protection of the open menu.
-            show_menu(&item, &records, None);
-            show_menu(&item, &tall, None);
-            for (row, was) in menu_rows(&item).iter().zip(&last) {
-                assert_eq!(row.1, was.1, "{name}: a row moved after the timer");
-            }
-            close_menu(&item);
-            due_timers_ran();
-            let expected = whole(&tall, None);
-            assert_eq!(menu_rows(&item), expected, "{name}: closed again");
-        }
-    }
-}
-
-fn a_late_command_does_the_same_as_its_usual_row() {
+/// Otherwise a line that comes would put "Quit Turnlilt" under a pointer that is on its way to
+/// "Settings…".
+fn nothing_changes_in_an_open_menu() {
     let (item, commands) = status_item();
-    show_menu(&item, &idle(None), None);
-    open_menu(&item);
-    show_menu(&item, &recording(), None);
-    let items = item.menu().itemArray();
-    for title in ["Stop Meeting", "Hide Captions"] {
-        let same = items.iter().filter(|it| it.title().to_string() == title);
-        let (late, usual): (Vec<_>, Vec<_>) = same.partition(|it| !it.isHidden());
-        let ([late], [usual]) = (&late[..], &usual[..]) else {
-            panic!("{title}: one row on the screen and one that waits");
-        };
-        assert!(late.isEnabled() && late.action().is_some(), "{title}");
-        assert_eq!(late.action(), usual.action(), "{title}");
-        assert_eq!(late.tag(), usual.tag(), "{title}");
-        let targets = [late.target(), usual.target()];
-        let [late, usual] = targets.map(|it| it.as_deref().map(ptr::from_ref));
-        assert!(late.is_some() && late == usual, "{title}: the target");
-    }
-    let index = |title: &str| {
-        let mut all = items.iter();
-        let found = all.position(|it| !it.isHidden() && it.title().to_string() == title);
-        found.unwrap() as isize
-    };
-    commands.take();
-    // What AppKit does when the user chooses the row.
-    item.menu()
-        .performActionForItemAtIndex(index("Stop Meeting"));
-    assert_eq!(commands.take(), [Command::Stop]);
-    close_menu(&item);
-    due_timers_ran();
-}
-
-fn a_closed_menu_has_all_its_spare_rows_again() {
-    let (item, _) = status_item();
-    show_menu(&item, &idle(None), None);
-    for opening in 1..=3 {
-        open_menu(&item);
-        show_menu(&item, &idle(Some(LOADING)), None);
-        let titles = menu_rows(&item).into_iter().map(|it| it.0);
-        let below = titles.skip_while(|it| it != "Quit Turnlilt").nth(1);
-        assert_eq!(below.as_deref(), Some(LOADING), "opening {opening}");
-        // Each change of height takes another row, until there are none left.
-        for change in 0..40 {
-            let words = if change % 2 == 0 { LONG } else { LOADING };
-            show_menu(&item, &idle(Some(words)), None);
-        }
-        show_menu(&item, &idle(None), None);
-        close_menu(&item);
-        due_timers_ran();
-    }
-}
-
-fn no_command_moves_while_the_menu_is_open() {
-    let (item, _) = status_item();
-    let show = |meeting: Menu, problem| show_menu(&item, &meeting, problem);
-    let (loading, long) = (LOADING, LONG);
-    let titles = || -> Vec<String> { menu_rows(&item).into_iter().map(|it| it.0).collect() };
-    let find = |title: &str| menu_rows(&item).into_iter().find(|it| it.0 == title);
-
-    // Each time the menu opens in the first state and gets the others while it is open.
-    let speech = || vec![idle(Some(loading)), idle(None), idle(Some(long))];
-    let grows = || vec![idle(Some(loading)), idle(Some(long)), idle(None)];
-    let comes = || {
-        vec![
-            idle(None),
-            idle(Some(loading)),
-            idle(None),
-            idle(Some(loading)),
-        ]
-    };
-    let ends = || vec![recording(), idle(Some(loading)), recording()];
-    let starts = || vec![idle(Some(loading)), recording(), idle(None)];
-    for (name, states) in [
-        ("a line goes", speech()),
-        ("a tall line goes", vec![idle(Some(long)), idle(None)]),
-        ("a line grows", grows()),
-        ("a line comes", comes()),
-        ("a meeting ends", ends()),
-        ("a meeting starts", starts()),
+    let loading = idle(Some("Getting the transcript ready…"));
+    for (first, then) in [
+        (idle(None), &loading),
+        (loading.clone(), &idle(None)),
+        (recording(), &loading),
+        (idle(None), &recording()),
     ] {
-        let mut states = states.into_iter();
-        show(states.next().unwrap(), None);
+        show_menu(&item, then, Some("A problem"));
+        let expected = menu_rows(&item);
+        show_menu(&item, &first, None);
+        let seen = menu_rows(&item);
+        assert_ne!(seen, expected);
         open_menu(&item);
-        let mut before = menu_rows(&item);
-        let items = item.menu().itemArray();
-        for state in states.by_ref() {
-            let (says, stops) = (state.speech.clone(), state.offers_stop);
-            show(state, None);
-            let now = menu_rows(&item);
-            for (row, was) in now.iter().zip(&before) {
-                assert_eq!(row.1, was.1, "{name}: a row moved");
-                assert!(
-                    row.0 == was.0
-                        || was.0.starts_with("Recording")
-                        || was.0.is_empty()
-                        || row.0.is_empty(),
-                    "{name}: {} became {}",
-                    was.0,
-                    row.0
-                );
-            }
-            assert!(now.len() >= before.len(), "{name}: the rows below moved up");
-            // AppKit draws wrong titles when the open menu gains, loses or moves an item.
-            assert_eq!(item.menu().itemArray(), items, "{name}");
-            for words in [loading, long] {
-                let expected = says.as_ref().is_some_and(|it| it.words == words);
-                assert_eq!(find(words).is_some(), expected, "{name}: {words}");
-            }
-            for (command, works) in [("Stop Meeting", stops), ("Start Meeting", !stops)] {
-                let row = find(command);
-                assert_eq!(row.is_some_and(|it| it.2), works, "{name}: {command}");
-            }
-            before = now;
-        }
+        show_menu(&item, then, Some("A problem"));
+        assert_eq!(menu_rows(&item), seen);
         close_menu(&item);
-        due_timers_ran();
-        let closed = titles();
-        assert_eq!(closed.last().unwrap(), "Quit Turnlilt", "{name}");
-        let is_empty = closed.iter().filter(|it| it.is_empty());
-        assert_eq!(
-            is_empty.count(),
-            2,
-            "{name}: only the separators: {closed:?}"
-        );
+        assert_eq!(commands.take(), [Command::MenuOpens, Command::MenuCloses]);
+        show_menu(&item, then, Some("A problem"));
+        assert_eq!(menu_rows(&item), expected);
     }
-
-    // Closed again, the menu has what the last state says, in the usual order.
-    show(idle(Some(loading)), None);
-    open_menu(&item);
-    show(idle(Some(long)), Some("A problem"));
-    close_menu(&item);
-    due_timers_ran();
-    let expected = [
-        "A problem",
-        "Start Meeting",
-        "No Folder",
-        long,
-        "",
-        "Open Turnlilt",
-        "Settings…",
-        "",
-        "Quit Turnlilt",
-    ];
-    assert_eq!(titles(), expected);
 }
 
 fn closing_the_menu_dismisses_what_it_said_when_it_opened() {
@@ -1525,6 +1289,7 @@ fn closing_the_menu_dismisses_what_it_said_when_it_opened() {
     close();
     assert_eq!(dismissed(&commands), [], "it came while the menu was open");
 
+    show_ending(&item, 2, saved, false);
     open();
     show_ending(&item, 3, saved, false);
     close();
@@ -1560,19 +1325,6 @@ fn quit_takes_open_windows_off_the_screen() {
     };
     assert_eq!(Ui::new(options).quit(), QuitResponse::Quit);
     assert!(!window.isVisible());
-}
-
-/// Returns once every timer that is due now has fired, however slow the Mac is.
-fn due_timers_ran() {
-    let main = MainThreadMarker::new().unwrap();
-    let fired = Rc::new(Cell::new(false));
-    let last = Rc::clone(&fired);
-    let _timer = Timer::after(main, Duration::ZERO, move || last.set(true));
-    let late = Instant::now() + Duration::from_secs(30);
-    while !fired.get() {
-        assert!(Instant::now() < late, "the event loop fires no timer");
-        run_loop(0.01);
-    }
 }
 
 fn run_loop(seconds: f64) {
