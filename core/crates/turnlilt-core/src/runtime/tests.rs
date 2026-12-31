@@ -300,8 +300,20 @@ impl Rig {
 
     #[track_caller]
     fn until(&self, what: &str, reached: impl Fn(&State) -> bool) -> Arc<State> {
+        self.until_after(|| {}, what, reached)
+    }
+
+    /// Does the same step before each look. Returns the state that `reached` accepted.
+    #[track_caller]
+    fn until_after(
+        &self,
+        step: impl Fn(),
+        what: &str,
+        reached: impl Fn(&State) -> bool,
+    ) -> Arc<State> {
         let limit = Instant::now() + PATIENCE;
         loop {
+            step();
             let state = self.core.state();
             if reached(&state) {
                 return state;
@@ -319,10 +331,7 @@ impl Rig {
     /// Lets time pass again and again, because a deadline starts on another thread.
     #[track_caller]
     fn after(&self, time: Duration, what: &str, reached: impl Fn(&State) -> bool) -> Arc<State> {
-        self.until(what, |_| {
-            self.advance(time);
-            reached(&self.core.state())
-        })
+        self.until_after(|| self.advance(time), what, reached)
     }
 
     #[track_caller]
