@@ -34,7 +34,7 @@ Two limits are not met and stay recorded. All numbers come from made-up speech:
 
 | Step | Part | Work | Needs |
 | --- | --- | --- | --- |
-| 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66)) | Done |
+| 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66), done) | |
 | 2 | Afterwards | [Trial of the summary model](https://github.com/itsthangtran/turnlilt/issues/89) | |
 | 3 | Afterwards | [Summary and decisions with evidence](https://github.com/itsthangtran/turnlilt/issues/90) | Step 2 |
 | 4 | Understand, afterwards | [Language of the meeting and of the summary](https://github.com/itsthangtran/turnlilt/issues/91) | Step 3, for the summary |
