@@ -1,6 +1,6 @@
 # Recording
 
-**Built.** How the sound of the microphone and of the Mac gets into the core, and the limits it must keep. The limits were met with made-up sound on one M1 Max ([record](../../plans/reports/261231-1932-history-recording.md)). Real devices are unverified: permission prompts, a real output, sleep, and everything that needs a microphone. When a recording starts and ends is in the [lifecycle](session-lifecycle.md).
+**Built.** How the sound of the microphone and of the Mac gets into the core, and the limits it must keep. The limits were met with made-up sound on one M1 Max ([record](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-recording.md)). Real devices are unverified: permission prompts, a real output, sleep, and everything that needs a microphone. When a recording starts and ends is in the [lifecycle](session-lifecycle.md).
 
 ## Capture
 

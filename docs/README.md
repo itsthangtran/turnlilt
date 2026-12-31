@@ -60,6 +60,6 @@ Open these when your change touches them. You do not need them to start.
 | What does a screen look like? | [Design snapshot](design/README.md). It does not decide behavior. |
 | How is a change checked? | [Verification](verification.md) |
 | What comes next, and what later? | [Plan](../plans/261215-1455-turnlilt/plan.md) and [deferred](deferred.md) |
-| How did we get here? | `plans/reports/`. Files with `history` in their name are records, and `draft` marks designs of deferred work. Neither is a current rule. |
+| How did we get here? | [The old records at efc15f8](https://github.com/itsthangtran/turnlilt/tree/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans). They are not in the current tree, so that nobody takes them for a rule. `plans/reports/` holds only the research that an open step still needs. |
 
 The product document says for each section whether it is built, partly built or not built. If a test contradicts a document, attach the result and reopen the decision before you change the contract.

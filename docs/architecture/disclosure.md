@@ -2,7 +2,7 @@
 
 **Today nothing leaves the Mac**, and there is no way to allow it. `scripts/check-repository-rules.mjs` and the two dependency checks keep network code out.
 
-Everything below is **not built**. These rules hold from the first feature that would send text. The [draft](../../plans/reports/261231-1932-draft-remote-processing.md) has the rest: allowed fields, project research, costs and diagrams.
+Everything below is **not built**. These rules hold from the first feature that would send text. The [draft](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-remote-processing.md) has the rest: allowed fields, project research, costs and diagrams.
 
 ## Rules
 

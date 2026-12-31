@@ -4,7 +4,7 @@ The records and rules of the core, by topic. **Built**, except where a section s
 
 ## Records and contracts
 
-**Built**, unless a line says otherwise. The records of deferred work are in the [draft](../plans/reports/261231-1932-draft-live-replies.md#contracts-that-waited-for-replies).
+**Built**, unless a line says otherwise. The records of deferred work are in the [draft](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-live-replies.md#contracts-that-waited-for-replies).
 
 ```mermaid
 erDiagram
