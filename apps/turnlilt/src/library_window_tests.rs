@@ -277,7 +277,7 @@ fn escape_keeps_the_name_and_the_keyboard_stays_on_its_row() {
             settle(&mut window);
             assert_eq!(focused(&window).as_deref(), Some("name"));
             if key == Key::Escape {
-                window.update(|ui, _| ui.type_name("Something else"));
+                window.key(KeyEvent::from(Key::Text("x".into())));
             }
             window.key(KeyEvent::from(key.clone()));
             settle(&mut window);

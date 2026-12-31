@@ -247,7 +247,10 @@ impl Ui {
     }
 
     pub fn clear_search(&mut self) {
+        // An edit that is not focused would take the keyboard from its field.
+        let has_keyboard = self.library.query.focused;
         self.library.query = TextEdit::default();
+        self.library.query.focused = has_keyboard;
         self.library.forget_hits();
     }
 
