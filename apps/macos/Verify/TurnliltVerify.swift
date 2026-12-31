@@ -327,19 +327,19 @@ struct Step: Sendable {
             case "scroll": try app.scrollPanel(by: action.y ?? 0)
             case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)
             case "press": try app.press(title, in: action.window ?? "")
-            case "pick", "rightClick":
-                try app.pick(action.path ?? [], of: title, in: action.window ?? "", byRightClick: action.do == "rightClick")
-            case "offers": // whether the menu of a right click offers it
+            case "pick", "pickInRow":
+                try app.pick(action.path ?? [], of: title, in: action.window ?? "", isRow: action.do == "pickInRow")
+            case "offers": // whether the menu of a row has it
                 done.taken = try app.offers(action.path?.first ?? "", of: title, in: action.window ?? "")
             case "write": try app.write(action.path?.first ?? "", into: title, in: action.window ?? "")
             case "return": try app.pressReturn()
-            case "save": try app.save(into: title) // `title` is the name of the folder
+            case "save": try app.save(into: title) // `title` is the folder
             case "inView":
                 done.reached = lasting(0.5) { (try? app.isInView(title, in: action.window ?? "")) ?? false }
             case "waitForWords": // in the note or in the Library
                 awaited = { state in
                     let page = action.window == TurnliltApp.noteTitle ? state.note : state.library
-                    return page.map { $0.texts.contains(title) || $0.buttons.contains { $0.hasPrefix(title) } } ?? false
+                    return page.map { $0.texts.contains(title) || $0.buttons.contains { $0.contains(title) } } ?? false
                 }
             case "answer": try app.answerWarning(title)
             case "closeSettings": try app.closeSettings()

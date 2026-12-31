@@ -4,7 +4,7 @@ use rune::{El, Tx, col, row, text};
 use turnlilt_core::notes::Folder;
 
 use crate::app::Ui;
-use crate::controls::{Colors, PLACE, SMALL_STRONG, Symbol, symbol, symbol_button};
+use crate::controls::{Colors, PLACE, SMALL_STRONG, Symbol, symbol, symbol_button, with_menu};
 use crate::library::{Place, hex, pick_for_folder, sidebar_menu};
 use crate::naming::{self, Named};
 use crate::windows::{self, WindowId};
@@ -61,12 +61,13 @@ pub fn view(ui: &Ui, window: WindowId, colors: &Colors) -> El {
             None => {
                 let id = folder.id;
                 let key = format!("folder-{}", hex(&id.0));
-                place(Place::Folder(id), key, folder.name.as_str(), Symbol::Folder)
-                    .on_secondary_press(move |_: &mut Ui, at, tx: &mut Tx| {
-                        tx.popup_menu(sidebar_menu(), at, move |ui: &mut Ui, picked, tx| {
-                            pick_for_folder(ui, window, id, picked, tx);
-                        });
-                    })
+                let name = folder.name.as_str();
+                let row = place(Place::Folder(id), key.clone(), name, Symbol::Folder);
+                with_menu(row, key, move |_, at, tx| {
+                    tx.popup_menu(sidebar_menu(), at, move |ui: &mut Ui, picked, tx| {
+                        pick_for_folder(ui, window, id, picked, tx);
+                    });
+                })
             }
         }
     };

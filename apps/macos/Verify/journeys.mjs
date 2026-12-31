@@ -96,8 +96,8 @@ const keyboard = (title) => ({ do: 'keyboard', title });
 /** These act in an ordinary window. A row of a list is found by the title of its meeting. */
 const press = (window, title) => ({ do: 'press', window, title });
 const pick = (window, title, ...path) => ({ do: 'pick', window, title, path });
-const rightClick = (window, title, ...path) => ({ do: 'rightClick', window, title, path });
-/** Whether the menu of a right click offers this item. */
+const fromRow = (window, title, ...path) => ({ do: 'pickInRow', window, title, path });
+/** Whether the menu of a row offers this item. */
 const offers = (window, title, item) => ({ do: 'offers', window, title, path: [item] });
 /** Writes into a field of the Library. */
 const write = (title, words) => ({ do: 'write', window: LIBRARY_WINDOW, title, path: [words] });
@@ -129,6 +129,8 @@ function checkProblem(t, id, seen, message) {
 
 /** What VoiceOver says for the row of this meeting. */
 const rowOf = (page, title) => page?.buttons.find((name) => name.startsWith(`${title},`));
+/** What VoiceOver says for the search result with these words. */
+const hitOf = (page, words) => page?.buttons.find((name) => name.includes(words));
 
 /** The menu while the sample meeting records. `toggle` is Hide or Show. */
 const recordingMenu = (items, toggle, next = 'Design Review') => {
@@ -628,10 +630,10 @@ export const JOURNEYS = {
       t.plant(profile, LONG_MEETING);
       const app = t.launch(profile);
       const found = await t.act(app, menu(LIBRARY), write('Search meetings', 'chao buoi SANG'), waitForWords(LIBRARY_WINDOW, CAPTIONS[0][1]));
-      t.check('found-without-accents', found.now.library.texts.includes(CAPTIONS[0][1]), 'words without accents and in other case find the Vietnamese');
+      t.check('found-without-accents', Boolean(hitOf(found.now.library, CAPTIONS[0][1])), 'words without accents and in other case find the Vietnamese');
       const line = await t.act(app, write('Search meetings', 'danh gia'), waitForWords(LIBRARY_WINDOW, LAST_LINE), { do: 'captureLibrary', title: 'search' });
-      t.check('only-what-matches', !line.now.library.texts.includes(CAPTIONS[0][1]), 'the results are those of the newest words');
-      const hit = line.now.library.buttons.find((name) => name.includes(LAST_LINE));
+      t.check('only-what-matches', !hitOf(line.now.library, CAPTIONS[0][1]), 'the results are those of the newest words');
+      const hit = hitOf(line.now.library, LAST_LINE);
       t.check('line-can-be-opened', Boolean(hit), 'the line itself is a result');
       const open = await t.act(app, press(LIBRARY_WINDOW, hit), waitForWords(NOTE_WINDOW, LAST_LINE), inView(NOTE_WINDOW, LAST_LINE), { do: 'captureNote', title: 'at-the-line' });
       t.check('opens-at-line', open.actions[2].reached, 'the note opens at the line that was found');
@@ -648,13 +650,13 @@ export const JOURNEYS = {
       const name = 'Kế hoạch';
       const made = await t.act(app, menu(LIBRARY), press(LIBRARY_WINDOW, 'New Folder'), write('Folder name', name), pressReturn, waitForWords(LIBRARY_WINDOW, name));
       t.check('folder-made', made.now.library.buttons.includes(name), 'the new folder is in the sidebar');
-      const moved = await t.act(app, press(LIBRARY_WINDOW, 'Home'), rightClick(LIBRARY_WINDOW, MEETING, 'Move to', name), press(LIBRARY_WINDOW, name), { do: 'captureLibrary', title: 'folder' });
+      const moved = await t.act(app, press(LIBRARY_WINDOW, 'Home'), fromRow(LIBRARY_WINDOW, MEETING, 'Move to', name), press(LIBRARY_WINDOW, name), { do: 'captureLibrary', title: 'folder' });
       t.check('moved', Boolean(rowOf(moved.now.library, MEETING)), 'the folder has the meeting');
       await t.quit(app);
       const again = t.launch(profile);
       const kept = await t.act(again, menu(LIBRARY), press(LIBRARY_WINDOW, FOLDER));
       t.check('left-the-rest', !rowOf(kept.now.library, MEETING), 'No Folder no longer has it after a restart');
-      const asked = await t.act(again, rightClick(LIBRARY_WINDOW, name, 'Delete Folder…'));
+      const asked = await t.act(again, fromRow(LIBRARY_WINDOW, name, 'Delete Folder…'));
       t.check('says-what-happens', asked.now.library.texts.includes(`Delete “${name}”?`) && asked.now.library.texts.includes('Its meeting moves to No Folder.'), 'the question says where the meeting goes');
       const back = await t.act(again, press(LIBRARY_WINDOW, 'Delete'), press(LIBRARY_WINDOW, FOLDER));
       t.check('meeting-stays', Boolean(rowOf(back.now.library, MEETING)) && !back.now.library.buttons.includes(name), 'the folder is gone and its meeting is in No Folder');
@@ -670,12 +672,12 @@ export const JOURNEYS = {
       const app = t.launch(profile, { sample: true });
       const live = await t.act(app, waitForText(CAPTIONS[0][1]), menu(LIBRARY), offers(LIBRARY_WINDOW, MEETING, DELETE));
       t.check('not-while-recording', live.actions[2].taken === false, 'a meeting that records cannot be deleted');
-      const asked = await t.act(app, menu(STOP), rightClick(LIBRARY_WINDOW, MEETING, DELETE), { do: 'captureLibrary', title: 'question' });
+      const asked = await t.act(app, menu(STOP), fromRow(LIBRARY_WINDOW, MEETING, DELETE), { do: 'captureLibrary', title: 'question' });
       t.check('asks-first', asked.now.library?.texts.includes(`Delete “${MEETING}”?`) && Boolean(rowOf(asked.now.library, MEETING)), 'a question comes before anything is deleted');
       t.check('cancel-first', asked.now.library.focused === 'Cancel', 'Return presses Cancel');
       const kept = await t.act(app, press(LIBRARY_WINDOW, 'Cancel'));
       t.check('cancel-keeps', Boolean(rowOf(kept.now.library, MEETING)) && !kept.now.library.buttons.includes('Delete'), 'Cancel keeps the meeting');
-      const gone = await t.act(app, rightClick(LIBRARY_WINDOW, MEETING, DELETE), press(LIBRARY_WINDOW, 'Delete'));
+      const gone = await t.act(app, fromRow(LIBRARY_WINDOW, MEETING, DELETE), press(LIBRARY_WINDOW, 'Delete'));
       t.check('gone', !rowOf(gone.now.library, MEETING), 'the list no longer has it');
       await t.quit(app);
       const left = t.query(profile, `SELECT (SELECT count(*) FROM notes) AS notes, (SELECT count(*) FROM segments) AS words,
@@ -691,8 +693,8 @@ export const JOURNEYS = {
       const profile = await storedMeeting(t);
       const folder = t.profile('exported');
       t.makeDir(folder);
-      const app = t.launch(profile, { args: ['-NSNavLastRootDirectory', folder] });
-      await t.act(app, menu(NOTE), pick(NOTE_WINDOW, 'Export…', 'Plain Text…'), { do: 'save', title: 'exported' });
+      const app = t.launch(profile);
+      await t.act(app, menu(NOTE), pick(NOTE_WINDOW, 'Export…', 'Plain Text…'), { do: 'save', title: folder });
       const file = `${folder}/${MEETING}.txt`;
       t.check('file-saved', t.exists(file), 'the file is where the dialog said, with the title as its name');
       const text = t.readFile(file);

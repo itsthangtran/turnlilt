@@ -12,7 +12,7 @@ use turnlilt_core::notes::{Found, NoteSummary, SessionState};
 use crate::app::Ui;
 use crate::controls::{
     Colors, DATE, HELP, Icon, LABEL, NOTE_TITLE, ROW_TITLE, SECTION, SMALL, SMALL_STRONG, SPEECH,
-    Symbol, TIME, TRANSLATION, focus_first, message, symbol, symbol_button,
+    Symbol, TIME, TRANSLATION, focus_first, message, symbol, symbol_button, with_menu,
 };
 use crate::library::{Doomed, Hit, Library, Place, hex, note_menu, pick_for_note};
 use crate::meeting_text;
@@ -316,15 +316,19 @@ fn note_row(ui: &Ui, note: &NoteSummary, clock: &Clock, now: i64, colors: &Color
                 .hover(colors.hover)
                 .focus_ring(3.0, 0.0, colors.base.accent)
                 .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.open_stored(id, None, tx))
-                .on_secondary_press(move |ui: &mut Ui, at, tx: &mut Tx| {
-                    let menu = note_menu(&ui.library, id);
-                    tx.popup_menu(menu, at, move |ui: &mut Ui, picked, tx| {
-                        pick_for_note(ui, WindowId::Library, id, picked, tx);
-                    });
-                })
         }
-    };
-    row.key(format!("note-{}", hex(&id.0))).mb(4.0)
+    }
+    .mb(4.0);
+    let key = format!("note-{}", hex(&id.0));
+    if naming.is_some() {
+        return row.key(key);
+    }
+    with_menu(row, key, move |ui, at, tx| {
+        let menu = note_menu(&ui.library, id);
+        tx.popup_menu(menu, at, move |ui: &mut Ui, picked, tx| {
+            pick_for_note(ui, WindowId::Library, id, picked, tx);
+        });
+    })
 }
 
 fn list_row(colors: &Colors) -> El {

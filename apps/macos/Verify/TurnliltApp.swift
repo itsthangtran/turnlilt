@@ -482,11 +482,22 @@ struct TurnliltApp {
         try perform(kAXPressAction, on: control(wanted, in: title).button, wanted)
     }
 
-    /// Opens the menu of a button, or the one that a right click on it opens, and chooses an item by the
-    /// titles that lead to it.
-    func pick(_ path: [String], of wanted: String, in title: String, byRightClick: Bool) throws {
+    /// The action of VoiceOver that opens the menu which a right click opens. macOS makes its name from a
+    /// title and an address.
+    private func showMenu(of element: AXUIElement) throws -> String {
+        var names: CFArray?
+        AXUIElementCopyActionNames(element, &names)
+        guard let name = (names as? [String])?.first(where: { $0.hasPrefix("Name:Show Menu\n") }) else {
+            throw StepError.failed("VoiceOver has no action that shows the menu")
+        }
+        return name
+    }
+
+    /// Opens the menu of a button, or the menu that a row of a list has for itself, and chooses an item by
+    /// the titles that lead to it.
+    func pick(_ path: [String], of wanted: String, in title: String, isRow: Bool) throws {
         let (window, button) = try control(wanted, in: title)
-        let opened = try openMenu(of: button, by: byRightClick ? kAXShowMenuAction : kAXPressAction)
+        let opened = try openMenu(of: button, by: isRow ? showMenu(of: button) : kAXPressAction)
         let menus = try poll(patience) { () throws -> [AXUIElement]? in
             let menus = try (children(window) + children(button)).filter { try text($0, kAXRoleAttribute) == kAXMenuRole }
             return menus.isEmpty ? nil : menus
@@ -506,10 +517,10 @@ struct TurnliltApp {
         try waitUntilClosed(opened)
     }
 
-    /// Whether the menu that a right click opens has this item, and whether it can be chosen.
+    /// Whether the menu of a row has this item, and whether it can be chosen.
     func offers(_ name: String, of wanted: String, in title: String) throws -> Bool {
         let (window, button) = try control(wanted, in: title)
-        let opened = try openMenu(of: button, by: kAXShowMenuAction)
+        let opened = try openMenu(of: button, by: showMenu(of: button))
         let menu = try poll(patience) {
             try (children(window) + children(button)).first { try text($0, kAXRoleAttribute) == kAXMenuRole }
         }
@@ -537,15 +548,22 @@ struct TurnliltApp {
         guard result == .success else { throw StepError.failed("writing into \(field) returned \(result.rawValue)") }
     }
 
-    /// Presses Return in the window of Turnlilt that has the keyboard.
-    func pressReturn() throws {
+    /// Presses a key in the window of Turnlilt that has the keyboard. `writes` is what the key writes,
+    /// if it is not what the keyboard layout says.
+    private func press(key: CGKeyCode, _ flags: CGEventFlags = [], writes: Character? = nil) throws {
         for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0x24, keyDown: down) else {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else {
                 throw StepError.environment("macOS made no key event")
+            }
+            event.flags = flags
+            if let units = writes.map({ Array(String($0).utf16) }) {
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             }
             event.postToPid(pid)
         }
     }
+
+    func pressReturn() throws { try press(key: 0x24) }
 
     private func frame(_ element: AXUIElement) throws -> CGRect? {
         guard let place = try attribute(element, kAXPositionAttribute), let size = try attribute(element, kAXSizeAttribute) else { return nil }
@@ -556,8 +574,8 @@ struct TurnliltApp {
         return frame
     }
 
-    /// Presses Save in the save dialog of the note. Only when it saves into this folder, so that no file
-    /// ever lands among the user's own.
+    /// Goes to this folder in the save dialog of the note, as Command-Shift-G does, and presses Save. Only
+    /// when the dialog says that it is there, so that no file ever lands among the user's own.
     func save(into folder: String) throws {
         let sheet = try poll(reaction) { () throws -> AXUIElement? in
             guard let window = try window(Self.noteTitle) else { return nil }
@@ -566,9 +584,17 @@ struct TurnliltApp {
         guard let sheet else { throw StepError.failed("no save dialog came") }
         let button = try poll(reaction) { try whole { try tree(sheet) }.first { try text($0, kAXIdentifierAttribute) == "OKButton" } }
         guard let button else { throw StepError.failed("the save dialog has no Save button") }
-        let places = try elements(in: sheet, role: kAXPopUpButtonRole).map { try text($0, kAXValueAttribute) }
-        guard places.contains(folder) else {
-            throw StepError.environment("the save dialog does not begin in the folder of the test")
+        try press(key: 0x05, [.maskCommand, .maskShift])
+        Thread.sleep(forTimeInterval: 1) // the field for the path slides in
+        for letter in folder { try press(key: 0, writes: letter) }
+        Thread.sleep(forTimeInterval: 1) // the dialog looks for the folder
+        try pressReturn()
+        let name = URL(fileURLWithPath: folder).lastPathComponent
+        let isThere = try poll(reaction) {
+            try elements(in: sheet, role: kAXPopUpButtonRole).contains { try text($0, kAXValueAttribute) == name } ? true : nil
+        }
+        guard isThere != nil else {
+            throw StepError.environment("the save dialog did not go to the folder of the test")
         }
         try perform(kAXPressAction, on: button, "Save")
         guard try poll(reaction, { try window(Self.noteTitle).map(children)?.contains { try text($0, kAXRoleAttribute) == kAXSheetRole } == true ? nil : true }) != nil else {

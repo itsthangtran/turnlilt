@@ -1,10 +1,14 @@
 //! The controls and colors that the ordinary windows share. The values come from
 //! docs/design/design-system/tokens.json.
 
+use std::rc::Rc;
 use std::sync::Once;
 
 use rune::tok::{Family, TextStyle};
-use rune::{Color, Cx, El, HasPopup, LineCap, Shape, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{
+    Color, Cx, El, HasPopup, Key, KeyEvent, LineCap, PopupAnchor, Shape, TextEdit, Tx, col, el,
+    row, text, text_input,
+};
 
 use crate::app::Ui;
 use crate::theme::{self, Palette};
@@ -283,6 +287,31 @@ pub fn symbol(symbol: Symbol, size: f32, color: Color) -> El {
     };
     let width = if symbol == Symbol::More { 1.9 } else { 1.45 };
     drawing(paths, 16.0, size, width, color)
+}
+
+/// An element with a menu of its own: for a right click, for Control-Return as in other apps, and as an
+/// action of VoiceOver, because Rune does not offer the menu to it. `key` is that of the element.
+pub fn with_menu(
+    element: El,
+    key: String,
+    open: impl Fn(&mut Ui, PopupAnchor, &mut Tx) + 'static,
+) -> El {
+    let open = Rc::new(open);
+    let (by_key, by_action) = (Rc::clone(&open), Rc::clone(&open));
+    let at = key.clone();
+    element
+        .key(key.clone())
+        .on_secondary_press(move |ui: &mut Ui, at, tx: &mut Tx| open(ui, at.into(), tx))
+        .on_key(move |ui: &mut Ui, pressed: &KeyEvent, tx: &mut Tx| {
+            let opens = pressed.key == Key::Enter && pressed.mods.ctrl;
+            if opens {
+                by_key(ui, at.as_str().into(), tx);
+            }
+            opens
+        })
+        .a11y_action("menu", "Show Menu", move |ui: &mut Ui, tx: &mut Tx| {
+            by_action(ui, key.as_str().into(), tx);
+        })
 }
 
 /// A round button with a drawing. `name` is what VoiceOver says and what the pointer shows.
