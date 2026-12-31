@@ -176,7 +176,11 @@ const UPGRADE_TO_V6: &str = "
     -- Files of deleted notes that may still be there.
     CREATE TABLE removed_audio (file TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
     -- Backups of versions before this one have a deleted note and must go.
-    CREATE TABLE removed_backups (before INTEGER PRIMARY KEY NOT NULL);";
+    CREATE TABLE removed_backups (before INTEGER PRIMARY KEY NOT NULL);
+    -- Earlier versions left copies of words in unused parts of the file. With a row here, the file
+    -- must be written anew.
+    CREATE TABLE rewrite_due (id INTEGER PRIMARY KEY CHECK (id = 1));
+    INSERT INTO rewrite_due SELECT 1 WHERE EXISTS (SELECT 1 FROM notes);";
 
 /// What each version from 2 on needs to become the next one.
 const UPGRADES: [(i64, &str); 4] = [
@@ -218,6 +222,9 @@ impl Store {
             .map_err(open_error)?;
         // Overwrites what is deleted, so that the words of a deleted note do not stay in the file.
         conn.pragma_update_and_check(None, "secure_delete", true, |_| Ok(()))
+            .map_err(open_error)?;
+        // Writing the store anew needs a second copy for a moment. It never goes to another folder.
+        conn.pragma_update(None, "temp_store", "MEMORY")
             .map_err(open_error)?;
         // A held profile is reported at once rather than after rusqlite's 5 s busy wait.
         conn.busy_timeout(std::time::Duration::ZERO)

@@ -424,33 +424,160 @@ fn fill(conn: &Connection, has_vietnamese: bool) {
     }
 }
 
+/// A store with the four long meetings of [`fill`], as version 5 left it.
+fn long_meetings_of_version_5() -> TempDir {
+    let profile = crate::store::tests::old_store(5);
+    fill(
+        &Connection::open(profile.path().join(DATABASE_FILE)).unwrap(),
+        false,
+    );
+    profile
+}
+
+/// Deletes one of the four and looks for its words in every file, also after a restart.
+fn assert_leaves_nothing(profile: &Path, meeting: u128, what: &str) {
+    let mark = format!("-mark{meeting}-");
+    let mut store = Store::open(profile).unwrap();
+    store
+        .delete_note(&NoteId((0xabc0 + meeting).to_be_bytes()))
+        .unwrap();
+    let left = marks_left(profile, &mark);
+    assert!(left.is_empty(), "{what}, meeting {meeting}: {left:?}");
+    drop(store);
+    drop(Store::open(profile).unwrap());
+    let left = marks_left(profile, &mark);
+    assert!(left.is_empty(), "{what}, {meeting} later: {left:?}");
+    for other in (1..=4).filter(|other| *other != meeting) {
+        let words = format!("-mark{other}- word ");
+        let query = format!("SELECT count(*) || '' FROM segments WHERE text LIKE '{words}%'");
+        assert_eq!(text(profile, &query), "300", "{what}, meeting {other}");
+    }
+}
+
 #[test]
 fn long_meetings_leave_no_word_in_unused_parts_of_the_store() {
-    for is_old in [true, false] {
-        let profile = if is_old {
-            crate::store::tests::old_store(5)
-        } else {
-            let profile = TempDir::new().unwrap();
-            drop(Store::open(profile.path()).unwrap());
-            profile
-        };
-        if is_old {
-            fill(
-                &Connection::open(profile.path().join(DATABASE_FILE)).unwrap(),
-                false,
-            );
-        } else {
-            let store = Store::open(profile.path()).unwrap();
-            fill(&store.conn, true);
-        }
-        let mut store = Store::open(profile.path()).unwrap();
-        let note = NoteId(0xabc2_u128.to_be_bytes());
-        assert!(!marks_left(profile.path(), "-mark2-").is_empty());
-        store.delete_note(&note).unwrap();
-        let left = marks_left(profile.path(), "-mark2-");
-        assert!(left.is_empty(), "updated: {is_old}, {left:?}");
-        assert!(!marks_left(profile.path(), "-mark3-").is_empty());
+    for meeting in 1..=4 {
+        assert_leaves_nothing(long_meetings_of_version_5().path(), meeting, "updated");
+        let profile = TempDir::new().unwrap();
+        fill(&Store::open(profile.path()).unwrap().conn, true);
+        assert_leaves_nothing(profile.path(), meeting, "new");
     }
+}
+
+/// Does nothing on its own. The next test runs it in a process of its own, which dies at a step.
+#[test]
+fn updating_child() {
+    let Some(root) = std::env::var_os(CHILD_ROOT) else {
+        return;
+    };
+    let at = std::env::var(CHILD_STEP).unwrap().parse().unwrap();
+    PLAN.set(Some((at, Mode::Die)));
+    drop(Store::open(&PathBuf::from(root)).unwrap());
+}
+
+/// Whether the store still has to be written anew.
+fn is_due(profile: &Path) -> bool {
+    text(profile, "SELECT count(*) || '' FROM rewrite_due") == "1"
+}
+
+#[test]
+fn a_crash_between_the_update_and_the_rewrite_only_delays_it() {
+    let mut delayed = 0;
+    for step in 0.. {
+        let profile = long_meetings_of_version_5();
+        let name = "store::sessions_tests::library::updating_child";
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .envs([
+                (CHILD_ROOT, profile.path().as_os_str()),
+                (CHILD_STEP, step.to_string().as_ref()),
+            ])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&child.stdout);
+        assert!(!log.contains("panicked"), "step {step}: {log}");
+        delayed += u32::from(is_due(profile.path()));
+        assert_leaves_nothing(profile.path(), 1, &format!("dies at {step}"));
+        assert!(!is_due(profile.path()));
+        assert!(!profile.path().join(format!("{BACKUP}-2")).exists());
+        if child.status.success() {
+            break;
+        }
+    }
+    assert!(delayed >= 3, "{delayed}");
+}
+
+#[test]
+fn a_rewrite_that_fails_keeps_nobody_from_the_notes() {
+    let profile = long_meetings_of_version_5();
+    let order = "SELECT group_concat(title) FROM (SELECT title FROM notes ORDER BY rowid)";
+    let before = text(profile.path(), order);
+    let mut delayed = 0;
+    for step in 0.. {
+        let profile = long_meetings_of_version_5();
+        PLAN.set(Some((step, Mode::Fail)));
+        let opened = Store::open(profile.path());
+        let has_failed = PLAN.take().is_none();
+        // Repairs come first and have always needed a disk that can be written.
+        if let Ok(store) = opened {
+            let titles: String = store.conn.query_row(order, [], |row| row.get(0)).unwrap();
+            assert_eq!(titles, before);
+            drop(store);
+            delayed += u32::from(is_due(profile.path()));
+        }
+        assert_leaves_nothing(profile.path(), 1, &format!("fails at {step}"));
+        if !has_failed {
+            break;
+        }
+    }
+    assert!(delayed >= 2, "{delayed}");
+
+    // A disk that stays full also while the note is deleted. The next hour brings it to an end.
+    let mut store = Store::open(profile.path()).unwrap();
+    store
+        .conn
+        .execute_batch("INSERT INTO rewrite_due VALUES (1)")
+        .unwrap();
+    store.refuse("DELETE ON rewrite_due");
+    let note = NoteId(0xabc1_u128.to_be_bytes());
+    store.delete_note(&note).unwrap();
+    let due = "SELECT count(*) FROM rewrite_due";
+    let count = |store: &Store| -> i64 { store.conn.query_row(due, [], |row| row.get(0)).unwrap() };
+    assert_eq!(count(&store), 1);
+    store.allow();
+    store.expire_media(T0).unwrap();
+    assert_eq!(count(&store), 0);
+}
+
+#[test]
+fn a_rewrite_keeps_the_order_of_notes_and_folders() {
+    let profile = TempDir::new().unwrap();
+    let mut store = Store::open(profile.path()).unwrap();
+    // The same moment, so only the order of the rows tells them apart, and with holes between them.
+    for title in ["d", "x", "a", "y", "c", "b"] {
+        meeting(&mut store, title);
+        store.create_folder(title).unwrap();
+    }
+    for title in ["x", "y"] {
+        let notes = store.notes().unwrap();
+        let note = notes.iter().find(|it| it.title.as_str() == title).unwrap();
+        store.delete_note(&note.id).unwrap();
+        let folders = store.folders().unwrap();
+        let folder = folders.iter().find(|it| it.name.as_str() == title).unwrap();
+        store.delete_folder(folder.id).unwrap();
+    }
+    let before = (store.notes().unwrap(), store.folders().unwrap());
+    let titles: Vec<_> = before.0.iter().map(|it| it.title.as_str()).collect();
+    assert_eq!(titles, ["b", "c", "a", "d"]);
+    store
+        .conn
+        .execute_batch("INSERT INTO rewrite_due VALUES (1)")
+        .unwrap();
+    drop(store);
+    let store = Store::open(profile.path()).unwrap();
+    assert_eq!((store.notes().unwrap(), store.folders().unwrap()), before);
+    drop(store);
+    assert!(!is_due(profile.path()));
 }
 
 #[test]

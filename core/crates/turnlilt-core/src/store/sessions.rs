@@ -560,6 +560,7 @@ impl Store {
         expiry.failed.extend(self.remove_audio()?);
         // They are no audio. What stays is tried again.
         let _ = self.remove_backups();
+        let _ = self.rewrite();
         Ok(expiry)
     }
 
@@ -604,6 +605,8 @@ impl Store {
         let _ = self.remove_backups();
         self.check_strays(&mut recovery)?;
         self.recovery = recovery;
+        // The notes can be read without it, for example when the disk is full.
+        let _ = self.rewrite();
         Ok(())
     }
 
