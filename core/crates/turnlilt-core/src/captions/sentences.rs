@@ -92,8 +92,8 @@ pub fn bare(word: &str) -> &str {
 }
 
 /// Whether a finished line has all the words of a piece of the final text. The segment can end inside
-/// of a sentence that was already whole, so the `last` piece can have fewer. One or two words are no
-/// sign of that, because many sentences begin with them.
+/// of a sentence that was already whole, so the `last` piece can have fewer. Fewer than four words
+/// are no sign of that, because many sentences begin with them.
 pub fn is_same(line: &[String], piece: &[String], is_last: bool) -> bool {
     line == piece || is_last && piece.len() >= FEWEST_WORDS && line.starts_with(piece)
 }
