@@ -110,8 +110,9 @@ Texts of the call never appear in debug output or logs.
 | --- | --- |
 | During the meeting | The app passes it on with `Core::keep_translations`, which never waits. It holds the English and the segment of each part, two or more for a joined sentence. |
 | In the store | It waits in memory until all of its segments are stored with their final text. The store thread writes it when it has nothing else to do, so it never goes before audio, words or the end of a meeting. |
-| Finding its place | The same words are looked for in the final text, without regard to case and signs, also if the sentences now end elsewhere. The place is stored in bytes of the segment, whose words never change. |
+| Finding its place | The same words are looked for in the final text, without regard to case and signs. They must be whole sentences there, because inside of a longer one they can mean the opposite. The place is stored in bytes of the segment, whose words never change. |
 | Corrected words | With other words it is dropped, as on the screen, and the one for the right words takes the place. |
+| A shortened last sentence | A segment can end inside of a sentence that was already whole on the screen. If at least four of its words are left at the same place, it keeps its Vietnamese, on the screen and in the note. That then says more than the English above it. |
 | A newer translation | It replaces all that it overlaps: the first part of a joined sentence, or a draft. |
 | Stop and Quit | What was whole on the screen is with the core already, and is stored before the core closes. The app goes on with what still waits, for 30 seconds at most or until the next meeting. It is stored if the note still exists. |
 | A failed write | It changes nothing about the meeting. The next words or translations try again. |

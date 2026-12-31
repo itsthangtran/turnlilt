@@ -85,9 +85,9 @@ fn meeting(store: &mut Store, title: &str) -> NoteId {
 fn vietnamese_waits_for_the_final_words_and_stands_only_under_them() {
     let (_profile, mut store, session) = transcribing(KeepAudio::Off);
     let given = [
-        whole(&[(1, 0, "We ship it now.")], "Giao ngay."),
-        whole(&[(1, 4, "It costs fifteen.")], "Giá mười lăm."),
-        whole(&[(1, 7, "Any questions?")], "Hỏi gì không?"),
+        whole(&[(1, 0, "We ship it, now.")], "Giao ngay."),
+        whole(&[(1, 4, "It costs us fifteen.")], "Giá mười lăm."),
+        whole(&[(1, 8, "Are there any questions?")], "Hỏi gì không?"),
     ];
     let mut waiting: Vec<_> = given
         .iter()
@@ -95,23 +95,23 @@ fn vietnamese_waits_for_the_final_words_and_stands_only_under_them() {
         .collect();
     assert!(!store.keep_translations(&mut waiting).unwrap());
     assert_eq!(waiting.len(), 3, "the segment is still open");
-    // The final text has another number, and other signs elsewhere.
-    let text = "We ship it now, it costs fifty. Any questions? No.";
+    // The final text has another number, and other signs.
+    let text = "We ship it now. It costs us fifty. Are there any questions? No.";
     say(&mut store, &session, 1, 0..50, text);
     assert!(store.keep_translations(&mut waiting).unwrap());
     assert!(waiting.is_empty(), "the wrong one is gone for good");
     let expected = [
-        "We ship it now, / Giao ngay.",
-        "it costs fifty.",
-        "Any questions? / Hỏi gì không?",
+        "We ship it now. / Giao ngay.",
+        "It costs us fifty.",
+        "Are there any questions? / Hỏi gì không?",
         "No.",
     ];
     assert_eq!(sentences(&store), expected);
     // The one for the right words, also after the end.
     finish(&mut store, &session, 100);
-    let right = whole(&[(1, 4, "It costs fifty.")], "Giá năm mươi.");
+    let right = whole(&[(1, 4, "It costs us fifty.")], "Giá năm mươi.");
     assert_eq!(give(&mut store, &session, &[right]), 0);
-    assert_eq!(sentences(&store)[1], "it costs fifty. / Giá năm mươi.");
+    assert_eq!(sentences(&store)[1], "It costs us fifty. / Giá năm mươi.");
 }
 
 #[test]
