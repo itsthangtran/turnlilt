@@ -230,8 +230,14 @@ fn sink() -> (SpeechSink, Receiver<SpeechEvent>) {
 }
 
 fn worker() -> (SpeechWorker, Arc<Script>) {
+    worker_with(CALL_LIMIT, RETRY_AFTER)
+}
+
+/// For a test that waits until one of them is over.
+fn worker_with(call_limit: Duration, retry_after: Duration) -> (SpeechWorker, Arc<Script>) {
     let script = Arc::new(Script::default());
-    let worker = SpeechWorker::new(Scripted(Arc::clone(&script))).unwrap();
+    let engine = Scripted(Arc::clone(&script));
+    let worker = SpeechWorker::with_limits(engine, call_limit, retry_after).unwrap();
     (worker, script)
 }
 
@@ -244,6 +250,8 @@ fn prepare(worker: &SpeechWorker) -> Receiver<bool> {
 }
 
 const SOON: Duration = Duration::from_secs(1);
+/// A pause or a deadline that a test waits for. A busy Mac does everything else in less.
+const PAUSE: Duration = Duration::from_secs(2);
 
 impl Meeting {
     fn new(sources: &[Source]) -> Self {
@@ -371,8 +379,12 @@ impl Meeting {
     }
 
     fn stop(&self, sources: &[Source]) {
+        self.stop_within(sources, SPEECH_DEADLINE);
+    }
+
+    fn stop_within(&self, sources: &[Source], within: Duration) {
         let cutoffs: Vec<_> = sources.iter().map(|&s| self.cutoff(s)).collect();
-        self.worker.stop(FIRST, &cutoffs, SPEECH_DEADLINE);
+        self.worker.stop(FIRST, &cutoffs, within);
     }
 
     /// Everything up to and including the end. Also checks the rules that hold for every meeting.
@@ -392,7 +404,7 @@ impl Meeting {
 }
 
 /// One open segment per source, rising revisions, one final, no speech in what was settled, and no
-/// audio in two gaps.
+/// audio in two gaps or in a gap and a sentence with words.
 fn check(events: &[SpeechEvent]) {
     for source in [MIC, SYSTEM] {
         let mut missing: Vec<_> = (events.iter())
@@ -412,6 +424,10 @@ fn check(events: &[SpeechEvent]) {
             "{missing:?}"
         );
         assert!(missing.is_sorted_by(|a, b| a.1 <= b.0), "{missing:?}");
+        for (start, end) in sentences(events, source) {
+            let apart = |gap: &(u64, u64)| gap.1 <= start || end <= gap.0;
+            assert!(missing.iter().all(apart), "{start}..{end}: {missing:?}");
+        }
     }
     let mut open = [None::<(u32, u32)>; 2];
     let mut heard = [0; 2];
@@ -458,6 +474,32 @@ fn check(events: &[SpeechEvent]) {
             SpeechEvent::Engine { .. } | SpeechEvent::Gap { .. } | SpeechEvent::Ended { .. } => {}
         }
     }
+}
+
+/// Where each final with words begins and ends.
+fn sentences(events: &[SpeechEvent], wanted: Source) -> Vec<(u64, u64)> {
+    let mut start = 0;
+    let mut sentences = Vec::new();
+    for event in events {
+        match event {
+            SpeechEvent::Opened {
+                source,
+                start_frame,
+                ..
+            } if *source == wanted => start = *start_frame,
+            SpeechEvent::Revised {
+                source,
+                end_frame,
+                text,
+                is_final: true,
+                ..
+            } if *source == wanted && !text.as_str().is_empty() => {
+                sentences.push((start, *end_frame));
+            }
+            _ => {}
+        }
+    }
+    sentences
 }
 
 fn finals(events: &[SpeechEvent], wanted: Source) -> Vec<&str> {
@@ -1208,6 +1250,63 @@ fn a_segment_that_fails_costs_only_itself() {
     assert!(completed(&events));
 }
 
+/// The microphone hears so many whole detector frames in one piece.
+fn hear_frames(meeting: &mut Meeting, level: f32, frames: usize) {
+    after_loss(meeting, MIC, Duration::ZERO, level, frames * DETECTOR_FRAME);
+    settle();
+}
+
+/// The detector fails for one frame, also when it is tried again.
+fn fail_to_detect(meeting: &mut Meeting) {
+    meeting.script.crashes.store(2, Ordering::Relaxed);
+    hear_frames(meeting, 0.5, 1);
+}
+
+#[test]
+fn speech_before_a_failed_detection_is_in_the_gap() {
+    let mut meeting = Meeting::new(&[MIC]);
+    hear_frames(&mut meeting, 0.0, 50);
+    let speech = meeting.at[0];
+    // Too few loud frames to open a segment. The last two calls fail in a row.
+    for loud in [2, 1, 0] {
+        if loud > 0 {
+            hear_frames(&mut meeting, 0.5, loud);
+        }
+        fail_to_detect(&mut meeting);
+    }
+    meeting.stop(&[MIC]);
+    let events = meeting.rest();
+    assert_eq!(finals(&events, MIC), [""; 0]);
+    let second = speech + 3 * DETECTOR_FRAME as u64;
+    let gap = |from, to| (from, to, SpeechGap::EngineFailed);
+    assert_eq!(
+        gaps(&events),
+        [gap(speech, second), gap(second, meeting.at[0])]
+    );
+}
+
+#[test]
+fn a_failed_detection_takes_nothing_from_the_sentence_before() {
+    // The sentence is still open, or ended right before the failure or before too few loud frames.
+    for (quiet, loud) in [(1, 0), (FRAMES_TO_END, 0), (FRAMES_TO_END, 2)] {
+        let mut meeting = Meeting::new(&[MIC]);
+        hear_frames(&mut meeting, 0.5, 25);
+        hear_frames(&mut meeting, 0.0, quiet);
+        let end = meeting.at[0];
+        if loud > 0 {
+            hear_frames(&mut meeting, 0.5, loud);
+        }
+        fail_to_detect(&mut meeting);
+        meeting.stop(&[MIC]);
+        let events = meeting.rest();
+        assert_eq!(sentences(&events, MIC), [(0, end)]);
+        assert_eq!(
+            gaps(&events),
+            [(end, meeting.at[0], SpeechGap::EngineFailed)]
+        );
+    }
+}
+
 #[test]
 fn an_engine_that_cannot_start_gives_one_gap_and_the_meeting_ends() {
     let (worker, script) = worker();
@@ -1227,7 +1326,7 @@ fn an_engine_that_cannot_start_gives_one_gap_and_the_meeting_ends() {
 
 #[test]
 fn a_missing_engine_is_reported_before_anyone_speaks_and_again_when_it_works() {
-    let (worker, script) = worker();
+    let (worker, script) = worker_with(CALL_LIMIT, PAUSE);
     set(&script.missing, true);
     let mut meeting = Meeting::begin((worker, script), &[MIC]);
     assert_eq!(meeting.engine_works(SOON), Some(false));
@@ -1235,13 +1334,13 @@ fn a_missing_engine_is_reported_before_anyone_speaks_and_again_when_it_works() {
     let began = Instant::now();
     let mut events = Vec::new();
     let mut heard = 0;
-    while engine_states(&events).is_empty() && began.elapsed() < RETRY_AFTER + SOON {
+    while engine_states(&events).is_empty() && began.elapsed() < PAUSE + SOON {
         meeting.hear(MIC, &[Quiet(1)]);
         heard += TENTH as u64;
         thread::sleep(Duration::from_millis(100));
         events.extend(meeting.events.try_iter());
     }
-    assert!(began.elapsed() > Duration::from_secs(8)); // a busy Mac only takes longer
+    assert!(began.elapsed() > PAUSE * 4 / 5); // a busy Mac only takes longer
     // Every batch asked for the engine. It was tried twice at the start and once after the pause.
     assert_eq!(meeting.script.loads.load(Ordering::Relaxed), 3);
     meeting.hear(MIC, &[Quiet(10), Talk(10), Quiet(10)]);
@@ -1259,7 +1358,7 @@ fn a_missing_engine_is_reported_before_anyone_speaks_and_again_when_it_works() {
 
 #[test]
 fn an_engine_that_keeps_failing_is_reported_once_until_it_works() {
-    let mut meeting = Meeting::new(&[MIC]);
+    let mut meeting = Meeting::begin(worker_with(CALL_LIMIT, PAUSE), &[MIC]);
     assert_eq!(meeting.engine_works(SOON), Some(true));
     set(&meeting.script.broken, true);
     for _ in 0..10 {
@@ -1272,7 +1371,7 @@ fn an_engine_that_keeps_failing_is_reported_once_until_it_works() {
     // Two calls with two tries each. The other batches started nothing.
     assert_eq!(meeting.script.loads.load(Ordering::Relaxed), 4);
     set(&meeting.script.broken, false);
-    thread::sleep(RETRY_AFTER);
+    thread::sleep(PAUSE);
     meeting.hear(MIC, &[Quiet(10)]);
     meeting.stop(&[MIC]);
     let events = meeting.rest();
@@ -1303,13 +1402,13 @@ fn a_working_detector_does_not_hide_that_nothing_is_recognized() {
 
 #[test]
 fn a_retry_that_only_finds_silence_does_not_end_the_report() {
-    let mut meeting = Meeting::new(&[MIC]);
+    let mut meeting = Meeting::begin(worker_with(CALL_LIMIT, PAUSE), &[MIC]);
     assert_eq!(meeting.engine_works(SOON), Some(true));
     set(&meeting.script.dies_of_speech, true);
     meeting.hear(MIC, &[Talk(5), Quiet(10), Talk(5), Quiet(10)]);
     assert_eq!(meeting.engine_works(SOON), Some(false));
     meeting.hear(MIC, &[Quiet(1)]); // finds no engine during the pause
-    thread::sleep(RETRY_AFTER);
+    thread::sleep(PAUSE);
     meeting.hear(MIC, &[Quiet(10)]);
     settle();
     let events: Vec<_> = meeting.events.try_iter().collect();
@@ -1372,11 +1471,11 @@ fn a_crash_while_loading_loses_nothing() {
 
 #[test]
 fn a_stuck_engine_is_reported_while_the_meeting_runs() {
-    let mut meeting = Meeting::new(&[MIC]);
+    let mut meeting = Meeting::begin(worker_with(SOON, RETRY_AFTER), &[MIC]);
     assert_eq!(meeting.engine_works(SOON), Some(true));
     set(&meeting.script.hangs, true);
     meeting.hear(MIC, &[Talk(1)]);
-    assert_eq!(meeting.engine_works(CALL_LIMIT + SOON), Some(false));
+    assert_eq!(meeting.engine_works(2 * SOON), Some(false));
 }
 
 #[test]
@@ -1742,18 +1841,19 @@ fn audio_left_out_right_before_the_cutoff_is_a_gap() {
 
 #[test]
 fn a_stuck_engine_ends_at_the_deadline_and_the_text_before_it_stays() {
-    let mut meeting = Meeting::new(&[MIC, SYSTEM]);
+    // The stuck call is over before the deadline and gets another try.
+    let mut meeting = Meeting::begin(worker_with(SOON, RETRY_AFTER), &[MIC, SYSTEM]);
     meeting.hear(MIC, &[Talk(10), Quiet(10)]);
     settle();
     meeting.script.hangs.store(true, Ordering::Relaxed);
     meeting.hear(MIC, &[Talk(10)]);
     settle(); // the call before Stop hangs too
     let stop = Instant::now();
-    meeting.stop(&[MIC, SYSTEM]);
+    meeting.stop_within(&[MIC, SYSTEM], PAUSE);
     assert!(stop.elapsed() < Duration::from_millis(50), "Stop waited");
     let events = meeting.rest();
     let took = stop.elapsed();
-    assert!(took < SPEECH_DEADLINE, "{took:?}");
+    assert!(took < PAUSE, "{took:?}");
     assert_eq!(finals(&events, MIC), ["10"]);
     assert!(!completed(&events));
 }
@@ -1764,11 +1864,10 @@ fn a_switch_waits_less_for_a_stuck_engine() {
     meeting.script.hangs.store(true, Ordering::Relaxed);
     meeting.hear(MIC, &[Talk(10)]);
     settle(); // a call hangs already, and Stop has to shorten it
-    let within = Duration::from_secs(2);
     let stop = Instant::now();
-    (meeting.worker).stop(FIRST, &[meeting.cutoff(MIC)], within);
+    meeting.stop_within(&[MIC], PAUSE);
     let events = meeting.rest();
-    assert!(stop.elapsed() < within, "{:?}", stop.elapsed());
+    assert!(stop.elapsed() < PAUSE, "{:?}", stop.elapsed());
     assert!(!completed(&events));
 }
 
@@ -1798,7 +1897,7 @@ fn an_answer_after_the_deadline_is_dropped() {
     meeting.hear(MIC, &[Talk(10)]);
     settle();
     meeting.script.late.store(true, Ordering::Relaxed);
-    meeting.stop(&[MIC]);
+    meeting.stop_within(&[MIC], PAUSE);
     let events = meeting.rest();
     assert_eq!(finals(&events, MIC), [""; 0]);
     assert!(!completed(&events));
@@ -1810,7 +1909,7 @@ fn audio_that_never_arrives_ends_at_the_deadline() {
     meeting.hear(MIC, &[Talk(10), Quiet(10)]);
     let mut cutoff = meeting.cutoff(MIC);
     cutoff.frames += 1;
-    meeting.worker.stop(FIRST, &[cutoff], SPEECH_DEADLINE);
+    meeting.worker.stop(FIRST, &[cutoff], PAUSE);
     let events = meeting.rest();
     assert_eq!(finals(&events, MIC), ["10"]);
     assert!(!completed(&events));
