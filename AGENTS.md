@@ -13,6 +13,6 @@
 
 ## What the hosted checks enforce
 
-The scripts in `scripts/` also run locally with `node`, and an error names the supported way. They hold these lines: nothing goes to a network, no speech goes to Apple's servers, only the core stores data, `unsafe` stays in the places above, crates and licenses are reviewed, and nothing private is tracked. Do not weaken one to get a pass. After you add a rule, plant a violation in the script's self-test.
+The scripts in `scripts/` also run locally with `node`, and an error names the supported way. They hold these lines: nothing goes to a network, no speech goes to Apple's servers, only the core stores data, `unsafe` stays in the places above, crates and licenses are reviewed, nothing private is tracked, and Rust code gets no new comment: say it with a type, a name or a test. Do not weaken one to get a pass. After you add a rule, plant a violation in the script's self-test.
 
 No check sees a subprocess or plain file that gets around the network and store rules, a load from a URL built elsewhere such as `Data(contentsOf: url)`, or a fork of Rune. The author and the reviewer must.
