@@ -1,12 +1,3 @@
-//! Runs the session coordinator with real inputs, a real store and real time.
-//!
-//! Three threads serve a core. The session thread owns the inputs, the timers and the reader of the
-//! audio rings, and never waits for the disk. The store thread performs the session's store work in
-//! order. The event thread wakes the clients.
-//!
-//! Lock order: store, machine, panel, state. No thread calls a client or an input while it holds
-//! one of them.
-
 mod recorder;
 mod saver;
 mod words;
@@ -33,11 +24,10 @@ use crate::speech::{Speech, SpeechState};
 use crate::store::Store;
 use crate::transcript::TranscriptView;
 use crate::visibility::Visibility;
-use crate::{CoreError, ErrorCode, PanelEvent, PanelState, Preferences, lock};
+use crate::{CoreError, ErrorCode, PanelEvent, PanelState, Preferences, Wake, lock};
 use recorder::{Recorder, Work};
 
-/// How long a core that was told to quit waits for the disk when it is dropped.
-const LAST_WAIT: Duration = Duration::from_secs(1);
+const DROP_WAIT_AFTER_QUIT: Duration = Duration::from_secs(1);
 
 /// What the core needs from the system it runs on. Every call returns at once.
 pub trait Platform: Send + Sync {
@@ -60,7 +50,6 @@ pub trait Platform: Send + Sync {
     }
 }
 
-/// For an app that cannot record. Every Start is blocked.
 pub(crate) struct NoCapture(pub(crate) Instant);
 
 impl Platform for NoCapture {
@@ -141,8 +130,7 @@ pub struct KeptAudio {
     pub bytes: u64,
 }
 
-/// One entry per recording, whose files share the part of their name before the source.
-fn kept_audio(files: &[AudioFile]) -> Vec<KeptAudio> {
+fn kept_audio_per_recording(files: &[AudioFile]) -> Vec<KeptAudio> {
     let mut recordings = BTreeMap::<String, KeptAudio>::new();
     for file in files {
         let session = file.name.split('-').next().unwrap_or_default();
@@ -163,7 +151,6 @@ pub(crate) struct Panel {
     pub(crate) placement: Placement,
 }
 
-/// Shared by the core, its threads and the reports of its inputs.
 pub(crate) struct Shared {
     platform: Arc<dyn Platform>,
     speech: Option<Arc<dyn Speech>>,
@@ -171,29 +158,22 @@ pub(crate) struct Shared {
     pub(crate) panel: Mutex<Panel>,
     state: Mutex<Arc<State>>,
     work: Sender<Work>,
-    /// Wakes the clients.
-    wake: Box<dyn Fn() + Send + Sync>,
-    /// No commit of this session or an older one may begin.
+    wake: Wake,
     commits_ended: AtomicU64,
-    /// The bits of the microphone level, or of `NO_LEVEL`.
-    level: AtomicU32,
+    level_bits: AtomicU32,
 }
 
 const NO_LEVEL: f32 = -1.0;
 
-/// The coordinator with the gates that it closes in the same step.
 struct Machine {
     coordinator: Coordinator,
     gates: RingGates,
-    /// Quit was asked for.
     quits: bool,
-    /// The coordinator is not used any more.
     broken: bool,
 }
 
 struct RingGates {
     gates: BTreeMap<(Generation, Source), Gate>,
-    /// When the newest recording began. Its session clock counts from here.
     began: (Generation, u64),
     platform: Arc<dyn Platform>,
 }
@@ -208,7 +188,6 @@ impl Gates for RingGates {
         }
     }
 
-    /// Frames count what the ring accepted, so the offset is also the position in the kept audio.
     fn close(&mut self, generation: Generation, source: Source) -> u64 {
         let gate = self.gates.remove(&(generation, source));
         gate.map_or(0, |gate| gate.close().accepted)
@@ -216,8 +195,6 @@ impl Gates for RingGates {
 }
 
 impl Shared {
-    /// Applies one event. Never waits for the disk, a device or a client. When it returns, the
-    /// state shows the result and every gate that had to close is closed.
     pub(crate) fn apply(&self, event: Event) {
         let mut machine = lock(&self.machine);
         machine.quits |= event == Event::Quit;
@@ -232,7 +209,6 @@ impl Shared {
         } = &mut *machine;
         let effects = coordinator.apply(event, self.platform.wall(), gates);
         let (mut meeting, mut panel, mut may_exit) = (None, None, false);
-        // Queued under the lock, so that their order matches the order of the states.
         for effect in effects {
             match effect {
                 Effect::Panel(event) => {
@@ -249,7 +225,6 @@ impl Shared {
                     self.commits_ended
                         .fetch_max(generation.0, Ordering::Release);
                 }
-                // The receiver is gone only while the core is dropped.
                 effect => drop(self.work.send(Work::Effect(effect))),
             }
         }
@@ -269,8 +244,6 @@ impl Shared {
         }
     }
 
-    /// One of the threads broke. Says so, because nothing else would.
-    /// The panel stays as it is, so that the user can read it.
     fn broke(&self, may_be_open: bool) {
         let mut machine = lock(&self.machine);
         machine.broken = true;
@@ -320,24 +293,22 @@ impl Shared {
         change(changed);
         changed.revision += 1;
         drop(state);
-        (self.wake)();
+        self.wake.queue();
     }
 
     pub(crate) fn level(&self) -> Option<f32> {
-        let level = f32::from_bits(self.level.load(Ordering::Relaxed));
+        let level = f32::from_bits(self.level_bits.load(Ordering::Relaxed));
         (level >= 0.0).then_some(level)
     }
 
     fn set_level(&self, level: f32) {
-        self.level.store(level.to_bits(), Ordering::Relaxed);
+        self.level_bits.store(level.to_bits(), Ordering::Relaxed);
     }
 
-    /// A meeting is offered to the user, or not any more.
     pub(crate) fn offered(&self, offered: bool) {
         let _ = self.work.send(Work::Offered(offered));
     }
 
-    /// Queued behind the work of the meeting. Never waits.
     pub(crate) fn keep_translations(&self, whole: Vec<WholeTranslation>) {
         let _ = self.work.send(Work::Translations(whole));
     }
@@ -346,7 +317,6 @@ impl Shared {
         self.change(|state| state.library_revision += 1);
     }
 
-    /// Checks timers and due audio again, because the clocks may have moved.
     pub(crate) fn woke(&self) {
         let _ = self.work.send(Work::Woke);
     }
@@ -357,7 +327,6 @@ impl State {
         matches!(self.meeting.phase, Phase::Recording | Phase::Stopping)
     }
 
-    /// A session event can wait for the state while a newer panel event is already in it.
     fn show_panel(&mut self, panel: PanelState) {
         if panel.revision > self.panel.revision {
             self.panel = panel;
@@ -369,16 +338,14 @@ pub(crate) struct Runtime {
     shared: Arc<Shared>,
     recorder: Option<JoinHandle<()>>,
     saver: Option<JoinHandle<()>>,
-    /// Disconnects when the store thread ends. In a mutex only to be `Sync`.
     saver_ends: Mutex<Receiver<()>>,
 }
 
 impl Runtime {
-    /// `wake` is called after every change of the state, with a lock held. It must only queue.
     pub(crate) fn start(
         platform: Arc<dyn Platform>,
         store: &Arc<Mutex<Store>>,
-        wake: Box<dyn Fn() + Send + Sync>,
+        wake: Wake,
     ) -> Result<Self, CoreError> {
         let (preferences, recovery) = {
             let mut store = lock(store);
@@ -407,7 +374,7 @@ impl Runtime {
             },
             panel: panel.visibility.state(),
             recovered: recovered.collect(),
-            kept_audio: kept_audio(&recovery.unlisted),
+            kept_audio: kept_audio_per_recording(&recovery.unlisted),
             undeleted_audio: 0,
             media_problems: recovery.media_problems.len(),
             broken: false,
@@ -432,7 +399,7 @@ impl Runtime {
             work,
             wake,
             commits_ended: AtomicU64::new(0),
-            level: AtomicU32::new(NO_LEVEL.to_bits()),
+            level_bits: AtomicU32::new(NO_LEVEL.to_bits()),
         });
         let (jobs, queue) = mpsc::channel();
         let (running, saver_ends) = mpsc::channel::<()>();
@@ -472,16 +439,13 @@ impl Runtime {
 }
 
 impl Drop for Runtime {
-    /// Closes every input, performs the queued store work and ends the threads. It does not wait
-    /// long for a disk that hangs, also without a Quit before. The store thread then keeps the store
-    /// until its call returns or the process ends, and the next launch recovers.
     fn drop(&mut self) {
         let _ = self.shared.work.send(Work::End);
         if let Some(recorder) = self.recorder.take() {
             let _ = recorder.join();
         }
         let wait = if self.shared.state().may_exit {
-            LAST_WAIT
+            DROP_WAIT_AFTER_QUIT
         } else {
             DRAIN_DEADLINE
         };

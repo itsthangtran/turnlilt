@@ -1,5 +1,3 @@
-//! From the live captions to the note, through Stop, and what the windows of the library ask.
-
 use super::words::{Engine, listening};
 use super::*;
 use crate::ErrorCode;
@@ -9,10 +7,8 @@ use crate::notes::{NoteId, NoteSummary, Sentence, SessionState};
 
 const SYSTEM: Source = Source::SystemAudio;
 
-/// The captions of a client, and a translator that answers when the test says so.
 struct Screen {
     captions: Captions,
-    /// What the translator works on.
     asked: Option<TranslationRequest>,
 }
 
@@ -31,7 +27,6 @@ impl Screen {
         self.read(core, state.meeting.generation, transcript);
     }
 
-    /// Takes the stored words, as a client does once after Stop.
     fn reread(&mut self, core: &Core, generation: u64) {
         let note = saved(core);
         let note = core.note(&note).unwrap();
@@ -53,7 +48,6 @@ impl Screen {
         self.asked = self.captions.next_request().or(self.asked.take());
     }
 
-    /// Answers with the words themselves, marked. Returns them.
     #[track_caller]
     fn answer(&mut self, core: &Core) -> String {
         let request = self.asked.take().expect("a sentence waits");
@@ -72,7 +66,6 @@ fn saved(core: &Core) -> NoteId {
     state.meeting.outcome.as_ref().unwrap().saved.note
 }
 
-/// Every sentence of a note. A star says that it has the Vietnamese for exactly its words.
 fn sentences(core: &Core, note: &NoteId) -> Vec<String> {
     let note = core.note(note).unwrap();
     let show = |it: &Sentence| {
@@ -86,14 +79,12 @@ fn sentences(core: &Core, note: &NoteId) -> Vec<String> {
     note.sentences.iter().flatten().map(show).collect()
 }
 
-/// Records a call in which one segment is still open, with one sentence translated on the screen.
 fn first_sentence(rig: &Rig, engine: &Engine, screen: &mut Screen, generation: u64) {
     let text = "We ship it on Friday. The budget";
     let sentence = begin_with(rig, engine, screen, generation, text);
     assert_eq!(sentence, "We ship it on Friday.");
 }
 
-/// Records a call whose open segment has this text, and translates its first sentence. Returns it.
 fn begin_with(
     rig: &Rig,
     engine: &Engine,
@@ -132,12 +123,10 @@ fn what_was_whole_on_the_screen_is_in_the_note_after_stop_and_the_rest_follows()
     first_sentence(&rig, &engine, &mut screen, 1);
     let text = "We ship it on Friday. The budget is too high.";
     stop_with(&rig, &engine, 1, text);
-    // Nothing else is needed for the first one, so Quit would not lose it either.
     let note = saved(&rig.core);
     let expected = ["*We ship it on Friday.", "The budget is too high."];
     rig.wait("kept", || sentences(&rig.core, &note) == expected);
 
-    // The other one was not translated yet. Its answer comes while the next meeting records.
     screen.reread(&rig.core, 1);
     assert!(screen.captions.waits());
     let mut next = Screen::new();
@@ -179,7 +168,6 @@ fn a_sentence_that_the_last_words_correct_gets_the_right_vietnamese() {
     rig.wait("kept", || sentences(&rig.core, &note) == expected);
 }
 
-/// The final text turns the meaning of the translated sentence around and leaves these two.
 fn withdraw(live: &str, last: &str, [first, second]: [&str; 2]) {
     let profile = TempDir::new().unwrap();
     let (rig, engine) = listening(&profile);
@@ -188,8 +176,6 @@ fn withdraw(live: &str, last: &str, [first, second]: [&str; 2]) {
     stop_with(&rig, &engine, 1, last);
     let note = saved(&rig.core);
     screen.reread(&rig.core, 1);
-    // The newest comes first. The store takes them in order, so once it has this one, it has also
-    // decided about the withdrawn one, for which no other has come yet.
     assert_eq!(screen.answer(&rig.core), second);
     let has_second = |all: &[String]| all.last() == Some(&format!("*{second}"));
     rig.wait("kept", || has_second(&sentences(&rig.core, &note)));
@@ -231,7 +217,7 @@ fn a_joined_sentence_is_one_in_the_note() {
         engine.open(1, SYSTEM, number, u64::from(number - 1) * RATE);
         let end = u64::from(number) * RATE;
         engine.text(1, (SYSTEM, number, 1), end, text, true);
-        let state = rig.after(MS, "shown", |s| {
+        let state = rig.after(SECOND, "shown", |s| {
             let segments = s.transcript.iter().flat_map(|it| &it.segments);
             segments.filter(|it| it.is_final).count() == number as usize
         });
@@ -256,13 +242,11 @@ fn a_translation_that_cannot_be_stored_never_touches_the_meeting() {
     lock(&rig.core.store).refuse("INSERT ON translations");
     let mut screen = Screen::new();
     first_sentence(&rig, &engine, &mut screen, 1);
-    // `stop_with` checks that the meeting is saved.
     let text = "We ship it on Friday. The budget is too high.";
     stop_with(&rig, &engine, 1, text);
     let note = saved(&rig.core);
     let expected = ["We ship it on Friday.", "The budget is too high."];
     assert_eq!(sentences(&rig.core, &note), expected);
-    // The disk works again, and the next one brings the first one along.
     lock(&rig.core.store).allow();
     screen.reread(&rig.core, 1);
     screen.answer(&rig.core);
@@ -288,7 +272,6 @@ fn the_list_follows_and_a_deleted_note_stays_gone() {
     let refused = rig.core.delete_note(&note.id).unwrap_err();
     assert_eq!(refused.code(), ErrorCode::NoteInUse);
     assert_eq!(revision(), started, "nothing changed");
-    // Filing and naming do not wait for the end.
     let folder = rig.core.create_folder("Payments").unwrap();
     rig.core.move_note(&note.id, Some(folder)).unwrap();
     rig.core.rename_note(&note.id, "Rollout").unwrap();
@@ -346,7 +329,6 @@ fn a_search_finds_titles_and_both_languages_without_accents() {
     let marked = found[0].title_matches.iter().map(|it| &title[it.clone()]);
     assert_eq!(marked.collect::<Vec<_>>(), ["Đường", "đợt"]);
 
-    // A line is the same sentence that the note shows, with the words marked in both languages.
     let found = search("fríday", 5);
     assert_eq!(found.len(), 1);
     let note = rig.core.note(&first).unwrap();
@@ -363,7 +345,6 @@ fn a_search_finds_titles_and_both_languages_without_accents() {
     let cut = search("friday", 1).remove(0);
     assert_eq!((cut.lines.len(), cut.has_more), (1, true));
 
-    // Together in one sentence, not only in one meeting.
     assert_eq!(search("vi budget high", 5)[0].lines.len(), 1);
     assert_eq!(search("budget friday", 5), []);
     assert_eq!(search(" ?", 5), []);

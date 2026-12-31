@@ -1,13 +1,13 @@
-//! The store thread: performs the store work of the sessions, one job at a time and in order.
-
 use std::mem;
 use std::sync::atomic::Ordering;
+#[cfg(test)]
+use std::sync::mpsc::Sender;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::recorder::Work;
-use super::{Shared, kept_audio};
+use super::{Shared, kept_audio_per_recording};
 use crate::captions::WholeTranslation;
 use crate::media::AudioFile;
 use crate::session::{
@@ -47,21 +47,19 @@ pub(super) enum Job {
         generation: Generation,
         session: SessionId,
         cutoff: Cutoff,
-        /// The frame and time from which it gave nothing.
         gap: (u64, i64),
     },
-    /// Makes the user's Stop durable before the rest is committed.
     Stop {
         session: SessionId,
         end: End,
     },
     Finalize(Finalize),
-    /// Stored once nothing else is left to do.
     Translations(Vec<WholeTranslation>),
     Expire,
+    #[cfg(test)]
+    Settled(Sender<bool>, bool),
 }
 
-/// How the capture ended.
 pub(super) struct End {
     pub(super) cutoffs: Vec<Cutoff>,
     pub(super) at: SystemTime,
@@ -97,25 +95,18 @@ pub(super) struct Finalize {
     pub(super) session: SessionId,
     pub(super) complete: bool,
     pub(super) end: End,
-    /// Gaps after the last committed frames.
     pub(super) tails: Vec<Part>,
-    /// The last words, up to the committed frames.
     pub(super) words: Vec<TranscriptPart>,
 }
 
-/// What one source accepted since its last commit.
 pub(super) struct Part {
     pub(super) source: session::Source,
-    /// Frames accepted so far, with this part.
     pub(super) frame: u64,
-    /// When the last of them ended, on the session clock.
     pub(super) end_ns: i64,
     pub(super) overflows: Vec<Overflow>,
-    /// Empty when the session keeps no audio.
     pub(super) samples: Vec<f32>,
 }
 
-/// What the session thread must know. It tells the coordinator.
 pub(super) enum Done {
     Prepared {
         operation: OperationId,
@@ -137,25 +128,18 @@ pub(super) enum Done {
     },
 }
 
-/// What the store thread knows about the running session.
 #[derive(Default)]
 struct Saved {
-    /// The end of the last committed audio, in case the last write fails.
-    ns: Option<i64>,
+    committed_end_ns: Option<i64>,
     keeps_audio: bool,
     has_words: bool,
-    /// Some words did not reach the store. Later ones must not follow them, because the store would
-    /// then believe that it has everything up to there.
     lacks_words: bool,
 }
 
-/// Vietnamese that is not stored yet.
 #[derive(Default)]
 struct Late {
-    /// The sessions of this run that began, oldest first.
     sessions: Vec<(Generation, store::SessionId)>,
     waiting: Vec<Waiting>,
-    /// Something came that can be stored, or the words that it waits for.
     is_due: bool,
 }
 
@@ -163,7 +147,6 @@ impl Late {
     fn add(&mut self, whole: Vec<WholeTranslation>) {
         for whole in whole {
             let mut newest_first = self.sessions.iter().rev();
-            // Without a session its meeting could not even begin in the store.
             if let Some((_, session)) = newest_first.find(|it| it.0 == whole.generation) {
                 self.waiting.push((session.clone(), whole));
                 self.is_due = true;
@@ -171,7 +154,6 @@ impl Late {
         }
     }
 
-    /// A failure changes nothing for the meeting. The next words or translations try again.
     fn store(&mut self, shared: &Shared, store: &Mutex<Store>) {
         if mem::take(&mut self.is_due)
             && !self.waiting.is_empty()
@@ -182,12 +164,11 @@ impl Late {
     }
 }
 
-/// `kept` are the files behind [`super::State::kept_audio`].
 pub(super) fn run(
     shared: &Arc<Shared>,
     store: &Mutex<Store>,
     jobs: &Receiver<Job>,
-    mut kept: Vec<AudioFile>,
+    mut unlisted: Vec<AudioFile>,
 ) {
     let mut saved = Saved::default();
     let mut late = Late::default();
@@ -202,8 +183,7 @@ pub(super) fn run(
         let Some(job) = job else {
             return late.store(shared, store);
         };
-        // Until the answer is sent, so that whoever sees the result here can rely on the answer.
-        let mut store = lock(store);
+        let mut locked_until_answered = lock(store);
         let is_listed = matches!(
             job,
             Job::Prepare { .. }
@@ -220,7 +200,7 @@ pub(super) fn run(
                 setup,
                 at,
             } => {
-                let result = prepare(&mut store, note, switched, &setup, at);
+                let result = prepare(&mut locked_until_answered, note, switched, &setup, at);
                 let kept = |&(_, keep_audio): &_| keep_audio != KeepAudio::Off;
                 saved = Saved {
                     keeps_audio: result.as_ref().is_ok_and(kept),
@@ -229,8 +209,7 @@ pub(super) fn run(
                 Some(Done::Prepared { operation, result })
             }
             Job::Discard { session } => {
-                // An attempt that stays is removed at the next launch.
-                let _ = store.delete_attempt(&session.into());
+                let _ = locked_until_answered.delete_attempt(&session.into());
                 None
             }
             Job::Begin {
@@ -244,7 +223,8 @@ pub(super) fn run(
                     .map(|(source, rate)| (source.into(), rate))
                     .collect();
                 let session = session.into();
-                let begun = store.begin_recording(&session, &opened, true, millis(at));
+                let begun =
+                    locked_until_answered.begin_recording(&session, &opened, true, millis(at));
                 late.sessions.push((generation, session));
                 failure(generation, begun)
             }
@@ -254,18 +234,19 @@ pub(super) fn run(
                 parts,
                 words,
             } => {
-                // Read after any wait for the store, so that nothing begins after the end.
                 if generation.0 <= shared.commits_ended.load(Ordering::Acquire) {
                     saved.lacks_words |= !words.is_empty();
                     None
                 } else {
-                    let committed = commit(&mut store, session, &parts);
+                    let committed = commit(&mut locked_until_answered, session, &parts);
                     if committed.is_ok() {
                         let ended = parts.iter().filter(|part| part.frame > 0);
-                        saved.ns = saved.ns.max(ended.map(|part| part.end_ns).max());
+                        saved.committed_end_ns = saved
+                            .committed_end_ns
+                            .max(ended.map(|part| part.end_ns).max());
                     }
-                    let written =
-                        committed.and_then(|()| commit_words(&mut store, session, &words));
+                    let written = committed
+                        .and_then(|()| commit_words(&mut locked_until_answered, session, &words));
                     if written.is_ok() {
                         let has_words = words.iter().any(TranscriptPart::has_words);
                         saved.has_words |= has_words;
@@ -278,8 +259,7 @@ pub(super) fn run(
                 }
             }
             Job::Stop { session, end } => {
-                // Best effort. Finalize stores it too.
-                let _ = store.stop(&session.into(), &end.stored(&end.cutoffs()));
+                let _ = locked_until_answered.stop(&session.into(), &end.stored(&end.cutoffs()));
                 None
             }
             Job::EndInput {
@@ -289,12 +269,18 @@ pub(super) fn run(
                 gap,
             } => {
                 let source = cutoff.source.into();
-                let ended = store.end_input(&session.into(), source, cutoff.frames, gap);
+                let ended =
+                    locked_until_answered.end_input(&session.into(), source, cutoff.frames, gap);
                 failure(generation, ended)
             }
             Job::Finalize(finalize) => {
                 late.is_due = true;
-                Some(finish(&mut store, &finalize, &saved))
+                Some(finish(&mut locked_until_answered, &finalize, &saved))
+            }
+            #[cfg(test)]
+            Job::Settled(answer, quiet) => {
+                let _ = answer.send(quiet);
+                None
             }
             Job::Translations(whole) => {
                 late.add(whole);
@@ -302,14 +288,13 @@ pub(super) fn run(
             }
             Job::Expire => {
                 let now = millis(shared.platform.wall());
-                // When even the list cannot be read, what is known stays.
-                if let Ok(expiry) = store.expire_media(now) {
-                    let shown = kept.len();
-                    kept.retain(|file| store.has_audio(&file.name));
+                if let Ok(expiry) = locked_until_answered.expire_media(now) {
+                    let shown = unlisted.len();
+                    unlisted.retain(|file| locked_until_answered.has_audio(&file.name));
                     let failed = expiry.failed.len();
-                    if kept.len() != shown || failed != shared.state().undeleted_audio {
+                    if unlisted.len() != shown || failed != shared.state().undeleted_audio {
                         shared.change(|state| {
-                            state.kept_audio = kept_audio(&kept);
+                            state.kept_audio = kept_audio_per_recording(&unlisted);
                             state.undeleted_audio = failed;
                         });
                     }
@@ -392,13 +377,9 @@ fn commit_words(
     store.commit_transcript(&session.into(), words)
 }
 
-/// The store decides the outcome from its own offsets. If it cannot, the next launch finishes the
-/// session from what is committed.
 fn finish(store: &mut Store, job: &Finalize, saved: &Saved) -> Done {
-    // The last thing before the end. A gap that cannot be stored must not disappear behind a complete save.
     let tails = job.tails.is_empty() || commit(store, job.session, &job.tails).is_ok();
     let mut has_words = saved.has_words;
-    // The store sees from its own offsets whether they are complete.
     if !saved.lacks_words && commit_words(store, job.session, &job.words).is_ok() {
         has_words |= job.words.iter().any(TranscriptPart::has_words);
     }
@@ -406,7 +387,6 @@ fn finish(store: &mut Store, job: &Finalize, saved: &Saved) -> Done {
     let end = job.end.stored(&cutoffs);
     let finished = store.finalize(&job.session.into(), &end, !(job.complete && tails));
     let (result, ns, audio, missing) = match finished {
-        // Audio files that could not be cut back are tried again at the next launch.
         Ok((finished, _)) => {
             let result = match finished.outcome {
                 store::Outcome::Saved => SaveResult::Complete,
@@ -417,8 +397,7 @@ fn finish(store: &mut Store, job: &Finalize, saved: &Saved) -> Done {
             };
             (result, finished.saved_ns, finished.audio, finished.missing)
         }
-        Err(_) => match saved.ns {
-            // Without kept audio, the words are all there is.
+        Err(_) => match saved.committed_end_ns {
             Some(ns) if has_words || saved.keeps_audio => {
                 let audio = store.kept_audio(&job.session.into());
                 (SaveResult::Partial, ns, audio, Vec::new())
