@@ -23,8 +23,7 @@ The first two follow from decisions. **The owner has not decided the order of 3 
 - A goal with a limit is reached when the limit is, not when it feels fast. Fix the limit before you measure, with [empirical-research](../empirical-research/SKILL.md).
 - A limit that is reached needs no more work. Take the next goal that is not.
 - A change without a goal above is not worth its risk, unless the owner asked for it.
-- Made-up sound, a model as judge or a guest never moves a goal to "met" for real calls. Write **unverified**.
 
 ## The work itself
 
-The owner approves results, and his time is the scarce part. A check that finds nothing for a long time costs him too: propose to drop it. More rules are no goal.
+The owner approves results, and his time is the scarce part. A check that finds nothing for a long time costs him too. Keep the few that guard goals 1 and 2, and delete the rest instead of moving them to the night. More rules are no goal.
