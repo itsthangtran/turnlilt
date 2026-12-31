@@ -92,36 +92,49 @@ pub fn bare(word: &str) -> &str {
 }
 
 /// Whether a finished line has all the words of a piece of the final text. The segment can end inside
-/// of a sentence that was already whole, so the `last` piece can have fewer.
+/// of a sentence that was already whole, so the `last` piece can have fewer. One or two words are no
+/// sign of that, because many sentences begin with them.
 pub fn is_same(line: &[String], piece: &[String], is_last: bool) -> bool {
-    line == piece || is_last && !piece.is_empty() && line.starts_with(piece)
+    line == piece || is_last && piece.len() >= FEWEST_WORDS && line.starts_with(piece)
 }
 
-/// Where the words of a line are in the final text of its segment, wherever its sentences end now.
+/// Where a line is in the final text of its segment: one or more whole sentences with its words.
 /// `before` is how many words came before the line, for words that were said twice. `None` when the
-/// final text has other words.
+/// final text has other words, or has them inside of a longer sentence, which can mean the opposite.
 pub fn find(text: &str, line: &str, before: usize) -> Option<Range<usize>> {
     let line = words(line);
     if line.is_empty() {
         return None;
     }
-    let (starts, words): (Vec<_>, Vec<_>) = places(text).unzip();
-    let runs = words.windows(line.len()).enumerate();
-    let same = runs.filter(|(_, run)| *run == line).map(|(first, _)| first);
-    let (first, end) = match same.min_by_key(|first| first.abs_diff(before)) {
-        Some(first) => (first, first + line.len()),
-        None => {
-            let last = split(text).pop()?;
-            let last = text.trim_end().len() - last.len();
-            let first = starts.partition_point(|start| *start < last);
-            is_same(&line, &words[first..], true).then_some((first, words.len()))?
+    let mut from = 0;
+    let mut spoken = Vec::new();
+    // The bytes of each sentence, and how many words come before its end.
+    let mut ends = Vec::new();
+    for piece in split(text) {
+        // Both are parts of the same text.
+        let start = from + text[from..].find(piece)?;
+        from = start + piece.len();
+        spoken.extend(words(piece));
+        ends.push((start..from, spoken.len()));
+    }
+    let mut best = None;
+    let mut first = 0_usize;
+    for (index, (range, _)) in ends.iter().enumerate() {
+        let distance = first.abs_diff(before);
+        let last = ends[index..]
+            .iter()
+            .find(|(_, end)| *end >= first + line.len());
+        let same = last.filter(|(_, end)| spoken[first..*end] == line);
+        let is_last = index + 1 == ends.len();
+        let is_cut = is_last && distance <= DRIFT && is_same(&line, &spoken[first..], true);
+        if let Some((last, _)) = same.or(is_cut.then_some(&ends[index]))
+            && best.as_ref().is_none_or(|(least, _)| distance < *least)
+        {
+            best = Some((distance, range.start..last.end));
         }
-    };
-    // With the signs up to the next word.
-    let start = if first == 0 { 0 } else { starts[first] };
-    let start = start + text[start..].len() - text[start..].trim_start().len();
-    let end = starts.get(end).copied().unwrap_or(text.len());
-    Some(start..text[..end].trim_end().len())
+        first = ends[index].1;
+    }
+    best.map(|(_, range)| range)
 }
 
 /// What comes after these words. The engine can have added or removed a few of them since, so the
@@ -217,26 +230,51 @@ mod tests {
 
     #[test]
     fn a_line_is_found_in_the_final_text_by_its_words() {
-        // Signs, case and the ends of the sentences can differ, and words can be said twice.
-        let text = "We shipped it, now QA starts. Say it now. Say it now – please.";
+        // Signs and case can differ, and words can be said twice.
+        let text =
+            "We shipped it now. QA starts right after. Please say it now. Please say it now – ok.";
         for (line, before, start, found) in [
-            ("Now, QA starts!", 3, 15, "now QA starts."),
-            ("QA starts, say it.", 4, 19, "QA starts. Say it"),
-            ("say it now", 6, 30, "Say it now."),
-            ("say it now", 9, 42, "Say it now –"),
+            ("We shipped, it now!", 0, 0, "We shipped it now."),
+            (
+                "we shipped it now, QA starts right after",
+                0,
+                0,
+                "We shipped it now. QA starts right after.",
+            ),
+            ("Please say it now.", 8, 42, "Please say it now."),
+            ("Please say it now OK", 12, 61, "Please say it now – ok."),
         ] {
             let range = find(text, line, before).unwrap();
             assert_eq!((range.start, &text[range]), (start, found));
         }
+        let twice = "Please say it now. Please say it now.";
+        assert_eq!(find(twice, "please say it now", 0), Some(0..18));
+        assert_eq!(find(twice, "please say it now", 4), Some(19..37));
+        // A short sentence that is whole needs no more words.
+        let short = "I agree with all of it. Yes, okay.";
+        assert_eq!(find(short, "Yes okay.", 6), Some(24..short.len()));
+        // Inside of a longer sentence they can mean the opposite.
+        let text = "I don't think that is right for us. We agree on it.";
+        for line in [
+            "That is right for us.",
+            "I don't think",
+            "right for us. We agree on it.",
+        ] {
+            assert_eq!(find(text, line, 3), None, "{line}");
+        }
         // The segment ended inside of the last one.
         let cut = "They all agreed on it. We wait for the new";
-        assert_eq!(
-            find(cut, "We wait for the new build.", 5),
-            Some(23..cut.len())
-        );
+        let whole = "We wait for the new build.";
+        assert_eq!(find(cut, whole, 5), Some(23..cut.len()));
+        assert_eq!(find(cut, whole, 9), None, "too far away");
         for other in ["We wait for a new build.", "They agreed on it.", "–", ""] {
-            assert_eq!(find(cut, other, 0), None, "{other}");
+            assert_eq!(find(cut, other, 5), None, "{other}");
         }
+        assert_eq!(
+            find("They all agreed on it. We", whole, 5),
+            None,
+            "one word"
+        );
     }
 
     #[test]

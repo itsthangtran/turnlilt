@@ -357,7 +357,10 @@ impl Core {
         let mut found = Vec::new();
         for title in titles {
             let sessions = lock(&self.store).spoken(&title.note)?;
-            found.extend(query.look_in(title, &sessions, most_lines));
+            // Without a session it was deleted since the titles were read.
+            if !sessions.is_empty() {
+                found.extend(query.look_in(title, &sessions, most_lines));
+            }
         }
         Ok(found)
     }

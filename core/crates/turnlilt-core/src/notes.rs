@@ -117,7 +117,8 @@ pub struct Sentence {
     /// Its parts read as one sentence, so this can differ from the segments in a sign or a capital
     /// letter.
     pub english: UserText,
-    /// `None` when it was not translated, or not yet. Never for other words than these.
+    /// `None` when it was not translated, or not yet. For these words. If the segment ended inside of
+    /// a sentence that was already whole on the screen, it is for all of that one and says more.
     pub vietnamese: Option<UserText>,
 }
 

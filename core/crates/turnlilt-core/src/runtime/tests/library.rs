@@ -88,10 +88,22 @@ fn sentences(core: &Core, note: &NoteId) -> Vec<String> {
 
 /// Records a call in which one segment is still open, with one sentence translated on the screen.
 fn first_sentence(rig: &Rig, engine: &Engine, screen: &mut Screen, generation: u64) {
+    let text = "We ship it on Friday. The budget";
+    let sentence = begin_with(rig, engine, screen, generation, text);
+    assert_eq!(sentence, "We ship it on Friday.");
+}
+
+/// Records a call whose open segment has this text, and translates its first sentence. Returns it.
+fn begin_with(
+    rig: &Rig,
+    engine: &Engine,
+    screen: &mut Screen,
+    generation: u64,
+    text: &str,
+) -> String {
     rig.record(Inputs::Both);
     rig.play(&BOTH, 4 * SECOND);
     engine.open(generation, SYSTEM, 1, 0);
-    let text = "We ship it on Friday. The budget";
     engine.text(generation, (SYSTEM, 1, 1), RATE, text, false);
     let state = rig.after(MS, "shown", |s| {
         s.transcript
@@ -99,7 +111,7 @@ fn first_sentence(rig: &Rig, engine: &Engine, screen: &mut Screen, generation: u
             .is_some_and(|it| !it.segments.is_empty())
     });
     screen.follow(&rig.core, &state);
-    assert_eq!(screen.answer(&rig.core), "We ship it on Friday.");
+    screen.answer(&rig.core)
 }
 
 fn stop_with(rig: &Rig, engine: &Engine, generation: u64, text: &str) {
@@ -165,6 +177,46 @@ fn a_sentence_that_the_last_words_correct_gets_the_right_vietnamese() {
     screen.answer(&rig.core);
     let expected = ["*We ship it on Monday.", "*The budget is fine now."];
     rig.wait("kept", || sentences(&rig.core, &note) == expected);
+}
+
+/// The final text turns the meaning of the translated sentence around and leaves these two.
+fn withdraw(live: &str, last: &str, [first, second]: [&str; 2]) {
+    let profile = TempDir::new().unwrap();
+    let (rig, engine) = listening(&profile);
+    let mut screen = Screen::new();
+    begin_with(&rig, &engine, &mut screen, 1, live);
+    stop_with(&rig, &engine, 1, last);
+    let note = saved(&rig.core);
+    screen.reread(&rig.core, 1);
+    // The newest comes first. The store takes them in order, so once it has this one, it has also
+    // decided about the withdrawn one, for which no other has come yet.
+    assert_eq!(screen.answer(&rig.core), second);
+    let has_second = |all: &[String]| all.last() == Some(&format!("*{second}"));
+    rig.wait("kept", || has_second(&sentences(&rig.core, &note)));
+    let expected = [first.to_owned(), format!("*{second}")];
+    assert_eq!(sentences(&rig.core, &note), expected);
+    assert_eq!(screen.answer(&rig.core), first);
+    assert!(!screen.captions.waits());
+    let expected = [format!("*{first}"), format!("*{second}")];
+    rig.wait("corrected", || sentences(&rig.core, &note) == expected);
+}
+
+#[test]
+fn one_equal_word_at_the_end_does_not_keep_a_withdrawn_statement() {
+    withdraw(
+        "I think it is done today. I",
+        "I do not think it is done today. I",
+        ["I do not think it is done today.", "I"],
+    );
+}
+
+#[test]
+fn the_same_words_inside_of_a_longer_sentence_do_not_keep_its_vietnamese() {
+    withdraw(
+        "That is right for us. We agree",
+        "I don't think that is right for us. We agree on it.",
+        ["I don't think that is right for us.", "We agree on it."],
+    );
 }
 
 #[test]
