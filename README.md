@@ -4,7 +4,7 @@ Turnlilt helps people who work in English as a second language with online meeti
 
 | Part | Today |
 | --- | --- |
-| Understand the call | **Built.** English captions of what the others say, with Vietnamese under each finished sentence. |
+| Understand the call | **Built.** Captions of what the others say: each finished sentence in large Vietnamese, with its English smaller below it. |
 | Say what you mean | **Not built.** There is no help with speaking yet. |
 | Keep hold of the meeting | **Partly built.** The Library keeps every meeting as a note in both languages, with search, folders, copy and export. There is no summary yet. |
 

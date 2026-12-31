@@ -32,7 +32,7 @@ Two limits are not met and stay recorded. All numbers come from made-up speech:
 
 | Step | Part | Work | Done when | State |
 | --- | --- | --- | --- | --- |
-| 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66)) | The list in the issue | Approved 2026-12-31 |
+| 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66)) | The list in the issue | Done 2026-12-31 ([#71](https://github.com/itsthangtran/turnlilt/pull/71)) |
 | 2 | Afterwards | [Trial of the summary model](../../docs/decisions/README.md#adr-004-try-the-bundled-model-first-for-the-summary), two hours at most | The pass marks hold, or the trial stops as written there | Not approved |
 | 3 | Afterwards | Summary and decisions in English. Point at one to see its sentences, click to open the line. | UX-05, UX-16 and UX-31 | Not approved. Needs step 2. |
 | 4 | Understand, afterwards | Two settings: the [language of the meeting and of the summary](../../docs/product-design.md#language) | UX-32 | Not approved. The second needs step 3. |
