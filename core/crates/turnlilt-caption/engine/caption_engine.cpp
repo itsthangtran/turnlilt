@@ -64,7 +64,7 @@ bool write_all(int out, const void * from, size_t length) {
 }
 
 // Also ends the process while it loads or computes. Only the app holds the other end of the pipe.
-// It looks again and again, because on macOS a poll that waits misses the end while bytes are unread.
+// It looks again and again, because on macOS a poll that already waits misses the end once bytes have come in.
 void end_with_the_app() {
     std::thread([] {
         pollfd input{STDIN_FILENO, POLLHUP, 0};
