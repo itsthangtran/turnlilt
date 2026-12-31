@@ -112,6 +112,26 @@ impl Store {
     /// The rows go first, together with a list of the files. So a crash leaves the whole note or a
     /// deleted one whose files the next launch removes.
     pub(crate) fn delete_note(&mut self, note: &NoteId) -> Result<(), CoreError> {
+        // Otherwise the words would stay in the finished journal, because the locked store keeps it.
+        self.set_journal("TRUNCATE")?;
+        let deleted = self.delete_rows(note);
+        if deleted.is_ok() {
+            // The note is gone, whatever happens now. What stays is tried again.
+            let _ = self.remove_audio();
+        }
+        // Either mode is safe.
+        let _ = self.set_journal("DELETE");
+        deleted
+    }
+
+    fn set_journal(&self, mode: &str) -> Result<(), Fault> {
+        let set = self
+            .conn
+            .pragma_update_and_check(None, "journal_mode", mode, |_| Ok(()));
+        Ok(set?)
+    }
+
+    fn delete_rows(&mut self, note: &NoteId) -> Result<(), CoreError> {
         let note = sessions::NoteId::from(*note).0;
         self.change(|tx, _| {
             let is_in_use = tx.query_row(
@@ -137,10 +157,7 @@ impl Store {
             // Everything else of a session goes with its row.
             tx.execute("DELETE FROM sessions WHERE note_id = ?1", [&note])?;
             found(tx.execute("DELETE FROM notes WHERE id = ?1", [&note])?)
-        })?;
-        // The note is gone, whatever happens now. What stays is tried again.
-        let _ = self.remove_audio();
-        Ok(())
+        })
     }
 
     /// Removes the files of deleted notes. Returns the names of those that are still there.

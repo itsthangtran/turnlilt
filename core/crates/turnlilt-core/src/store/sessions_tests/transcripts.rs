@@ -9,7 +9,12 @@ use crate::transcript::{
 const SECRET: &str = "the merger is on Friday";
 
 /// One frame per nanosecond keeps the times easy to read.
-fn segment(id: u64, source: Source, frames: std::ops::Range<u64>, text: &str) -> Segment {
+pub(super) fn segment(
+    id: u64,
+    source: Source,
+    frames: std::ops::Range<u64>,
+    text: &str,
+) -> Segment {
     Segment {
         id: SegmentId(id),
         source: source.into(),
@@ -25,7 +30,7 @@ fn segment(id: u64, source: Source, frames: std::ops::Range<u64>, text: &str) ->
     }
 }
 
-fn words(source: Source, through: u64, segments: &[Segment]) -> TranscriptPart {
+pub(super) fn words(source: Source, through: u64, segments: &[Segment]) -> TranscriptPart {
     TranscriptPart {
         source: source.into(),
         through,
@@ -50,7 +55,7 @@ fn left_out(source: Source, frames: std::ops::Range<u64>, reason: GapReason) -> 
 }
 
 /// Commits offsets, and audio when it is kept, from `from` to `to` for one source.
-fn hear(
+pub(super) fn hear(
     store: &mut Store,
     session: &SessionId,
     source: Source,
@@ -65,7 +70,7 @@ fn hear(
     store.commit_progress(session, &[progress])
 }
 
-fn transcribing(keep_audio: KeepAudio) -> (TempDir, Store, SessionId) {
+pub(super) fn transcribing(keep_audio: KeepAudio) -> (TempDir, Store, SessionId) {
     let profile = TempDir::new().unwrap();
     let mut store = Store::open(profile.path()).unwrap();
     store.set_keep_audio(keep_audio).unwrap();

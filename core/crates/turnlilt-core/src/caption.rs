@@ -1,8 +1,7 @@
 //! What the app asks of a translator for captions, and what it gets back. `turnlilt-caption`
 //! implements it.
 //!
-//! A line is a sentence of the call, or a few very short ones. Only finished lines are translated,
-//! and translations are only shown: nothing here is stored.
+//! A line is a sentence of the call, or a few very short ones. Only finished lines are translated.
 
 use crate::UserText;
 use crate::session::{Generation, Source};

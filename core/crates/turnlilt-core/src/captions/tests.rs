@@ -722,3 +722,57 @@ fn debug_output_has_no_words_of_the_call() {
     let debug = format!("{:?} {view:?}", rig.captions);
     assert!(!debug.to_lowercase().contains("zirkon"), "{debug}");
 }
+
+#[test]
+fn every_whole_translation_is_given_once_with_the_words_that_it_stands_under() {
+    const TEXT: &str = "We can start the rollout.";
+    let mut rig = Rig::new();
+    let taken = move |rig: &mut Rig| {
+        let whole = rig.captions.take_whole().into_iter();
+        let show = |it: WholeTranslation| {
+            let parts = it.parts.iter();
+            let parts =
+                parts.map(|it| format!("{}+{} {}", it.segment.0, it.before, it.english.as_str()));
+            (
+                parts.collect::<Vec<_>>().join(" | "),
+                it.vietnamese.as_str().to_owned(),
+            )
+        };
+        whole.map(show).collect::<Vec<_>>()
+    };
+    let own = |place: &str, english: &str, vietnamese: &str| {
+        vec![(format!("{place} {english}"), vietnamese.to_owned())]
+    };
+    // What is prepared or still written is not for the note.
+    let early = rig.pause(1, &format!("Good morning to everyone. But {TEXT}"));
+    let first = early.unwrap();
+    assert_eq!(taken(&mut rig), []);
+    let draft = rig.answer(&first).unwrap();
+    assert_eq!(
+        taken(&mut rig),
+        own(
+            "1+0",
+            "Good morning to everyone.",
+            "vi Good morning to everyone."
+        )
+    );
+    // The draft stands under the final words, and so does the right one after it.
+    assert_eq!(rig.answer(&draft), None);
+    assert_eq!(taken(&mut rig), []);
+    let text = format!("Good morning to everyone. {TEXT}");
+    let right = rig.say(Source::SystemAudio, 1, &text, true).unwrap();
+    assert_eq!(taken(&mut rig), own("1+4", TEXT, &format!("vi But {TEXT}")));
+    let (line, text) = (right.line, "Mình".into());
+    rig.hear(TranslationEvent::Partial { line, text });
+    assert_eq!(taken(&mut rig), []);
+    rig.answer(&right);
+    assert_eq!(taken(&mut rig), own("1+4", TEXT, &format!("vi {TEXT}")));
+    assert!(!rig.captions.waits());
+    // A new meeting does not lose what was not taken yet.
+    let last = rig.finish(2, "That is all for today.");
+    assert!(rig.captions.waits());
+    rig.answer(&last);
+    rig.captions.follow(Generation(2), None, rig.now);
+    let expected = own("2+0", "That is all for today.", "vi That is all for today.");
+    assert_eq!(taken(&mut rig), expected);
+}
