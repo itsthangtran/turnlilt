@@ -1,22 +1,15 @@
-//! Finds words in titles and sentences without regard to case and accents.
-//!
-//! There is no index. Reading 200 hours of words takes a fraction of a second, see
-//! `examples/library_speed.rs`, and so nothing can get out of step or be left after a deletion.
-
 use std::ops::Range;
 
 use crate::captions::bare;
 use crate::notes::{Cuts, Found, FoundLine, SessionId, Translated};
 use crate::transcript::Segment;
 
-/// The words of one stored session.
 pub(crate) struct Spoken {
     pub(crate) session: SessionId,
     pub(crate) segments: Vec<Segment>,
     pub(crate) translations: Vec<Translated>,
 }
 
-/// What to look for, one word at least. Without `Debug`, because it is private.
 pub(crate) struct Query(Vec<String>);
 
 impl Query {
@@ -35,7 +28,6 @@ impl Query {
         (!words.is_empty()).then_some(Self(words))
     }
 
-    /// Completes `note` with what it has. `None` when that is nothing.
     pub(crate) fn look_in(
         &self,
         mut note: Found,
@@ -46,18 +38,17 @@ impl Query {
             note.title_matches = title;
         }
         let mut folded = String::new();
-        // One bit for each word that the text has. The last bit is for all further words.
+        let bit_of = |index: usize| 1_u64 << index.min(63);
         let mut words_in = |text: &str| {
             folded.clear();
             fold(text, &mut folded);
             let words = self.0.iter().enumerate();
-            let there = words.filter(|(_, word)| find(&folded, word, 0).is_some());
-            there.fold(0_u64, |all, (index, _)| all | 1 << index.min(63))
+            let there = words.filter(|(_, word)| find_word_start(&folded, word, 0).is_some());
+            there.fold(0, |all, (index, _)| all | bit_of(index))
         };
         let every = u64::MAX >> (64 - self.0.len().min(64));
         'note: for spoken in sessions {
             let cuts = Cuts::new(&spoken.segments, &spoken.translations);
-            // Only a few segments have all the words, and only those are cut into sentences.
             let own: Vec<_> = (spoken.segments.iter())
                 .map(|segment| words_in(segment.text.as_str()))
                 .collect();
@@ -92,7 +83,6 @@ impl Query {
         has_found.then_some(note)
     }
 
-    /// Where the words are in each text. `None` when a word is in none of them.
     fn marks<const N: usize>(&self, texts: [&str; N]) -> Option<[Vec<Range<usize>>; N]> {
         let texts = texts.map(Folded::new);
         let mut marks = [const { Vec::new() }; N];
@@ -100,7 +90,7 @@ impl Query {
             let mut is_there = false;
             for (text, marks) in texts.iter().zip(&mut marks) {
                 let mut from = 0;
-                while let Some(start) = find(&text.folded, word, from) {
+                while let Some(start) = find_word_start(&text.folded, word, from) {
                     from = start + word.len();
                     marks.push(text.origin[start]..text.origin[from]);
                     is_there = true;
@@ -112,7 +102,6 @@ impl Query {
         }
         for marks in &mut marks {
             marks.sort_unstable_by_key(|mark: &Range<usize>| (mark.start, mark.end));
-            // "roll" and "rollout" mark one word once.
             marks.dedup_by(|next, last| {
                 let is_joined = next.start < last.end;
                 if is_joined {
@@ -125,10 +114,8 @@ impl Query {
     }
 }
 
-/// A text without case and accents that knows where each of its bytes came from.
 struct Folded {
     folded: String,
-    /// For each byte, and for the end.
     origin: Vec<usize>,
 }
 
@@ -145,8 +132,7 @@ impl Folded {
     }
 }
 
-/// The first place from `from` on where a word of the folded text begins with `word`.
-fn find(folded: &str, word: &str, mut from: usize) -> Option<usize> {
+fn find_word_start(folded: &str, word: &str, mut from: usize) -> Option<usize> {
     let has_letter = word.starts_with(char::is_alphanumeric);
     while let Some(at) = folded[from..].find(word) {
         let start = from + at;
@@ -158,7 +144,6 @@ fn find(folded: &str, word: &str, mut from: usize) -> Option<usize> {
     None
 }
 
-/// Adds the text without case and accents. Most of a call is ASCII, which is copied in runs.
 fn fold(text: &str, folded: &mut String) {
     let start = folded.len();
     let mut rest = text;
@@ -174,7 +159,6 @@ fn fold(text: &str, folded: &mut String) {
     folded[start..].make_ascii_lowercase();
 }
 
-/// The letter in lower case without its accents. None for an accent that is a character of its own.
 fn base(letter: char) -> Option<char> {
     if letter.is_ascii() {
         return Some(letter.to_ascii_lowercase());
@@ -204,6 +188,8 @@ fn base(letter: char) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notes::{NoteId, Source};
+    use crate::transcript::SegmentId;
 
     fn marked(query: &str, text: &str) -> Vec<String> {
         let marks = Query::new(query).unwrap().marks([text]);
@@ -213,7 +199,6 @@ mod tests {
 
     #[test]
     fn case_and_accents_do_not_matter_in_the_query_or_the_text() {
-        // Every Vietnamese letter with every tone, and with none.
         for (plain, letters) in [
             ("a", "aàảãáạăằẳẵắặâầẩẫấậ"),
             ("d", "dđ"),
@@ -229,11 +214,10 @@ mod tests {
                 assert_eq!(marked(plain, &upper), [upper]);
             }
         }
-        // The same letters as a base with accents of their own, as macOS writes them in file names.
-        let apart = "D\u{61}\u{302}\u{301}u va\u{300} đích";
-        assert_eq!(marked("dấu", apart), ["D\u{61}\u{302}\u{301}u"]);
-        assert_eq!(marked("va", apart), ["va\u{300}"]);
-        assert_eq!(marked("Dich", apart), ["đích"]);
+        let decomposed = "D\u{61}\u{302}\u{301}u va\u{300} đích";
+        assert_eq!(marked("dấu", decomposed), ["D\u{61}\u{302}\u{301}u"]);
+        assert_eq!(marked("va", decomposed), ["va\u{300}"]);
+        assert_eq!(marked("Dich", decomposed), ["đích"]);
     }
 
     #[test]
@@ -244,9 +228,44 @@ mod tests {
         assert_eq!(marked("v2", text), ["v2"]);
         assert_eq!(marked("orders-v2", text), ["orders-v2"]);
         assert_eq!(marked("“hom” can't", text), ["hôm", "can’t"]);
-        // All of them, in any order, and one that contains another is marked once.
         assert_eq!(marked("khai r rollout", text), ["khai", "rollout"]);
         assert!(marked("khai budget", text).is_empty());
         assert!(Query::new(" … , ").is_none());
+    }
+
+    #[test]
+    fn a_query_can_have_more_words_than_the_mask_has_bits() {
+        let words: Vec<_> = (100..170).map(|word| word.to_string()).collect();
+        let spoken = |text: String| Spoken {
+            session: SessionId([0; 16]),
+            segments: vec![Segment {
+                id: SegmentId(1),
+                source: Source::Microphone,
+                revision: 1,
+                start_frame: 0,
+                end_frame: 1,
+                start_ns: 0,
+                end_ns: 1,
+                text: text.into(),
+                language: None,
+                is_final: true,
+                at_pause: false,
+            }],
+            translations: Vec::new(),
+        };
+        let note = || Found {
+            note: NoteId([0; 16]),
+            title: "".into(),
+            created_at: 0,
+            folder: None,
+            title_matches: Vec::new(),
+            lines: Vec::new(),
+            has_more: false,
+        };
+        let query = Query::new(&words.join(" ")).unwrap();
+        let all = query.look_in(note(), &[spoken(words.join(" "))], 5);
+        assert_eq!(all.unwrap().lines.len(), 1);
+        let one_less = spoken(words[1..].join(" "));
+        assert_eq!(query.look_in(note(), &[one_less], 5), None);
     }
 }

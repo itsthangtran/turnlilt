@@ -1,8 +1,3 @@
-//! How long the library takes with 200 made-up meetings of 60 minutes: the list, the longest wait to
-//! open a note, and searches that find nothing, little and almost everything.
-//!
-//! `cargo run --release -p turnlilt-core --example library_speed`
-
 use std::error::Error;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
@@ -11,8 +6,8 @@ use rusqlite::{Connection, params};
 use turnlilt_core::{Core, DATABASE_FILE};
 
 const MEETINGS: i64 = 200;
-/// The sources take turns, 15 seconds each.
 const SEGMENTS: i64 = 240;
+const SEGMENT_SECONDS: i64 = 15;
 const SENTENCES: usize = 4;
 const ROUNDS: usize = 20;
 const SECOND: i64 = 1_000_000_000;
@@ -27,7 +22,6 @@ const VIETNAMESE: [&str; 24] = [
     "hàng", "tuần", "tới", "vì", "độ", "trễ", "cao", "hơn", "dự", "kiến", "rollout", "và",
 ];
 
-/// The same words in every run.
 struct Dice(u64);
 
 impl Dice {
@@ -86,16 +80,12 @@ fn fill(store: &mut Connection) -> rusqlite::Result<usize> {
                 text.push(' ');
             }
             text.pop();
-            // One word that each meeting has once, and one that only the oldest has.
             if segment == SEGMENTS {
-                text.push_str(if meeting == 1 {
-                    " Once, zebra."
-                } else {
-                    " Once."
-                });
+                let is_oldest = meeting == 1;
+                text.push_str(if is_oldest { " Once, zebra." } else { " Once." });
             }
             let source = if segment % 2 == 0 { "system" } else { "mic" };
-            let start = (segment - 1) * 15;
+            let start = (segment - 1) * SEGMENT_SECONDS;
             tx.prepare_cached(
                 "INSERT INTO segments VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, ?8, 'en')",
             )?
@@ -104,9 +94,9 @@ fn fill(store: &mut Connection) -> rusqlite::Result<usize> {
                 segment,
                 source,
                 start * 48_000,
-                (start + 15) * 48_000,
+                (start + SEGMENT_SECONDS) * 48_000,
                 start * SECOND,
-                (start + 15) * SECOND,
+                (start + SEGMENT_SECONDS) * SECOND,
                 text
             ])?;
             bytes += text.len();
@@ -131,7 +121,6 @@ fn fill(store: &mut Connection) -> rusqlite::Result<usize> {
     Ok(bytes)
 }
 
-/// Prints the first, the median and the longest time.
 fn time<T>(what: &str, mut work: impl FnMut() -> T) -> T {
     let mut times = Vec::new();
     let mut last = None;

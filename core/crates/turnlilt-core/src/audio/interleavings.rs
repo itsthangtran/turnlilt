@@ -1,11 +1,3 @@
-//! Runs the ring under loom, which tries every order of the threads' atomic operations that the
-//! memory model allows, within the bound below.
-//!
-//! It cannot show a load that sees a later store. The pair of orderings on `read_frames` and
-//! `read_records` prevents exactly that, so no test fails without it.
-//!
-//!   RUSTFLAGS="--cfg loom" cargo test --release -p turnlilt-core --lib audio::
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32 as Count, Ordering::Relaxed};
 
@@ -13,7 +5,6 @@ use loom::thread;
 
 use super::{Gate, Producer, Push, port};
 
-/// Pushes batches whose samples are their offsets, and returns the accepted and dropped frames.
 fn produce(mut producer: Producer, batches: &[u64], first: u64) -> (u64, u64) {
     let (mut offset, mut accepted, mut dropped) = (first, 0, 0);
     for &frames in batches {
@@ -28,8 +19,6 @@ fn produce(mut producer: Producer, batches: &[u64], first: u64) -> (u64, u64) {
     (accepted, dropped)
 }
 
-/// Checks each model run and returns how many runs saw frames refused, dropped before an accepted
-/// batch, and dropped at the end.
 fn explore(capacity: usize, batches: &'static [u64], open_late: bool) -> [u32; 3] {
     let seen = Arc::new([const { Count::new(0) }; 3]);
     let counts = Arc::clone(&seen);

@@ -1,5 +1,3 @@
-//! Translates between the types of the store and the public ones of the session.
-
 use super::sessions::{self, Outcome};
 use crate::session::{self, OutcomeKind};
 use crate::{CoreError, ErrorCode};
@@ -34,8 +32,7 @@ impl From<Outcome> for OutcomeKind {
     }
 }
 
-/// The store writes an ID as 32 lower-case hexadecimal digits.
-macro_rules! id {
+macro_rules! hex_id {
     ($($name:ident)+) => {$(
         impl From<session::$name> for sessions::$name {
             fn from(id: session::$name) -> Self {
@@ -55,4 +52,4 @@ macro_rules! id {
     )+};
 }
 
-id!(SessionId NoteId);
+hex_id!(SessionId NoteId);

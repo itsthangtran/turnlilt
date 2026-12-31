@@ -76,16 +76,13 @@ impl Default for CaptionStyle {
 /// quick.
 pub struct Core {
     store: Arc<Mutex<Store>>,
-    /// `None` only while the core is dropped.
     runtime: Option<Runtime>,
     events: Sender<Notice>,
     delivery: Arc<Delivery>,
     event_thread: Option<JoinHandle<()>>,
 }
 
-/// What the event thread delivers.
 enum Notice {
-    /// The state changed. At most one waits.
     Changed,
     End,
 }
@@ -97,7 +94,7 @@ struct Wake {
 
 impl Wake {
     fn queue(&self) {
-        if !self.delivery.changed.swap(true, Ordering::AcqRel) {
+        if !self.delivery.change_waits.swap(true, Ordering::AcqRel) {
             let _ = self.events.send(Notice::Changed);
         }
     }
@@ -109,9 +106,7 @@ type Observers = Vec<(u64, Arc<dyn Fn() + Send + Sync>)>;
 struct Delivery {
     observers: Mutex<Observers>,
     next_id: AtomicU64,
-    /// A [`Notice::Changed`] waits.
-    changed: AtomicBool,
-    /// Held while one event is delivered, so `cancel` can wait for an in-flight callback.
+    change_waits: AtomicBool,
     in_flight: Mutex<()>,
     thread: OnceLock<ThreadId>,
 }
@@ -346,8 +341,8 @@ impl Core {
         let mut found = Vec::new();
         for title in titles {
             let sessions = lock(&self.store).spoken(&title.note)?;
-            // Without a session it was deleted since the titles were read.
-            if !sessions.is_empty() {
+            let was_deleted_meanwhile = sessions.is_empty();
+            if !was_deleted_meanwhile {
                 found.extend(query.look_in(title, &sessions, most_lines));
             }
         }
@@ -376,10 +371,9 @@ impl Core {
         &self,
         change: impl FnOnce(&mut Store) -> Result<(Preferences, bool), CoreError>,
     ) -> Result<Preferences, CoreError> {
-        let mut store = lock(&self.store);
-        let (preferences, changed) = change(&mut store)?;
+        let mut locked_until_published = lock(&self.store);
+        let (preferences, changed) = change(&mut locked_until_published)?;
         if changed {
-            // Under the store lock, so that the states keep the order of the commits.
             let preferences = preferences.clone();
             self.shared()
                 .change(|state| state.preferences = preferences);
@@ -414,7 +408,6 @@ impl Core {
 }
 
 impl Drop for Core {
-    /// Delivers queued events, then stops the event thread before the store closes.
     fn drop(&mut self) {
         drop(self.runtime.take());
         let _ = self.events.send(Notice::End);
@@ -439,7 +432,6 @@ impl Subscription {
         let Some(delivery) = self.delivery.upgrade() else {
             return;
         };
-        // Foreign destructors may detach another subscription. Release outside the registry lock.
         let removed = {
             let mut observers = lock(&delivery.observers);
             observers
@@ -463,8 +455,7 @@ impl Drop for Subscription {
 fn deliver(delivery: &Delivery, events: Receiver<Notice>) {
     for notice in events {
         match notice {
-            // Cleared first, so that a change during the calls wakes the clients again.
-            Notice::Changed => delivery.changed.store(false, Ordering::Release),
+            Notice::Changed => delivery.change_waits.store(false, Ordering::Release),
             Notice::End => return,
         }
         let _in_flight = lock(&delivery.in_flight);

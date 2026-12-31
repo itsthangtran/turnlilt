@@ -149,7 +149,6 @@ pub struct FoundLine {
     pub vietnamese: Vec<Range<usize>>,
 }
 
-/// Vietnamese with the first and the last byte place of its sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Translated {
     pub(crate) first: (SegmentId, usize),
@@ -157,13 +156,9 @@ pub(crate) struct Translated {
     pub(crate) vietnamese: UserText,
 }
 
-/// Where the words of a session are cut into sentences: at the ends of what was translated, and
-/// elsewhere where the captions would.
 pub(crate) struct Cuts<'a> {
     segments: &'a [Segment],
-    /// The segments of each translation. What lies between and has another source is not part of it.
     translated: Vec<(Range<usize>, &'a Translated)>,
-    /// For each segment the bytes that are translated, and the translation that begins there.
     taken: Vec<Vec<(Range<usize>, Option<usize>)>>,
 }
 
@@ -200,7 +195,6 @@ impl<'a> Cuts<'a> {
         translated.map(|(parts, it)| (parts.clone(), &it.vietnamese))
     }
 
-    /// The segments and bytes of one translation.
     fn parts(&self, number: usize) -> impl Iterator<Item = (usize, Range<usize>)> {
         let (parts, translated) = &self.translated[number];
         let source = self.segments[parts.start].source;
@@ -216,7 +210,6 @@ impl<'a> Cuts<'a> {
         })
     }
 
-    /// The sentences that begin in this segment.
     pub(crate) fn sentences(&self, index: usize) -> Vec<Sentence> {
         let text = self.segments[index].text.as_str();
         let mut sentences = Vec::new();
@@ -269,7 +262,6 @@ impl<'a> Cuts<'a> {
     }
 }
 
-/// Every sentence of a session.
 pub(crate) fn sentences(segments: &[Segment], translations: &[Translated]) -> Vec<Sentence> {
     let cuts = Cuts::new(segments, translations);
     (0..segments.len())
