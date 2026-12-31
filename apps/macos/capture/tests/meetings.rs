@@ -1,5 +1,3 @@
-//! Meetings in real time through the core, with made-up devices that call the capture callback.
-//! Opens no device and shows no prompt.
 #![cfg(target_os = "macos")]
 
 use std::fs;
@@ -67,7 +65,6 @@ fn stop(core: &Core) -> Outcome {
     state.meeting.outcome.clone().unwrap()
 }
 
-/// How long the kept audio of this source plays.
 fn kept(profile: &Path, source: &str, rate: u32) -> Duration {
     let files = fs::read_dir(profile.join("media")).unwrap();
     let mut files = files.map(|file| file.unwrap());
@@ -98,19 +95,18 @@ fn two_devices_with_different_rates_record_in_real_time_and_save() {
     );
     thread::sleep(Duration::from_millis(2_300));
     let outcome = stop(&core);
-    // All audio is there, but this core has no speech engine.
-    assert_eq!(outcome.kind, OutcomeKind::WordsMissing);
+    let all_audio_but_no_speech_engine = OutcomeKind::WordsMissing;
+    assert_eq!(outcome.kind, all_audio_but_no_speech_engine);
     drop(core);
     assert!(outcome.length > Duration::from_secs(2), "{outcome:?}");
     let [microphone, system_audio] = [
         kept(profile.path(), "mic", rates[0]),
         kept(profile.path(), "system", rates[1]),
     ];
-    // A busy Mac calls back late, and what comes after Stop does not count. So only the longest track
-    // reaches the length. The core's own tests check the times exactly.
     let buffer = Duration::from_millis(25);
+    let shortest_on_a_busy_mac = Duration::from_secs(2);
     for kept in [microphone, system_audio] {
-        assert!(kept > Duration::from_secs(2), "{outcome:?} {kept:?}");
+        assert!(kept > shortest_on_a_busy_mac, "{outcome:?} {kept:?}");
         assert!(kept < outcome.length + buffer, "{outcome:?} {kept:?}");
     }
 }

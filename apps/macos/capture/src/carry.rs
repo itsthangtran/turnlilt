@@ -1,95 +1,94 @@
-//! Goes on with a recording when its microphone comes back with another sample rate. The new device
-//! gets a ring of its own, and this converts what comes out of it into the ring of the recording. So
-//! the consumer, its gate and its count of frames stay as they were, and so does the callback.
-
 use turnlilt_core::audio::{Consumer, Producer, Resampler};
+
+use crate::callback::RecordedEnd;
 
 const SECOND: u128 = 1_000_000_000;
 
 pub(crate) struct Carrier {
     producer: Producer,
-    /// The rate of the recording.
-    to: u32,
-    /// The first frame after the last batch, and when it was due.
-    end: Option<(u64, u64)>,
+    recording_rate: u32,
+    end: Option<RecordedEnd>,
     consumer: Consumer,
-    /// The rate of the present device.
-    from: u32,
+    device_rate: u32,
     resampler: Resampler,
-    /// Frames since the last gap, in and out.
-    read: u64,
-    written: u64,
-    /// The recording's number for the next frame out.
-    next: u64,
-    /// The number of a frame in, counted like `read`, and its time.
-    clock: (u64, u64),
+    frames_in_since_gap: u64,
+    frames_out_since_gap: u64,
+    next_frame_out: u64,
+    last_batch_in: BatchStart,
     input: Vec<f32>,
     output: Vec<f32>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct BatchStart {
+    frames_since_gap: u64,
+    host_time: u64,
+}
+
 impl Carrier {
-    /// `end` belongs to the producer: the first frame after its last batch, and when it was due.
     pub(crate) fn new(
-        (producer, end): (Producer, Option<(u64, u64)>),
-        to: u32,
+        (producer, end): (Producer, Option<RecordedEnd>),
+        recording_rate: u32,
         consumer: Consumer,
-        from: u32,
+        device_rate: u32,
     ) -> Self {
         Self {
             producer,
-            to,
+            recording_rate,
             end,
             consumer,
-            from,
-            resampler: Resampler::new(from, to),
-            read: 0,
-            written: 0,
-            next: 0,
-            clock: (0, 0),
+            device_rate,
+            resampler: Resampler::new(device_rate, recording_rate),
+            frames_in_since_gap: 0,
+            frames_out_since_gap: 0,
+            next_frame_out: 0,
+            last_batch_in: BatchStart::default(),
             input: Vec::new(),
             output: Vec::new(),
         }
     }
 
-    /// Goes on with the ring of the next device, after what the last one left.
-    pub(crate) fn follow(&mut self, consumer: Consumer, from: u32) {
+    pub(crate) fn switch_to(&mut self, consumer: Consumer, device_rate: u32) {
         self.carry();
-        self.finish();
+        self.flush_filter();
         self.consumer = consumer;
-        self.from = from;
-        self.resampler = Resampler::new(from, self.to);
-        self.read = 0;
+        self.device_rate = device_rate;
+        self.resampler = Resampler::new(device_rate, self.recording_rate);
+        self.frames_in_since_gap = 0;
     }
 
-    /// Moves what has come since the last call.
     pub(crate) fn carry(&mut self) {
         while let Some(batch) = self.consumer.read(&mut self.input) {
-            if self.read == 0 || batch.gap.is_some() {
-                self.finish();
-                self.begin(batch.host_time);
+            if self.frames_in_since_gap == 0 || batch.gap.is_some() {
+                self.flush_filter();
+                self.begin_after_gap(batch.host_time);
             }
-            self.clock = (self.read, batch.host_time);
-            self.read += self.input.len() as u64;
+            self.last_batch_in = BatchStart {
+                frames_since_gap: self.frames_in_since_gap,
+                host_time: batch.host_time,
+            };
+            self.frames_in_since_gap += self.input.len() as u64;
             self.output.clear();
             self.resampler.push(&self.input, &mut self.output);
             self.write();
         }
     }
 
-    /// Begins again after a gap, whose length the clock tells.
-    fn begin(&mut self, host_time: u64) {
-        self.next = self.end.map_or(0, |(frame, due)| {
-            let missing = u128::from(host_time.saturating_sub(due)) * u128::from(self.to) / SECOND;
-            frame.saturating_add(u64::try_from(missing).unwrap_or(u64::MAX))
+    fn begin_after_gap(&mut self, host_time: u64) {
+        self.next_frame_out = self.end.map_or(0, |end| {
+            let missing = u128::from(host_time.saturating_sub(end.due))
+                * u128::from(self.recording_rate)
+                / SECOND;
+            end.next_frame
+                .saturating_add(u64::try_from(missing).unwrap_or(u64::MAX))
         });
         self.resampler.reset();
-        self.read = 0;
-        self.written = 0;
+        self.frames_in_since_gap = 0;
+        self.frames_out_since_gap = 0;
     }
 
-    /// Writes what the filter still holds.
-    fn finish(&mut self) {
-        if self.read > 0 {
+    fn flush_filter(&mut self) {
+        if self.frames_in_since_gap > 0 {
             self.output.clear();
             self.resampler.finish(&mut self.output);
             self.write();
@@ -101,20 +100,25 @@ impl Carrier {
         if frames == 0 {
             return;
         }
-        // The filter runs a little behind, so the first frame out can be older than the last batch.
-        let (read, host_time) = self.clock;
-        let time = host_time
-            .saturating_add(length(self.written, self.to))
-            .saturating_sub(length(read, self.from));
+        let batch = self.last_batch_in;
+        let time = batch
+            .host_time
+            .saturating_add(nanoseconds_of(
+                self.frames_out_since_gap,
+                self.recording_rate,
+            ))
+            .saturating_sub(nanoseconds_of(batch.frames_since_gap, self.device_rate));
         self.producer
-            .push(self.output.iter().copied(), self.next, time);
-        self.written += frames;
-        self.next = self.next.saturating_add(frames);
-        self.end = Some((self.next, time.saturating_add(length(frames, self.to))));
+            .push(self.output.iter().copied(), self.next_frame_out, time);
+        self.frames_out_since_gap += frames;
+        self.next_frame_out = self.next_frame_out.saturating_add(frames);
+        self.end = Some(RecordedEnd {
+            next_frame: self.next_frame_out,
+            due: time.saturating_add(nanoseconds_of(frames, self.recording_rate)),
+        });
     }
 }
 
-/// The time that this many frames take, in nanoseconds.
-fn length(frames: u64, rate: u32) -> u64 {
+fn nanoseconds_of(frames: u64, rate: u32) -> u64 {
     u64::try_from(u128::from(frames) * SECOND / u128::from(rate)).unwrap_or(u64::MAX)
 }

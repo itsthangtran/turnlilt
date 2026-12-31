@@ -11,12 +11,10 @@ use super::*;
 const RATE: u32 = 8_000;
 const FIVE_SECONDS: usize = 5 * RATE as usize;
 
-/// A device whose audio comes only when a test says so.
 #[derive(Clone)]
 struct Source(Arc<Mutex<(Producer, u64)>>);
 
 impl Source {
-    /// An open recording and what feeds it.
     fn open() -> (Self, Recording) {
         let (producer, consumer, gate) = audio_port(RATE).unwrap();
         let mut opened = Some((consumer, gate));
@@ -35,7 +33,6 @@ impl Source {
         (Self(Arc::new(Mutex::new((producer, 0)))), recording)
     }
 
-    /// Half of what the ring holds, so three of these without a reader lose audio.
     fn deliver_five_seconds(&self) {
         let (producer, frame) = &mut *self.0.lock().unwrap();
         for _ in 0..50 {
@@ -65,7 +62,6 @@ impl CaptureInput for Stub {
     }
 }
 
-/// An owner who answers after many looks. Before each look, five more seconds were recorded.
 struct SlowOwner {
     source: Rc<RefCell<Option<Source>>>,
     looks: u32,
@@ -122,14 +118,12 @@ fn checks_during_a_recording_lose_no_audio() {
     assert_eq!(heard.gaps, []);
 }
 
-/// The number of a process that has ended.
 fn ended_process() -> u32 {
     let mut process = Command::new("/usr/bin/true").spawn().unwrap();
     process.wait().unwrap();
     process.id()
 }
 
-/// An input that answers nothing, so that every wait for it would go on.
 fn silent(_: Report) -> Box<dyn CaptureInput> {
     struct Silent;
     impl CaptureInput for Silent {
@@ -201,14 +195,13 @@ fn the_helper_stops_with_the_session_and_with_the_script() {
 #[test]
 fn numbers_that_name_no_process_are_not_running() {
     assert!(is_running(std::process::id()));
-    // Belongs to the system, so this process may not send it anything.
-    assert!(is_running(1));
+    let owned_by_the_system = 1;
+    assert!(is_running(owned_by_the_system));
     for number in [0, u32::MAX, ended_process()] {
         assert!(!is_running(number), "{number}");
     }
 }
 
-/// What the owner typed, which grows while the session reads it.
 #[derive(Clone, Default)]
 struct Typed(Rc<RefCell<Vec<u8>>>);
 
@@ -232,12 +225,11 @@ fn what_was_typed_before_a_question_is_no_answer() {
     let owner = |text: &str| typed.0.borrow_mut().extend(text.as_bytes());
     owner("first\nrest");
     assert_eq!(watch.ask(|| owner("y\nz\n")), Ok("y".into()));
-    // Both what the reader holds already and what it does not are thrown away.
-    owner("\n\n");
+    let not_in_the_reader_yet = "\n\n";
+    owner(not_in_the_reader_yet);
     assert_eq!(watch.ask(|| owner("s\n")), Ok("s".into()));
 }
 
-/// An input whose check gives this answer, after it has perhaps asked for access.
 fn answering(
     answer: Option<InputAccess>,
     needs_access: bool,
@@ -272,7 +264,10 @@ fn only_a_check_that_heard_the_signal_proves_access() {
 #[test]
 fn a_check_without_an_answer_waits_until_zeros_would_count() {
     let mut watch = Watch::new(std::process::id(), io::empty());
-    for (needs_access, limit) in [(true, CHECK_LIMIT), (false, Duration::from_secs(7))] {
+    for (needs_access, limit) in [
+        (true, LIMIT_ONCE_ZEROS_COUNT),
+        (false, Duration::from_secs(7)),
+    ] {
         let checked = watch.check(answering(None, needs_access)).unwrap();
         assert_eq!(
             (checked.answer, checked.needed_access),

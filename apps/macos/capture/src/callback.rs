@@ -1,9 +1,3 @@
-//! The code that Core Audio calls on its real-time threads. It must not allocate, lock or wait.
-//!
-//! Open inputs live in a fixed table that is never freed. Core Audio gets a token as client data and
-//! not a pointer. Apple does not promise that callbacks have ended when `AudioDeviceStop` returns,
-//! so one that runs late finds that its token is no longer current, and not freed memory.
-
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -22,24 +16,21 @@ use turnlilt_core::audio::{Producer, Push};
 
 use crate::clock;
 
-/// Two inputs per meeting, with room for those that wait for a last callback.
-/// Tests run side by side and need more.
-const SLOTS: usize = if cfg!(test) { 128 } else { 16 };
+const INPUTS_PER_MEETING: usize = 2;
+const MEETINGS_OPEN_OR_STILL_CLOSING: usize = if cfg!(test) { 64 } else { 8 };
+const SLOTS: usize = INPUTS_PER_MEETING * MEETINGS_OPEN_OR_STILL_CLOSING;
+
+const ENTRY_AND_RELEASE_SEE_EACH_OTHER: Ordering = Ordering::SeqCst;
+const NO_TOKEN: u64 = 0;
+pub(crate) const NEVER: u64 = 0;
 
 struct Slot {
-    /// Names the registered input, or 0. Tokens never repeat.
     token: AtomicU64,
-    /// Callbacks and listeners inside this slot.
-    inside: AtomicU32,
-    /// `None` for an input that only listens for sound.
+    calls_inside: AtomicU32,
     recording: UnsafeCell<Option<Recording>>,
-    /// When the last usable batch came. One that has no data or time does not count.
     last_callback: AtomicU64,
-    /// The frame after the last batch, and how many batches in a row began before it.
     next_frame: AtomicU64,
-    behind: AtomicU32,
-    /// Whether a usable batch has come from the present device. For an input that records nothing,
-    /// any callback counts.
+    batches_behind: AtomicU32,
     delivers: AtomicBool,
     last_sound: AtomicU64,
     signals: AtomicU32,
@@ -47,34 +38,39 @@ struct Slot {
 }
 
 /// SAFETY: `recording` is reached only by the one callback thread of an input while `token` names
-/// it, or under `TABLE` once `token` is 0 and nothing is inside. The rest is atomic.
+/// it, or under `TABLE` once `token` is `NO_TOKEN` and nothing is inside. The rest is atomic.
 unsafe impl Sync for Slot {}
 
 impl Slot {
-    /// Notes a usable batch. One that overlaps the last is dropped and shows as a gap. Two in a row
-    /// that begin before its end mean that the device has started to count again.
     fn follow(&self, frames: u64, offset: u64) {
         self.last_callback.store(clock::now(), Ordering::Relaxed);
         self.delivers.store(true, Ordering::Relaxed);
         if offset >= self.next_frame.load(Ordering::Relaxed) {
             self.next_frame
                 .store(offset.saturating_add(frames), Ordering::Relaxed);
-            self.behind.store(0, Ordering::Relaxed);
-        } else if self.behind.fetch_add(1, Ordering::Relaxed) > 0 {
+            self.batches_behind.store(0, Ordering::Relaxed);
+        } else if self.batches_behind.fetch_add(1, Ordering::Relaxed) > 0 {
             self.signals
                 .fetch_or(signal::FRAMES_RESTARTED, Ordering::Relaxed);
         }
+    }
+
+    fn expect_a_new_device(&self) {
+        const ANY_FRAME: u64 = 0;
+        self.next_frame.store(ANY_FRAME, Ordering::Relaxed);
+        self.delivers.store(false, Ordering::Relaxed);
+        self.signals.store(0, Ordering::Relaxed);
     }
 }
 
 static INPUTS: [Slot; SLOTS] = [const {
     Slot {
-        token: AtomicU64::new(0),
-        inside: AtomicU32::new(0),
+        token: AtomicU64::new(NO_TOKEN),
+        calls_inside: AtomicU32::new(0),
         recording: UnsafeCell::new(None),
         last_callback: AtomicU64::new(0),
         next_frame: AtomicU64::new(0),
-        behind: AtomicU32::new(0),
+        batches_behind: AtomicU32::new(0),
         delivers: AtomicBool::new(false),
         last_sound: AtomicU64::new(0),
         signals: AtomicU32::new(0),
@@ -82,44 +78,50 @@ static INPUTS: [Slot; SLOTS] = [const {
     }
 }; SLOTS];
 
-/// Writes one input into its ring, also across a rebuilt device, whose frame numbers start anew.
+#[derive(Clone, Copy)]
+pub(crate) struct RecordedEnd {
+    pub(crate) next_frame: u64,
+    pub(crate) due: u64,
+}
+
 struct Recording {
     producer: Producer,
     rate: u32,
-    /// What turns the device's frame number into the recording's.
-    shift: i64,
-    /// The first frame after the last batch, and when it was due.
-    end: Option<(u64, u64)>,
-    /// The next batch is the first of a rebuilt device.
-    rebuilt: bool,
+    frame_shift: i64,
+    end: Option<RecordedEnd>,
+    awaits_rebuilt_device: bool,
 }
 
 impl Recording {
-    /// The recording's number for the first frame of a batch, or `None` if it would be negative.
     fn offset(&mut self, frame: i64, frames: u64, host_time: u64) -> Option<u64> {
         let rate = u128::from(self.rate);
-        if std::mem::take(&mut self.rebuilt)
-            && let Some((end, due)) = self.end
+        if std::mem::take(&mut self.awaits_rebuilt_device)
+            && let Some(end) = self.end
         {
-            let missing = u128::from(host_time.saturating_sub(due)) * rate / 1_000_000_000;
-            let next = u128::from(end) + missing;
-            self.shift = i64::try_from(next).ok()?.checked_sub(frame)?;
+            let missing = u128::from(host_time.saturating_sub(end.due)) * rate / 1_000_000_000;
+            let next = u128::from(end.next_frame) + missing;
+            self.frame_shift = i64::try_from(next).ok()?.checked_sub(frame)?;
         }
-        let offset = u64::try_from(frame.checked_add(self.shift)?).ok()?;
+        let offset = u64::try_from(frame.checked_add(self.frame_shift)?).ok()?;
         let length = u128::from(frames) * 1_000_000_000 / rate;
-        let end = offset.checked_add(frames)?;
-        // Numbers that restarted do not move the end back. A rebuilt device goes on after it.
-        if self.end.is_none_or(|(last, _)| end > last) {
-            self.end = Some((end, host_time.saturating_add(length as u64)));
+        let next_frame = offset.checked_add(frames)?;
+        if self.end.is_none_or(|last| next_frame > last.next_frame) {
+            self.end = Some(RecordedEnd {
+                next_frame,
+                due: host_time.saturating_add(length as u64),
+            });
         }
         Some(offset)
     }
 }
 
-/// Held to register and release, never by a callback. Counts the registrations.
-static TABLE: Mutex<u64> = Mutex::new(0);
+struct Table {
+    tokens_issued: u64,
+}
 
-fn table() -> MutexGuard<'static, u64> {
+static TABLE: Mutex<Table> = Mutex::new(Table { tokens_issued: 0 });
+
+fn table() -> MutexGuard<'static, Table> {
     TABLE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -127,36 +129,38 @@ fn slot(token: u64) -> &'static Slot {
     &INPUTS[token as usize % SLOTS]
 }
 
-/// Runs `work` while the slot of a current token is protected from release.
 fn enter(token: u64, work: impl FnOnce(&Slot)) {
-    /// Leaves the slot, also when `work` panics. Otherwise the slot could never be freed.
     struct Inside(&'static Slot);
     impl Drop for Inside {
         fn drop(&mut self) {
-            self.0.inside.fetch_sub(1, Ordering::SeqCst);
+            self.0
+                .calls_inside
+                .fetch_sub(1, ENTRY_AND_RELEASE_SEE_EACH_OTHER);
         }
     }
     let slot = slot(token);
-    // SeqCst pairs with `free`: either it sees this entry, or this sees that the token is gone.
-    slot.inside.fetch_add(1, Ordering::SeqCst);
+    slot.calls_inside
+        .fetch_add(1, ENTRY_AND_RELEASE_SEE_EACH_OTHER);
     let _inside = Inside(slot);
-    if token != 0 && slot.token.load(Ordering::SeqCst) == token {
+    if token != NO_TOKEN && slot.token.load(ENTRY_AND_RELEASE_SEE_EACH_OTHER) == token {
         work(slot);
     }
 }
 
-/// Frees the producer of a released slot unless something is still inside. True when it is free.
-fn free(slot: &Slot, _table: &MutexGuard<'_, u64>) -> bool {
-    if slot.token.load(Ordering::SeqCst) != 0 || slot.inside.load(Ordering::SeqCst) != 0 {
+fn try_free(slot: &Slot, _table: &MutexGuard<'_, Table>) -> bool {
+    if slot.token.load(ENTRY_AND_RELEASE_SEE_EACH_OTHER) != NO_TOKEN
+        || slot.calls_inside.load(ENTRY_AND_RELEASE_SEE_EACH_OTHER) != 0
+    {
         return false;
     }
-    // SAFETY: nothing is inside, and whatever enters now finds token 0 and leaves. `_table` proves
-    // that no other thread registers or frees.
+    // SAFETY: nothing is inside, and whatever enters now finds `NO_TOKEN` and leaves. That needs
+    // the shared order here and in `enter`, which counts itself before it reads the token: either
+    // this sees the entry, or the entry sees that the token is gone. `_table` proves that no other
+    // thread registers or frees.
     drop(unsafe { (*slot.recording.get()).take() });
     true
 }
 
-/// What a listener has reported. The worker looks at it and confirms.
 pub(crate) mod signal {
     pub(crate) const ALIVE_CHANGED: u32 = 1;
     pub(crate) const STOPPED: u32 = 2;
@@ -165,82 +169,68 @@ pub(crate) mod signal {
     pub(crate) const FRAMES_RESTARTED: u32 = 16;
 }
 
-fn next_token(table: &mut MutexGuard<'_, u64>, index: usize) -> u64 {
-    **table += 1;
-    **table * SLOTS as u64 + index as u64
+fn next_token(table: &mut Table, index: usize) -> u64 {
+    table.tokens_issued += 1;
+    table.tokens_issued * SLOTS as u64 + index as u64
 }
 
-/// An input that callbacks can reach through its token.
 pub(crate) struct Registration {
     token: u64,
 }
 
 impl Registration {
-    /// `None` when too many inputs still wait for a last callback. `rate` is that of the ring.
-    pub(crate) fn new(producer: Producer, rate: u32) -> Option<Self> {
+    pub(crate) fn new(producer: Producer, ring_rate: u32) -> Option<Self> {
         Self::register(Some(Recording {
             producer,
-            rate,
-            shift: 0,
+            rate: ring_rate,
+            frame_shift: 0,
             end: None,
-            rebuilt: false,
+            awaits_rebuilt_device: false,
         }))
     }
 
-    /// An input that records nothing and only notices sound.
     pub(crate) fn listener() -> Option<Self> {
         Self::register(None)
     }
 
     fn register(recording: Option<Recording>) -> Option<Self> {
         let mut table = table();
-        let index = INPUTS.iter().position(|slot| free(slot, &table))?;
+        let index = INPUTS.iter().position(|slot| try_free(slot, &table))?;
         let slot = &INPUTS[index];
-        // Fetches the time base now, so that the callback only reads it.
-        let now = clock::now();
+        let now = clock::now_with_time_base_ready_for_callbacks();
         slot.last_callback.store(now, Ordering::Relaxed);
-        // An input that records nothing only asks whether it has heard anything at all.
-        let sound = if recording.is_some() { now } else { 0 };
+        let sound = if recording.is_some() { now } else { NEVER };
         slot.last_sound.store(sound, Ordering::Relaxed);
-        // Any first batch then fits, which also clears `behind`.
-        slot.next_frame.store(0, Ordering::Relaxed);
-        slot.delivers.store(false, Ordering::Relaxed);
-        slot.signals.store(0, Ordering::Relaxed);
+        slot.expect_a_new_device();
         slot.overloads.store(0, Ordering::Relaxed);
         let token = next_token(&mut table, index);
         // SAFETY: the slot is free, so nothing uses the recording before the token is stored.
         unsafe { *slot.recording.get() = recording };
-        slot.token.store(token, Ordering::SeqCst);
+        slot.token.store(token, ENTRY_AND_RELEASE_SEE_EACH_OTHER);
         Some(Self { token })
     }
 
-    /// Goes on with the same ring under a new token, for a rebuilt device. False while a callback
-    /// of the old one is still inside. Then call it again.
-    pub(crate) fn renew(&mut self) -> bool {
+    pub(crate) fn try_renew(&mut self) -> bool {
         let mut table = table();
         let slot = slot(self.token);
-        // Nobody else knows the new token yet. It also keeps other inputs from taking the slot.
         self.token = next_token(&mut table, self.token as usize % SLOTS);
-        slot.token.store(self.token, Ordering::SeqCst);
-        if slot.inside.load(Ordering::SeqCst) != 0 {
+        slot.token
+            .store(self.token, ENTRY_AND_RELEASE_SEE_EACH_OTHER);
+        if slot.calls_inside.load(ENTRY_AND_RELEASE_SEE_EACH_OTHER) != 0 {
             return false;
         }
-        // SAFETY: nothing is inside, and no callback has the new token yet.
+        // SAFETY: nothing is inside, and no callback has the new token yet. Because it is not
+        // `NO_TOKEN`, no other input takes the slot.
         if let Some(recording) = unsafe { &mut *slot.recording.get() } {
-            recording.rebuilt = true;
+            recording.awaits_rebuilt_device = true;
         }
-        // Any first batch then fits, which also clears `behind`.
-        slot.next_frame.store(0, Ordering::Relaxed);
-        slot.delivers.store(false, Ordering::Relaxed);
-        slot.signals.store(0, Ordering::Relaxed);
+        slot.expect_a_new_device();
         slot.last_callback.store(clock::now(), Ordering::Relaxed);
         true
     }
 
-    /// Ends the input and gives back its ring, with the first frame after the last batch and when it
-    /// was due. The input itself while a callback is still inside. Then call it again.
-    pub(crate) fn into_ring(mut self) -> Result<(Producer, Option<(u64, u64)>), Self> {
-        if !self.renew() {
+    pub(crate) fn try_into_ring(mut self) -> Result<(Producer, Option<RecordedEnd>), Self> {
+        if !self.try_renew() {
             return Err(self);
         }
         let _table = table();
@@ -254,46 +244,39 @@ impl Registration {
         }
     }
 
-    /// Notes a signal, as a listener would.
     pub(crate) fn note(&self, signal: u32) {
         slot(self.token).signals.fetch_or(signal, Ordering::Relaxed);
     }
 
-    /// The client data for Core Audio.
+    // Forced by Core Audio: a callback may still run after `AudioDeviceStop` has returned. So its
+    // client data is a token that can be out of date, and not a pointer.
     pub(crate) fn client(&self) -> *mut c_void {
         self.token as usize as *mut c_void
     }
 
-    /// Starts to wait for callbacks, once the device has started. That alone can take seconds.
-    pub(crate) fn started(&self) {
-        // A batch may have come already.
+    pub(crate) fn expect_batches_from_now(&self) {
         slot(self.token)
             .last_callback
             .fetch_max(clock::now(), Ordering::Relaxed);
     }
 
-    /// When the last usable batch came, or when the device started.
     pub(crate) fn last_callback(&self) -> u64 {
         slot(self.token).last_callback.load(Ordering::Relaxed)
     }
 
-    /// When the last buffer with anything but zeros came, or when the input was registered.
     pub(crate) fn last_sound(&self) -> u64 {
         slot(self.token).last_sound.load(Ordering::Relaxed)
     }
 
-    /// Whether a usable batch has come since the device was registered or rebuilt.
     pub(crate) fn delivers(&self) -> bool {
         slot(self.token).delivers.load(Ordering::Relaxed)
     }
 
-    /// Since when the input has heard only zeros, once that is longer than a pause between sounds.
     pub(crate) fn silent_since(&self, now: u64) -> Option<u64> {
         let sound = self.last_sound();
-        (now.saturating_sub(sound) > SILENT_AFTER.as_nanos() as u64).then_some(sound)
+        (now.saturating_sub(sound) > SHORTEST_SILENCE.as_nanos() as u64).then_some(sound)
     }
 
-    /// Returns the signals since the last call.
     pub(crate) fn take_signals(&self) -> u32 {
         slot(self.token).signals.swap(0, Ordering::Relaxed)
     }
@@ -302,62 +285,57 @@ impl Registration {
         slot(self.token).overloads.load(Ordering::Relaxed)
     }
 
-    /// Turns later callbacks away. False while one is still inside. Then call it again.
-    pub(crate) fn release(&self) -> bool {
+    pub(crate) fn try_release(&self) -> bool {
         let table = table();
         let slot = slot(self.token);
-        let _ = slot
-            .token
-            .compare_exchange(self.token, 0, Ordering::SeqCst, Ordering::SeqCst);
-        // Another token means that the slot was freed and used again.
-        slot.token.load(Ordering::SeqCst) != 0 || free(slot, &table)
+        let _ = slot.token.compare_exchange(
+            self.token,
+            NO_TOKEN,
+            ENTRY_AND_RELEASE_SEE_EACH_OTHER,
+            ENTRY_AND_RELEASE_SEE_EACH_OTHER,
+        );
+        let belongs_to_a_later_input =
+            slot.token.load(ENTRY_AND_RELEASE_SEE_EACH_OTHER) != NO_TOKEN;
+        belongs_to_a_later_input || try_free(slot, &table)
     }
 }
 
 #[cfg(test)]
 impl Registration {
-    /// As if a batch had come at this time.
     pub(crate) fn heard_at(&self, now: u64) {
         slot(self.token).last_callback.store(now, Ordering::Relaxed);
     }
 
-    /// Releases the input. A late callback of an earlier input in the same slot can delay this.
     pub(crate) fn release_fully(&self) {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while !self.release() {
+        while !self.try_release() {
             assert!(std::time::Instant::now() < end, "a callback never left");
             std::thread::yield_now();
         }
     }
 }
 
-/// Runs `work` as if a callback with this client data had not returned yet.
 #[cfg(test)]
 pub(crate) fn during_callback(client: usize, work: impl FnOnce()) {
     enter(client as u64, |_| work());
 }
 
-/// Clears the counts of a released slot, like the next input in it. Taking the slot for real would
-/// depend on the other tests.
 #[cfg(test)]
-pub(crate) fn reuse_slot(client: usize) {
+pub(crate) fn clear_counts_like_the_next_input(client: usize) {
     let _table = table();
     let slot = slot(client as u64);
-    // Otherwise another input has it already and has cleared them.
-    if slot.token.load(Ordering::SeqCst) == 0 {
+    let is_released = slot.token.load(ENTRY_AND_RELEASE_SEE_EACH_OTHER) == NO_TOKEN;
+    if is_released {
         slot.overloads.store(0, Ordering::Relaxed);
     }
 }
 
 impl Drop for Registration {
-    /// If a callback is inside, the next registration frees the producer.
     fn drop(&mut self) {
-        self.release();
+        self.try_release();
     }
 }
 
-/// An `AudioDeviceIOProc`. Its client data is [`Registration::client`].
-///
 /// # Safety
 ///
 /// `input` and `input_time` are valid for the call, and each buffer holds as many bytes as it says.
@@ -389,7 +367,7 @@ pub(crate) unsafe extern "C-unwind" fn io_proc(
         }
         if let Some(recording) = recording {
             // SAFETY: as above.
-            unsafe { push(slot, recording, buffers, time) };
+            unsafe { push_mono(slot, recording, buffers, time) };
         } else {
             slot.delivers.store(true, Ordering::Relaxed);
         }
@@ -397,11 +375,9 @@ pub(crate) unsafe extern "C-unwind" fn io_proc(
     0
 }
 
-/// Whether any sample is not zero. Stops at the first one, so sound costs less than silence.
-///
 /// # Safety
 ///
-/// See `push`.
+/// See `push_mono`.
 unsafe fn has_sound(buffers: &[AudioBuffer]) -> bool {
     buffers.iter().any(|buffer| {
         // SAFETY: passed on from the caller.
@@ -410,13 +386,10 @@ unsafe fn has_sound(buffers: &[AudioBuffer]) -> bool {
     })
 }
 
-/// Pushes one mono batch: the mean of one or two channels, otherwise channel 0. A buffer that
-/// cannot be read is reported as dropped, never as silence.
-///
 /// # Safety
 ///
 /// Each buffer with data holds `mDataByteSize` readable bytes.
-unsafe fn push(
+unsafe fn push_mono(
     slot: &Slot,
     recording: &mut Recording,
     buffers: &[AudioBuffer],
@@ -426,9 +399,8 @@ unsafe fn push(
     let Some(first) = buffers.first() else {
         return Push::Refused;
     };
-    // Core Audio keeps the channels of a stream together, with one buffer per stream.
+    // Forced by Core Audio: a stream is one buffer, in which its channels alternate.
     let stride = first.mNumberChannels as usize;
-    // Not-a-number fails this comparison too.
     let has_offset = time.mSampleTime >= 0.0;
     if !time.mFlags.contains(known) || !has_offset || stride == 0 {
         return Push::Refused;
@@ -447,11 +419,10 @@ unsafe fn push(
         return Push::Refused;
     }
     slot.follow(frames as u64, offset);
-    // By whole frames and without an index, because a panic here would end the app.
-    let whole = left.chunks_exact(stride);
+    let whole_frames = left.chunks_exact(stride);
     match buffers {
         [_] if stride == 2 => {
-            let mean = whole.map(|frame| frame.iter().sum::<f32>() * 0.5);
+            let mean = whole_frames.map(|frame| frame.iter().sum::<f32>() * 0.5);
             producer.push(mean, offset, host_time)
         }
         [_, second] if stride == 1 && second.mNumberChannels == 1 => {
@@ -468,17 +439,15 @@ unsafe fn push(
             }
         }
         _ => {
-            let first = whole.map(|frame| frame.first().copied().unwrap_or_default());
+            let first = whole_frames.map(|frame| frame.first().copied().unwrap_or_default());
             producer.push(first, offset, host_time)
         }
     }
 }
 
-/// The samples of a buffer, or `None` when it has no data or is not aligned for `f32`.
-///
 /// # Safety
 ///
-/// See `push`.
+/// See `push_mono`.
 unsafe fn samples(buffer: &AudioBuffer) -> Option<&[f32]> {
     let data = buffer.mData.cast::<f32>().cast_const();
     let usable = !data.is_null() && data.is_aligned();
@@ -488,16 +457,12 @@ unsafe fn samples(buffer: &AudioBuffer) -> Option<&[f32]> {
     })
 }
 
-/// Zeros for a shorter time are not worth an event.
-const SILENT_AFTER: Duration = Duration::from_secs(5);
+const SHORTEST_SILENCE: Duration = Duration::from_secs(5);
 
-/// How loud the signal of [`play_signal`] is, as the bits of an `f32`. Far below what anyone can hear.
-pub(crate) static SIGNAL_LEVEL: AtomicU32 = AtomicU32::new(1e-4_f32.to_bits());
+const INAUDIBLE: f32 = 1e-4;
+pub(crate) static SIGNAL_LEVEL_BITS: AtomicU32 = AtomicU32::new(INAUDIBLE.to_bits());
+const SIGNAL_HALF_PERIOD: usize = 48_000 / 1_000 / 2;
 
-/// An `AudioDeviceIOProc` that plays a square wave, about 1 kHz at 48 kHz. It needs no state, because
-/// the device's frame number says where in the wave it is. Its client data is the
-/// [`Registration::client`] that learns of the callback.
-///
 /// # Safety
 ///
 /// `output` and `output_time` are valid for the call, and each buffer with data has room for as many
@@ -520,7 +485,7 @@ pub(crate) unsafe extern "C-unwind" fn play_signal(
             slice::from_raw_parts_mut(buffers.cast::<AudioBuffer>(), count),
         )
     };
-    let level = f32::from_bits(SIGNAL_LEVEL.load(Ordering::Relaxed));
+    let level = f32::from_bits(SIGNAL_LEVEL_BITS.load(Ordering::Relaxed));
     for buffer in buffers {
         let data = buffer.mData.cast::<f32>();
         if data.is_null() || !data.is_aligned() {
@@ -531,7 +496,7 @@ pub(crate) unsafe extern "C-unwind" fn play_signal(
         let samples = unsafe { slice::from_raw_parts_mut(data, length) };
         let channels = (buffer.mNumberChannels as usize).max(1);
         for (frame, samples) in samples.chunks_mut(channels).enumerate() {
-            let is_high = (first + frame) / 24 % 2 == 0;
+            let is_high = ((first + frame) / SIGNAL_HALF_PERIOD).is_multiple_of(2);
             samples.fill(if is_high { level } else { -level });
         }
     }
@@ -541,9 +506,6 @@ pub(crate) unsafe extern "C-unwind" fn play_signal(
     0
 }
 
-/// An `AudioObjectPropertyListenerProc`. Core Audio may call it on a device's real-time thread, so
-/// it only leaves a mark for the worker.
-///
 /// # Safety
 ///
 /// `addresses` points to `count` addresses.

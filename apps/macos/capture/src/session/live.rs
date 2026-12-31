@@ -1,6 +1,3 @@
-//! Waiting during a device session. Every wait goes through [`Watch::tick`], which empties the ring
-//! of the open recording and notices when the script that started the session is gone.
-
 use std::io::BufRead;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
@@ -9,22 +6,21 @@ use std::time::{Duration, Instant};
 use turnlilt_core::audio::{CaptureInput, Consumer, Gate, InputAccess, InputEvent, InputProblem};
 
 use crate::Report;
+use crate::device::{TEST_START_LIMIT, ZEROS_MEAN_NO_ACCESS_AFTER};
 
 const TICK: Duration = Duration::from_millis(50);
-/// Up to when a check may answer, with and without access. A shorter one for a denied app would hide
-/// a late false pass. A check says after five seconds that it could not test.
-const CHECK_LIMIT: Duration = Duration::from_millis(5_500);
-/// The same for a check that has not said yet that it heard only zeros. The output may take five
-/// seconds to start, and the zeros count two seconds later.
-const LATE_LIMIT: Duration = Duration::from_millis(7_500);
+const MARGIN: Duration = Duration::from_millis(500);
+const LIMIT_ONCE_ZEROS_COUNT: Duration = TEST_START_LIMIT.saturating_add(MARGIN);
+const LIMIT_UNTIL_ZEROS_COUNT: Duration =
+    LIMIT_ONCE_ZEROS_COUNT.saturating_add(ZEROS_MEAN_NO_ACCESS_AFTER);
 const CLOSE_LIMIT: Duration = Duration::from_secs(10);
+const CLOSE_TICKS_WITHOUT_THE_SCRIPT: u32 = 20;
 
 /// The script has ended, so nobody would end this process or read its results.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CallerGone;
 
 pub fn is_running(process: u32) -> bool {
-    // Zero and negative numbers would mean groups of processes.
     let Some(process) = i32::try_from(process).ok().filter(|process| *process > 0) else {
         return false;
     };
@@ -204,7 +200,6 @@ impl<R: BufRead> Watch<R> {
 
     fn line(&mut self) -> Result<String, CallerGone> {
         let mut line = String::new();
-        // The file grows while the owner types, so its end is not the end.
         while !line.ends_with('\n') {
             if self.typed.read_line(&mut line).unwrap_or(0) == 0 {
                 self.tick()?;
@@ -223,9 +218,9 @@ impl<R: BufRead> Watch<R> {
         check.input.check();
         while check.checked.is_none() {
             let limit = if check.needs_access {
-                CHECK_LIMIT
+                LIMIT_ONCE_ZEROS_COUNT
             } else {
-                LATE_LIMIT
+                LIMIT_UNTIL_ZEROS_COUNT
             };
             if start.elapsed() > limit {
                 break;
@@ -283,13 +278,12 @@ impl<R: BufRead> Watch<R> {
 }
 
 impl<R> Drop for Watch<R> {
-    /// Without the script nobody waits any more, so this waits only a moment.
     fn drop(&mut self) {
         let Some(mut recording) = self.recording.take() else {
             return;
         };
         recording.start_closing();
-        for _ in 0..20 {
+        for _ in 0..CLOSE_TICKS_WITHOUT_THE_SCRIPT {
             recording.poll();
             if recording.overloads.is_some() {
                 return;

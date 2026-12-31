@@ -1,16 +1,15 @@
-//! Counts every use of the heap on marked threads, also by code that is not Rust. The system's
-//! allocator calls `malloc_logger`, when it is set, for each allocation and release.
-
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 type Logger = unsafe extern "C" fn(u32, usize, usize, usize, usize, u32);
 
+// Forced by macOS: its allocator calls `malloc_logger`, when that is set, for each allocation and
+// release, also of code that is not Rust.
 unsafe extern "C" {
     static mut malloc_logger: Option<Logger>;
 }
 
-/// The marked threads. Not a thread-local, because the first use of one allocates.
-static MARKED: [AtomicUsize; 32] = [const { AtomicUsize::new(0) }; 32];
+// Forced by macOS: the first use of a thread-local allocates, so the marks are in a plain table.
+static MARKED_THREADS: [AtomicUsize; 32] = [const { AtomicUsize::new(0) }; 32];
 static CALLS: AtomicU64 = AtomicU64::new(0);
 
 fn this_thread() -> usize {
@@ -20,7 +19,7 @@ fn this_thread() -> usize {
 
 unsafe extern "C" fn log(_: u32, _: usize, _: usize, _: usize, _: usize, _: u32) {
     let thread = this_thread();
-    if MARKED
+    if MARKED_THREADS
         .iter()
         .any(|marked| marked.load(Ordering::Relaxed) == thread)
     {
@@ -28,13 +27,11 @@ unsafe extern "C" fn log(_: u32, _: usize, _: usize, _: usize, _: usize, _: u32)
     }
 }
 
-/// Counts the heap calls of this thread during `work`, together with those of other marked
-/// threads that overlap.
-pub(crate) fn calls<R>(work: impl FnOnce() -> R) -> (R, u64) {
+pub(crate) fn calls_on_marked_threads<R>(work: impl FnOnce() -> R) -> (R, u64) {
     // SAFETY: one aligned word, always written with the same value. The allocator only reads it.
     unsafe { (&raw mut malloc_logger).write_volatile(Some(log)) };
     let thread = this_thread();
-    let slot = MARKED
+    let slot = MARKED_THREADS
         .iter()
         .find(|slot| {
             slot.compare_exchange(0, thread, Ordering::SeqCst, Ordering::SeqCst)
@@ -48,14 +45,13 @@ pub(crate) fn calls<R>(work: impl FnOnce() -> R) -> (R, u64) {
     (result, calls)
 }
 
-/// The bytes that the whole process holds on the heap.
-pub(crate) fn in_use() -> usize {
-    // Under Address Sanitizer the system's number never goes down, but the sanitizer has its own.
+pub(crate) fn bytes_in_this_process() -> usize {
     // SAFETY: the name ends with a zero byte.
     let sanitizer = unsafe {
         let name = c"__sanitizer_get_current_allocated_bytes";
         libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr())
     };
+    // Forced by Address Sanitizer: the system's count never goes down under it.
     if !sanitizer.is_null() {
         // SAFETY: the signature is that of sanitizer/allocator_interface.h.
         let in_use: extern "C" fn() -> usize = unsafe { std::mem::transmute(sanitizer) };

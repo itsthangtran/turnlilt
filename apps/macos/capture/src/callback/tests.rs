@@ -5,7 +5,8 @@ use std::thread;
 use turnlilt_core::audio::{Consumer, Cutoff, Gap, Gate, audio_port};
 
 use super::*;
-use crate::synthetic::deliver;
+use crate::input::tests::WAIT;
+use crate::synthetic::{deliver, play_once};
 
 const RATE: u32 = 8_000;
 
@@ -19,10 +20,8 @@ fn input() -> (Registration, Consumer, Gate) {
     )
 }
 
-/// The channels and samples of one buffer.
 type Buffer<'a> = (u32, &'a [f32]);
 
-/// Calls back with these buffers.
 fn call(client: *mut c_void, buffers: &[Buffer], change: impl FnOnce(&mut AudioTimeStamp)) {
     #[repr(C)]
     struct List {
@@ -144,17 +143,52 @@ fn callbacks_without_usable_times_or_buffers_are_ignored() {
     assert_eq!(gate.close(), nothing);
 }
 
+fn call_everything_that_core_audio_calls(client: *mut c_void) {
+    deliver(client, &mut [0.5; 64], 1_000_000, 0);
+    play_once(client);
+    let mut addresses = [
+        kAudioDevicePropertyDeviceIsAlive,
+        kAudioDeviceProcessorOverload,
+    ]
+    .map(|selector| AudioObjectPropertyAddress {
+        mSelector: selector,
+        mScope: 0,
+        mElement: 0,
+    });
+    // SAFETY: two addresses, valid for the call.
+    unsafe { property_changed(0, 2, NonNull::from(&mut addresses).cast(), client) };
+}
+
+#[test]
+fn no_callback_waits_for_the_lock_of_the_table() {
+    let (input, _consumer, gate) = input();
+    let client = input.client() as usize;
+    let (sender, returned) = std::sync::mpsc::channel();
+    let table = table();
+    thread::spawn(move || {
+        call_everything_that_core_audio_calls(client as *mut c_void);
+        sender.send(()).unwrap();
+    });
+    let result = returned.recv_timeout(WAIT);
+    drop(table);
+    assert_eq!(result, Ok(()));
+    assert_eq!(gate.close().accepted, 64);
+    assert_eq!(
+        (input.take_signals(), input.overloads()),
+        (signal::ALIVE_CHANGED, 1)
+    );
+}
+
 #[test]
 fn a_callback_never_uses_the_heap() {
-    let (_, control) = heap::calls(|| drop(std::hint::black_box(Box::new(1))));
+    let (_, control) = heap::calls_on_marked_threads(|| drop(std::hint::black_box(Box::new(1))));
     assert_eq!(
         control, 2,
         "the counter sees one allocation and one release"
     );
     let (input, _consumer, gate) = input();
     let mut samples = [0.5; 512];
-    let ((), calls) = heap::calls(|| {
-        // The ring takes 156 of these. The rest is dropped.
+    let ((), calls) = heap::calls_on_marked_threads(|| {
         for index in 0..400 {
             deliver(input.client(), &mut samples, index * 512, index);
         }
@@ -164,17 +198,16 @@ fn a_callback_never_uses_the_heap() {
         let cutoff = gate.close();
         assert_eq!(cutoff.accepted, 156 * 512);
         assert_eq!(cutoff.tail.map(|tail| tail.dropped), Some(244 * 512 + 256));
+        call_everything_that_core_audio_calls(input.client());
         deliver(input.client(), &mut samples, 2_000_000, 0);
         input.release_fully();
         deliver(input.client(), &mut samples, 3_000_000, 0);
     });
-    // Releasing the producer frees nothing yet, because the gate still holds the ring.
     assert_eq!(calls, 0);
 }
 
 #[test]
 fn a_late_callback_never_reaches_a_later_input() {
-    // Another test can take the slot in between and keep it. Then this begins again with another slot.
     let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let (stale, (input, _consumer, gate)) = loop {
         let (old, _old_consumer, _old_gate) = input();
@@ -193,9 +226,8 @@ fn a_late_callback_never_reaches_a_later_input() {
     assert_ne!(input.client(), stale);
 }
 
-/// Releases inputs while a callback writes to them, as a device that stops late would.
 #[test]
-fn an_input_released_during_a_callback_is_freed_later() {
+fn an_input_released_during_a_late_callback_is_freed_later() {
     let client = AtomicU64::new(0);
     let calls = AtomicU64::new(0);
     let done = AtomicBool::new(false);
@@ -211,14 +243,13 @@ fn an_input_released_during_a_callback_is_freed_later() {
                 });
             }
         });
-        // Ends the callback thread, also when an assertion fails.
-        struct Finish<'a>(&'a AtomicBool);
-        impl Drop for Finish<'_> {
+        struct EndCallbacks<'a>(&'a AtomicBool);
+        impl Drop for EndCallbacks<'_> {
             fn drop(&mut self) {
                 self.0.store(true, Ordering::SeqCst);
             }
         }
-        let _finish = Finish(&done);
+        let _also_after_a_failure = EndCallbacks(&done);
         for _ in 0..1_000 {
             let (input, _consumer, gate) = input();
             client.store(input.client() as usize as u64, Ordering::SeqCst);
@@ -227,7 +258,7 @@ fn an_input_released_during_a_callback_is_freed_later() {
                 thread::yield_now();
             }
             assert!(gate.close().accepted > 0);
-            while !input.release() {
+            while !input.try_release() {
                 busy += 1;
             }
         }
@@ -235,9 +266,8 @@ fn an_input_released_during_a_callback_is_freed_later() {
     assert!(busy > 0, "no release ever met a callback");
 }
 
-/// A panic would unwind into Core Audio.
 #[test]
-fn a_buffer_that_is_too_short_is_refused_without_a_panic() {
+fn a_buffer_that_is_too_short_never_panics_into_core_audio() {
     let (input, mut consumer, gate) = input();
     for channels in [1, 2, 6, u32::MAX] {
         let shorter = [0.5; 5];
@@ -275,6 +305,15 @@ fn a_panic_during_a_callback_still_leaves_the_slot() {
 }
 
 #[test]
+fn a_batch_that_came_before_the_start_returned_still_counts() {
+    let (input, _consumer, _gate) = input();
+    let batch = input.last_callback() + 60_000_000_000;
+    input.heard_at(batch);
+    input.expect_batches_from_now();
+    assert_eq!(input.last_callback(), batch);
+}
+
+#[test]
 fn batches_without_time_or_data_do_not_count_as_callbacks() {
     let (input, _consumer, _gate) = input();
     let registered = input.last_callback();
@@ -299,9 +338,8 @@ fn only_a_lasting_step_back_means_that_the_frames_restarted() {
         });
         input.take_signals()
     };
-    // One batch overlaps by a frame, and the next fits again.
-    let frames = [100, 108, 115, 123, 131];
-    assert_eq!(frames.map(batch), [0; 5]);
+    let one_overlap = [100, 108, 115, 123, 131];
+    assert_eq!(one_overlap.map(batch), [0; 5]);
     assert_eq!(batch(0), 0);
     assert_eq!(batch(8), signal::FRAMES_RESTARTED);
 }
@@ -309,7 +347,6 @@ fn only_a_lasting_step_back_means_that_the_frames_restarted() {
 #[test]
 fn a_batch_that_begins_inside_the_last_one_is_behind() {
     let (input, _consumer, _gate) = input();
-    // Each begins after the start of the first batch, but before its end.
     for (frame, expected) in [(100, 0), (104, 0), (107, signal::FRAMES_RESTARTED)] {
         call(input.client(), &[(1, &[0.5; 8])], |time| {
             time.mSampleTime = f64::from(frame);
@@ -320,8 +357,8 @@ fn a_batch_that_begins_inside_the_last_one_is_behind() {
 
 #[test]
 fn a_reused_slot_knows_nothing_of_the_frames_before() {
-    // More than there are slots, so that some are used again.
-    for _ in 0..=2 * SLOTS {
+    let more_inputs_than_slots = 2 * SLOTS + 1;
+    for _ in 0..more_inputs_than_slots {
         let (input, _consumer, _gate) = input();
         for frame in [0, 8, 1_000_000] {
             call(input.client(), &[(1, &[0.5; 8])], |time| {

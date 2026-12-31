@@ -16,9 +16,12 @@ use turnlilt_core::audio::InputAccess;
 
 type Result<T = ()> = std::result::Result<T, CallerGone>;
 
-/// Soft but audible.
-const TONE: f32 = 0.01;
+const SOFT_TONE: f32 = 0.01;
 const RUNS: u32 = 20;
+const SUMMARY_LINE_FOR_RUN_SH: &str = "  = ";
+const LONGER_THAN_THE_LOSS_LIMITS: Duration = Duration::from_secs(7);
+const LONG_ENOUGH_TO_REPORT_SILENCE: Duration = Duration::from_secs(14);
+const LONG_ENOUGH_FOR_A_REBUILD: Duration = Duration::from_secs(5);
 
 /// `helper <script>` or `session <part> <directory> <script>`, where the script is a process ID.
 pub fn main() -> ExitCode {
@@ -43,7 +46,6 @@ pub fn main() -> ExitCode {
     }
 }
 
-/// The helper process: plays what its standard input names, until that or the script ends.
 fn help(script: u32) {
     let (sender, commands) = channel();
     thread::spawn(move || {
@@ -57,13 +59,13 @@ fn help(script: u32) {
     let mut output = 0;
     follow(&commands, script, |command| {
         tone.play(match command {
-            "tone" => Some(TONE),
+            "tone" => Some(SOFT_TONE),
             "zeros" => Some(0.0),
             _ => None,
         });
         if tone.output() != output {
             output = tone.output();
-            // Not `println!`, which would panic once the session has ended.
+            // Forced by std: `println!` panics once the session that reads this has ended.
             let _ = writeln!(io::stdout(), "{output}");
         }
     });
@@ -71,7 +73,6 @@ fn help(script: u32) {
 
 struct Helper {
     process: Child,
-    /// The ID of the output that it plays through, or 0.
     output: Arc<AtomicU32>,
 }
 
@@ -103,7 +104,6 @@ impl Helper {
         self.output.load(Ordering::Relaxed)
     }
 
-    /// `tone`, `zeros` or `nothing`.
     fn play(&mut self, what: &str) {
         if let Some(input) = &mut self.process.stdin {
             let _ = writeln!(input, "{what}");
@@ -125,6 +125,8 @@ struct Session {
 
 impl Session {
     fn new(directory: &Path, script: u32) -> io::Result<Self> {
+        // Forced by LaunchServices: an app that it starts has no terminal, so `run.sh` passes on what
+        // the owner types and what this says through two files.
         Ok(Self {
             watch: Watch::new(script, BufReader::new(File::open(directory.join("in"))?)),
             out: File::options().append(true).open(directory.join("out"))?,
@@ -135,9 +137,8 @@ impl Session {
         let _ = writeln!(self.out, "{text}");
     }
 
-    /// A result, which `run.sh` also collects in the summary.
     fn note(&mut self, name: &str, value: &str) {
-        self.say(&format!("  = {name}: {value}"));
+        self.say(&format!("{SUMMARY_LINE_FOR_RUN_SH}{name}: {value}"));
     }
 
     fn note_heard(&mut self, name: &str, heard: &Heard) {
@@ -156,7 +157,6 @@ impl Session {
         self.note(name, &value);
     }
 
-    /// Waits until the owner presses Return, and returns what was typed.
     fn ask(&mut self, question: &str) -> Result<String> {
         let out = &mut self.out;
         self.watch.ask(|| {
@@ -179,12 +179,11 @@ impl Session {
     }
 
     fn steps(&mut self, part: &str, helper: &mut Helper) -> Result<bool> {
-        // Core Audio knows the helper only once it has used audio.
+        // Forced by Core Audio: it may know the helper only once the helper has used audio.
         self.watch.listen(Duration::from_secs(1))?;
         if part == "denied" && !self.denied(helper)? {
             return Ok(false);
         }
-        // Without access the rest would only look like a result.
         if !self.watch.has_access(system_audio)? {
             self.note("access before step 4", "false");
             self.say("\nTurnlilt could not prove that it has access to system audio, so the session stops here. Steps 4 to 6 were not tested.");
@@ -220,9 +219,7 @@ impl Session {
         Ok(())
     }
 
-    /// Asks for another output until the helper plays through one. False when the owner skips that.
     fn changes_output(&mut self, helper: &Helper, name: &str, question: &str) -> Result<bool> {
-        // A slow output that only now starts is no change.
         let start = Instant::now();
         while helper.output() == 0 {
             if start.elapsed() > Duration::from_secs(15) {
@@ -238,7 +235,6 @@ impl Session {
                 self.note(name, "SKIPPED");
                 return Ok(false);
             }
-            // The helper looks several times per second.
             for _ in 0..60 {
                 let after = helper.output();
                 if after != before && after != 0 {
@@ -252,7 +248,6 @@ impl Session {
         }
     }
 
-    /// False when the permission needs a new process.
     fn denied(&mut self, helper: &mut Helper) -> Result<bool> {
         self.say("\nStep 1 of 6. macOS asks whether an app may record system audio.");
         let mut check = Recording::new(system_audio);
@@ -323,12 +318,10 @@ impl Session {
             &format!("{delay:?}"),
         );
         helper.play("zeros");
-        // Longer than the limits, so that a wrong end shows.
-        let heard = self.watch.listen(Duration::from_secs(7))?;
+        let heard = self.watch.listen(LONGER_THAN_THE_LOSS_LIMITS)?;
         self.note_heard("an app plays silence", &heard);
-        // Long enough that the recording says how long it has been silent.
         helper.play("nothing");
-        let heard = self.watch.listen(Duration::from_secs(14))?;
+        let heard = self.watch.listen(LONG_ENOUGH_TO_REPORT_SILENCE)?;
         self.note_heard("a longer silence", &heard);
         helper.play("tone");
         let heard = self.watch.listen(Duration::from_secs(2))?;
@@ -347,9 +340,7 @@ impl Session {
             "the change of output",
             "A tone plays. Change the sound output to another device in System Settings, Sound. Then press Return. Without another device, type s and press Return.",
         )? {
-            // Holds everything since the change, because the wait above read the ring too. The time
-            // after it is enough for a rebuild.
-            let heard = self.watch.listen(Duration::from_secs(5))?;
+            let heard = self.watch.listen(LONG_ENOUGH_FOR_A_REBUILD)?;
             self.note_heard("around the change of output", &heard);
             let heard = self.watch.listen(Duration::from_secs(2))?;
             self.note_heard("five seconds later", &heard);
@@ -358,7 +349,7 @@ impl Session {
                 "the change back",
                 "Change the output back. Then press Return.",
             )? {
-                let heard = self.watch.listen(Duration::from_secs(5))?;
+                let heard = self.watch.listen(LONG_ENOUGH_FOR_A_REBUILD)?;
                 self.note_heard("around the change back", &heard);
             }
         }
