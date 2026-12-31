@@ -261,3 +261,38 @@ fn a_narrow_window_still_shows_every_word_of_a_page() {
         assert!(x >= sidebar::WIDTH && x + width <= MIN_SIZE.0);
     }
 }
+
+#[test]
+fn escape_keeps_the_name_and_the_keyboard_stays_on_its_row() {
+    let mut window = shown(library(), LIGHT);
+    for (what, row) in [
+        (
+            Named::Row(NoteId([2; 16])),
+            format!("note-{}", hex(&[2; 16])),
+        ),
+        (Named::Folder(MOBILE), format!("folder-{}", hex(&MOBILE.0))),
+    ] {
+        for key in [Key::Escape, Key::Enter] {
+            window.update(|ui, tx| ui.start_naming(WindowId::Library, what, tx));
+            settle(&mut window);
+            assert_eq!(focused(&window).as_deref(), Some("name"));
+            if key == Key::Escape {
+                window.update(|ui, _| ui.type_name("Something else"));
+            }
+            window.key(KeyEvent::from(key.clone()));
+            settle(&mut window);
+            assert_eq!(focused(&window), Some(row.clone()), "{key:?}");
+            assert!(window.state.naming.is_none() && window.state.library.problem.is_none());
+        }
+    }
+}
+#[test]
+fn escape_clears_the_search_and_stays_in_its_field() {
+    let mut window = shown(searched(), LIGHT);
+    window.update(|_, tx| tx.focus("search", true));
+    settle(&mut window);
+    window.key(KeyEvent::from(Key::Escape));
+    settle(&mut window);
+    assert!(window.state.library.query.text.is_empty());
+    assert_eq!(focused(&window).as_deref(), Some("search"));
+}

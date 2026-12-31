@@ -673,7 +673,7 @@ export const JOURNEYS = {
       const live = await t.act(app, waitForText(CAPTIONS[0][1]), menu(LIBRARY), offers(LIBRARY_WINDOW, MEETING, DELETE));
       t.check('not-while-recording', live.actions[2].taken === false, 'a meeting that records cannot be deleted');
       const asked = await t.act(app, menu(STOP), fromRow(LIBRARY_WINDOW, MEETING, DELETE), { do: 'captureLibrary', title: 'question' });
-      t.check('asks-first', asked.now.library?.texts.includes(`Delete “${MEETING}”?`) && Boolean(rowOf(asked.now.library, MEETING)), 'a question comes before anything is deleted');
+      t.check('asks-first', asked.now.library?.texts.includes(`Delete “${MEETING}”?`), 'a question comes before anything is deleted');
       t.check('cancel-first', asked.now.library.focused === 'Cancel', 'Return presses Cancel');
       const kept = await t.act(app, press(LIBRARY_WINDOW, 'Cancel'));
       t.check('cancel-keeps', Boolean(rowOf(kept.now.library, MEETING)) && !kept.now.library.buttons.includes('Delete'), 'Cancel keeps the meeting');

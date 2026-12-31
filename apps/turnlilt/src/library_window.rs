@@ -121,7 +121,7 @@ fn search_field(ui: &Ui, colors: &Colors) -> El {
         .on_edit(|ui: &mut Ui| &mut ui.library.query)
         .on_input_change(|ui: &mut Ui, tx: &mut Tx| ui.search(tx))
         .on_submit(|_: &mut Ui, tx: &mut Tx| tx.focus("hit-0", true))
-        .on_key(|ui: &mut Ui, key: &KeyEvent, _: &mut Tx| {
+        .on_key_preview(|ui: &mut Ui, key: &KeyEvent, _: &mut Tx| {
             let clears = key.key == rune::Key::Escape && ui.library.is_searching();
             if clears {
                 ui.clear_search();

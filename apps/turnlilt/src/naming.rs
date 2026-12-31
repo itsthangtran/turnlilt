@@ -7,7 +7,7 @@ use turnlilt_core::notes::{FolderId, NoteId};
 
 use crate::app::Ui;
 use crate::controls::{Colors, field_problem, name_field};
-use crate::library::Place;
+use crate::library::{Place, hex};
 use crate::windows::WindowId;
 
 /// Where a name is typed.
@@ -28,6 +28,16 @@ impl Named {
             Self::Row(_) | Self::Title(_) => "Meeting title",
         }
     }
+
+    /// What gets the keyboard once the field is gone. Rune would give it to whatever comes next.
+    fn successor(self, created: Option<FolderId>) -> String {
+        match (self, created) {
+            (Self::Folder(id), _) | (Self::NewFolder, Some(id)) => format!("folder-{}", hex(&id.0)),
+            (Self::NewFolder, None) => "new-folder".to_owned(),
+            (Self::Row(id), _) => format!("note-{}", hex(&id.0)),
+            (Self::Title(_), _) => "more".to_owned(),
+        }
+    }
 }
 
 /// The one name that is being typed. Without `Debug`, because names are private.
@@ -39,6 +49,8 @@ pub struct Naming {
     problem: Option<&'static str>,
     /// Waits for the store.
     saving: bool,
+    /// The user is already somewhere else, so the keyboard stays there.
+    left: bool,
 }
 
 impl Naming {
@@ -71,10 +83,10 @@ pub fn field(naming: &Naming, style: rune::tok::TextStyle, colors: &Colors) -> E
             &mut naming.edit
         })
         .on_submit(|ui: &mut Ui, tx: &mut Tx| ui.save_name(tx))
-        .on_key(|ui: &mut Ui, key: &KeyEvent, _: &mut Tx| {
+        .on_key_preview(|ui: &mut Ui, key: &KeyEvent, tx: &mut Tx| {
             let leaves = key.key == Key::Escape;
-            if leaves {
-                ui.naming = None;
+            if leaves && let Some(naming) = ui.naming.take() {
+                tx.focus_when_shown(naming.what.successor(None), true);
             }
             leaves
         })
@@ -100,6 +112,7 @@ impl Naming {
             before: String::new(),
             problem: None,
             saving: false,
+            left: false,
         }
     }
 }
@@ -131,7 +144,8 @@ impl Ui {
         let is_empty = |it: &Naming| it.edit.text.trim().is_empty();
         if self.naming.as_ref().is_some_and(is_empty) {
             self.naming = None;
-        } else {
+        } else if let Some(naming) = &mut self.naming {
+            naming.left = true;
             self.save_name(tx);
         }
     }
@@ -141,12 +155,15 @@ impl Ui {
             return;
         };
         let name = naming.edit.text.trim().to_owned();
+        let what = naming.what;
         if name == naming.before && !name.is_empty() {
+            if !naming.left {
+                tx.focus_when_shown(what.successor(None), true);
+            }
             self.naming = None;
             return;
         }
         naming.saving = true;
-        let what = naming.what;
         self.change(
             tx,
             move |core| match what {
@@ -154,11 +171,14 @@ impl Ui {
                 Named::Folder(id) => core.rename_folder(id, &name).map(|()| None),
                 Named::Row(id) | Named::Title(id) => core.rename_note(&id, &name).map(|()| None),
             },
-            move |ui, saved, _| {
+            move |ui, saved, tx| {
                 let shown = ui.naming.as_mut().filter(|it| it.what == what);
                 match saved {
                     Ok(created) => {
-                        if shown.is_some() {
+                        if let Some(naming) = shown {
+                            if !naming.left {
+                                tx.focus_when_shown(what.successor(created), true);
+                            }
                             ui.naming = None;
                         }
                         if let Some(folder) = created {
@@ -168,6 +188,7 @@ impl Ui {
                     Err(error) => match shown {
                         Some(naming) => {
                             naming.saving = false;
+                            naming.left = false;
                             naming.problem = Some(problem(&error, what));
                         }
                         None => ui.library.problem = Some(NOT_SAVED),
