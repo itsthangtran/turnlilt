@@ -216,6 +216,10 @@ fn a_change_right_before_the_core_goes_still_reaches_the_client() {
     let core = Core::open(profile.path()).unwrap();
     let (told, wakes) = mpsc::channel();
     let _subscription = core.on_change(move || {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the client is still busy when the core goes"
+        )]
         std::thread::sleep(Duration::from_millis(50));
         let _ = told.send(());
     });
