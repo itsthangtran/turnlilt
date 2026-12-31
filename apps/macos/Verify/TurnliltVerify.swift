@@ -157,13 +157,14 @@ struct Step: Sendable {
     }
 
     /// Has the runner take a picture of one window.
-    private func capture(_ window: CGWindowID?, _ name: String) throws {
+    private func capture(_ window: CGWindowID?, _ name: String, mayBeSparse: Bool = false) throws {
         guard let window else { throw StepError.failed("there is no window to capture for \(name)") }
         struct Request: Encodable {
             var windowID: CGWindowID
             var name: String
+            var mayBeSparse: Bool
         }
-        try write(Request(windowID: window, name: name), to: "capture.json")
+        try write(Request(windowID: window, name: name, mayBeSparse: mayBeSparse), to: "capture.json")
         guard poll(patience, { exists("capture.json") ? nil : true }) != nil else {
             throw StepError.environment("the runner took no picture")
         }
@@ -372,7 +373,7 @@ struct Step: Sendable {
             case "capture":
                 try capture(app.panelID, title)
             case "captureSettings", "captureNote", "captureLibrary": // the one in front
-                try capture(app.windowID(layer: 0), title)
+                try capture(app.windowID(layer: 0), title, mayBeSparse: action.do != "captureSettings")
             case "captureWarning":
                 try capture(app.windowID(layer: warningLayer), title)
             case "shortcut":

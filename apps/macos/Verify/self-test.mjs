@@ -234,6 +234,9 @@ function testCaptures(report) {
   for (const [name, expected, color] of cases) {
     report(`capture with ${name} is ${expected ? 'accepted' : 'rejected'}`, hasContent(png(300, 130, color)) === expected);
   }
+  const large = (words) => png(1200, 820, (x, y) => ((y > 19 && y < 33 && x > 18 && x < 78 && x % 23 < 14) || x === 232 || (words && y > 60 && y < 200 && y % 40 < 14 && x > 416 && x < 600 && x % 2 === 0) ? light : dark));
+  report('a large window with a title and a line is accepted', hasContent(large(true), true));
+  report('a large window without words is rejected', !hasContent(large(false), true));
   const panel = (drawn) => topLineShare(png(440, 142, (x, y) => (drawn(x, y) ? [0, 0, 0, 255] : [250, 250, 248, 255])), 440);
   report('a caption is not in the top line of the panel', panel((x, y) => y > 46 && y < 120 && x % 2 === 0) === 0);
   report('buttons are in the top line of the panel', panel((x, y) => y > 20 && y < 36 && x > 240 && x % 4 === 0) > 0.05);

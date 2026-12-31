@@ -218,7 +218,7 @@ const screens = new Set();
 const screen = () => (screens.size > 1 ? 'changed' : [...screens][0] ?? 'unknown');
 
 /** Captures one window. Waits for it to fade in, and rejects a capture that stays empty. */
-async function captureWindow(windowID, screenshot) {
+async function captureWindow(windowID, screenshot, mayBeSparse) {
   const deadline = Date.now() + 10_000;
   do {
     await sleep(250);
@@ -226,7 +226,7 @@ async function captureWindow(windowID, screenshot) {
     if (capture('/usr/sbin/screencapture', ['-x', '-o', `-l${windowID}`, screenshot]) === null || !fs.existsSync(screenshot)) {
       throw new EnvironmentProblem('a window could not be captured; check Screen Recording for this terminal');
     }
-    if (hasContent(fs.readFileSync(screenshot))) return;
+    if (hasContent(fs.readFileSync(screenshot), mayBeSparse)) return;
   } while (Date.now() < deadline);
   throw new EnvironmentProblem('the capture of a window is blank');
 }
@@ -258,11 +258,11 @@ async function drive(step, dir, { pid, actions, pictures, ready, whenReady } = {
     throwIfInterrupted();
     if (Date.now() > deadline) throw new EnvironmentProblem(`step ${step} did not finish`);
     if (fs.existsSync(request)) {
-      const { windowID, name } = JSON.parse(fs.readFileSync(request, 'utf8'));
+      const { windowID, name, mayBeSparse } = JSON.parse(fs.readFileSync(request, 'utf8'));
       const picture = `${pictures}-${name}.png`;
       captured[name] = { shareable: isShareable(windowID) };
       if (captured[name].shareable) { // macOS refuses to capture one that is not
-        await captureWindow(windowID, picture);
+        await captureWindow(windowID, picture, mayBeSparse);
         const png = fs.readFileSync(picture);
         captured[name].dark = isDark(png);
         captured[name].firstLineContrast = Number(firstLineContrast(png).toFixed(1));
