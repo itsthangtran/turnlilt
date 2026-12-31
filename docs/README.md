@@ -5,7 +5,7 @@ Turnlilt is a macOS app for people who know their subject but work in English as
 ## What a meeting looks like
 
 1. The user chooses **Start Meeting** in the menu bar. Turnlilt records the microphone and the sound of the Mac. It never joins the call.
-2. A floating panel shows what the others say in English, with Vietnamese under each finished sentence. It never takes the keyboard from the call.
+2. A floating panel shows each finished sentence of the others in large Vietnamese, with its English smaller below it. It never takes the keyboard from the call.
 3. After **Stop Meeting** the words and their Vietnamese are in a note. The Library keeps all notes.
 4. *Not built:* a summary of the meeting. Pointing at a point shows the sentences behind it, and a click opens the transcript there.
 
