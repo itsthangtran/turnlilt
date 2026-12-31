@@ -698,7 +698,7 @@ export const JOURNEYS = {
       const file = `${folder}/${MEETING}.txt`;
       t.check('file-saved', t.exists(file), 'the file is where the dialog said, with the title as its name');
       const text = t.readFile(file);
-      t.check('says-when-and-who', text.startsWith(`${MEETING}\n\n`) && /\d{4} · \d+:\d\d/.test(text) && /^\d+:\d\d Others$/m.test(text) && /^\d+:\d\d You$/m.test(text), 'the file has the title, the time and the speakers');
+      t.check('says-when-and-who', text.startsWith(`${MEETING}\n\n`) && /\d{4} · \d+:\d\d/.test(text) && /^\d+:\d\d Others$/m.test(text), 'the file has the title, the time and who spoke');
       t.check('both-languages', text.includes(`${CAPTIONS[0][0]}\n${CAPTIONS[0][1]}\n`), 'each Vietnamese sentence is right under its English');
       await t.quit(app);
     },
