@@ -1,7 +1,7 @@
 //! Typing the name of a folder or of a meeting, in the place where the name stands. Return and
 //! leaving the field save it, Escape keeps the old one. The store checks the name.
 
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el};
 use turnlilt_core::CoreError;
 use turnlilt_core::notes::{FolderId, NoteId};
 
@@ -103,6 +103,20 @@ pub fn field(naming: &Naming, style: rune::tok::TextStyle, colors: &Colors) -> E
         .children(naming.problem.map(|it| field_problem(it, colors)))
 }
 
+/// Gives the keyboard to what should have it next. An answer of the store comes without a window, and
+/// only something in the window can ask for its keyboard.
+pub fn next_focus(ui: &Ui, window: WindowId) -> Option<El> {
+    let (_, key) = ui.next_focus.as_ref().filter(|it| it.0 == window)?;
+    let asks = el()
+        .key(format!("focus-{key}"))
+        .on_mount(|ui: &mut Ui, tx: &mut Tx| {
+            if let Some((_, key)) = ui.next_focus.take() {
+                tx.focus_when_shown(key, true);
+            }
+        });
+    Some(asks)
+}
+
 impl Naming {
     fn none() -> Self {
         Self {
@@ -172,13 +186,13 @@ impl Ui {
                 Named::Folder(id) => core.rename_folder(id, &name).map(|()| None),
                 Named::Row(id) | Named::Title(id) => core.rename_note(&id, &name).map(|()| None),
             },
-            move |ui, saved, tx| {
+            move |ui, saved, _| {
                 let shown = ui.naming.as_mut().filter(|it| it.what == what);
                 match saved {
                     Ok(created) => {
                         if let Some(naming) = shown {
                             if !naming.left {
-                                tx.focus_when_shown(what.successor(created), true);
+                                ui.next_focus = Some((naming.window, what.successor(created)));
                             }
                             ui.naming = None;
                         }

@@ -650,6 +650,7 @@ export const JOURNEYS = {
       const name = 'Kế hoạch';
       const made = await t.act(app, menu(LIBRARY), press(LIBRARY_WINDOW, 'New Folder'), write('Folder name', name), pressReturn, waitForWords(LIBRARY_WINDOW, name));
       t.check('folder-made', made.now.library.buttons.includes(name), 'the new folder is in the sidebar');
+      t.check('keyboard-follows', made.now.library.focused === name, 'the new folder has the keyboard');
       const moved = await t.act(app, press(LIBRARY_WINDOW, 'Home'), fromRow(LIBRARY_WINDOW, MEETING, 'Move to', name), press(LIBRARY_WINDOW, name), { do: 'captureLibrary', title: 'folder' });
       t.check('moved', Boolean(rowOf(moved.now.library, MEETING)), 'the folder has the meeting');
       await t.quit(app);

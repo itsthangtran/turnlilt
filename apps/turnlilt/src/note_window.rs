@@ -403,6 +403,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
                 .then(|| sidebar::view(ui, WindowId::Note, &colors)),
         )
         .child(page)
+        .children(naming::next_focus(ui, WindowId::Note))
         .children(question(ui, WindowId::Note, &colors))
 }
 

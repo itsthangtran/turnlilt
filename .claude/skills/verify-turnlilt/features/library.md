@@ -12,7 +12,7 @@ All of them need an unlocked screen:
   without a restart, and that its Vietnamese is under its own sentence after a restart.
 - `library-search` proves that words without accents find a line in Vietnamese and that a result far down in a long
   meeting opens at that line.
-- `library-folders` proves that a new folder takes a meeting, keeps it after a restart, and gives it back to **No Folder**
+- `library-folders` proves that a new folder gets the keyboard and takes a meeting, keeps it after a restart, and gives it back to **No Folder**
   when the folder is deleted.
 - `library-delete` proves that a meeting cannot be deleted while it records, that a question with **Cancel** as its default
   comes first, and that the store keeps no words and no Vietnamese of a deleted meeting.

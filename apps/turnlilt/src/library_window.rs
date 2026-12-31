@@ -104,6 +104,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
                 .then(|| sidebar::view(ui, WindowId::Library, &colors)),
         )
         .child(main)
+        .children(naming::next_focus(ui, WindowId::Library))
         .children(question(ui, WindowId::Library, &colors))
 }
 

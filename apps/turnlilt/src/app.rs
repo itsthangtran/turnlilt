@@ -57,6 +57,8 @@ pub struct Ui {
     pub(crate) library_window: Option<WindowHandle>,
     /// The name that is being typed.
     pub naming: Option<Naming>,
+    /// What gets the keyboard in this window, by its key.
+    pub next_focus: Option<(WindowId, String)>,
     /// The question before something is deleted.
     pub deleting: Option<Deleting>,
     /// The meeting that runs, and whether its audio is kept. A later change of the setting does not
@@ -269,6 +271,7 @@ impl Ui {
             library: Library::default(),
             library_window: None,
             naming: None,
+            next_focus: None,
             deleting: None,
             keeps: (Generation(0), false),
             warning: None,
