@@ -89,35 +89,6 @@ These are the dispositions of nine questions raised by the v1.1 canvas. A valida
 | Q08 | Join link | Start records only. Joining stays in the calendar or call app. |
 | Q09 | Hide shortcut | Provide a configurable global shortcut. Test conflicts and manual recovery while sharing. |
 
-## Correction history
-
-The v1.1 checks below were applied in v1.1.1. They are history. Where they mention docking, a retention choice per meeting, a start summary or an objective, the [v1.2 decisions](#v12-decisions) replace them. Component names refer to artboards and specs that v1.2 merged or removed.
-
-Use the [Design System prompt](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261217-1914-prompt-design-system-v1-1-1.md) first, then the [UI Design prompt](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261217-1914-prompt-ui-design-v1-1-1.md). Both target v1.1.1. These are historical instructions for v1.1, not the active issue list. The C numbers record the original checks. Use the D tables for current coverage and [open differences](#open-differences) for exceptions.
-
-Record evidence or remaining drift against the same ID. Check visual and native behavior separately using the [verification guide](../verification.md).
-
-| Check | Evidence in v1.1 | Requested result in v1.1.1 |
-| --- | --- | --- |
-| C01 · D12, D14 | LivePanel and MenuBarMenu promise a kept recording on save failure. | Distinguish no committed data, a recoverable prefix and verified retained media. Off never leaves raw audio. Only offer [recovery](../architecture/session-lifecycle.md#ordering-and-failure-rules) for available data. |
-| C02 · D02 | MeetingLive and Journey allow remote suggestions after a local Start. | Review before Start. Broader access or a new destination requires a fresh recording and grant. Revocation stops sends immediately. |
-| C03 · D02, D15 | Specs describes remote Ask consent per meeting. | AskField and Ask show [one grant per request](../architecture/disclosure.md#ask-and-note-review), including follow-ups. Name the destination, purpose, question and permitted excerpts by source. |
-| C04 · D02 | PrivacyDisclosure and Settings conflate local storage with never sharing text. | State that capture, recognition and storage stay local. Only approved text may leave. Never send audio. |
-| C05 · D09, D16 | LivePanel offers Show Anyway on a visible strip. | Hide both surfaces. Offer a warning and Cancel through the menu for automatic protection only. Manual Hide wins. Expire the exception with this share or meeting. |
-| C06 · D08, D17 | PanelRules and MeetingLive offer a floating override. | Default to automatic docking. Persist the personal preference across restarts. Show only one current reply and never bypass Hide. |
-| C07 · UX-08 | LivePanel reports recording stopped on microphone loss alone. | Before Start, block denied inputs. During capture, identify the gap and continue on a remaining authorized input. End incomplete only on loss of the last input. |
-| C08 · D04 | PreferenceInheritance adds Folder speaking instructions to personal ones. | Override per field. Reset restores the personal value. Project guidance stays separate. Only vocabulary merges. |
-| C09 · D01, D18 | Library omits setup. The menu hides system audio in a submenu. | Show project, all sources, retention and destination before all three Start actions. An active occurrence opens its note. A different one offers Switch Meeting. |
-| C10 · D03, D05 | Settings omits aliases and role. MenuBarMenu lacks vocabulary and objective. | Show optional local profile fields and menu access to effective hotwords, project settings and a meeting-only objective. |
-| C11 · D19 | MeetingNotification offers Switch Meeting without the failure paths. | Follow [Switch Meeting](../architecture/session-lifecycle.md#switch-meeting). Check B before stopping A, save A, recheck B and start a new note. Show which meeting is recording or saved at every failure. |
-| C12 · D03 | Only MeetingNotification shows missing Space. | Block all entries until the Space is valid. A deleted Folder in a valid Space shows No Folder, not a different project. |
-| C13 · D06 | MeetingLive promises a suggestion at turn end. | Match ReplyRelevance. Keep useful replies through acknowledgments and retire obsolete ones. |
-| C14 · D11 | MeetingNote shows a previous mark but no feedback actions. | Provide optional Useful / Incorrect actions in review with clear selection, bound to the original reply and stored locally. |
-| C15 · D13 | MeetingNote does not preview the next recording’s settings. | Before Resume, show project, inputs, retention and destination. Use fresh permissions in the same note. Failure preserves earlier content. |
-| C16 · D14 | AudioRetention suggests changing retention during capture. | Choose before each recording and lock while active. Start from Settings on Resume. Never change earlier recordings. |
-| C17 · D14 | Journey starts with Audio Off but later plays audio. | Show an explicit retention choice before Start for the playback path. Off remains the default and allows transcript navigation only. |
-| C18 · D13 | Journey resumes at 10:30 after Stop at 10:42 and review at 10:53. | Resume after review. Align clocks, gaps, transcript offsets and playback references across imported states. |
-
 ## Open differences
 
 Behavior the [product requirements](../product-design.md) decide and the v1.2 artifacts do not show, or show only in part. Do not edit exported files here. Draw each one before the backlog item that needs it.

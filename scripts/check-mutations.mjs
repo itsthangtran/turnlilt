@@ -102,7 +102,8 @@ function run(command, args, options) {
 function copySources() {
   rmSync(COPY, { recursive: true, force: true });
   mkdirSync(COPY, { recursive: true });
-  for (const path of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'core/crates', 'apps/macos/capture', 'apps/turnlilt']) {
+  const members = some(names(between(read('Cargo.toml'), /^members = \[/m, /\]/, 'members in Cargo.toml'), /"([^"]+)"/g), 'workspace member');
+  for (const path of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', ...members]) {
     // Without the built app.
     cpSync(join(ROOT, path), join(COPY, path), { recursive: true, filter: (file) => basename(file) !== '.build' });
   }
