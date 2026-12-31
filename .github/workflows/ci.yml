@@ -1,7 +1,8 @@
-# Repository rules (AGENTS.md) and S00 evidence (docs/verification.md): dependency gate, core
-# alone on three native OSes with logs and no skipped cases, Rust lint, and the Mac app: build,
-# lint and tests. Job names are required checks on main, and scripts/merge-gate.mjs reads the two macOS
-# jobs of this file by name. Do not rename the jobs or this file.
+# Repository rules, the core alone on Linux and macOS with logs and no skipped cases, Rust lint, and
+# the Mac app: build, lint and tests. docs/verification.md says what a change needs. The job names are
+# required checks on main: rename one there and here together. A required job that has nothing to do is
+# skipped or ends at once, so that GitHub does not wait for it.
+# At night on main, and by hand: also the core on Windows and the session model.
 # The Rust toolchain is pinned by rust-toolchain.toml; actions and runner images are pinned too.
 # Uploaded logs are public. Jobs use no repository secret, sign ad hoc and never print the environment.
 name: CI
@@ -10,6 +11,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 19 * * *"
   workflow_dispatch:
 
 permissions:
@@ -37,55 +40,58 @@ jobs:
     timeout-minutes: 5
     outputs:
       documents: ${{ steps.scope.outputs.documents }}
+      session: ${{ steps.scope.outputs.session }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
-      # For a change to documents only, the other jobs do nothing and the Mac jobs do not start. Anything
-      # unclear, such as a push of several commits, is a full run. The merge gate classifies the change
-      # again, and refuses one that is more than documents when its Mac jobs did not run.
-      - name: Documents only
+      # For a change to documents only, no other job does anything. The session model needs a change of
+      # the coordinator, the model or the planted faults. Anything unclear, such as a push of several
+      # commits, a night or a run by hand, is a full run.
+      - name: What changed
         id: scope
         env:
           BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: |
           documents=false
-          if files=$(git diff --name-only --no-renames "$BEFORE" HEAD) && [ "$(node scripts/merge-gate.mjs risk <<<"$files")" = documents ]; then
-            documents=true
+          session=true
+          if files=$(git diff --name-only --no-renames "$BEFORE" HEAD); then
+            if ! grep -qvE '^(docs|plans|\.claude)/|^[^/]+\.md$' <<<"$files"; then documents=true; fi
+            if ! grep -qE '^(core/crates/turnlilt-core/src/session|core/mutations/|formal/|scripts/check-(formal|mutations)\.mjs$|\.github/workflows/ci\.yml$)' <<<"$files"; then session=false; fi
           fi
           echo "documents=$documents" | tee -a "$GITHUB_OUTPUT"
+          echo "session=$session" | tee -a "$GITHUB_OUTPUT"
       - name: Self-test
         run: node scripts/check-repository-rules.mjs --self-test
       - name: Check
         run: node scripts/check-repository-rules.mjs
-      - name: Merge gate self-test
-        run: node scripts/merge-gate.mjs --self-test
       # The rules allow images in the copied design files only because this pins them.
       - name: Design snapshot
         run: node scripts/design-snapshot.mjs --check
 
-  # Checks the documented session rules with TLC. It does not check Rust code.
+  # Checks the documented session rules with TLC, then that the tests of the coordinator notice each
+  # planted fault. A skipped job counts as passed.
   session-model:
     name: Session model
     needs: rules
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.rules.outputs.session != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.rules.outputs.documents != 'true'
         with:
           persist-credentials: false
       # The script checks the jar's SHA-256 before every run, also when it comes from the cache.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: needs.rules.outputs.documents != 'true'
         with:
           path: .tools/tla2tools.jar
           key: tla2tools-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
       - name: Check
-        if: needs.rules.outputs.documents != 'true'
         run: JAVA_HOME="$JAVA_HOME_17_X64" node scripts/check-formal.mjs
+      - name: Planted session faults
+        if: ${{ !cancelled() }}
+        run: rustup toolchain install && node scripts/check-mutations.mjs
 
   core:
     name: Core (${{ matrix.os }})
@@ -94,8 +100,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.rules.outputs.documents == 'true' && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","windows-2025","macos-26"]') }}
-    runs-on: ${{ matrix.os }}
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["windows-2025"]' || github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04","macos-26"]') }}
+    # For documents only, the job for macOS has nothing to do, so it does not wait for a Mac.
+    runs-on: ${{ needs.rules.outputs.documents == 'true' && 'ubuntu-24.04' || matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,8 +144,10 @@ jobs:
         if: needs.rules.outputs.documents != 'true'
         run: cargo build --locked -p turnlilt-core --all-targets 2>&1 | tee ci-logs/core-build.txt
 
+      # Ends before the limit of the job, so that the next step can name the slow tests.
       - name: Test core
         if: needs.rules.outputs.documents != 'true'
+        timeout-minutes: 15
         run: |
           cmd=(cargo test --locked --no-fail-fast -p turnlilt-core)
           set +e
@@ -164,6 +173,14 @@ jobs:
             echo "| $RUNNER_OS | $RUNNER_ARCH | $(rustc -V) | \`${cmd[*]}\` | $passed | $failed | $skipped | $outcome |"
           } | tee -a "$GITHUB_STEP_SUMMARY" ci-logs/core-summary.md
           [ "$outcome" = pass ]
+
+      - name: Name slow core tests
+        if: ${{ !cancelled() && needs.rules.outputs.documents != 'true' }}
+        run: |
+          if slow=$(grep -E '^test .* has been running for over' ci-logs/core-test.txt); then
+            echo "::warning::Some core tests took over a minute. The summary names them."
+            printf '### Slow core tests on ${{ matrix.os }}\n```\n%s\n```\n' "$slow" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       # On macOS this also compiles the model runtime. No test needs a model.
       - name: Test speech
@@ -197,11 +214,6 @@ jobs:
         if: runner.os == 'macOS' && needs.rules.outputs.documents != 'true'
         run: cargo clippy --locked -p turnlilt-caption --all-targets --all-features -- -D warnings
 
-      # The same faults on one system are enough: the coordinator has no platform code.
-      - name: Planted session faults
-        if: runner.os == 'Linux' && needs.rules.outputs.documents != 'true'
-        run: node scripts/check-mutations.mjs 2>&1 | tee ci-logs/session-mutations.txt
-
       - name: Upload logs
         if: always() && needs.rules.outputs.documents != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -213,7 +225,7 @@ jobs:
   lint:
     name: Rust lint
     needs: rules
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -250,7 +262,7 @@ jobs:
   macos-app:
     name: Mac build and tests
     needs: rules
-    if: ${{ !cancelled() && needs.rules.outputs.documents != 'true' }}
+    if: ${{ !cancelled() && needs.rules.outputs.documents != 'true' && github.event_name != 'schedule' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
