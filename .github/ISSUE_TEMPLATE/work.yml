@@ -1,0 +1,32 @@
+name: Work
+description: A change with a result that can be checked
+labels: [enhancement]
+body:
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The problem and who has it. Numbers if there are any.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Results that someone else can check, one per line.
+      value: "- [ ] "
+    validations:
+      required: true
+  - type: textarea
+    id: not
+    attributes:
+      label: Not in this issue
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: How to check
+      description: A command, a measurement with its limit, or what to look at.
+    validations:
+      required: true
