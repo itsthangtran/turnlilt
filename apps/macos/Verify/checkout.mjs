@@ -1,4 +1,4 @@
-// Makes the disposable copy of the source that `faults` patches.
+// Makes the copy of the source that `faults` patches and `try` builds.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -18,8 +18,22 @@ export function restoreCopy(root, files, copy) {
   for (const file of files) {
     const [from, to] = [path.join(root, file), path.join(copy, file)];
     const good = fs.readFileSync(from);
-    if (fs.existsSync(to) && good.equals(fs.readFileSync(to))) continue;
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.writeFileSync(to, good, { mode: fs.statSync(from).mode });
+    let there = fs.lstatSync(to, { throwIfNoEntry: false });
+    if (there?.isDirectory()) { // that a file has replaced
+      fs.rmSync(to, { recursive: true });
+      there = undefined;
+    }
+    if (!there || !good.equals(fs.readFileSync(to))) {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.writeFileSync(to, good);
+    }
+    fs.chmodSync(to, fs.statSync(from).mode);
   }
+}
+
+/** Links the copy to the models and libraries that Git ignores. A fresh checkout has no folder for them yet. */
+export function linkTools(root, copy) {
+  const tools = path.join(root, '.tools');
+  fs.mkdirSync(tools, { recursive: true });
+  fs.symlinkSync(tools, path.join(copy, '.tools'));
 }

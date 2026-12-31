@@ -1,7 +1,7 @@
 # Launch and quit
 
 Turnlilt starts as an item in the menu bar, with no window, panel or Dock icon. The first menu has Start Meeting,
-its Folder, Settings and Quit.
+its Folder, Open Turnlilt, Settings and Quit.
 Quit ends the process.
 
 ## Sub-features

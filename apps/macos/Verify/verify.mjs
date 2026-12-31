@@ -1,13 +1,14 @@
 // Runner behind apps/macos/scripts/verify.sh, which documents the commands and exit codes and
 // takes the session lock. Builds the apps, runs journeys against a temporary profile, writes
-// .evidence/<commit>/<run-id>/ and removes everything else it created.
+// .evidence/<commit>/<run-id>/ and removes everything else it created, but the copy and products of `try`.
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { restoreCopy } from './checkout.mjs';
+import { needsUnlocked, parseActions } from './actions.mjs';
+import { linkTools, restoreCopy } from './checkout.mjs';
 import { FAULTS, GROUPS, JOURNEYS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNER } from './machine.mjs';
 import {
@@ -30,6 +31,7 @@ const APP = 'apps/turnlilt';
 const TURNLILT = path.join(ROOT, APP, '.build/Turnlilt.app');
 const DRIVER = path.join(PACKAGE, '.build/Turnlilt Verify.app');
 const STAMP = path.join(PACKAGE, '.build/verify-build.json');
+const DRIVER_STAMP = path.join(PACKAGE, '.build/verify-driver.json');
 const DRIVER_SOURCES = ['TurnliltApp.swift', 'TurnliltVerify.swift', 'TypingDesk.swift'].map((file) => path.join(VERIFY, file));
 // Everything that decides what the two apps do.
 // The scripts are those that a build or a suite runs.
@@ -37,12 +39,16 @@ const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'scripts/check-app-depend
 
 const ALL_FAULTS = { ...SUITE_FAULTS, ...FAULTS };
 
-// How `faults` builds, also without a fault. Only `run` proves the app as it ships.
+// How `faults` and `try` build. Only `run` proves the app as it ships.
 const LIGHT_BUILD = { CARGO_INCREMENTAL: '1', CARGO_PROFILE_RELEASE_INCREMENTAL: 'true', CARGO_PROFILE_RELEASE_LTO: 'off' };
 
 /** The disposable copy of the source that `faults` patches, and its products. */
 const COPY = path.join(SESSION, 'source');
 const COPY_TARGET = path.join(ROOT, 'target/verify');
+
+/** The copy that `try` builds and its products, which both stay for the next one. */
+const TRY_COPY = path.join(ROOT, 'target/try/source');
+const TRY_TARGET = path.join(ROOT, 'target/try/products');
 
 const STORE = 'turnlilt.sqlite3';
 
@@ -147,14 +153,17 @@ async function runSuite(id, root, evidence, extraEnv) {
 
 const binaryHashes = () => [TURNLILT, DRIVER].map((app) => sha256(fs.readFileSync(executable(app)))).join();
 
-/** Builds both apps. Returns whether Turnlilt did build, and stops there if not. */
-async function buildApps(identity, evidence) {
-  fs.rmSync(STAMP, { force: true });
-  const source = sourceHash();
-  const buildEnv = { TURNLILT_SIGN_IDENTITY: identity };
-  await removeProducts(ROOT, buildEnv);
-  if (!await runSuite('build', ROOT, evidence, buildEnv)) return false;
-  const log = suiteLog(evidence, 'build');
+const driverState = () => JSON.stringify({
+  source: [path.join(VERIFY, 'Info.plist'), ...DRIVER_SOURCES].map((file) => sha256(fs.readFileSync(file))),
+  binary: sha256(fs.readFileSync(executable(DRIVER))),
+});
+
+/** Whether the driver is the one that was last built from these sources. */
+const driverIsCurrent = () => [DRIVER_STAMP, executable(DRIVER)].every((file) => fs.existsSync(file))
+  && fs.readFileSync(DRIVER_STAMP, 'utf8') === driverState();
+
+async function buildDriver(identity, log) {
+  fs.rmSync(DRIVER_STAMP, { force: true });
   fs.rmSync(DRIVER, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(executable(DRIVER)), { recursive: true });
   fs.copyFileSync(path.join(VERIFY, 'Info.plist'), path.join(DRIVER, 'Contents/Info.plist'));
@@ -163,19 +172,29 @@ async function buildApps(identity, evidence) {
     '-warnings-as-errors', '-target', target, ...DRIVER_SOURCES, '-o', executable(DRIVER)], log);
   await build('The Turnlilt Verify signature', '/usr/bin/codesign',
     ['--force', '--options', 'runtime', '--timestamp=none', '--sign', identity, DRIVER], log);
+  fs.writeFileSync(DRIVER_STAMP, driverState());
+}
+
+/** Builds both apps. Returns whether Turnlilt did build, and stops there if not. */
+async function buildApps(identity, evidence) {
+  fs.rmSync(STAMP, { force: true });
+  const source = sourceHash();
+  const buildEnv = { TURNLILT_SIGN_IDENTITY: identity };
+  await removeProducts(ROOT, buildEnv);
+  if (!await runSuite('build', ROOT, evidence, buildEnv)) return false;
+  await buildDriver(identity, suiteLog(evidence, 'build'));
   fs.writeFileSync(STAMP, JSON.stringify({ source, binaries: binaryHashes() }));
   return true;
 }
 
-/** Makes the disposable copy equal to the source, whatever the last fault left. Returns the environment to build it in. */
-function prepareCopy(identity) {
-  restoreCopy(ROOT, sourceFiles(), COPY);
-  // The speech model, which Git ignores. The build checks its hash and copies it.
-  fs.symlinkSync(path.join(ROOT, '.tools'), path.join(COPY, '.tools'));
+/** Makes `copy` equal to the source, whatever was left in it. Returns the environment to build it in. */
+function prepareCopy(identity, copy = COPY, target = COPY_TARGET) {
+  restoreCopy(ROOT, sourceFiles(), copy);
+  linkTools(ROOT, copy); // The build checks the hash of each model and copies it.
   // The tests leave files in the temporary directory if they are stopped, so that goes with the session too.
   const tmp = path.join(SESSION, 'tmp');
   fs.mkdirSync(tmp, { recursive: true });
-  return { TURNLILT_SIGN_IDENTITY: identity, CARGO_TARGET_DIR: COPY_TARGET, TMPDIR: `${tmp}/` };
+  return { TURNLILT_SIGN_IDENTITY: identity, CARGO_TARGET_DIR: target, TMPDIR: `${tmp}/` };
 }
 
 function patchCopy(patch) {
@@ -184,12 +203,18 @@ function patchCopy(patch) {
   }
 }
 
-/** Builds the copy and returns its app. */
+/** Builds a copy of the source and returns its app, which the next build in it replaces. */
+async function buildIn(copy, name, buildEnv, log) {
+  await build(name, path.join(copy, APP, 'scripts/build.sh'), [], log, { ...LIGHT_BUILD, ...buildEnv });
+  return path.join(copy, APP, '.build/Turnlilt.app');
+}
+
+/** Builds the disposable copy and keeps its app under `name`. */
 async function buildCopy(name, buildEnv, log) {
-  await build(name, path.join(COPY, APP, 'scripts/build.sh'), [], log, { ...LIGHT_BUILD, ...buildEnv });
+  const built = await buildIn(COPY, name, buildEnv, log);
   const app = path.join(SESSION, 'apps', name, 'Turnlilt.app');
   fs.mkdirSync(path.dirname(app), { recursive: true });
-  fs.renameSync(path.join(COPY, APP, '.build/Turnlilt.app'), app);
+  fs.renameSync(built, app);
   return app;
 }
 
@@ -400,12 +425,13 @@ class Journey {
 
   /** Quits from the menu. A crash, a signal or a hang is a failure. */
   async quit(app) {
-    await this.step(app, 'quit');
+    const chosen = await this.step(app, 'quit');
     const exit = await Promise.race([app.done, sleep(QUIT_SECONDS * 1000, null, { ref: false })]);
     throwIfInterrupted();
     this.log.push({ exit });
     this.check(`${String(this.steps).padStart(2, '0')}-process-ended`, exit?.code === 0,
       `the process ends normally within ${QUIT_SECONDS} seconds`);
+    return chosen;
   }
 
   plant(profile, sql, store = STORE) {
@@ -437,12 +463,12 @@ class Journey {
   }
 }
 
-async function runJourney(id, app, evidence) {
+async function runJourney(id, app, evidence, run = JOURNEYS[id].run) {
   const startedAt = new Date();
   const journey = new Journey(id, app, evidence);
   let reason;
   try {
-    await JOURNEYS[id].run(journey);
+    await run(journey);
   } catch (error) {
     if (!(error instanceof JourneyFailed)) throw error;
     reason = error.message;
@@ -489,6 +515,12 @@ function toolVersions() {
 const isSigned = (app, id) => capture('/usr/bin/codesign',
   ['--verify', '--strict', `-R=identifier "${id}" and ${SIGNER.rule}`, app]) !== null;
 
+function checkSigned(turnlilt) {
+  if (!isSigned(turnlilt, 'com.itsthangtran.turnlilt') || !isSigned(DRIVER, 'com.itsthangtran.turnlilt.verify')) {
+    throw new EnvironmentProblem(`an app is not signed with the ${SIGNER.title} identity`);
+  }
+}
+
 function checkBuild() {
   if (![executable(TURNLILT), executable(DRIVER), STAMP].every((file) => fs.existsSync(file))) {
     throw new EnvironmentProblem('the apps are not built; run: apps/macos/scripts/verify.sh build');
@@ -497,9 +529,7 @@ function checkBuild() {
   if (stamp.source !== sourceHash() || stamp.binaries !== binaryHashes()) {
     throw new EnvironmentProblem('the build is stale; run: apps/macos/scripts/verify.sh build');
   }
-  if (!isSigned(TURNLILT, 'com.itsthangtran.turnlilt') || !isSigned(DRIVER, 'com.itsthangtran.turnlilt.verify')) {
-    throw new EnvironmentProblem(`an app is not signed with the ${SIGNER.title} identity`);
-  }
+  checkSigned(TURNLILT);
   return 'both apps match the source and are signed';
 }
 
@@ -592,16 +622,15 @@ async function recorded(kind, work) {
   manifest.finishedAt = finishedAt.toISOString();
   manifest.durationMs = finishedAt - startedAt;
   fs.writeFileSync(path.join(evidence, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  console.log(`${manifest.outcome.toUpperCase()} in ${seconds(manifest.durationMs)}, evidence: ${path.relative(ROOT, evidence)}`);
+  console.log(`${manifest.outcome.toUpperCase()} in ${seconds(manifest.durationMs)}${kind === 'try' ? ' (a try, not a proof)' : ''}, evidence: ${path.relative(ROOT, evidence)}`);
   if (failure) throw failure;
   return manifest.outcome === 'pass' ? PASS : FAIL;
 }
 
 /** Fails before the first journey, not after minutes of work. A step also checks for a later lock. */
-function checkScreen(ids) {
-  const blocked = ids.filter((id) => JOURNEYS[id].unlocked);
+function checkScreen(blocked) {
   if (blocked.length && screen() !== 'unlocked') {
-    throw new EnvironmentProblem(`the screen is locked, which blocks: ${blocked.join(', ')}. The others run with: verify.sh run @any-screen`);
+    throw new EnvironmentProblem(`the screen is locked, which blocks: ${blocked.join(', ')}. Journeys that need no unlocked screen are in the group @any-screen`);
   }
   if (blocked.length && pointerBlocks) {
     throw new EnvironmentProblem('the pointer rests at the top center of the screen, where the panel appears; move it away and run this again');
@@ -609,23 +638,25 @@ function checkScreen(ids) {
 }
 
 /** Stops before minutes of work when the journeys cannot run. */
-async function checkReady(ids) {
-  checkBuild();
+async function checkReady(blocked, checkApps = checkBuild) {
+  checkApps();
   checkOtherCopies();
   await checkPermission();
-  checkScreen(ids);
+  checkScreen(blocked);
 }
 
+const report = (result) => console.log(result.outcome === 'pass'
+  ? `ok   ${result.id} ${seconds(result.durationMs)}`
+  : `FAIL ${result.id} ${seconds(result.durationMs)} at ${result.failedCheck}: ${result.reason}`);
+
 /** Runs `ids` against `app` and records each result in the manifest. */
-async function runJourneys(ids, app, manifest, evidence) {
-  await checkReady(ids);
+async function runJourneys(ids, app, manifest, evidence, checkApps) {
+  await checkReady(ids.filter((id) => JOURNEYS[id].unlocked), checkApps);
   manifest.journeys = [];
   for (const id of ids) {
     const result = await runJourney(id, app, path.join(evidence, id));
     manifest.journeys.push(result);
-    console.log(result.outcome === 'pass'
-      ? `ok   ${id} ${seconds(result.durationMs)}`
-      : `FAIL ${id} ${seconds(result.durationMs)} at ${result.failedCheck}: ${result.reason}`);
+    report(result);
   }
   return manifest.journeys.every((result) => result.outcome === 'pass');
 }
@@ -633,6 +664,50 @@ async function runJourneys(ids, app, manifest, evidence) {
 const run = (ids) => recorded('run', async (manifest, evidence) => {
   checkOtherCopies();
   return await buildApps(signingIdentity(), evidence) && runJourneys(ids, TURNLILT, manifest, evidence);
+});
+
+/** Does what a file of actions asks for in the sample meeting, then says where that left the app. */
+async function runActions(steps, app, manifest, evidence, checkApps) {
+  await checkReady(needsUnlocked(steps), checkApps);
+  let state;
+  const result = await runJourney('actions', app, path.join(evidence, 'actions'), async (t) => {
+    const running = t.launch(t.profile('profile'), { sample: true });
+    for (const { name, actions } of steps) {
+      if (name === 'act') {
+        state = (await t.act(running, ...actions)).now;
+      } else if (name === 'inspect') {
+        const { menu, windowTitles } = await t.step(running, name);
+        state = { menu, windowTitles };
+      } else {
+        const { menu } = await t.quit(running);
+        state ??= { menu };
+      }
+    }
+  });
+  manifest.journeys = [result];
+  report(result);
+  if (result.outcome === 'pass') console.log(`final state:\n${JSON.stringify(state, null, 2)}`);
+  return result.outcome === 'pass';
+}
+
+/** A quick look at a change: a light build that keeps its products. Its manifest is never a proof. */
+const tryOut = (ids, steps) => recorded('try', async (manifest, evidence) => {
+  checkOtherCopies();
+  const identity = signingIdentity();
+  const log = suiteLog(evidence, 'build');
+  const startedAt = Date.now();
+  const app = await buildIn(TRY_COPY, 'The try build', prepareCopy(identity, TRY_COPY, TRY_TARGET), log);
+  if (!driverIsCurrent()) await buildDriver(identity, log);
+  console.log(`ok   build ${seconds(Date.now() - startedAt)}`);
+  const checkApps = () => checkSigned(app);
+  const passed = steps
+    ? await runActions(steps, app, manifest, evidence, checkApps)
+    : await runJourneys(ids, app, manifest, evidence, checkApps);
+  console.log('pictures and states:');
+  for (const file of fs.readdirSync(evidence, { recursive: true }).filter((name) => /\.(png|json)$/.test(name)).sort()) {
+    console.log(`  ${path.relative(ROOT, path.join(evidence, file))}`);
+  }
+  return passed;
 });
 
 /** Runs the fault's journey against an app with the fault. Returns the check that failed, or null. */
@@ -745,7 +820,30 @@ function list() {
   return PASS;
 }
 
+const USAGE_TEXT = 'usage: verify.sh doctor | build | run [journey or group...] | try <journey or group...> | try --actions <file.json> | faults [fault, suite, journey or group...] | self-test | list';
+
+function tryCommand(names) {
+  if (names[0] === '--actions' && names.length === 2) {
+    let steps;
+    try {
+      steps = parseActions(fs.readFileSync(names[1], 'utf8'));
+    } catch (error) {
+      console.error(`${names[1]}: ${error.message}`);
+      return USAGE;
+    }
+    return session('try', () => tryOut([], steps));
+  }
+  const unknown = names.filter((name) => !Object.hasOwn(JOURNEYS, name) && !Object.hasOwn(GROUPS, name));
+  if (!names.length || unknown.length) {
+    console.error(unknown.length ? `unknown name: ${unknown.join(', ')}; see: verify.sh list` : USAGE_TEXT);
+    return USAGE;
+  }
+  const wanted = new Set(names.flatMap((name) => GROUPS[name] ?? [name]));
+  return session('try', () => tryOut(Object.keys(JOURNEYS).filter((id) => wanted.has(id))));
+}
+
 function main([command, ...names]) {
+  if (command === 'try') return tryCommand(names);
   const known = { run: JOURNEYS, faults: ALL_FAULTS }[command];
   if (known) {
     const unknown = names.filter((name) => ![known, JOURNEYS, GROUPS, command === 'faults' ? SUITES : {}].some((names) => Object.hasOwn(names, name)));
@@ -761,7 +859,7 @@ function main([command, ...names]) {
   }
   const body = { doctor, build: buildOnly, 'self-test': testHarness, list }[command];
   if (!body || names.length) {
-    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, suite, journey or group...] | self-test | list');
+    console.error(USAGE_TEXT);
     return USAGE;
   }
   return body === list ? body() : session(command, body);
