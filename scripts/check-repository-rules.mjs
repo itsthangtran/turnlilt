@@ -4,10 +4,12 @@
 //
 //   node scripts/check-repository-rules.mjs              check this repository
 //   node scripts/check-repository-rules.mjs --self-test  plant every violation and require its detection
+//   node scripts/check-repository-rules.mjs --update-comments  drop removed comments from old-comments.json
 //
-// Swift and Rust comments and strings are checked like code. No current file needs an exception, and
-// skipping them would hide NSClassFromString("URLSession"). Only the Markdown rule skips code
-// blocks and code spans, because GitHub does not render links there.
+// Swift and Rust comments and strings are checked like code. Skipping them would hide
+// NSClassFromString("URLSession"). The only exceptions: the Markdown rule skips code blocks and code
+// spans, because GitHub does not render links there, and an https link in a Rust comment that
+// rust-comment allows is not a network address.
 //
 // These are text checks. They do not see a subprocess, a plain file used as a store, a URL or
 // team ID that is split up, or a load from a URL built elsewhere. Reviewers still judge those.
@@ -15,9 +17,11 @@
 // CI logs are public. Only say() prints, and describe() formats every violation. Both withhold
 // private values, whatever a rule returns.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { rustComments } from './rust-comments.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -34,6 +38,26 @@ const plantInAnApp = (name) => (id) => [`apps/turnlilt/src/${name}-${id}.rs`, `a
 const inOurRust = (file) => /^(?:core|apps)\//.test(file) && file.endsWith('.rs');
 const inAnyFile = () => true;
 const lineAt = (text, index) => text.slice(0, index).split('\n').length;
+
+// For each Rust file, one hash for every comment line that was there before the rule.
+const OLD_COMMENTS = 'scripts/old-comments.json';
+const UPDATE_COMMENTS = 'node scripts/check-repository-rules.mjs --update-comments';
+const commentHash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 12);
+const readOldComments = (repo) => JSON.parse(repo.files.get(OLD_COMMENTS)?.text ?? '{}');
+
+/** Splits the refused comments of one Rust file into old ones and new ones, and counts the old ones that are gone. */
+function compareComments(file, repo, listed) {
+  const left = [...listed];
+  const added = [];
+  const kept = [];
+  for (const comment of rustComments(file, repo).refused) {
+    const hash = commentHash(comment.text);
+    const at = left.indexOf(hash);
+    if (at < 0) added.push(comment);
+    else kept.push(...left.splice(at, 1));
+  }
+  return { added, kept, gone: left.length };
+}
 
 /** A pattern for importing any of these Swift modules, with a sample for each module. */
 const importOf = (...modules) => [
@@ -63,12 +87,12 @@ function patternRule({ name, instead, applies, plantPath, patterns, clean, priva
       ...privatePaths.map((file) => ({ path: file, text: 'x\n', line: 1, by: 'path' })),
     ],
     clean: clean.map((text, i) => ({ path: plantPath(`clean-${i}`), text })),
-    *find(file) {
+    *find(file, repo) {
       if (!applies(file.path)) return;
       if (privateValue && matches(`/${file.path}`)) yield { line: 1, by: 'path' };
       for (const [re] of patterns) {
         for (const m of file.text.matchAll(re)) {
-          if (allow(m[0])) continue;
+          if (allow(m[0], { file, repo, index: m.index })) continue;
           yield { line: lineAt(file.text, m.index), by: String(re), what: `found ${m[0].replace(/\s+/g, ' ')}` };
         }
       }
@@ -116,6 +140,8 @@ const RULES = [
     instead: 'M1 sends nothing. Do the work locally, or hand the data to turnlilt-core in process.',
     applies: inAnApp,
     plantPath: plantInAnApp('network'),
+    allow: (m, at) => m.toLowerCase() === 'https://' && at?.file.path.endsWith('.rs')
+      && rustComments(at.file, at.repo).allowed.some(([from, to]) => from < at.index && at.index < to),
     patterns: [
       importOf('Network', 'CFNetwork', 'NetworkExtension', 'WebKit', 'MultipeerConnectivity', 'CloudKit'),
       [/\bobjc2_(?:network|cf_network|network_extension|web_kit|multipeer_connectivity|cloud_kit)\b/g, 'use objc2_network::*;',
@@ -347,6 +373,26 @@ const RULES = [
     },
   },
   {
+    name: 'rust-comment',
+    instead: 'Say it with a type, a name or a test. Allowed: // SAFETY: before unsafe code, # Safety on an unsafe function, '
+      + '/// and //! on what is pub, up to three lines that start "// Forced by <system or library>: " or hold an https link, '
+      + 'and a license header above all code. None may say TODO, FIXME, XXX or HACK.',
+    plants: commentPlants(),
+    clean: commentClean(),
+    *find(file, repo) {
+      if (file.path === OLD_COMMENTS) {
+        for (const name of Object.keys(readOldComments(repo))) {
+          if (repo.files.has(name)) continue;
+          yield { line: lineAt(file.text, file.text.indexOf(JSON.stringify(name))), what: `${name} is not a tracked file any more`, instead: `Run ${UPDATE_COMMENTS}.` };
+        }
+      }
+      if (!file.path.endsWith('.rs')) return;
+      const { added, gone } = compareComments(file, repo, readOldComments(repo)[file.path] ?? []);
+      for (const comment of added) yield { line: comment.line, what: 'new or changed comment' };
+      if (gone) yield { line: 1, what: `${gone} old comment lines of this file are gone, so its count must go down`, instead: `Run ${UPDATE_COMMENTS}.` };
+    },
+  },
+  {
     name: 'markdown-link',
     instead: 'Link a tracked file by its path relative to this document, and copy the #anchor GitHub gives the heading.',
     plants: [
@@ -382,6 +428,96 @@ const RULES = [
     },
   },
 ];
+
+// --- Rust comments --------------------------------------------------------------------------
+
+function commentPlants() {
+  const refused = [
+    ['// a plain comment\nfn a() {}', 2],
+    ['fn a() {} // trailing', 2],
+    ['pub fn a() {} // SAFETY: unsafe trailing', 2],
+    ['/* block */\npub fn a() {}', 2],
+    ['/** block doc */\npub fn a() {}', 2],
+    ['fn a() { /* outer /* nested */ still */ }', 2],
+    ['/// private\nfn a() {}', 2],
+    ['/// crate only\npub(crate) fn a() {}', 2],
+    ['/// parent only\n#[derive(Debug)]\npub(super) struct A;', 2],
+    ['pub struct A {\n    /// private field\n    b: u8,\n}', 3],
+    ['enum A {\n    /// private variant\n    B,\n}', 3],
+    ['pub trait A {\n    fn b() {\n        /// in a body\n        let c = 1;\n    }\n}', 4],
+    ['pub struct A;\nimpl A {\n    /// private method\n    fn b(&self) {}\n}', 4],
+    ['//! root of a program\nfn main() {}', 2],
+    ['mod a {\n    //! private module\n}', 3],
+    ['#[doc = "private"]\nfn a() {}', 2],
+    ['#[cfg_attr(test, doc = "private")]\nfn a() {}', 2],
+    ['// SAFETY: nothing unsafe follows\nlet a = 1;\nunsafe { b() };', 2],
+    ['/// # Safety\nfn a() {}', 2],
+    ['// SAFETY: only a later function is unsafe.\nfn a() { b() }\nfn c() { unsafe { d() } }', 2],
+    ['// SAFETY: only the next statement is unsafe.\nf([0; 4]);\nunsafe { g() };', 2],
+    ['// Copyright after code\nfn a() {}', 2],
+    ['// SPDX-License-Identifier: MIT', 2],
+    ['// TODO: https://example.com/a\nfn a() {}', 2],
+    ['// Forced by macOS: FIXME\nfn a() {}', 2],
+    ['/// XXX\npub fn a() {}', 2],
+    ['// SAFETY: HACK\nunsafe { a() };', 2],
+    ['// Forced by : nobody\nfn a() {}', 2],
+    ['// forced by habit\nfn a() {}', 2],
+    ['// see http://example.com/a\nfn a() {}', 2],
+    ["fn a<'b>(c: &'b str) { let d = ['\"', '\\'', b'\"']; } // after quotes", 2],
+    ['let a = r#"one " two"#; // after a raw string', 2],
+    ['let a = "https://example.com \\" //"; // after a string', 2],
+  ];
+  const listed = `{\n  "core/comments/swapped.rs": ${JSON.stringify([commentHash('// old')])},\n`
+    + `  "core/comments/removed.rs": ${JSON.stringify([commentHash('// old')])},\n`
+    + `  "core/comments/kept.rs": ${JSON.stringify([commentHash('// old')])},\n`
+    + `  "core/comments/missing.rs": ${JSON.stringify([commentHash('// old')])}\n}\n`;
+  return [
+    ...refused.map(([text, line], i) => ({ path: `core/comments/plant-${i}.rs`, text: `first();\n${text}\n`, line })),
+    // An old comment that changed is a new one and one that is gone.
+    { path: 'core/comments/swapped.rs', text: 'first();\n// new\n', line: 2 },
+    { path: 'core/comments/swapped.rs', line: 1 },
+    { path: 'core/comments/removed.rs', text: 'fn a() {}\n', line: 1 },
+    // Four lines are too long for the short forms, so each is refused.
+    { path: 'core/comments/long.rs', text: '// Forced by macOS: one\n// two\n// three\n// four\nfn a() {}\n', line: 1 },
+    ...[2, 3, 4].map((line) => ({ path: 'core/comments/long.rs', line })),
+    // A link in a refused comment is still a network address.
+    { path: 'apps/turnlilt/src/comment-link.rs', text: 'fn a() {} // https://example.com/a\n', line: 1, both: 'no-network-api' },
+    { path: OLD_COMMENTS, text: listed, line: 5 },
+  ];
+}
+
+function commentClean() {
+  const allowed = [
+    '// SAFETY: one.\n// Two.\nlet a =\n    unsafe { b() };',
+    '/// SAFETY: one.\nunsafe impl Sync for A {}',
+    '/// # Safety\n/// One.\nunsafe fn a() {}',
+    '// SAFETY: zero is valid.\nlet a: [u8; 4] = unsafe { std::mem::zeroed() };',
+    '// SAFETY: one.\nf([0; 4], unsafe { g() });',
+    '// SAFETY: one.\nlet a = if b { [0; 4] } else { unsafe { c() } };',
+    '// SPDX-License-Identifier: MIT\n// Copyright 2026 Example\nfn a() {}',
+    '// Forced by macOS: a menu keeps its width.\n// Measure it first.\nfn a() {}',
+    '// The limit: https://example.com/limit\nfn a() {}',
+    '/// Public.\n#[derive(Debug)]\n// Forced by serde: order matters.\npub struct A {\n    /// Field.\n    pub b: u8,\n}',
+    'pub enum A {\n    /// Variant.\n    B {\n        /// Its field.\n        c: u8,\n    },\n}',
+    'pub trait A {\n    /// Method.\n    fn b(&self);\n}',
+    'pub mod a {\n    //! Public module.\n}',
+    '/// Exported.\n#[macro_export]\nmacro_rules! a { () => {} }',
+    '#[doc(hidden)]\nfn a() {}',
+    'const A: [&str; 4] = ["//", "/* \\" //", r"\\", r##"# "# //"##];\nconst B: &[u8] = b"//";\nconst C: &CStr = cr"//";\nfn d<\'e>(f: &\'e str) -> char { \'/\' }',
+  ];
+  return [
+    ...allowed.map((text, i) => ({ path: `core/comments/clean-${i}.rs`, text: `${text}\n` })),
+    // Every allowed comment may hold an https link in the app too.
+    {
+      path: 'apps/turnlilt/src/platform/comment-clean.rs',
+      text: '// AppKit sets this order: https://example.com/order\nfn a() {}\n// Forced by macOS: see https://example.com/a\nfn b() {}\n'
+        + '// SAFETY: see https://example.com/b\nunsafe { c() };\n/// See https://example.com/c\npub fn d() {}\n',
+    },
+    { path: 'core/comments/kept.rs', text: 'fn a() {\n        // old\n}\n' },
+    { path: 'core/comments/src/lib.rs', text: '//! A library.\npub mod open;\nmod closed;\n' },
+    { path: 'core/comments/src/open.rs', text: '//! A public module.\n' },
+  ];
+}
 
 // --- Markdown -------------------------------------------------------------------------------
 
@@ -487,11 +623,11 @@ function say(line) {
 const shownPath = (file) => (isPrivate(`/${file.path}`) ? `<private path, entry ${file.entry} of git ls-files>` : file.path);
 
 /** Formats a violation. A detail is withheld when it, or the line it is about, holds a private value. */
-function describe({ rule, file, line, what }) {
+function describe({ rule, file, line, what, instead = rule.instead }) {
   let detail = what;
   if (rule.privateValue) detail = `found ${rule.privateValue} (not printed)`;
   else if (isPrivate(what) || isPrivate(file.text.split('\n')[line - 1] ?? '')) detail = 'details withheld because this line holds a private value';
-  return `${shownPath(file)}:${line}: ${rule.name}: ${detail}. Instead: ${rule.instead}`;
+  return `${shownPath(file)}:${line}: ${rule.name}: ${detail}. Instead: ${instead}`;
 }
 
 // --- Running --------------------------------------------------------------------------------
@@ -546,7 +682,9 @@ function selfTest() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'turnlilt-rules-'));
   try {
     const written = new Set();
+    // A plant without text expects a second line of another plant's file.
     for (const { path: name, text } of RULES.flatMap((rule) => [...(rule.plants ?? []), ...(rule.clean ?? [])])) {
+      if (text === undefined) continue;
       if (written.has(name)) problems.push(`two self-test files are named ${name}`);
       written.add(name);
       fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -571,12 +709,15 @@ function selfTest() {
       const plants = rule.plants ?? [];
       for (const p of plants) {
         if (!found.some((v) => v.file.path === p.path && v.line === p.line && v.by === p.by)) {
-          problems.push(`${rule.name} missed planted case ${plants.indexOf(p) + 1}: ${p.by ?? p.text.split('\n')[p.line - 1]}`);
+          problems.push(`${rule.name} missed planted case ${plants.indexOf(p) + 1}: ${p.by ?? p.text?.split('\n')[p.line - 1] ?? p.path}`);
         }
+      }
+      for (const p of plants.filter((plant) => plant.both)) {
+        if (!violations.some((v) => v.rule.name === p.both && v.file.path === p.path && v.line === p.line)) problems.push(`${p.both} missed ${p.path}`);
       }
       for (const v of found) {
         const planted = plants.some((p) => p.path === v.file.path && p.line === v.line)
-          || RULES.some((other) => other.plants?.some((p) => p.path === v.file.path && p.also === rule.name));
+          || RULES.some((other) => other.plants?.some((p) => p.path === v.file.path && (p.also === rule.name || p.both === rule.name)));
         if (!planted) problems.push(`wrongly reported ${describe(v)}`);
       }
       say(`     ${rule.name}: planted=${plants.length}`);
@@ -587,9 +728,28 @@ function selfTest() {
   return problems;
 }
 
+/** Drops the old comments that are gone. It never adds one, so a new comment stops it. */
+function updateComments(root) {
+  const repo = readRepository(root);
+  const listed = readOldComments(repo);
+  const next = {};
+  const problems = [];
+  let dropped = Object.entries(listed).reduce((sum, [, hashes]) => sum + hashes.length, 0);
+  for (const file of repo.files.values()) {
+    if (!file.path.endsWith('.rs')) continue;
+    const { added, kept } = compareComments(file, repo, listed[file.path] ?? []);
+    problems.push(...added.map((comment) => `${shownPath(file)}:${comment.line}: new or changed comment`));
+    if (kept.length) next[file.path] = kept;
+    dropped -= kept.length;
+  }
+  if (problems.length) return { problems };
+  fs.writeFileSync(path.join(root, OLD_COMMENTS), `${JSON.stringify(next, null, 1)}\n`);
+  return { problems, dropped };
+}
+
 function main(args) {
-  if (args.length > 1 || (args[0] && args[0] !== '--self-test')) {
-    console.error('usage: check-repository-rules.mjs [--self-test]');
+  if (args.length > 1 || (args[0] && !['--self-test', '--update-comments'].includes(args[0]))) {
+    console.error('usage: check-repository-rules.mjs [--self-test | --update-comments]');
     process.exit(2);
   }
   try {
@@ -598,6 +758,14 @@ function main(args) {
       for (const p of problems) say(`FAIL ${p}`);
       if (problems.length) process.exit(1);
       say(`Repository rules self-test passed: ${RULES.length} rules.`);
+    } else if (args[0] === '--update-comments') {
+      const { problems, dropped } = updateComments(ROOT);
+      for (const p of problems) say(p);
+      if (problems.length) {
+        say(`${OLD_COMMENTS} is unchanged: the count cannot go up and no file can be added. Remove these comments first.`);
+        process.exit(1);
+      }
+      say(`Dropped ${dropped} comment lines from ${OLD_COMMENTS}.`);
     } else {
       const { files, violations } = check(ROOT);
       for (const v of violations) say(describe(v));
