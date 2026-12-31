@@ -128,19 +128,21 @@ const inside = (file, folder) => file === folder || file.startsWith(`${folder}/`
 const entryOf = (fault) => fault && JSON.stringify([fault.suite, fault.journey, fault.check, fault.test, fault.patch, fault.stale]);
 
 /**
- * What these changed files touch: the `ids` of the faults of `after`, the files that are `shared` code,
- * and those that no rule names. `before` is null when its lists cannot be read.
+ * What these changed files touch: the `ids` of the faults of `after`, those of them that are `onlySample`,
+ * the files that are `shared` code, and those that no rule names. `before` is null when its lists cannot
+ * be read.
  */
 export function touchedFaults(changed, before, after) {
   const all = [...after.faults.keys()];
   const where = (test) => all.filter((id) => test(after.faults.get(id), id));
   const touched = new Set(where(({ breaks, testFiles }) => changed.some((file) => breaks.has(file) || testFiles.includes(file))));
-  const [shared, unnamed] = [new Set(), new Set()];
+  const [sampled, shared, unnamed] = [new Set(), new Set(), new Set()];
   const add = (ids) => { for (const id of ids) touched.add(id); };
+  const sample = (test) => { for (const id of where((fault, id) => after.sample.has(id) && test(fault))) sampled.add(id); };
   /** For code that every fault passes through, or every fault of a journey. */
   const addSample = (file, test = () => true) => {
     shared.add(file);
-    add(where((fault, id) => after.sample.has(id) && test(fault)));
+    sample(test);
   };
   const ofJourney = ({ journey }) => Boolean(journey);
 
@@ -164,7 +166,8 @@ export function touchedFaults(changed, before, after) {
       const isScript = suites.some((id) => after.suites[id].tests.includes(file));
       const isTested = suites.length > 0 && (isScript || SOURCE.test(file));
       // A script is the check itself. Source of a crate can hold what its tests share, so its suites give their sample.
-      if (isTested) add(where(({ suite }, id) => suites.includes(suite) && (isScript || after.sample.has(id))));
+      if (isScript) add(where(({ suite }) => suites.includes(suite)));
+      else if (isTested) sample(({ suite }) => suites.includes(suite));
       if (FOR_JOURNEYS.some((pattern) => pattern.test(file))) addSample(file, ofJourney);
       else if (!isTested) {
         addSample(file);
@@ -172,7 +175,10 @@ export function touchedFaults(changed, before, after) {
       }
     }
   }
-  return { ids: all.filter((id) => touched.has(id)), shared: [...shared], unnamed: [...unnamed] };
+  return {
+    ids: all.filter((id) => touched.has(id) || sampled.has(id)), onlySample: all.filter((id) => sampled.has(id) && !touched.has(id)),
+    shared: [...shared], unnamed: [...unnamed],
+  };
 }
 
 /** The same for two commits. `git` runs Git with these arguments and returns its output. */

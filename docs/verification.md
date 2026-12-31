@@ -119,6 +119,10 @@ Record the result with the gate's `verdict` command. Its `merge` command accepts
 
 The sample comes from the times in `fault-times.json`, so everybody gets the same one. After a round of all faults, renew them with `node scripts/needed-faults.mjs times <manifest>`. A fault without a time is in the sample only if nothing else covers its suite or journey.
 
+A fault of the sample is left for the night when another needed fault of the same journey runs in the same round, or one that ends the same suite at the same check. It proves the same. A result that is only reused does not replace it.
+
+Expect about 55 to 64 minutes of planted faults for the first round of a large change, such as #54 or #62. Builds and the runs without a fault come on top. Each journey of the sample needs a build and a run of the app, and the faults of changed files are never moved to the night.
+
 **A fault of a test suite names its test.** Any failed test ends a suite at the check `none-failed`, also a flaky one. So such a fault has a `test` in `faults.json`, which shows what the patch breaks. It is caught only when that test is among those that failed. Otherwise it is missed, and the line names what failed instead. Take the name from the log of a real run, and never name a flaky test. The gate refuses a list that names a test that does not exist.
 
 `node scripts/merge-gate.mjs faults` prints the list for the commit of the current directory. The gate computes it again and refuses a pass while one fault has no result that counts.

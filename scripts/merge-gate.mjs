@@ -320,13 +320,15 @@ function readFaultRun(file) {
 /**
  * The planted faults of the commit `to`, by what a change since `from` needs: `run` at this commit, `reused`
  * from an earlier one, `missing`, or left for the `night`. `unnamed` has the changed files without a rule.
+ * A fault that is needed only for the sample is left for the night when another needed fault runs at this
+ * commit and proves the same: that the same journey, or the same check of the same suite, can still fail.
  */
 function judgeFaults(io, from, to, faultRuns) {
   const { all, touched } = faultsBetween(io.git);
-  let list, needed, unnamed;
+  let list, needed, onlySample, unnamed;
   try {
     list = all(to);
-    ({ ids: needed, unnamed } = touched(from, to));
+    ({ ids: needed, onlySample, unnamed } = touched(from, to));
   } catch (error) {
     if (error instanceof Unreadable) refuse('faults-unreadable', error.message);
     throw error;
@@ -352,11 +354,19 @@ function judgeFaults(io, from, to, faultRuns) {
   if (missed) refuse('fault-missed', [missed.id, ...missed.failedTests?.length ? ['but these tests failed:', ...missed.failedTests.slice(0, 3)] : []].join(' '));
   const caught = (id) => counting.filter((result) => result.id === id);
   const isRun = (id) => caught(id).some(({ commit }) => commit === to);
+  const isMissing = (id) => !caught(id).length;
+  const proves = (id) => {
+    const { suite, journey, check, stale } = list.get(id);
+    return JSON.stringify(suite ? { suite, check, stale } : { journey });
+  };
+  // A reused result does not count here: it says nothing about the shared code of this commit.
+  const proven = new Set(needed.filter((id) => !onlySample.includes(id) && (isRun(id) || isMissing(id))).map(proves));
+  const isLeftOut = (id) => !needed.includes(id) || (isMissing(id) && onlySample.includes(id) && proven.has(proves(id)));
   return {
     run: needed.filter(isRun),
     reused: needed.filter((id) => !isRun(id) && caught(id).length),
-    missing: needed.filter((id) => !caught(id).length),
-    night: [...list.keys()].filter((id) => !needed.includes(id)),
+    missing: needed.filter((id) => isMissing(id) && !isLeftOut(id)),
+    night: [...list.keys()].filter(isLeftOut),
     unnamed,
   };
 }
@@ -1816,6 +1826,38 @@ function selfTest() {
       expect(world.said.some((line) => line === 'Faults reused from earlier commits: slow-quit'), 'did not name the reused fault');
       run(world.io, MERGE);
       expect(world.writes.at(-1).at(-1).includes(', 1 reused, '), 'did not say so');
+    });
+    test('sample fault that another fault makes unnecessary', (world) => {
+      const listed = () => {
+        saveManifest(world);
+        world.said = [];
+        run(world.io, ['faults', ...faultOptions(world)]);
+        return world.said.join(' ');
+      };
+      // The files of slow-quit and lost-words, whose journey and suite the sample covers with a faster fault.
+      changes('Cargo.lock', PATCHED['slow-quit'], PATCHED['lost-words'])(world);
+      world.faultRuns = [];
+      expect(listed() === 'dock-icon slow-quit lost-words', `lists ${listed()}`);
+      world.faultRuns = [world.faultRun('faults', HEAD, ['dock-icon', 'slow-quit', 'lost-words'])];
+      expect(listed() === '', `still lists ${listed()}`);
+      run(world.io, withManifest(world));
+      expect(world.said.some((line) => line === 'Faults left for the night: ignored-quit failing-core'), 'did not say what is left out');
+      run(world.io, MERGE);
+      // Reused results prove nothing about a later change of shared code.
+      world.since = ['Cargo.lock'];
+      world.faultRuns = [world.faultRun('earlier', EARLIER, ['dock-icon', 'slow-quit', 'lost-words'])];
+      expect(listed() === SAMPLE, `lists ${listed()} after a change of shared code`);
+      world.faultRuns.push(world.faultRun('faults', HEAD, ['dock-icon']));
+      saveManifest(world);
+      expectRefusal(world, 'faults-missing', withManifest(world));
+    });
+    test('sample fault that ends at another check than the one that runs', (world) => {
+      changes('Cargo.lock', PATCHED['lost-words'])(world);
+      Object.assign(world.sources, listOf({ 'failing-core': { suite: 'core', check: 'tests-ran' } }));
+      world.faultRuns = [];
+      saveManifest(world);
+      run(world.io, ['faults']);
+      expect(world.said.join(' ') === 'ignored-quit dock-icon failing-core lost-words', `lists ${world.said.join(' ')}`);
     });
     test('accepted change of a file that no rule names', (world) => {
       changes('new-place/a.rs')(world);
