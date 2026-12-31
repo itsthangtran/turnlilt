@@ -1,6 +1,3 @@
-//! A device that follows a script, for tests and the sample launch. Its frames go through the same
-//! callback, ring and gate as those of a real device.
-
 use std::f64::consts::TAU;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -16,8 +13,7 @@ use crate::callback::{Registration, io_proc};
 use crate::clock;
 use crate::input::{Opened, Work};
 
-/// Like system audio, a check that takes longer than this asks for access.
-const NEEDS_ACCESS: Duration = Duration::from_secs(2);
+const NEEDS_ACCESS_AFTER: Duration = Duration::from_secs(2);
 
 /// How a made-up device answers a request to open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,14 +61,12 @@ impl Default for Script {
 }
 
 impl Script {
-    /// The time of a frame after the first, in nanoseconds. Exact, so that it never drifts.
     fn time_of(&self, frame: u64) -> u64 {
         (u128::from(frame) * 1_000_000_000 / u128::from(self.rate)) as u64
     }
 
     fn sample(&self, frame: u64) -> f32 {
         self.tone.map_or(0.0, |tone| {
-            // Below one turn, so that the tone stays exact in a long recording.
             let turns = (frame as f64 * tone / f64::from(self.rate)).fract();
             (0.25 * (turns * TAU).sin()) as f32
         })
@@ -159,9 +153,9 @@ impl Work for Synthetic {
         })
     }
 
-    fn needs_access(&self) -> bool {
+    fn probably_waits_for_the_user(&self) -> bool {
         self.checking_since
-            .is_some_and(|since| since.elapsed() > NEEDS_ACCESS)
+            .is_some_and(|since| since.elapsed() > NEEDS_ACCESS_AFTER)
     }
 
     fn silent_since(&self) -> Option<u64> {
@@ -187,7 +181,7 @@ impl Work for Synthetic {
                 running.stopping.store(true, Ordering::Relaxed);
                 let _ = thread.join();
             }
-            if !running.registration.release() {
+            if !running.registration.try_release() {
                 return None;
             }
             self.running = None;
@@ -196,7 +190,6 @@ impl Work for Synthetic {
     }
 }
 
-/// The device's own thread. Calls back once per buffer, when its last frame would be captured.
 fn call_back(
     script: &Script,
     registration: &Registration,
@@ -204,8 +197,8 @@ fn call_back(
     unplugged: &AtomicBool,
 ) {
     let frames = u64::from(script.frames_per_callback);
-    // Without it the callbacks still come, only less punctually, and their times stay correct.
-    clock::make_realtime(Duration::from_nanos(script.time_of(frames)));
+    let _less_punctual_if_refused =
+        clock::make_realtime(Duration::from_nanos(script.time_of(frames)));
     let mut samples = vec![0.0_f32; frames as usize];
     let start = clock::now();
     let mut offset = 0;
@@ -224,7 +217,6 @@ fn call_back(
     }
 }
 
-/// Calls the capture callback as Core Audio would, with one mono buffer.
 pub(crate) fn deliver(client: *mut c_void, samples: &mut [f32], offset: u64, host_time: u64) {
     let mut list = AudioBufferList {
         mNumberBuffers: 1,
@@ -244,7 +236,6 @@ pub(crate) fn deliver(client: *mut c_void, samples: &mut [f32], offset: u64, hos
     unsafe { io_proc(0, time, list, time, list, time, client) };
 }
 
-/// Calls the callback of the test signal once, like an output that has started.
 #[cfg(test)]
 pub(crate) fn play_once(client: *mut c_void) {
     let mut samples = [0.0_f32; 64];

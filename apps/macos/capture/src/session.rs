@@ -9,7 +9,7 @@ use objc2_core_audio::{AudioDeviceIOProcID, AudioObjectID};
 use turnlilt_core::audio::CaptureInput;
 
 use crate::Report;
-use crate::callback::{Registration, SIGNAL_LEVEL};
+use crate::callback::{Registration, SIGNAL_LEVEL_BITS};
 use crate::device::{Device, Hal, Kind};
 use crate::input::Input;
 use crate::system::System;
@@ -19,13 +19,17 @@ pub use live::{CallerGone, Checked, Heard, Recording, Watch, follow};
 
 /// Like [`crate::system_audio`], but it records only the process `pid`.
 pub fn system_audio_of(pid: u32, report: Report) -> Box<dyn CaptureInput> {
-    let system = System { only: Some(pid) };
+    let system = System {
+        only_process: Some(pid),
+    };
     Box::new(Input::start(Device::new(system, Kind::SystemAudio), report))
 }
 
 /// The same without the check, to see what macOS delivers when access is off. Only `open` it.
 pub fn unchecked_system_audio_of(pid: u32, report: Report) -> Box<dyn CaptureInput> {
-    let system = System { only: Some(pid) };
+    let system = System {
+        only_process: Some(pid),
+    };
     Box::new(Input::start(Device::unchecked(system), report))
 }
 
@@ -45,7 +49,7 @@ impl Tone {
     /// again at least once per second. False when the output does not play.
     pub fn play(&mut self, level: Option<f32>) -> bool {
         let system = System::default();
-        SIGNAL_LEVEL.store(level.unwrap_or_default().to_bits(), Ordering::Relaxed);
+        SIGNAL_LEVEL_BITS.store(level.unwrap_or_default().to_bits(), Ordering::Relaxed);
         let output = level.and_then(|_| system.default_output());
         if self.playing.as_ref().map(|(device, ..)| *device) == output {
             return output.is_some() || level.is_none();
@@ -64,7 +68,6 @@ impl Tone {
             return false;
         };
         if system.start(output, callback).is_err() {
-            // The next call tries again.
             let _ = system.destroy_callback(output, callback);
             return false;
         }
@@ -75,8 +78,8 @@ impl Tone {
 
 impl Drop for Tone {
     fn drop(&mut self) {
-        // Lets the last buffer end before the process does.
+        const LONGER_THAN_THE_LAST_BUFFER: Duration = Duration::from_millis(50);
         self.play(None);
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(LONGER_THAN_THE_LAST_BUFFER);
     }
 }

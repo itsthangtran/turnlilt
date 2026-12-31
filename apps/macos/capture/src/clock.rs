@@ -1,5 +1,3 @@
-//! The clock that all inputs share, and the scheduling of audio threads.
-
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -12,7 +10,6 @@ use mach2::thread_policy::{
     thread_time_constraint_policy,
 };
 
-/// Ticks to nanoseconds, as a fraction.
 fn timebase() -> (u64, u64) {
     static TIMEBASE: OnceLock<(u64, u64)> = OnceLock::new();
     *TIMEBASE.get_or_init(|| {
@@ -23,7 +20,6 @@ fn timebase() -> (u64, u64) {
     })
 }
 
-/// Converts Mach host time, as in Core Audio's time stamps. After the first call it only computes.
 pub(crate) fn nanoseconds(ticks: u64) -> u64 {
     let (numerator, denominator) = timebase();
     (u128::from(ticks) * u128::from(numerator) / u128::from(denominator)) as u64
@@ -39,12 +35,16 @@ pub fn now() -> u64 {
     nanoseconds(host_time())
 }
 
+pub(crate) fn now_with_time_base_ready_for_callbacks() -> u64 {
+    timebase();
+    now()
+}
+
 pub(crate) fn host_time() -> u64 {
     // SAFETY: takes no arguments and only reads a clock.
     unsafe { mach_absolute_time() }
 }
 
-/// Mach host time for a moment of `now`.
 pub(crate) fn host_time_at(nanoseconds: u64) -> u64 {
     ticks(nanoseconds)
 }
@@ -54,7 +54,6 @@ pub(crate) fn wait_until(host_time: u64) {
     unsafe { mach_wait_until(host_time) };
 }
 
-/// Gives the current thread the scheduling of an audio thread. False when macOS refuses.
 pub(crate) fn make_realtime(period: Duration) -> bool {
     let share =
         |part: u32| u32::try_from(ticks((period / part).as_nanos() as u64)).unwrap_or(u32::MAX);

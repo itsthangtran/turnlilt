@@ -23,7 +23,7 @@ The audio callback, written in Rust, pushes each batch into a single-producer, s
 
 A timed measurement needs a quiet Mac with no other Turnlilt command running: each round records system CPU use just before it starts and just after it ends, and a round started above 15% busy or disturbed by other load counts as not run, never as a pass or a rejection. Report the number of discarded rounds.
 
-**Workload:** release build, three rounds, two sources at 48 kHz mono. Every sample carries its source and index.
+**Workload:** release build, three rounds, two sources at 48 kHz mono. Every sample carries its source and index. Run one round with `cargo test --release -p turnlilt-capture-macos --features measurement --lib -- --nocapture --exact acceptance::acceptance`, and the row under Address Sanitizer with `RUSTC_BOOTSTRAP=1 RUSTFLAGS=-Zsanitizer=address cargo test --release --target aarch64-apple-darwin -p turnlilt-capture-macos --lib -- --skip never_uses_the_heap --skip the_ring_is_in_memory`, which leaves out the tests that count the heap and page faults.
 
 1. Steady: 512 frames (10.67 ms) for 30 s, drained every 20 ms. Then the same with 128 frames (2.67 ms).
 2. Slow consumer: sleeps 1 s between drains for 30 s. Then one 12 s stall against a 10 s ring, and recovery.

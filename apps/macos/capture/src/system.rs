@@ -1,6 +1,3 @@
-//! The calls into Core Audio and AVFoundation. Each does one thing and turns the answer into a
-//! Rust value. No decisions here, because no test runs this code: it would open devices.
-
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr::{self, NonNull};
@@ -23,15 +20,13 @@ use crate::device::{Access, Format, Hal, Refusal, Tap, Tapped};
 
 #[derive(Default)]
 pub(crate) struct System {
-    /// A device session records only the sound of its own helper, never that of other apps.
     #[cfg(any(test, feature = "device-session"))]
-    pub(crate) only: Option<u32>,
+    pub(crate) only_process: Option<u32>,
 }
 
 const SYSTEM: AudioObjectID = kAudioObjectSystemObject as AudioObjectID;
 const GLOBAL: u32 = kAudioObjectPropertyScopeGlobal;
 
-/// What ends or disturbs an input. The first belongs to the system object, the rest to the device.
 const WATCHED: [u32; 5] = [
     kAudioHardwarePropertyServiceRestarted,
     kAudioDevicePropertyDeviceIsAlive,
@@ -57,8 +52,6 @@ const fn address(selector: u32, scope: u32) -> AudioObjectPropertyAddress {
     }
 }
 
-/// Reads one value. `qualifier` is the question that some properties need.
-///
 /// # Safety
 ///
 /// Core Audio documents `T` as the type of the property and `Q` as that of its qualifier.
@@ -89,13 +82,11 @@ unsafe fn read<T, Q>(
     Ok(unsafe { value.assume_init() })
 }
 
-/// The streams of a device in one direction, given as a scope.
 fn streams(device: AudioObjectID, scope: u32) -> Result<Vec<AudioObjectID>, Refusal> {
-    objects(device, address(kAudioDevicePropertyStreams, scope))
+    object_list(device, address(kAudioDevicePropertyStreams, scope))
 }
 
-/// Reads a property that is a list of objects.
-fn objects(
+fn object_list(
     object: AudioObjectID,
     mut address: AudioObjectPropertyAddress,
 ) -> Result<Vec<AudioObjectID>, Refusal> {
@@ -145,8 +136,19 @@ fn is_float(stream: AudioObjectID) -> Result<bool, Refusal> {
         && format.mBitsPerChannel == 32)
 }
 
-/// Without this, Core Audio reports changes on the main run loop, which may be busy or missing. Then
-/// even a new question for the default device gets the old answer.
+fn refuse_output_that_plays_quiet_floats_as_loud_integers(
+    device: AudioObjectID,
+) -> Result<(), Refusal> {
+    for stream in streams(device, kAudioObjectPropertyScopeOutput)? {
+        if !is_float(stream)? {
+            return Err(Refusal::Other);
+        }
+    }
+    Ok(())
+}
+
+// Forced by Core Audio: otherwise it reports changes on the main run loop, which may be busy or
+// missing, and then even a new question for the default device gets the old answer.
 fn use_own_notification_thread() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -166,8 +168,7 @@ fn use_own_notification_thread() {
     });
 }
 
-/// The object that stands for a process in Core Audio.
-fn process(pid: u32) -> Result<AudioObjectID, Refusal> {
+fn process_object(pid: u32) -> Result<AudioObjectID, Refusal> {
     let pid = pid as libc::pid_t;
     // SAFETY: the qualifier is a `pid_t` and the value an object ID.
     let process: AudioObjectID = unsafe {
@@ -178,7 +179,8 @@ fn process(pid: u32) -> Result<AudioObjectID, Refusal> {
             Some(&pid),
         )
     }?;
-    // Without the one of Turnlilt, a tap of all others would record Turnlilt too.
+    // Forced by Core Audio: an unknown process has this ID and gives no error. Without its own ID,
+    // Turnlilt would record itself.
     if process == kAudioObjectUnknown {
         return Err(Refusal::Other);
     }
@@ -199,7 +201,7 @@ impl Hal for System {
         }
     }
 
-    fn ask_for_microphone(&self) -> bool {
+    fn ask_for_microphone_and_wait(&self) -> bool {
         // SAFETY: a constant of the framework.
         let Some(audio) = (unsafe { AVMediaTypeAudio }) else {
             return false;
@@ -210,7 +212,8 @@ impl Hal for System {
         });
         // SAFETY: as above. The framework copies the block, which may run on any thread.
         unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &reply) };
-        // Only the framework's copy may keep the sender, so that a lost reply ends the wait.
+        // Forced by AVFoundation: it copies the block. Only that copy may keep the sender, so that a
+        // reply that is lost ends the wait.
         drop(reply);
         answered.recv().unwrap_or(false)
     }
@@ -298,10 +301,10 @@ impl Hal for System {
 
     fn others_play(&self) -> bool {
         let list = address(kAudioHardwarePropertyProcessObjectList, GLOBAL);
-        let own = process(std::process::id()).ok();
+        let own = process_object(std::process::id()).ok();
         #[cfg(any(test, feature = "device-session"))]
-        let helper = self.only.map(|pid| process(pid).ok());
-        objects(SYSTEM, list).is_ok_and(|processes| {
+        let helper = self.only_process.map(|pid| process_object(pid).ok());
+        object_list(SYSTEM, list).is_ok_and(|processes| {
             processes.into_iter().any(|process| {
                 #[cfg(any(test, feature = "device-session"))]
                 if helper.is_some_and(|helper| helper != Some(process)) {
@@ -336,12 +339,12 @@ impl Hal for System {
         })
     }
 
-    fn create_tap(&self, tapped: Tapped) -> Result<Tap, Refusal> {
+    fn create_private_tap(&self, tapped: Tapped) -> Result<Tap, Refusal> {
         let itself =
-            NSArray::from_retained_slice(&[NSNumber::new_u32(process(std::process::id())?)]);
+            NSArray::from_retained_slice(&[NSNumber::new_u32(process_object(std::process::id())?)]);
         #[cfg(any(test, feature = "device-session"))]
-        let helper = match self.only {
-            Some(pid) if tapped == Tapped::Others => Some(process(pid)?),
+        let helper = match self.only_process {
+            Some(pid) if tapped == Tapped::OthersUnmuted => Some(process_object(pid)?),
             _ => None,
         };
         let new = CATapDescription::alloc();
@@ -349,7 +352,7 @@ impl Hal for System {
         let (tap, mute) = unsafe {
             match tapped {
                 #[cfg(any(test, feature = "device-session"))]
-                Tapped::Others if helper.is_some() => {
+                Tapped::OthersUnmuted if helper.is_some() => {
                     let helper = helper.map(NSNumber::new_u32);
                     let helper = NSArray::from_retained_slice(helper.as_slice());
                     (
@@ -357,11 +360,11 @@ impl Hal for System {
                         CATapMuteBehavior::Unmuted,
                     )
                 }
-                Tapped::Others => (
+                Tapped::OthersUnmuted => (
                     CATapDescription::initStereoGlobalTapButExcludeProcesses(new, &itself),
                     CATapMuteBehavior::Unmuted,
                 ),
-                Tapped::Own => (
+                Tapped::OwnMuted => (
                     CATapDescription::initStereoMixdownOfProcesses(new, &itself),
                     CATapMuteBehavior::Muted,
                 ),
@@ -385,7 +388,7 @@ impl Hal for System {
         check(unsafe { AudioHardwareDestroyProcessTap(tap) })
     }
 
-    fn create_aggregate(&self, tap_uid: &str) -> Result<AudioObjectID, Refusal> {
+    fn create_private_aggregate(&self, tap_uid: &str) -> Result<AudioObjectID, Refusal> {
         fn text(value: &str) -> Retained<AnyObject> {
             NSString::from_str(value).into()
         }
@@ -403,8 +406,8 @@ impl Hal for System {
             let values: Vec<_> = entries.iter().map(|(_, value)| value.clone()).collect();
             NSDictionary::from_retained_objects(&keys, &values)
         }
-        // Without `kAudioAggregateDeviceTapAutoStartKey`: with it the start waits for the first
-        // sound, so a quiet Mac would look like a device that does not open.
+        // Forced by Core Audio: with `kAudioAggregateDeviceTapAutoStartKey` the start waits for the
+        // first sound, so a quiet Mac would look like a device that does not open.
         let tap = dictionary(&[
             (kAudioSubTapUIDKey, text(tap_uid)),
             (kAudioSubTapDriftCompensationKey, yes()),
@@ -490,12 +493,7 @@ impl Hal for System {
         device: AudioObjectID,
         input: &Registration,
     ) -> Result<AudioDeviceIOProcID, Refusal> {
-        // The bits of a quiet `f32` would be loud in a stream of integers.
-        for stream in streams(device, kAudioObjectPropertyScopeOutput)? {
-            if !is_float(stream)? {
-                return Err(Refusal::Other);
-            }
-        }
+        refuse_output_that_plays_quiet_floats_as_loud_integers(device)?;
         let mut callback = None;
         // SAFETY: the client data is only a number, and every stream takes `f32`.
         check(unsafe {

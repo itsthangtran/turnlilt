@@ -6,7 +6,6 @@ use turnlilt_core::audio::{CaptureInput, Consumer, Gate, InputEvent};
 use super::*;
 use crate::input::tests::{WAIT, events, next};
 
-/// Starts a synthetic input, passes its check and opens it.
 fn start(script: Script) -> (Box<dyn CaptureInput>, Receiver<InputEvent>) {
     let (report, received) = events();
     let mut input = crate::synthetic(script, report);
@@ -61,6 +60,15 @@ fn a_tone_arrives_whole_and_on_time() {
 }
 
 #[test]
+fn time_and_tone_stay_exact_in_a_recording_of_a_year() {
+    let script = Script::default();
+    let year = 365 * 86_400;
+    let frame = year * u64::from(script.rate);
+    assert_eq!(script.time_of(frame + 1), year * 1_000_000_000 + 20_833);
+    assert_eq!(script.sample(frame), script.sample(0));
+}
+
+#[test]
 fn zeros_are_recorded_like_any_other_sound() {
     let (_input, received) = start(Script {
         tone: None,
@@ -68,8 +76,9 @@ fn zeros_are_recorded_like_any_other_sound() {
     });
     let (mut consumer, gate) = opened(&received);
     gate.open();
-    // Longer than the limit for a device that no longer calls back.
-    assert!(received.recv_timeout(Duration::from_millis(2_300)).is_err());
+    let longer_than_a_lost_device_may_be_quiet = Duration::from_millis(2_300);
+    let event = received.recv_timeout(longer_than_a_lost_device_may_be_quiet);
+    assert!(event.is_err());
     let mut samples = Vec::new();
     assert!(consumer.read(&mut samples).is_some());
     assert_eq!(samples, [0.0; 512]);
@@ -213,7 +222,7 @@ fn silence_is_reported_once_it_lasts_and_only_where_it_means_something() {
         panic!("{event:?}");
     };
     assert!(clock::now() - since > 5_000_000_000);
-    // It is said once.
-    assert!(system.recv_timeout(Duration::from_millis(500)).is_err());
+    let said_again = system.recv_timeout(Duration::from_millis(500));
+    assert!(said_again.is_err());
     assert!(microphone.try_recv().is_err());
 }

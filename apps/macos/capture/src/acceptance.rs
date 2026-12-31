@@ -1,20 +1,3 @@
-//! The transport limits of S02 (docs/architecture/recording.md), measured on
-//! the path that the app uses: callback, ring, reader. A measurement needs a quiet Mac, so this
-//! runs only on request, and one round prints one line:
-//!
-//!   cargo test --release -p turnlilt-capture-macos --features measurement --lib -- --nocapture --exact \
-//!     acceptance::acceptance
-//!
-//! The short round and the callback tests also run under Address Sanitizer. It replaces the heap that
-//! one test counts, and it makes page faults all the time, which another one counts:
-//!
-//!   RUSTC_BOOTSTRAP=1 RUSTFLAGS=-Zsanitizer=address cargo test --release \
-//!     --target aarch64-apple-darwin -p turnlilt-capture-macos --lib -- --skip never_uses_the_heap \
-//!     --skip the_ring_is_in_memory
-//!
-//! A round counts only if the Mac was at most 15% busy just before and just after it, and other
-//! processes used at most 15% on average during it.
-
 #![cfg_attr(
     not(feature = "measurement"),
     allow(dead_code, reason = "only a measurement uses all of it")
@@ -32,17 +15,17 @@ use crate::clock;
 use crate::synthetic::deliver;
 
 const RATE: u32 = 48_000;
-const RING: u64 = RATE as u64 * 10;
+const RING_FRAMES: u64 = RATE as u64 * 10;
 
 const P999: Duration = Duration::from_micros(50);
 const LONGEST: Duration = Duration::from_millis(1);
 const STOP: Duration = Duration::from_millis(10);
-const BUSY: f64 = 15.0;
+const BUSY_LIMIT_PERCENT: f64 = 15.0;
+const LONGEST_RANDOM_PAUSE_NS: u64 = 10_000;
 
-/// SplitMix64.
-struct Random(u64);
+struct SplitMix64(u64);
 
-impl Random {
+impl SplitMix64 {
     fn below(&mut self, limit: u64) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
@@ -52,18 +35,16 @@ impl Random {
     }
 }
 
-/// Names the source by its sign and the frame by its value, exactly for 174 seconds.
-fn sample(source: usize, frame: u64) -> f32 {
-    let value = (frame % (1 << 23) + 1) as f32;
+fn tagged_sample(source: usize, frame: u64) -> f32 {
+    const FRAMES_EXACT_IN_F32: u64 = 1 << 23;
+    let value = (frame % FRAMES_EXACT_IN_F32 + 1) as f32;
     if source == 0 { value } else { -value }
 }
 
 #[derive(Clone, Copy)]
 enum Pace {
-    /// One callback per period, like a device.
-    Real,
-    /// A seeded pause of up to 10 µs between callbacks, to meet a Stop inside one.
-    Fast(u64),
+    Realtime,
+    RandomPauses { seed: u64 },
 }
 
 #[derive(Default)]
@@ -74,7 +55,6 @@ struct Progress {
     heap_calls: AtomicU64,
 }
 
-/// One source with its callback thread, and a reader that checks every sample.
 struct Source {
     id: usize,
     frames: u64,
@@ -82,7 +62,6 @@ struct Source {
     consumer: Consumer,
     gate: Gate,
     progress: Arc<Progress>,
-    /// Returns how long each callback took.
     thread: Option<JoinHandle<Vec<Duration>>>,
     samples: Vec<f32>,
     next: u64,
@@ -123,7 +102,6 @@ impl Source {
         self.progress.done.load(Ordering::SeqCst)
     }
 
-    /// Reads what waits. The source never skips a frame, so everything that is missing was dropped.
     fn drain(&mut self) {
         let before = self.accepted;
         while let Some(batch) = self.consumer.read(&mut self.samples) {
@@ -131,7 +109,7 @@ impl Source {
                 self.samples
                     .iter()
                     .zip(batch.offset..)
-                    .all(|(value, frame)| { *value == sample(self.id, frame) })
+                    .all(|(value, frame)| { *value == tagged_sample(self.id, frame) })
             );
             assert_eq!(batch.host_time, clock::nanoseconds(batch.offset));
             let missing = batch.offset - self.next;
@@ -149,8 +127,6 @@ impl Source {
         self.deepest = self.deepest.max(self.accepted - before);
     }
 
-    /// Stops while callbacks go on, and accounts for every frame that was offered. Returns how long
-    /// the Stop took and the callback times.
     fn stop(&mut self) -> (Duration, Vec<Duration>) {
         let done = self.done();
         let start = Instant::now();
@@ -158,7 +134,6 @@ impl Source {
         let took = start.elapsed();
         let begun = self.progress.begun.load(Ordering::SeqCst);
         let thread = self.thread.take().unwrap();
-        // A thread that failed ends without more callbacks, and `join` reports it.
         while self.done() < begun + 2 && !thread.is_finished() {
             thread::yield_now();
         }
@@ -175,7 +150,6 @@ impl Source {
             self.dropped += tail.dropped;
             end = tail.end;
         }
-        // Every callback that returned before the Stop counts, and none that began after it.
         assert!(
             end >= done * self.frames,
             "a frame before the cutoff is missing"
@@ -203,37 +177,41 @@ fn call_back(
 ) -> Vec<Duration> {
     let period = Duration::from_nanos(frames * 1_000_000_000 / u64::from(RATE));
     let is_realtime = clock::make_realtime(period);
-    assert!(is_realtime || matches!(pace, Pace::Fast(_)));
+    assert!(is_realtime || matches!(pace, Pace::RandomPauses { .. }));
     let mut samples = vec![0.0; frames as usize];
-    let mut durations = Vec::with_capacity(if matches!(pace, Pace::Real) {
+    let mut durations = Vec::with_capacity(if matches!(pace, Pace::Realtime) {
         100_000
     } else {
         0
     });
     let start = clock::now();
-    let mut random = Random(if let Pace::Fast(seed) = pace { seed } else { 0 });
+    let mut random = SplitMix64(if let Pace::RandomPauses { seed } = pace {
+        seed
+    } else {
+        0
+    });
     for index in 0.. {
         if progress.finish.load(Ordering::SeqCst) {
             break;
         }
         let offset = index * frames;
         for (value, frame) in samples.iter_mut().zip(offset..) {
-            *value = sample(id, frame);
+            *value = tagged_sample(id, frame);
         }
         match pace {
-            Pace::Real => {
+            Pace::Realtime => {
                 let due = start + (index + 1) * period.as_nanos() as u64;
                 clock::wait_until(clock::host_time_at(due));
             }
-            Pace::Fast(_) => {
-                let until = clock::now() + random.below(10_000);
+            Pace::RandomPauses { .. } => {
+                let until = clock::now() + random.below(LONGEST_RANDOM_PAUSE_NS);
                 while clock::now() < until {
                     std::hint::spin_loop();
                 }
             }
         }
         progress.begun.store(index + 1, Ordering::SeqCst);
-        let (took, calls) = heap::calls(|| {
+        let (took, calls) = heap::calls_on_marked_threads(|| {
             let before = clock::host_time();
             deliver(input.client(), &mut samples, offset, offset);
             clock::nanoseconds(clock::host_time() - before)
@@ -272,7 +250,7 @@ impl Round {
     }
 
     fn steady(&mut self, frames: u64, seconds: u64) {
-        let mut sources = [0, 1].map(|id| Source::start(id, frames, Pace::Real));
+        let mut sources = [0, 1].map(|id| Source::start(id, frames, Pace::Realtime));
         read(
             &mut sources,
             Duration::from_secs(seconds),
@@ -295,7 +273,7 @@ impl Round {
     }
 
     fn slow_reader(&mut self, seconds: u64) {
-        let mut sources = [0, 1].map(|id| Source::start(id, 512, Pace::Real));
+        let mut sources = [0, 1].map(|id| Source::start(id, 512, Pace::Realtime));
         read(
             &mut sources,
             Duration::from_secs(seconds),
@@ -314,8 +292,8 @@ impl Round {
             Duration::from_millis(20),
         );
         for (source, emptied) in sources.into_iter().zip(emptied) {
-            // The ring was empty, so exactly the whole batches of ten seconds fit.
-            let start = emptied + RING / 512 * 512;
+            let whole_batches_that_fit = RING_FRAMES / 512 * 512;
+            let start = emptied + whole_batches_that_fit;
             let exact = source.gaps.len() == 1 && source.gaps[0].start == start;
             let missing = source
                 .gaps
@@ -326,19 +304,25 @@ impl Round {
             self.limit("one exact gap after the stall", exact);
             self.limit(
                 "length of the gap",
-                (RING / 100 * 15..=RING / 100 * 25).contains(&missing),
+                (RING_FRAMES / 100 * 15..=RING_FRAMES / 100 * 25).contains(&missing),
             );
             self.finish(source);
         }
     }
 
-    fn stops(&mut self, count: u64, random: &mut Random) {
+    fn stops(&mut self, count: u64, random: &mut SplitMix64) {
         let (mut full, mut inside) = (0, 0);
         for run in 0..count {
             let fills = run % 2 == 1;
-            let mut sources =
-                [0, 1].map(|id| Source::start(id, 512, Pace::Fast(random.below(u64::MAX))));
-            // A full ring holds 937 batches.
+            let mut sources = [0, 1].map(|id| {
+                Source::start(
+                    id,
+                    512,
+                    Pace::RandomPauses {
+                        seed: random.below(u64::MAX),
+                    },
+                )
+            });
             let target = if fills { 960 } else { 20 } + random.below(200);
             while sources.iter().any(|source| source.done() < target) {
                 if !fills {
@@ -365,13 +349,17 @@ impl Round {
         self.limit("stops with a full ring", full == count);
     }
 
-    /// Releases each input while a callback is inside, and lets callbacks go on afterwards. `spare`
-    /// is how many rings other tests may hold at the end.
-    fn teardown(&mut self, cycles: u64, spare: usize, random: &mut Random) {
+    fn teardown(&mut self, cycles: u64, rings_of_other_tests: usize, random: &mut SplitMix64) {
         let mut inside = 0;
-        let before = heap::in_use();
+        let before = heap::bytes_in_this_process();
         for _ in 0..cycles {
-            let source = Source::start(0, 4_096, Pace::Fast(random.below(u64::MAX)));
+            let source = Source::start(
+                0,
+                4_096,
+                Pace::RandomPauses {
+                    seed: random.below(u64::MAX),
+                },
+            );
             while source.done() < 2 {
                 std::hint::spin_loop();
             }
@@ -382,7 +370,7 @@ impl Round {
                 }
             };
             source.gate.close();
-            inside += u64::from(!source.input.release());
+            inside += u64::from(!source.input.try_release());
             while source.done() < begun + 2 {
                 thread::yield_now();
             }
@@ -390,12 +378,15 @@ impl Round {
             source.thread.unwrap().join().unwrap();
             source.input.release_fully();
         }
-        let grown = heap::in_use().saturating_sub(before);
+        let grown = heap::bytes_in_this_process().saturating_sub(before);
         print!(
             " | {cycles} teardowns: {inside} released during a callback, {grown} bytes still in use"
         );
-        let ring = RING as usize * size_of::<f32>();
-        self.limit("live buffers after teardown", grown < ring * (spare + 1));
+        let ring = RING_FRAMES as usize * size_of::<f32>();
+        self.limit(
+            "live buffers after teardown",
+            grown < ring * (rings_of_other_tests + 1),
+        );
         self.limit("teardown during a callback", inside > 0);
     }
 }
@@ -408,8 +399,7 @@ fn read(sources: &mut [Source], time: Duration, pause: Duration) {
     }
 }
 
-/// Busy and total time of all processors, in ticks.
-fn processors() -> (u64, u64) {
+fn busy_and_total_ticks() -> (u64, u64) {
     let mut load = [0_u32; 4];
     let mut count = load.len() as u32;
     unsafe extern "C" {
@@ -432,18 +422,17 @@ fn processors() -> (u64, u64) {
 }
 
 fn busy_since(before: (u64, u64)) -> f64 {
-    let now = processors();
+    let now = busy_and_total_ticks();
     100.0 * (now.0 - before.0) as f64 / (now.1 - before.1).max(1) as f64
 }
 
 fn busy_now() -> f64 {
-    let before = processors();
+    let before = busy_and_total_ticks();
     thread::sleep(Duration::from_secs(2));
     busy_since(before)
 }
 
-/// What this process has used since it started.
-fn usage() -> libc::rusage {
+fn usage_of_this_process() -> libc::rusage {
     // SAFETY: plain numbers, for which zero is a valid value, filled by the call below.
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     // SAFETY: the pointer is valid for the call.
@@ -451,24 +440,26 @@ fn usage() -> libc::rusage {
     usage
 }
 
-/// The share of all processors that this process used since it started, times the wall time.
-fn own_seconds() -> f64 {
-    let usage = usage();
+fn own_processor_seconds() -> f64 {
+    let usage = usage_of_this_process();
     let seconds = |time: libc::timeval| time.tv_sec as f64 + f64::from(time.tv_usec) / 1e6;
     seconds(usage.ru_utime) + seconds(usage.ru_stime)
 }
 
-/// Runs one round and returns whether it held every limit, and whether it counts.
 fn round(seed: u64, seconds: u64, stops: u64, teardowns: u64) -> (bool, bool) {
     let before = busy_now();
-    let (load, own, wall) = (processors(), own_seconds(), Instant::now());
+    let (load, own, wall) = (
+        busy_and_total_ticks(),
+        own_processor_seconds(),
+        Instant::now(),
+    );
     let mut round = Round {
         passed: true,
         heap_calls: 0,
         slowest_stop: Duration::ZERO,
         deepest: 0,
     };
-    let mut random = Random(seed);
+    let mut random = SplitMix64(seed);
     print!("round seed={seed}");
     round.steady(512, seconds);
     round.steady(128, seconds);
@@ -483,10 +474,11 @@ fn round(seed: u64, seconds: u64, stops: u64, teardowns: u64) -> (bool, bool) {
     round.limit("heap calls", heap_calls == 0);
     round.limit("stop time", stop <= STOP);
     let cores = thread::available_parallelism().map_or(1, usize::from) as f64;
-    let mine = 100.0 * (own_seconds() - own) / (wall.elapsed().as_secs_f64() * cores);
+    let mine = 100.0 * (own_processor_seconds() - own) / (wall.elapsed().as_secs_f64() * cores);
     let others = busy_since(load) - mine;
     let after = busy_now();
-    let counts = before <= BUSY && after <= BUSY && others <= BUSY;
+    let counts =
+        before <= BUSY_LIMIT_PERCENT && after <= BUSY_LIMIT_PERCENT && others <= BUSY_LIMIT_PERCENT;
     println!(
         " | busy before={before:.1}% others={others:.1}% after={after:.1}% | counts={counts} | passed={}",
         round.passed
@@ -494,7 +486,6 @@ fn round(seed: u64, seconds: u64, stops: u64, teardowns: u64) -> (bool, bool) {
     (round.passed, counts)
 }
 
-/// A short round with the same checks and no claim about time.
 #[test]
 fn the_checks_hold_in_a_short_round() {
     let mut round = Round {
@@ -503,7 +494,7 @@ fn the_checks_hold_in_a_short_round() {
         slowest_stop: Duration::ZERO,
         deepest: 0,
     };
-    let mut random = Random(1);
+    let mut random = SplitMix64(1);
     round.stops(20, &mut random);
     round.teardown(100, 20, &mut random);
     println!();
@@ -511,52 +502,48 @@ fn the_checks_hold_in_a_short_round() {
     assert_eq!(round.heap_calls, 0);
 }
 
-/// Otherwise the callback waits for the kernel to supply each page of the ring, for the first ten
-/// seconds. An optimized build turns memory that starts as zeros into pages that do not exist yet,
-/// so only such a build can fail this, and a debug build leaves it out. Not `#[ignore]`, because a
-/// complete check accepts no ignored test. A pass counts only from a run of this test on its own, as
-/// in the CI: among other tests a ring may get memory that they used and released, with its pages.
+// Forced by LLVM: only an optimized build turns memory that starts as zeros into pages that do not
+// exist yet, so a debug build could not fail this test.
 #[cfg(not(debug_assertions))]
 #[test]
 fn the_ring_is_in_memory_before_the_first_callback() {
-    // Kept, because released memory may come back with its pages.
-    let mut ports = Vec::new();
-    // So small that a full ring uses all records and all samples.
-    let mut samples = [0.5; 64];
-    // Other tests add page faults of their own, but not at the same place in every ring. So the
-    // lowest count of all rings tells, for each 64 batches, whose samples are one page of 16 KB.
-    let mut lowest = [i64::MAX; RING as usize / 64 / 64];
+    const BATCH_THAT_FILLS_RECORDS_AND_SAMPLES: u64 = 64;
+    const BATCH: u64 = BATCH_THAT_FILLS_RECORDS_AND_SAMPLES;
+    const PAGE_BYTES: u64 = 16 * 1_024;
+    const BATCHES_PER_PAGE: u64 = PAGE_BYTES / size_of::<f32>() as u64 / BATCH;
+    const PAGES: u64 = RING_FRAMES / BATCH / BATCHES_PER_PAGE;
+    // Forced by macOS: released memory may come back with its pages, so no ring is released.
+    let mut kept_rings = Vec::new();
+    let mut samples = [0.5; BATCH as usize];
+    let mut lowest_without_other_tests = [i64::MAX; PAGES as usize];
     for _ in 0..8 {
         let (producer, consumer, gate) = audio_port(RATE).unwrap();
         gate.open();
         let input = Registration::new(producer, RATE).expect("a free slot");
-        for (lowest, page) in lowest.iter_mut().zip(0..) {
-            let before = page_faults();
-            for batch in page * 64..(page + 1) * 64 {
-                deliver(input.client(), &mut samples, batch * 64, 0);
+        for (lowest, page) in lowest_without_other_tests.iter_mut().zip(0..) {
+            let before = page_faults_of_this_process();
+            for batch in page * BATCHES_PER_PAGE..(page + 1) * BATCHES_PER_PAGE {
+                deliver(input.client(), &mut samples, batch * BATCH, 0);
             }
-            *lowest = (page_faults() - before).min(*lowest);
+            *lowest = (page_faults_of_this_process() - before).min(*lowest);
         }
-        assert_eq!(gate.close().accepted, lowest.len() as u64 * 64 * 64);
+        assert_eq!(gate.close().accepted, PAGES * BATCHES_PER_PAGE * BATCH);
         input.release_fully();
-        ports.push(consumer);
+        kept_rings.push(consumer);
     }
-    let faults: i64 = lowest.iter().sum();
-    // Without memory of their own the samples take 117 pages, and the records about 22.
-    assert!(faults < 10, "{faults} page faults");
+    let faults: i64 = lowest_without_other_tests.iter().sum();
+    assert!(faults < 10, "{faults} page faults in {PAGES} pages");
 }
 
 #[cfg(not(debug_assertions))]
-fn page_faults() -> i64 {
-    let usage = usage();
+fn page_faults_of_this_process() -> i64 {
+    let usage = usage_of_this_process();
     usage.ru_minflt + usage.ru_majflt
 }
 
-/// Behind a feature and not `#[ignore]`, because a complete check accepts no ignored test.
 #[cfg(feature = "measurement")]
 #[test]
 fn acceptance() {
-    // Another one each time. The output names it, so that a round can be repeated.
     let seed =
         std::env::var("TURNLILT_SEED").map_or_else(|_| clock::now(), |seed| seed.parse().unwrap());
     let (passed, counts) = round(seed, 30, 200, 1_000);
