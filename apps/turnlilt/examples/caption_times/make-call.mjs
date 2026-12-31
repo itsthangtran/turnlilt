@@ -2,12 +2,12 @@
 // Makes a fluent call of two sides from voices of macOS, with the exact end of each sentence.
 // `say -o` writes files and plays nothing.
 //
-//   node experiments/s04-captions/make-call.mjs <folder> [--pauses]
+//   node apps/turnlilt/examples/caption_times/make-call.mjs <folder> [--pauses]
 //
 // With --pauses, two of three long sentences have a pause of 0.6 to 1.2 s inside, as people make who
 // think while they speak. pauses.tsv then has the end of each sentence and the length of its pause.
 //
-// apps/turnlilt/examples/caption_times.rs plays the folder.
+// The example caption_times plays the folder.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 const [out, option] = process.argv.slice(2);

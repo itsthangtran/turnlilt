@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Splits the delay of each sentence into its parts, from a trace of the example caption_times.
 //
-//   node experiments/s04-captions/score-trace.mjs <folder of the call> <trace.jsonl> [<n> times]
+//   node apps/turnlilt/examples/caption_times/score-trace.mjs <folder of the call> <trace.jsonl> [<n> times]
 import fs from 'node:fs';
 const [folder, file, times = '1'] = process.argv.slice(2);
 if (!file) throw new Error('usage: score-trace.mjs <folder> <trace.jsonl> [<times>]');

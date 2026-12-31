@@ -5,9 +5,10 @@
 //!     cargo run --release -p turnlilt-app --example caption_times -- <Turnlilt.app> <folder>
 //!         [--times <n>] [--english] [--trace <file>]
 //!
-//! `experiments/s04-captions/make-call.mjs` makes the folder. `--times` plays the recording so many
-//! times in one meeting. `--english` turns Vietnamese off, as in the settings, and only the trace
-//! tells something then. `--trace` writes when each engine worked, every text and every caption.
+//! `caption_times/make-call.mjs` makes the folder. `--times` plays the recording so many times in one
+//! meeting. `--english` turns Vietnamese off, as in the settings, and only the trace tells something
+//! then. `--trace` writes when each engine worked, every text and every caption, for
+//! `caption_times/score-trace.mjs`.
 
 #[path = "caption_times/trace.rs"]
 mod trace;

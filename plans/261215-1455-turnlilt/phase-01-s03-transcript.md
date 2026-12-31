@@ -6,7 +6,7 @@ Part of [M1](phase-01-native-meeting.md). S03 must turn both live sources into t
 
 ## Criteria
 
-**Fixed on 2026-12-25, before the first scored run.** A change after a run needs a dated note with the reason. The harness is [`experiments/s03-asr`](../../experiments/s03-asr/compare-engines.mjs). It is not part of the app.
+**Fixed on 2026-12-25, before the first scored run.** A change after a run needs a dated note with the reason. The harness is `experiments/s03-asr` (in Git until 2026-12-31). It is not part of the app.
 
 ### Candidates
 
@@ -19,13 +19,13 @@ Part of [M1](phase-01-native-meeting.md). S03 must turn both live sources into t
 | `cohere-nano` | Cohere Transcribe 2.0 Nano, Q8 | Newest and smallest, with word times. No streaming. |
 | `whisper-turbo` | Whisper large-v3-turbo, Q8 | The familiar baseline. No streaming. |
 
-[`engines.json`](../../experiments/s03-asr/engines.json) pins the revision and SHA-256 of each model. All open models run in one runtime, transcribe.cpp 0.6.0. Every engine gets the same voice detector and the same end of segment: about 600 ms of quiet, or 20 s. A model without streaming recognizes the growing segment again for each partial.
+`engines.json` pins the revision and SHA-256 of each model. All open models run in one runtime, transcribe.cpp 0.6.0. Every engine gets the same voice detector and the same end of segment: about 600 ms of quiet, or 20 s. A model without streaming recognizes the growing segment again for each partial.
 
 The language is told to the engine for the three groups with one language, as a meeting setting would. For mixed speech, open models detect it and Apple gets Vietnamese.
 
 ### Samples
 
-[`samples.txt`](../../experiments/s03-asr/samples.txt) holds the made-up sentences, with names, numbers, negations and technical terms marked. `say` reads them into files and nothing is played.
+`samples.txt` holds the made-up sentences, with names, numbers, negations and technical terms marked. `say` reads them into files and nothing is played.
 
 | Group | Content | Voices |
 | --- | --- | --- |
