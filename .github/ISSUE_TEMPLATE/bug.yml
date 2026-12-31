@@ -1,0 +1,33 @@
+name: Bug
+description: Something does not do what it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This repository is public. Leave out recordings, transcripts, meeting names, home paths and full-screen pictures.
+  - type: textarea
+    id: seen
+    attributes:
+      label: What happens
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Commit or version, macOS version and Mac.
+    validations:
+      required: true
+  - type: textarea
+    id: cause
+    attributes:
+      label: Cause
+      description: Only what is shown. Mark a guess as a guess.
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: The test or run that fails today and must pass.
+    validations:
+      required: true
