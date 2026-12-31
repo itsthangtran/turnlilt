@@ -11,6 +11,7 @@ use super::saver::{Done, End, Finalize, Job, Part};
 use super::words::Words;
 use super::{NO_LEVEL, Shared, nanos};
 use crate::audio::{CaptureInput, Consumer, EndCause, InputEvent};
+use crate::captions::WholeTranslation;
 use crate::lock;
 use crate::session::{
     Access, Blocker, Cutoff, Destination, Effect, Event, Generation, Inputs, OperationId, Phase,
@@ -48,6 +49,8 @@ pub(crate) enum Work {
     Idle,
     /// The Mac woke, or a clock moved.
     Woke,
+    /// Vietnamese that was whole on the screen.
+    Translations(Vec<WholeTranslation>),
     /// The store thread ended by a fault of its own.
     StoreBroke,
     End,
@@ -192,6 +195,7 @@ impl Recorder {
                         self.prepare_or_release();
                     }
                     Work::Woke => self.next_expiry = now,
+                    Work::Translations(whole) => self.send(Job::Translations(whole)),
                 }
                 next = work.try_recv().ok();
             }

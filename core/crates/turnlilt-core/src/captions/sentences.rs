@@ -1,5 +1,7 @@
 //! Cuts what someone says into caption lines: a sentence each, or a few very short ones.
 
+use std::ops::Range;
+
 /// A shorter sentence joins the next one, because nobody can read it before it is gone.
 const FEWEST_WORDS: usize = 4;
 
@@ -69,13 +71,57 @@ fn is_abbreviation(word: &str) -> bool {
 
 /// The words without case and punctuation. A sign that changes the meaning, as in "50%", stays.
 pub fn words(text: &str) -> Vec<String> {
-    let words = text.split_whitespace().map(|word| {
-        let word = word.trim_matches(|it: char| ".,?!;:…\"“”‘’'()–—".contains(it));
-        word.replace('’', "'").to_lowercase()
+    places(text).map(|(_, word)| word).collect()
+}
+
+/// The same with the byte where each one begins.
+fn places(text: &str) -> impl Iterator<Item = (usize, String)> {
+    let mut from = 0;
+    let words = text.split_whitespace().filter_map(move |word| {
+        // Both are parts of the same text.
+        let start = from + text[from..].find(word)?;
+        from = start + word.len();
+        Some((start, bare(word).replace('’', "'").to_lowercase()))
     });
-    words
-        .filter(|word| word.contains(char::is_alphanumeric))
-        .collect()
+    words.filter(|(_, word)| word.contains(char::is_alphanumeric))
+}
+
+/// A word without the signs around it.
+pub fn bare(word: &str) -> &str {
+    word.trim_matches(|it: char| ".,?!;:…\"“”‘’'()–—".contains(it))
+}
+
+/// Whether a finished line has all the words of a piece of the final text. The segment can end inside
+/// of a sentence that was already whole, so the `last` piece can have fewer.
+pub fn is_same(line: &[String], piece: &[String], is_last: bool) -> bool {
+    line == piece || is_last && !piece.is_empty() && line.starts_with(piece)
+}
+
+/// Where the words of a line are in the final text of its segment, wherever its sentences end now.
+/// `before` is how many words came before the line, for words that were said twice. `None` when the
+/// final text has other words.
+pub fn find(text: &str, line: &str, before: usize) -> Option<Range<usize>> {
+    let line = words(line);
+    if line.is_empty() {
+        return None;
+    }
+    let (starts, words): (Vec<_>, Vec<_>) = places(text).unzip();
+    let runs = words.windows(line.len()).enumerate();
+    let same = runs.filter(|(_, run)| *run == line).map(|(first, _)| first);
+    let (first, end) = match same.min_by_key(|first| first.abs_diff(before)) {
+        Some(first) => (first, first + line.len()),
+        None => {
+            let last = split(text).pop()?;
+            let last = text.trim_end().len() - last.len();
+            let first = starts.partition_point(|start| *start < last);
+            is_same(&line, &words[first..], true).then_some((first, words.len()))?
+        }
+    };
+    // With the signs up to the next word.
+    let start = if first == 0 { 0 } else { starts[first] };
+    let start = start + text[start..].len() - text[start..].trim_start().len();
+    let end = starts.get(end).copied().unwrap_or(text.len());
+    Some(start..text[..end].trim_end().len())
 }
 
 /// What comes after these words. The engine can have added or removed a few of them since, so the
@@ -167,6 +213,30 @@ mod tests {
         );
         assert_ne!(words("version 1.2"), words("version 12"));
         assert_ne!(words("-5"), words("5"));
+    }
+
+    #[test]
+    fn a_line_is_found_in_the_final_text_by_its_words() {
+        // Signs, case and the ends of the sentences can differ, and words can be said twice.
+        let text = "We shipped it, now QA starts. Say it now. Say it now – please.";
+        for (line, before, start, found) in [
+            ("Now, QA starts!", 3, 15, "now QA starts."),
+            ("QA starts, say it.", 4, 19, "QA starts. Say it"),
+            ("say it now", 6, 30, "Say it now."),
+            ("say it now", 9, 42, "Say it now –"),
+        ] {
+            let range = find(text, line, before).unwrap();
+            assert_eq!((range.start, &text[range]), (start, found));
+        }
+        // The segment ended inside of the last one.
+        let cut = "They all agreed on it. We wait for the new";
+        assert_eq!(
+            find(cut, "We wait for the new build.", 5),
+            Some(23..cut.len())
+        );
+        for other in ["We wait for a new build.", "They agreed on it.", "–", ""] {
+            assert_eq!(find(cut, other, 0), None, "{other}");
+        }
     }
 
     #[test]
