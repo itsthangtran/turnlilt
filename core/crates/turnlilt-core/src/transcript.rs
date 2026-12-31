@@ -124,7 +124,7 @@ pub enum Applied {
     Changed,
     /// Not newer than the result it has. Dropped.
     Stale,
-    /// The segment already had its final. Dropped and counted in [`Transcript::faults`].
+    /// The segment already had its final. Dropped.
     AfterFinal,
     /// No such segment. Dropped.
     Unknown,
@@ -162,7 +162,6 @@ pub struct Transcript {
     finals: Vec<Segment>,
     gaps: Vec<Gap>,
     reach: [Reach; 2],
-    faults: u32,
 }
 
 impl Transcript {
@@ -195,7 +194,6 @@ impl Transcript {
             if id.0 == 0 || id.0 > self.last_id {
                 return Applied::Unknown;
             }
-            self.faults = self.faults.saturating_add(1);
             return Applied::AfterFinal;
         };
         let segment = &mut self.open[index];
@@ -329,11 +327,6 @@ impl Transcript {
             segments,
             gaps: self.gaps.clone(),
         }
-    }
-
-    /// Results that came after a final. The engine broke its contract.
-    pub fn faults(&self) -> u32 {
-        self.faults
     }
 }
 
