@@ -194,7 +194,7 @@ const STATES: [Case; 29] = [
         "unreadable",
         || {
             let mut ui = ui(Path::new("none"));
-            ui.note.unreadable = true;
+            ui.note.newest.unreadable = true;
             ui
         },
         &["The newest note couldn’t be opened."],
@@ -387,7 +387,7 @@ const STATES: [Case; 29] = [
         "voice-missing",
         || {
             let mut ui = stored(SessionState::Saved, talk(), Some(GapReason::InputLost));
-            let session = &mut ui.note.stored.as_mut().unwrap().sessions[0];
+            let session = &mut ui.note.newest.stored.as_mut().unwrap().sessions[0];
             session.missing = vec![MissingAudio {
                 source: Input::Microphone,
                 length: Duration::from_secs(658),
@@ -422,7 +422,7 @@ const STATES: [Case; 29] = [
         "long-title",
         || {
             let mut ui = stored(SessionState::Recoverable, talk(), None);
-            ui.note.stored.as_mut().unwrap().title = LONG.into();
+            ui.note.newest.stored.as_mut().unwrap().title = LONG.into();
             ui
         },
         &[LONG],
@@ -1033,6 +1033,39 @@ fn a_result_opens_at_its_line_with_its_vietnamese() {
     assert!(y > 100.0 && y + height < SIZE.1, "{y}");
     assert!(words(&window).iter().any(|it| it == "Câu số 700."));
     picture("note-found", view, SIZE, found_in_the_hour);
+}
+
+#[test]
+fn a_jump_in_the_open_note_moves_only_the_mark() {
+    let mut ui = during(Phase::Idle, None);
+    let note = hour();
+    let id = note.summary.id;
+    let goal = |number: usize| Goal {
+        session: note.summary.sessions[0].id,
+        place: note.sentences[0][number].places[0].clone(),
+    };
+    let (first, second) = (goal(700), goal(100));
+    // The newest one, as after Stop.
+    ui.note.opened(Ok(Some(note)));
+    let mut window = shown(ui, LIGHT);
+    for (goal, key) in [(first, "speech-0-700"), (second, "speech-0-100")] {
+        window.take_announcements();
+        window.update(|ui, _| {
+            ui.note.choose(Some(id), Some(goal));
+            assert_eq!(ui.note.rows().len(), 1500, "nothing is read again");
+        });
+        settle(&mut window);
+        let [_, y, _, height] = element(&window, key).expect("in view").rect;
+        assert!(y > 100.0 && y + height < SIZE.1, "{key}: {y}");
+        let marked = window.find_by_role("group", MARKED).expect("one mark");
+        assert!(marked.path.contains(key), "{}", marked.path);
+        let said = window.take_announcements();
+        assert!(said.iter().any(|(it, _)| it.starts_with(MARKED)));
+    }
+    window.update(|ui, _| ui.note.choose(Some(id), None));
+    settle(&mut window);
+    assert!(window.find_by_role("group", MARKED).is_err());
+    assert!(element(&window, "speech-0-0").is_some(), "at the beginning");
 }
 
 #[test]

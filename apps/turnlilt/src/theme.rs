@@ -181,9 +181,6 @@ const fn text_size(size: f64, line_height: f64, medium: bool) -> TypeSize {
     }
 }
 
-pub const OPENER: TextStyle = style(OPENER_SIZE);
-pub const FOLLOW: TextStyle = style(FOLLOW_SIZE);
-pub const CONTEXT: TextStyle = style(CONTEXT_SIZE);
 pub const BODY: TextStyle = style(text_size(13.0, 16.0, false));
 
 const fn style(size: TypeSize) -> TextStyle {

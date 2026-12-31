@@ -6,8 +6,9 @@ use rune::{App, AppSpec, Env, Runtime};
 use turnlilt_core::Core;
 
 use super::*;
-use crate::app::Request;
+use crate::app::{Command, Request};
 use crate::capture::OpenCore;
+use crate::panel_content::StyleChange;
 use crate::testing::{
     LIGHT, LOOKS, assert_nothing_is_cut, element, focused, picture, saved_ui, state, ui, window,
     words,
@@ -63,7 +64,7 @@ impl Live {
 
     fn saving(&self) -> bool {
         let ui = &self.window.state;
-        ui.saving_shortcut || ui.settings.saving_keep_audio || ui.settings.saving_captions
+        ui.saving_shortcut || ui.settings.saving_keep_audio || ui.settings.saving_captions.is_some()
     }
 
     /// Lets the saver work and waits for its answer.
@@ -201,7 +202,7 @@ fn every_menu_checks_the_saved_value_and_every_choice_is_valid() {
 }
 
 #[test]
-fn keep_audio_saves_every_value_and_says_what_it_means_for_playback() {
+fn keep_audio_saves_every_value_and_says_how_long_audio_stays() {
     let mut live = Live::open();
     for (value, title) in KEEP_AUDIO.into_iter().rev() {
         live.pick("Keep audio", Some(title));
@@ -214,9 +215,8 @@ fn keep_audio_saves_every_value_and_says_what_it_means_for_playback() {
         assert_eq!(live.control("Keep audio"), (title.to_owned(), true));
         assert_eq!(live.core.preferences().unwrap().keep_audio, value);
         assert!(live.says(audio_help(value)));
-        let plays = audio_help(value).contains("play");
         let days = title.strip_suffix(" Days");
-        assert!(plays && days.is_none_or(|days| audio_help(value).contains(days)));
+        assert!(days.is_none_or(|days| audio_help(value).contains(days)));
     }
     live.fail(Request::KeepAudio);
     assert!(live.says(NOT_KEPT) && !live.says(FAILED));
@@ -261,6 +261,27 @@ fn each_caption_setting_is_saved_without_changing_the_others() {
 }
 
 #[test]
+fn a_failed_save_of_the_captions_shows_beside_other_problems() {
+    let mut live = Live::open();
+    live.fail(Request::Placement);
+    live.fail(Request::Captions);
+    assert!(live.says(messages::PLACEMENT_NOT_SAVED));
+    assert!(live.says(messages::CAPTIONS_NOT_SAVED));
+}
+
+#[test]
+fn a_second_press_while_the_first_one_is_saved_is_not_lost() {
+    let mut live = Live::open();
+    live.window.update(|ui, tx| {
+        for _ in 0..2 {
+            ui.run(Command::ChangeStyle(StyleChange::Larger), tx);
+        }
+    });
+    live.answer();
+    assert_eq!(live.core.preferences().unwrap().captions.size, TextSize::XL);
+}
+
+#[test]
 fn changes_accepted_before_quit_are_saved() {
     let mut live = Live::open();
     live.pick("Shortcut key", Some("J"));
@@ -291,7 +312,7 @@ const STATES: [Case; 6] = [
         let mut ui = saved_ui();
         ui.saving_shortcut = true;
         ui.settings.saving_keep_audio = true;
-        ui.settings.saving_captions = true;
+        ui.settings.saving_captions = Some(CaptionStyle::default());
         ui
     }),
     ("failed", || {

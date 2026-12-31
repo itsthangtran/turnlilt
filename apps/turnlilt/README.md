@@ -23,4 +23,5 @@ made-up engine of `src/sample_speech.rs` instead. A launch with `--profile` cann
 unless it also has `--real-inputs`, and the real inputs are not compiled into the tests.
 
     apps/turnlilt/scripts/build.sh          # apps/turnlilt/.build/Turnlilt.app
-    apps/macos/scripts/verify.sh run         # the tests and the journeys
+    cargo test -p turnlilt-app               # the tests
+    apps/macos/scripts/verify.sh run core-journeys   # the usual journeys
