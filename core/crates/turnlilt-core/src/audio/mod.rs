@@ -30,33 +30,28 @@ mod tests;
 /// How much audio waits for a slow reader before new batches are dropped.
 pub const RING_SECONDS: u32 = 10;
 
-/// Devices outside this range are refused, which also bounds the memory of one port.
-const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
+const SUPPORTED_RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 
-/// The ring keeps one record per batch. Batches smaller than this fill the records before the
-/// samples, so they are dropped, and reported, somewhat before ten seconds.
-const RECORD_FRAMES: usize = 64;
+const SMALLEST_USUAL_BATCH: usize = 64;
 
 const OPEN: u64 = 1 << 63;
 const CLOSED: u64 = 1 << 62;
-/// Which tail record is current.
-const TAIL: u64 = 1 << 61;
-const ACCEPTED: u64 = TAIL - 1;
+const SECOND_TAIL: u64 = 1 << 61;
+const ACCEPTED: u64 = SECOND_TAIL - 1;
 
 /// Allocates the ring for one input. The producer belongs to the capture callback and the consumer
 /// to one reader. The gate starts closed for frames until [`Gate::open`].
 pub fn audio_port(rate: u32) -> Result<(Producer, Consumer, Gate), CoreError> {
-    if !RATES.contains(&rate) {
+    if !SUPPORTED_RATES.contains(&rate) {
         return Err(CoreError::new(ErrorCode::RequestInvalid));
     }
     let frames = rate as usize * RING_SECONDS as usize;
-    Ok(port(frames, frames / RECORD_FRAMES))
+    Ok(port(frames, frames / SMALLEST_USUAL_BATCH))
 }
 
 fn port(frames: usize, records: usize) -> (Producer, Consumer, Gate) {
-    // Writing every element makes the memory resident before the callback first uses it. Not zeros:
-    // an optimized build would ask for zeroed memory instead, whose pages the system supplies only
-    // at their first use, which is in the callback. Nothing reads these values.
+    // Forced by the system allocator: memory that is asked for as zeros becomes resident only at its
+    // first use, and that would be in the capture callback.
     let shared = Arc::new(Shared {
         word: AtomicU64::new(0),
         tails: [GapSlot::new(), GapSlot::new()],
@@ -120,7 +115,6 @@ pub struct Cutoff {
 struct Shared {
     word: AtomicU64,
     tails: [GapSlot; 2],
-    /// The bits of `f32` samples. Atomics let both sides share them without `unsafe`.
     samples: Box<[AtomicU32]>,
     records: Box<[Record]>,
     read_frames: AtomicU64,
@@ -137,10 +131,9 @@ impl Shared {
 }
 
 const fn tail_index(word: u64) -> usize {
-    (word & TAIL != 0) as usize
+    (word & SECOND_TAIL != 0) as usize
 }
 
-/// A [`Gap`]. All zeros means none, because a real one is never empty.
 struct GapSlot {
     start: AtomicU64,
     end: AtomicU64,
@@ -199,8 +192,6 @@ impl Record {
 pub struct Producer {
     shared: Arc<Shared>,
     records: u64,
-    /// What is missing since the last accepted frame. `None` before the first batch. With nothing
-    /// missing it is empty and only marks where the next batch should start.
     tail: Option<Gap>,
 }
 
@@ -220,7 +211,8 @@ impl Producer {
             return Push::Refused;
         };
         let accepted = word & ACCEPTED;
-        // Acquire, so that the reader has finished with the space before it is written again.
+        // Forced by the memory model: without Acquire here and Release in `read`, the samples could
+        // be overwritten before they are read. Loom cannot show that, so no test fails.
         let waiting = accepted - shared.read_frames.load(Ordering::Acquire);
         let records = self.records - shared.read_records.load(Ordering::Acquire);
         if offset < tail.start
@@ -247,11 +239,10 @@ impl Producer {
 
         let mut next = word + frames;
         if tail.dropped > 0 {
-            // The record above reports the drops now, so the tail is empty again.
-            next ^= TAIL;
+            next ^= SECOND_TAIL;
             shared.tails[tail_index(next)].store(None);
         }
-        if !publish(shared, word, next) {
+        if !publish_unless_closed(shared, word, next) {
             return Push::Refused;
         }
         self.records += 1;
@@ -275,17 +266,15 @@ impl Producer {
             dropped: tail.dropped + frames,
             ..tail
         };
-        // Only the record that is not current changes, so a Stop at any moment reads a whole one.
-        let next = word ^ TAIL;
+        let next = word ^ SECOND_TAIL;
         shared.tails[tail_index(next)].store(Some(tail));
-        if !publish(shared, word, next) {
+        if !publish_unless_closed(shared, word, next) {
             return Push::Refused;
         }
         self.tail = Some(tail);
         Push::Dropped
     }
 
-    /// The end of the batch and what was missing before it, or `None` when it cannot count.
     fn admit(&self, word: u64, frames: u64, offset: u64) -> Option<(u64, Gap)> {
         if word & (OPEN | CLOSED) != OPEN || frames == 0 {
             return None;
@@ -299,9 +288,7 @@ impl Producer {
     }
 }
 
-/// While the gate is open only the producer changes the word, so a failure means that it closed.
-/// Release makes everything written before it visible to whoever reads the new word.
-fn publish(shared: &Shared, word: u64, next: u64) -> bool {
+fn publish_unless_closed(shared: &Shared, word: u64, next: u64) -> bool {
     shared
         .word
         .compare_exchange(word, next, Ordering::Release, Ordering::Relaxed)
@@ -356,7 +343,6 @@ impl Consumer {
         );
         self.frames += frames;
         self.records += 1;
-        // Release, so that the producer reuses the space only after the reads above.
         shared.read_frames.store(self.frames, Ordering::Release);
         shared.read_records.store(self.records, Ordering::Release);
         Some(batch)

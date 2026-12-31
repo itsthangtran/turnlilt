@@ -1,5 +1,3 @@
-//! What the core asks of a capture device. Each platform implements it in its own crate.
-
 use std::fmt;
 
 use super::{Consumer, Gate};

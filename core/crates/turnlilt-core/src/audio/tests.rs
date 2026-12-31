@@ -3,9 +3,10 @@ use std::thread;
 
 use super::*;
 
-/// The sample that belongs to a frame. `f32` holds these integers exactly.
+const INTEGERS_EXACT_IN_F32: u64 = 1 << 24;
+
 fn sample(frame: u64) -> f32 {
-    (frame % (1 << 24)) as f32
+    (frame % INTEGERS_EXACT_IN_F32) as f32
 }
 
 fn batch(offset: u64, frames: u64) -> Vec<f32> {
@@ -76,11 +77,14 @@ fn a_full_ring_drops_whole_batches_and_reports_one_exact_gap() {
     assert_eq!(push(&mut producer, 109, 3), Push::Dropped);
     let mut samples = Vec::new();
     consumer.read(&mut samples).unwrap();
-    // The device also skipped three frames, 112 to 114.
     assert_eq!(push(&mut producer, 115, 4), Push::Accepted);
     assert_eq!(consumer.read(&mut samples).unwrap().gap, None);
     let after = consumer.read(&mut samples).unwrap();
-    assert_eq!((after.offset, after.gap), (115, gap(106, 115, 6)));
+    assert_eq!(
+        (after.offset, after.gap),
+        (115, gap(106, 115, 6)),
+        "the device skipped three of the nine"
+    );
     assert_eq!(samples, batch(115, 4), "the batch wraps around the end");
     assert_eq!(push(&mut producer, 119, 1), Push::Accepted);
     assert_eq!(consumer.read(&mut samples).unwrap().gap, None);
@@ -165,8 +169,7 @@ fn a_gate_closed_before_it_opened_accepts_nothing() {
     assert_eq!(consumer.finished(), Some(empty));
 }
 
-/// SplitMix64.
-fn random(state: &mut u64) -> u64 {
+fn split_mix_64(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
     let mut z = *state;
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -174,8 +177,6 @@ fn random(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Stops 200 times while a callback pushes as fast as it can. In half of the runs nothing reads
-/// until after the Stop, so the ring is full.
 #[test]
 fn two_hundred_seeded_stops_account_for_every_frame() {
     let mut state = 20_261_225;
@@ -185,22 +186,21 @@ fn two_hundred_seeded_stops_account_for_every_frame() {
         gate.open();
         let stopped = AtomicBool::new(false);
         let batches = AtomicU64::new(0);
-        let stop_after = 40 + random(&mut state) % 400;
-        let mut seed = random(&mut state);
+        let stop_after = 40 + split_mix_64(&mut state) % 400;
+        let mut seed = split_mix_64(&mut state);
         thread::scope(|scope| {
             let callback = scope.spawn(|| {
                 let (mut offset, mut accepted, mut dropped) = (0, 0, 0);
                 let mut after_stop = 0;
                 while after_stop < 5 {
-                    // Read before the push, so a push that starts after Stop returned must fail.
-                    let was_stopped = stopped.load(Ordering::SeqCst);
-                    let frames = 1 + random(&mut seed) % 512;
+                    let stopped_before_the_push = stopped.load(Ordering::SeqCst);
+                    let frames = 1 + split_mix_64(&mut seed) % 512;
                     match push(&mut producer, offset, frames) {
                         Push::Accepted => accepted += frames,
                         Push::Dropped => dropped += frames,
                         Push::Refused => {}
                     }
-                    if was_stopped {
+                    if stopped_before_the_push {
                         after_stop += 1;
                     }
                     offset += frames;

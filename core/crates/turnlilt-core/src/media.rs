@@ -1,15 +1,3 @@
-//! Kept meeting audio: one CAF file per source with 16-bit mono samples.
-//!
-//! The size in the file header stays open, so a file that was cut off at any point still plays.
-//! The store says how many frames count. A file may hold more, and is never shortened.
-//!
-//! Every operation works only on a regular file with a name that Turnlilt gives out, directly in
-//! the media folder. It follows no link, and it checks again each time.
-//!
-//! Known limit: another program of the same user could replace the folder or a file between that
-//! check and a deletion. Creating a file has no such moment for the file itself, only for the
-//! folder. Closing it needs file calls relative to an open folder, which std does not offer yet.
-
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -22,12 +10,10 @@ const FRAME_BYTES: u64 = 2;
 pub(crate) struct Media {
     profile_dir: PathBuf,
     dir: PathBuf,
-    /// Files of running sessions, by name.
     open: Vec<(String, File)>,
 }
 
 impl Media {
-    /// Touches nothing on the disk.
     pub(crate) fn new(profile_dir: &Path) -> Self {
         Self {
             profile_dir: profile_dir.to_owned(),
@@ -40,13 +26,11 @@ impl Media {
         &self.profile_dir
     }
 
-    /// Starts an empty file and makes its name durable. Never opens anything that exists.
-    pub(crate) fn create(&mut self, name: &str, rate: u32) -> io::Result<()> {
+    pub(crate) fn create_durably(&mut self, name: &str, rate: u32) -> io::Result<()> {
         if !self.has_folder()? {
             fs::create_dir(&self.dir)?;
             sync_dir(&self.profile_dir)?;
         }
-        // Left behind by an attempt that failed.
         self.delete_empty(name)?;
         let mut file = OpenOptions::new()
             .write(true)
@@ -59,9 +43,12 @@ impl Media {
         Ok(())
     }
 
-    /// Writes samples after the first `frames` frames and returns once they are durable. What an
-    /// earlier failed write left there is replaced.
-    pub(crate) fn write(&mut self, name: &str, frames: u64, samples: &[f32]) -> io::Result<()> {
+    pub(crate) fn write_durably(
+        &mut self,
+        name: &str,
+        frames: u64,
+        samples: &[f32],
+    ) -> io::Result<()> {
         let (_, file) = self
             .open
             .iter_mut()
@@ -83,7 +70,6 @@ impl Media {
         self.open.retain(|(open, _)| open != name);
     }
 
-    /// Whether the media folder exists. An error if anything else, such as a link, has its name.
     fn has_folder(&self) -> io::Result<bool> {
         match fs::symlink_metadata(&self.dir) {
             Ok(found) if found.is_dir() => Ok(true),
@@ -93,7 +79,8 @@ impl Media {
         }
     }
 
-    /// `None` when there is no such file. An error if it is not one that this module made.
+    // Forced by std: it has no file calls relative to an open folder. So another program of the same
+    // user could still replace the folder or a file between this check and a deletion.
     fn find(&self, name: &str) -> io::Result<Option<fs::Metadata>> {
         if !is_ours(name) {
             return Err(ErrorKind::InvalidInput.into());
@@ -109,25 +96,20 @@ impl Media {
         }
     }
 
-    /// How many whole frames the file holds. `None` when it is missing or lacks its header.
     pub(crate) fn frames(&self, name: &str) -> io::Result<Option<u64>> {
         let found = self.find(name)?;
         Ok(found.and_then(|file| Some(file.len().checked_sub(length(0))? / FRAME_BYTES)))
     }
 
-    /// Deletes a recording. Succeeds only when it is gone for good, and one that is already missing
-    /// counts. Call it only when the user or the row of the file asks for it.
     pub(crate) fn delete(&mut self, name: &str) -> io::Result<()> {
         self.close(name);
         if self.find(name)?.is_none() {
             return Ok(());
         }
-        // Removes a name and never what a link points to.
         fs::remove_file(self.dir.join(name))?;
         sync_dir(&self.dir)
     }
 
-    /// Deletes a file that holds no audio. False when it holds some, and then it stays.
     pub(crate) fn delete_empty(&mut self, name: &str) -> io::Result<bool> {
         if self.find(name)?.is_some_and(|file| file.len() > length(0)) {
             return Ok(false);
@@ -135,7 +117,6 @@ impl Media {
         self.delete(name).map(|()| true)
     }
 
-    /// Everything in the media folder with a name that Turnlilt gives out.
     pub(crate) fn names(&self) -> io::Result<Vec<String>> {
         let mut names = Vec::new();
         if self.has_folder()? {
@@ -159,16 +140,13 @@ impl Media {
     }
 }
 
-/// A recording on the disk, to show to the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AudioFile {
-    /// Its name in the media folder.
     pub(crate) name: String,
     pub(crate) bytes: u64,
     pub(crate) modified: Option<SystemTime>,
 }
 
-/// `session` is the 32 hexadecimal digits of a session ID.
 pub(crate) fn file_name(session: &str, source: &str) -> String {
     format!("{session}-{source}.caf")
 }
@@ -185,9 +163,12 @@ const fn length(frames: u64) -> u64 {
     HEADER_BYTES as u64 + frames * FRAME_BYTES
 }
 
-/// File header, audio description, and a data chunk of unknown size, which must come last.
 fn header(rate: u32) -> [u8; HEADER_BYTES] {
     const LITTLE_ENDIAN_INTEGERS: u32 = 2;
+    const UP_TO_THE_END_OF_THE_FILE: i64 = -1;
+    let (version, flags) = (1_u16, 0_u16);
+    let (bytes_per_packet, frames_per_packet) = (2_u32, 1_u32);
+    let (channels, bits_per_sample, edit_count) = (1_u32, 16_u32, 0_u32);
     let mut bytes = [0; HEADER_BYTES];
     let mut rest = &mut bytes[..];
     let mut put = |part: &[u8]| {
@@ -196,27 +177,28 @@ fn header(rate: u32) -> [u8; HEADER_BYTES] {
         rest = end;
     };
     put(b"caff");
-    put(&1_u16.to_be_bytes()); // version
-    put(&0_u16.to_be_bytes()); // flags
+    put(&version.to_be_bytes());
+    put(&flags.to_be_bytes());
     put(b"desc");
     put(&32_i64.to_be_bytes());
     put(&f64::from(rate).to_be_bytes());
     put(b"lpcm");
     put(&LITTLE_ENDIAN_INTEGERS.to_be_bytes());
-    put(&2_u32.to_be_bytes()); // bytes per packet
-    put(&1_u32.to_be_bytes()); // frames per packet
-    put(&1_u32.to_be_bytes()); // channels
-    put(&16_u32.to_be_bytes()); // bits per sample
+    put(&bytes_per_packet.to_be_bytes());
+    put(&frames_per_packet.to_be_bytes());
+    put(&channels.to_be_bytes());
+    put(&bits_per_sample.to_be_bytes());
+    // Forced by the CAF format: only the last chunk may leave its size open.
     put(b"data");
-    put(&(-1_i64).to_be_bytes()); // up to the end of the file
-    put(&0_u32.to_be_bytes()); // edit count
+    put(&UP_TO_THE_END_OF_THE_FILE.to_be_bytes());
+    put(&edit_count.to_be_bytes());
     bytes
 }
 
-/// Makes new and removed names durable. Windows cannot open a directory as a file.
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
+    // Forced by Windows: it cannot open a directory as a file.
     #[cfg(not(unix))]
     let _ = dir;
     Ok(())

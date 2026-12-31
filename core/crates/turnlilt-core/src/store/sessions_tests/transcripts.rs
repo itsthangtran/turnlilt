@@ -1,5 +1,3 @@
-//! Words in the store: a meeting interrupted everywhere, refused requests, tails and expiry.
-
 use super::*;
 use crate::notes::{KeptAudio, Note, SessionState};
 use crate::transcript::{
@@ -8,7 +6,6 @@ use crate::transcript::{
 
 const SECRET: &str = "the merger is on Friday";
 
-/// One frame per nanosecond keeps the times easy to read.
 pub(super) fn segment(
     id: u64,
     source: Source,
@@ -54,7 +51,6 @@ fn left_out(source: Source, frames: std::ops::Range<u64>, reason: GapReason) -> 
     }
 }
 
-/// Commits offsets, and audio when it is kept, from `from` to `to` for one source.
 pub(super) fn hear(
     store: &mut Store,
     session: &SessionId,
@@ -97,7 +93,6 @@ fn texts(view: &TranscriptView) -> Vec<&str> {
     texts.collect()
 }
 
-/// First frame of the incomplete tail of each source.
 fn tails(view: &TranscriptView) -> [Option<u64>; 2] {
     [Source::Mic, Source::System].map(|source| {
         let mut tails = view.gaps.iter().filter(|gap| {
@@ -108,8 +103,6 @@ fn tails(view: &TranscriptView) -> [Option<u64>; 2] {
         first
     })
 }
-
-// ---- One meeting, interrupted everywhere ----
 
 const OPERATIONS: usize = 10;
 
@@ -191,7 +184,6 @@ fn assert_words(store: &Store, done: usize) {
     assert_eq!(lost.count(), usize::from(done > 3));
 }
 
-/// Does nothing on its own. The next test runs it in a process of its own, which dies at a step.
 #[test]
 fn transcript_child() {
     let Some(root) = std::env::var_os(CHILD_ROOT) else {
@@ -242,7 +234,6 @@ fn a_crash_at_every_step_leaves_the_committed_words() {
             let outcomes: Vec<_> = recovery.sessions.iter().map(|s| s.outcome).collect();
             let expected: &[Outcome] = match (done, keep_audio) {
                 (0..=1 | 9.., _) => &[],
-                // Without audio and words nothing can be recovered.
                 (2, _) | (3, KeepAudio::Off) => &[Outcome::Failed],
                 _ => &[Outcome::Recoverable],
             };
@@ -283,8 +274,6 @@ fn a_failure_at_every_step_changes_no_words_and_can_be_repeated() {
     }
 }
 
-// ---- Finals, tails and audio ----
-
 #[test]
 fn a_stored_final_is_never_replaced() {
     let (_profile, mut store, session) = transcribing(KeepAudio::Off);
@@ -292,7 +281,6 @@ fn a_stored_final_is_never_replaced() {
     let first = [words(mic, 60, &[segment(1, mic, 10..50, "one")])];
     store.commit_transcript(&session, &first).unwrap();
     let before = view(&store);
-    // The caller may not know that the commit landed.
     store.commit_transcript(&session, &first).unwrap();
     assert_eq!(view(&store), before);
     let mut one_and_gap = words(mic, 60, &[segment(1, mic, 10..50, "one")]);
@@ -346,7 +334,6 @@ fn a_stored_final_is_never_replaced() {
             "a gap that belongs to the capture",
         ),
     ] {
-        // The other source is fine, and must not be stored either.
         let good = words(system, 50, &[segment(9, system, 0..50, "good")]);
         let result = store.commit_transcript(&session, &[good, part]);
         assert_eq!(code(result), ErrorCode::RequestInvalid, "{what}");
@@ -366,6 +353,14 @@ fn a_stored_final_is_never_replaced() {
 }
 
 #[test]
+fn a_failed_read_is_not_reported_as_a_failed_write() {
+    let (_profile, store, _session) = transcribing(KeepAudio::Off);
+    let damage = "ALTER TABLE notes RENAME TO gone";
+    store.conn.execute_batch(damage).unwrap();
+    assert_eq!(code(store.notes()), ErrorCode::StoreUnavailable);
+}
+
+#[test]
 fn only_a_finished_transcript_is_saved() {
     use GapReason::{EngineFailed, NoEngine};
     use Outcome::{Failed, NothingTranscribed, Recoverable, Saved, WordsMissing};
@@ -375,7 +370,6 @@ fn only_a_finished_transcript_is_saved() {
     let mut one_and_gap = left_out(mic, 50..100, EngineFailed);
     one_and_gap.segments.push(one());
     for (keep_audio, part, incomplete, expected, tail, saved_ns) in [
-        // Quiet up to the cutoff is finished, and so is a stated gap if anything else was kept.
         (off, words(mic, 100, &[one()]), false, Saved, None, 100),
         (off, words(mic, 100, &[]), false, Saved, None, 100),
         (off, one_and_gap, false, Saved, None, 100),
@@ -387,7 +381,6 @@ fn only_a_finished_transcript_is_saved() {
             None,
             100,
         ),
-        // Nobody listened, and there is no audio to listen to later.
         (
             off,
             left_out(mic, 0..100, EngineFailed),
@@ -404,7 +397,6 @@ fn only_a_finished_transcript_is_saved() {
             None,
             0,
         ),
-        // The audio is complete, so all of its length counts.
         (
             off,
             words(mic, 60, &[one()]),
@@ -422,7 +414,6 @@ fn only_a_finished_transcript_is_saved() {
             100,
         ),
         (kept, words(mic, 5, &[]), false, WordsMissing, Some(5), 100),
-        // Neither audio nor a single word is left.
         (
             off,
             words(mic, 5, &[]),
@@ -432,7 +423,6 @@ fn only_a_finished_transcript_is_saved() {
             0,
         ),
         (off, words(mic, 5, &[]), true, Failed, Some(5), 0),
-        // Something is wrong with the audio as well. What was kept of it is there without words.
         (
             kept,
             words(mic, 60, &[one()]),
@@ -455,14 +445,12 @@ fn only_a_finished_transcript_is_saved() {
         let quiet = words(Source::System, 100, &[]);
         store.commit_transcript(&session, &[part, quiet]).unwrap();
         let cutoffs = [(mic, 100), (Source::System, 100)];
-        // The caller does not know about the tail. The stored offsets do.
         let (finished, _) = store
             .finalize(&session, &end(&cutoffs), incomplete)
             .unwrap();
         assert_eq!(finished.outcome, expected);
         assert_eq!(finished.saved_ns, saved_ns);
         drop(store);
-        // It stays that way after a restart.
         let mut store = Store::open(profile.path()).unwrap();
         assert_eq!(store.take_recovery(), Recovery::default());
         assert_eq!(tails(&view(&store)), [tail, None]);
@@ -489,20 +477,16 @@ fn a_second_without_words_in_one_source_is_missing_words() {
     type Gaps<'a> = &'a [(i64, i64)];
     let (off, kept) = (KeepAudio::Off, KeepAudio::Days7);
     let short: Vec<_> = (0..10).map(|i| (i * 200, i * 200 + 100)).collect();
-    // Gaps of each source in milliseconds, and the outcome.
     let cases: [(Gaps, Gaps, Outcome); 11] = [
         (&[(0, 900)], &[], Saved),
         (&[(0, 1000)], &[], WordsMissing),
         (&[], &[(500, 1500)], WordsMissing),
         (&short, &[], WordsMissing),
         (&short[..9], &[], Saved),
-        // Two sources are never added up.
         (&[(0, 600)], &[(600, 1200)], Saved),
-        // Shared time counts once, also inside a longer gap.
         (&[(0, 600), (300, 900)], &[], Saved),
         (&[(0, 900), (100, 200), (800, 950)], &[], Saved),
         (&[(0, 700), (500, 1000)], &[], WordsMissing),
-        // But it does not make the longer gap shorter, and another source takes nothing away.
         (&[(0, 1000), (100, 200)], &[], WordsMissing),
         (&[(0, 900)], &[(100, 1100)], WordsMissing),
     ];
@@ -540,13 +524,12 @@ fn a_second_without_words_in_one_source_is_missing_words() {
             .finalize(&session, &end(&cutoffs), incomplete)
             .unwrap();
         assert_eq!(finished.outcome, expected, "{gaps:?}");
-        // A gap that is not a missing end never shortens what is saved.
         let saved_ns = if expected == NothingTranscribed {
             0
         } else {
             100
         };
-        assert_eq!(finished.saved_ns, saved_ns, "{gaps:?}");
+        assert_eq!(finished.saved_ns, saved_ns, "no gap shortens it: {gaps:?}");
         drop(store);
         let store = Store::open(profile.path()).unwrap();
         let session = newest(&store).summary.sessions.remove(0);
@@ -560,7 +543,6 @@ fn a_second_without_words_in_one_source_is_missing_words() {
     };
     let nanos = |gaps: &[(i64, i64)]| gaps.iter().map(|gap| (gap.0 * MS, gap.1 * MS)).collect();
     for (mic, system, expected) in cases {
-        // With kept audio it is the same without a single word.
         run(off, [nanos(mic), nanos(system)], true, false, expected);
         run(kept, [nanos(mic), nanos(system)], false, false, expected);
     }
@@ -581,7 +563,6 @@ fn a_second_without_words_in_one_source_is_missing_words() {
     );
     run(off, [second(), Vec::new()], true, true, Recoverable);
 
-    // Lost audio is not missing words.
     let (_profile, mut store, session) = transcribing(off);
     let lost = Progress {
         overflows: &[Overflow {
@@ -601,7 +582,8 @@ fn a_second_without_words_in_one_source_is_missing_words() {
     store.commit_transcript(&session, &parts).unwrap();
     let cutoffs = [(Source::Mic, 200), (Source::System, 100)];
     let (finished, _) = store.finalize(&session, &end(&cutoffs), false).unwrap();
-    assert_eq!((finished.outcome, finished.missing.len()), (Saved, 1));
+    let audio_missing = finished.missing.len();
+    assert_eq!((finished.outcome, audio_missing), (Saved, 1));
 }
 
 #[test]
@@ -664,7 +646,6 @@ fn lost_audio_and_missing_words_show_one_tail_for_each_source() {
     let (_profile, mut store, session) = transcribing(KeepAudio::Off);
     let part = words(Source::Mic, 60, &[segment(1, Source::Mic, 10..50, "one")]);
     store.commit_transcript(&session, &[part]).unwrap();
-    // Audio is missing from frame 100, and words already from 60 and 0.
     let cutoffs = [(Source::Mic, 120), (Source::System, 120)];
     store.finalize(&session, &end(&cutoffs), true).unwrap();
     assert_eq!(tails(&view(&store)), [Some(60), Some(0)]);
@@ -687,7 +668,6 @@ fn words_stay_when_the_audio_expires_or_disappears() {
     assert_eq!(segment.language, Language::new("vi"));
     assert_eq!((segment.revision, segment.is_final), (3, true));
 
-    // Everything but the audio itself stays the same.
     let assert_only_audio = |store: &Store, audio| {
         let mut expected = before.clone();
         expected.summary.sessions[0].audio = audio;
@@ -770,7 +750,6 @@ fn words_never_reach_an_error_or_debug_output() {
     let good = words(mic, 60, &[segment(1, mic, 10..50, SECRET)]);
     let mut output = format!("{good:?}");
     store.commit_transcript(&session, &[good]).unwrap();
-    // Refused, failed by the disk, and failed by a rule of the table, which names the row.
     let again = words(mic, 60, &[segment(2, mic, 10..50, SECRET)]);
     let mut errors = vec![store.commit_transcript(&session, &[again]).unwrap_err()];
     let next = [words(mic, 90, &[segment(2, mic, 60..80, SECRET)])];

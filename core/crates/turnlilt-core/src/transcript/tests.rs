@@ -15,7 +15,6 @@ fn update(segment: SegmentId, revision: u32, end: u64, text: &str, is_final: boo
     }
 }
 
-/// Opens a segment and gives it its final at once.
 fn say(transcript: &mut Transcript, source: Source, frames: std::ops::Range<u64>, text: &str) {
     let id = transcript.open(source, frames.start, frames.start as i64);
     transcript.apply(update(id, 1, frames.end, text, true));
@@ -85,6 +84,9 @@ fn the_order_is_meeting_time_whichever_source_is_later() {
     assert_eq!(texts(&transcript.view()), ["first", "second", "third"]);
     transcript.apply(update(first, 2, 9, "first!", true));
     assert_eq!(texts(&transcript.view()), ["first!", "second", "third"]);
+    say(&mut transcript, Source::SystemAudio, 22..25, "between");
+    let expected = ["first!", "second", "between", "third"];
+    assert_eq!(texts(&transcript.view()), expected);
 }
 
 #[test]
@@ -97,13 +99,16 @@ fn text_waits_for_its_audio_and_for_earlier_segments() {
     transcript.heard(Source::SystemAudio, 95);
     let both = |mic, system| [(Source::Microphone, mic), (Source::SystemAudio, system)];
 
-    // Quiet before the open segment, and nothing of the other source, whose audio is not there.
     let parts = transcript.take_unsaved(&both(100, 80));
     let reach: Vec<_> = parts
         .iter()
         .map(|part| (part.source, part.through))
         .collect();
-    assert_eq!(reach, [(Source::Microphone, 10), (Source::SystemAudio, 5)]);
+    assert_eq!(
+        reach,
+        [(Source::Microphone, 10), (Source::SystemAudio, 5)],
+        "only the quiet before a segment that is open or lacks its audio"
+    );
     assert!(parts.iter().all(|part| part.segments.is_empty()));
 
     transcript.apply(update(open, 1, 20, "earlier", true));
@@ -118,13 +123,15 @@ fn text_waits_for_its_audio_and_for_earlier_segments() {
     assert_eq!(parts[0].through, 60, "only what was judged");
     assert!(transcript.take_unsaved(&both(100, 100)).is_empty());
 
-    // Speech that turns out to begin earlier cannot reach into what is stored.
     let id = transcript.open(Source::Microphone, 50, 50);
     transcript.apply(update(id, 1, 55, "again", true));
     transcript.heard(Source::Microphone, 80);
     let parts = transcript.take_unsaved(&both(100, 100));
     let segment = &parts[0].segments[0];
-    assert!(segment.start_frame == 60 && segment.end_frame > 60);
+    assert!(
+        segment.start_frame == 60 && segment.end_frame > 60,
+        "it cannot begin in what is stored"
+    );
 }
 
 #[test]
@@ -134,7 +141,6 @@ fn speech_without_a_pause_is_stored_part_by_part() {
     let mut open = sources.map(|source| transcript.open(source, 0, 0));
     for part in 1..=6 {
         let cut = part * 100;
-        // One source after the other, as the parts of two people end at different times.
         for source in sources {
             let id = &mut open[source as usize];
             transcript.apply(update(*id, 1, cut, "words", true));
@@ -195,7 +201,6 @@ fn lost_audio_is_shown_and_left_to_the_capture_to_store() {
     assert_eq!(starts, [4, 10]);
 }
 
-/// Random speech, with finals and commits in any order. Checks what the store may rely on.
 #[test]
 fn every_final_reaches_the_store_once_and_in_order() {
     for seed in 0..3_000_u64 {
@@ -208,7 +213,6 @@ fn every_final_reaches_the_store_once_and_in_order() {
             (z ^ (z >> 31)) % below
         };
         let mut transcript = Transcript::default();
-        // Per source: how far it is heard, committed and taken.
         let (mut heard, mut committed, mut taken) = ([0; 2], [0; 2], [0; 2]);
         let mut open: Vec<(SegmentId, u64)> = Vec::new();
         let (mut expected, mut stored) = (Vec::new(), Vec::new());
@@ -221,7 +225,6 @@ fn every_final_reaches_the_store_once_and_in_order() {
                     let start = heard[at] + random(5);
                     let end = start + 1 + random(20);
                     open.push((transcript.open(source, start, start as i64), end));
-                    // Neighbours may overlap a little, as with a padded voice detector.
                     heard[at] = end - random(2);
                     transcript.heard(source, heard[at]);
                 }
@@ -284,7 +287,6 @@ fn frames_follow_the_marks_and_not_the_nominal_rate() {
     const SECOND: i64 = 1_000_000_000;
     let mut clock = SourceClock::new(1000);
     assert_eq!(clock.start_ns(500), SECOND / 2, "nominal without a mark");
-    // The device delivers 1,001 frames each second, in batches of 20 ms, for an hour.
     for batch in 1..=180_000_u64 {
         clock.mark(batch * 1001 / 50, batch as i64 * SECOND / 50);
     }
@@ -296,7 +298,6 @@ fn frames_follow_the_marks_and_not_the_nominal_rate() {
     }
     assert!((clock.end_ns(3_603_610) - 3600 * SECOND - 10_000_000).abs() < 1_000_000);
 
-    // Two seconds pass without a frame, and then 100 frames are counted as lost.
     let mut clock = SourceClock::new(1000);
     clock.mark(1000, SECOND);
     clock.gap((1000, SECOND), (1000, 3 * SECOND));
@@ -308,6 +309,15 @@ fn frames_follow_the_marks_and_not_the_nominal_rate() {
     assert_eq!(clock.end_ns(1100), 3 * SECOND + SECOND / 10);
     assert_eq!(clock.start_ns(1600), 4 * SECOND);
     assert_eq!(clock.end_ns(1700), 4 * SECOND + SECOND / 10);
+
+    let mut clock = SourceClock::new(1000);
+    clock.mark(1000, SECOND);
+    clock.mark(2000, SECOND * 5 / 2);
+    assert_eq!(clock.start_ns(1900), SECOND * 12 / 5, "back from the next");
+    clock.gap((2000, SECOND * 5 / 2), (2000, SECOND * 27 / 10));
+    clock.mark(2100, SECOND * 14 / 5);
+    let after_the_gap = clock.start_ns(2000);
+    assert_eq!(after_the_gap, SECOND * 27 / 10, "a gap keeps its end");
 }
 
 #[test]
@@ -351,12 +361,11 @@ fn a_text_read_at_a_pause_says_so_until_the_next_one() {
     };
     let before = show(update(id, 1, 10, "ship it", false), false);
     assert!(!before.segments[0].at_pause);
-    // The same words come again only to say it, and the clients have to see that.
     let paused = show(update(id, 2, 12, "ship it", false), true);
-    assert!(paused.segments[0].at_pause && paused.revision > before.revision);
+    assert!(paused.segments[0].at_pause);
+    assert!(paused.revision > before.revision, "clients have to see it");
     let on = show(update(id, 3, 20, "ship it on Friday", false), false);
     assert!(!on.segments[0].at_pause);
-    // Also if the engine breaks its contract: a stored final would come back without it.
     let settled = show(update(id, 4, 30, "ship it on Friday", true), true);
-    assert!(!settled.segments[0].at_pause);
+    assert!(!settled.segments[0].at_pause, "the store does not keep it");
 }

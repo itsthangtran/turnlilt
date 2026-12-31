@@ -1,5 +1,3 @@
-//! Folders, titles, Vietnamese and deleted notes in the store.
-
 use super::transcripts::{hear, segment, transcribing, words};
 use super::*;
 use crate::captions::{Part, WholeTranslation};
@@ -12,7 +10,6 @@ const VIETNAMESE: &str = "Mình giao con ngựa vằn thứ Sáu.";
 const MIC: Source = Source::Mic;
 const SYSTEM: Source = Source::System;
 
-/// A translation of parts, each with its segment and the words before it.
 fn whole(parts: &[(u64, usize, &str)], vietnamese: &str) -> WholeTranslation {
     let part = |&(segment, before, english): &(u64, usize, &str)| Part {
         segment: SegmentId(segment),
@@ -26,7 +23,6 @@ fn whole(parts: &[(u64, usize, &str)], vietnamese: &str) -> WholeTranslation {
     }
 }
 
-/// Gives translations to the store. Returns how many still wait.
 fn give(store: &mut Store, session: &SessionId, whole: &[WholeTranslation]) -> usize {
     let mut waiting = whole.iter().map(|it| (session.clone(), it.clone()));
     let mut waiting = waiting.by_ref().collect();
@@ -52,7 +48,6 @@ fn newest(store: &Store) -> NoteId {
     store.notes().unwrap()[0].id
 }
 
-/// Every sentence of the newest note, with its Vietnamese after a slash.
 fn sentences(store: &Store) -> Vec<String> {
     let note = store.note(&newest(store)).unwrap();
     let show = |it: &Sentence| match &it.vietnamese {
@@ -62,7 +57,6 @@ fn sentences(store: &Store) -> Vec<String> {
     note.sentences.iter().flatten().map(show).collect()
 }
 
-/// A finished meeting of both sources with audio, words and Vietnamese.
 fn meeting(store: &mut Store, title: &str) -> NoteId {
     let start = Origin::Start { title };
     let session = store.create_attempt(start, &BOTH, T0).unwrap().session;
@@ -79,8 +73,6 @@ fn meeting(store: &mut Store, title: &str) -> NoteId {
     newest(store)
 }
 
-// ---- Vietnamese ----
-
 #[test]
 fn vietnamese_waits_for_the_final_words_and_stands_only_under_them() {
     let (_profile, mut store, session) = transcribing(KeepAudio::Off);
@@ -95,7 +87,6 @@ fn vietnamese_waits_for_the_final_words_and_stands_only_under_them() {
         .collect();
     assert!(!store.keep_translations(&mut waiting).unwrap());
     assert_eq!(waiting.len(), 3, "the segment is still open");
-    // The final text has another number, and other signs.
     let text = "We ship it now. It costs us fifty. Are there any questions? No.";
     say(&mut store, &session, 1, 0..50, text);
     assert!(store.keep_translations(&mut waiting).unwrap());
@@ -107,7 +98,6 @@ fn vietnamese_waits_for_the_final_words_and_stands_only_under_them() {
         "No.",
     ];
     assert_eq!(sentences(&store), expected);
-    // The one for the right words, also after the end.
     finish(&mut store, &session, 100);
     let right = whole(&[(1, 4, "It costs us fifty.")], "Giá năm mươi.");
     assert_eq!(give(&mut store, &session, &[right]), 0);
@@ -133,7 +123,6 @@ fn a_joined_sentence_takes_the_place_of_its_first_part() {
     assert_eq!(sentences(&store)[1], format!("{first} / Cần người."));
     let both = whole(&[(1, 4, first), (3, 0, rest)], "Cần người biết cả hai.");
     assert_eq!(give(&mut store, &session, std::slice::from_ref(&both)), 1);
-    // The user spoke at the same time.
     let mine = segment(2, MIC, 20..30, "Yes, of course.");
     store
         .commit_transcript(&session, &[words(MIC, 30, &[mine])])
@@ -162,7 +151,6 @@ fn a_joined_sentence_takes_the_place_of_its_first_part() {
     });
     assert_eq!(texts.collect::<Vec<_>>(), [first, rest]);
 
-    // The final text went on after the first part, so both are not one sentence.
     say(
         &mut store,
         &session,
@@ -176,7 +164,24 @@ fn a_joined_sentence_takes_the_place_of_its_first_part() {
         "Sai.",
     );
     assert_eq!(give(&mut store, &session, &[wrong]), 0);
-    assert!(sentences(&store).iter().all(|it| !it.contains("Sai")));
+    assert!(
+        sentences(&store).iter().all(|it| !it.contains("Sai")),
+        "the first part does not end its segment"
+    );
+
+    for (id, frames, text) in [
+        (6, 80..85, "I asked them"),
+        (7, 85..90, "and then again"),
+        (8, 90..95, "to come."),
+    ] {
+        say(&mut store, &session, id, frames, text);
+    }
+    let wrong = whole(&[(6, 0, "I asked them"), (8, 0, "to come.")], "Sai.");
+    assert_eq!(give(&mut store, &session, &[wrong]), 0);
+    assert!(
+        sentences(&store).iter().all(|it| !it.contains("Sai")),
+        "the speaker said more between the parts"
+    );
 }
 
 #[test]
@@ -184,6 +189,11 @@ fn vietnamese_of_words_that_never_came_does_not_wait_forever() {
     let (_profile, mut store, session) = transcribing(KeepAudio::Off);
     let lost = [whole(&[(7, 0, "Nobody stored it.")], "Mất.")];
     assert_eq!(give(&mut store, &session, &lost), 1);
+    let mut waiting = vec![(session.clone(), lost[0].clone())];
+    store.conn.pragma_update(None, "query_only", true).unwrap();
+    assert!(store.keep_translations(&mut waiting).is_err());
+    assert_eq!(waiting.len(), 1, "a failed write is tried again");
+    store.conn.pragma_update(None, "query_only", false).unwrap();
     finish(&mut store, &session, 100);
     assert_eq!(give(&mut store, &session, &lost), 0);
     let note = newest(&store);
@@ -191,11 +201,8 @@ fn vietnamese_of_words_that_never_came_does_not_wait_forever() {
     assert_eq!(give(&mut store, &session, &lost), 0);
 }
 
-// ---- Deleting ----
-
 const OTHER: &str = "the other meeting";
 
-/// Whether the deleted note is still there. Checks that both are whole, or that it left no trace.
 fn is_there(profile: &Path) -> bool {
     let mut store = Store::open(profile).unwrap();
     let recovery = store.take_recovery();
@@ -217,9 +224,12 @@ fn is_there(profile: &Path) -> bool {
         assert_eq!(count, notes.len().to_string(), "{table}");
     }
     assert_eq!(text(profile, "SELECT max(file) FROM removed_audio"), "");
-    // The backup has the words of both, so it goes with the first note that is deleted.
     let backup = profile.join(BACKUP);
-    assert_eq!(backup.exists(), notes.len() == 2);
+    assert_eq!(
+        backup.exists(),
+        notes.len() == 2,
+        "the backup has the words of both"
+    );
     notes.len() == 2
 }
 
@@ -235,7 +245,6 @@ fn two_meetings(profile: &Path) -> NoteId {
 
 const BACKUP: &str = "turnlilt.sqlite3.v5-backup";
 
-/// Leaves a copy of the store, as an update from this version does.
 fn back_up(profile: &Path, name: &str, version: i64) {
     let path = profile.join(name);
     fs::copy(profile.join(DATABASE_FILE), &path).unwrap();
@@ -243,7 +252,6 @@ fn back_up(profile: &Path, name: &str, version: i64) {
     copy.pragma_update(None, "user_version", version).unwrap();
 }
 
-/// Does nothing on its own. The next test runs it in a process of its own, which dies at a step.
 #[test]
 fn deleting_child() {
     let Some(root) = std::env::var_os(CHILD_ROOT) else {
@@ -279,9 +287,9 @@ fn a_crash_at_every_step_of_deleting_leaves_a_whole_note_or_none() {
             break;
         }
     }
-    // Before the rows are gone, and while the files go.
-    assert!(there.iter().filter(|there| **there).count() >= 3);
-    assert!(there.iter().filter(|there| !**there).count() >= 6);
+    let deaths_before_the_rows_are_gone = there.iter().filter(|there| **there).count();
+    let deaths_while_the_files_go = there.len() - deaths_before_the_rows_are_gone;
+    assert!(deaths_before_the_rows_are_gone >= 3 && deaths_while_the_files_go >= 6);
     assert!(there.is_sorted_by(|a, b| a >= b), "{there:?}");
 }
 
@@ -291,15 +299,21 @@ fn a_failure_at_every_step_of_deleting_can_be_repeated() {
     let note = two_meetings(whole.path());
     for step in 0.. {
         let profile = copy_of(&whole);
+        let backup = profile.path().join(BACKUP);
+        let beside = profile.path().join(format!("{BACKUP}-journal"));
+        fs::write(&beside, b"old words").unwrap();
         let mut store = Store::open(profile.path()).unwrap();
         PLAN.set(Some((step, Mode::Fail)));
         let deleted = store.delete_note(&note);
         let has_failed = PLAN.take().is_none();
+        assert!(
+            backup.exists() || !beside.exists(),
+            "only the backup shows whose the file beside it is"
+        );
         if deleted.is_err() {
             assert_eq!(store.notes().unwrap().len(), 2);
             store.delete_note(&note).unwrap();
         } else {
-            // The files are tried again.
             store.expire_media(T0).unwrap();
         }
         drop(store);
@@ -317,7 +331,6 @@ fn audio_of_a_deleted_note_that_cannot_go_is_reported_and_tried_again() {
     let mut store = Store::open(profile.path()).unwrap();
     let query = "SELECT file FROM media ORDER BY rowid DESC LIMIT 1";
     let file: String = store.conn.query_row(query, [], |row| row.get(0)).unwrap();
-    // Nothing deletes a folder with that name.
     let obstacle = profile.path().join(MEDIA_DIR).join(&file);
     fs::remove_file(&obstacle).unwrap();
     fs::create_dir(&obstacle).unwrap();
@@ -356,7 +369,6 @@ fn the_words_of_a_deleted_note_are_not_left_in_the_files() {
     }
 }
 
-/// The marks of deleted words that are still in a file of the profile, also inside of its folders.
 fn marks_left(dir: &Path, mark: &str) -> Vec<String> {
     let mut left = Vec::new();
     for file in fs::read_dir(dir).unwrap() {
@@ -378,12 +390,9 @@ fn marks_left(dir: &Path, mark: &str) -> Vec<String> {
     left
 }
 
-/// In each of the four long meetings. Enough that its tables need many pages.
 const SENTENCES: i64 = 100;
 
-/// Writes long meetings into an open store file, each word group with the mark of its meeting.
 fn fill(conn: &Connection, has_vietnamese: bool) {
-    // One commit, because each one waits for the disk.
     conn.execute_batch("BEGIN").unwrap();
     let space: String = conn
         .query_row("SELECT id FROM spaces", [], |row| row.get(0))
@@ -408,7 +417,6 @@ fn fill(conn: &Connection, has_vietnamese: bool) {
             &[&id],
         );
         for segment in 1..=SENTENCES {
-            // Lengths from a word to more than a page.
             let text = format!("-mark{meeting}- word ").repeat((segment * 37 % 40 + 1) as usize);
             let text = if segment % 50 == 0 {
                 text.repeat(12)
@@ -420,7 +428,6 @@ fn fill(conn: &Connection, has_vietnamese: bool) {
                 &[&id, &segment, &segment, &(segment + 1), &text],
             );
         }
-        // Older sentences can get theirs later.
         for number in (1..=SENTENCES).filter(|_| has_vietnamese) {
             let text = format!("-mark{meeting}- từ ").repeat((number % 20 + 1) as usize);
             add(
@@ -432,12 +439,10 @@ fn fill(conn: &Connection, has_vietnamese: bool) {
     conn.execute_batch("COMMIT").unwrap();
 }
 
-/// A copy of a closed store. Making it anew would wait for the disk many times.
 fn copy_of(profile: &TempDir) -> TempDir {
     let copy = TempDir::new().unwrap();
     for folder in ["", MEDIA_DIR] {
         let from = profile.path().join(folder);
-        // A store that never kept audio has no folder for it.
         if !from.exists() {
             continue;
         }
@@ -453,7 +458,6 @@ fn copy_of(profile: &TempDir) -> TempDir {
     copy
 }
 
-/// A store with the four long meetings of [`fill`], as version 5 left it.
 fn long_meetings_of_version_5() -> TempDir {
     let profile = crate::store::tests::old_store(5);
     fill(
@@ -463,7 +467,6 @@ fn long_meetings_of_version_5() -> TempDir {
     profile
 }
 
-/// Deletes one of the four and looks for its words in every file, also after a restart.
 fn assert_leaves_nothing(profile: &Path, meeting: u128, what: &str) {
     let mark = format!("-mark{meeting}-");
     let mut store = Store::open(profile).unwrap();
@@ -498,7 +501,6 @@ fn long_meetings_leave_no_word_in_unused_parts_of_the_store() {
     }
 }
 
-/// Does nothing on its own. The next test runs it in a process of its own, which dies at a step.
 #[test]
 fn updating_child() {
     let Some(root) = std::env::var_os(CHILD_ROOT) else {
@@ -509,7 +511,6 @@ fn updating_child() {
     drop(Store::open(&PathBuf::from(root)).unwrap());
 }
 
-/// Whether the store still has to be written anew.
 fn is_due(profile: &Path) -> bool {
     text(profile, "SELECT count(*) || '' FROM rewrite_due") == "1"
 }
@@ -551,10 +552,9 @@ fn a_rewrite_that_fails_keeps_nobody_from_the_notes() {
     for step in 0.. {
         let profile = copy_of(&old);
         PLAN.set(Some((step, Mode::Fail)));
-        let opened = Store::open(profile.path());
+        let opened_unless_a_repair_failed = Store::open(profile.path());
         let has_failed = PLAN.take().is_none();
-        // Repairs come first and have always needed a disk that can be written.
-        if let Ok(store) = opened {
+        if let Ok(store) = opened_unless_a_repair_failed {
             let titles: String = store.conn.query_row(order, [], |row| row.get(0)).unwrap();
             assert_eq!(titles, before);
             drop(store);
@@ -567,7 +567,6 @@ fn a_rewrite_that_fails_keeps_nobody_from_the_notes() {
     }
     assert!(delayed >= 2, "{delayed}");
 
-    // A disk that stays full also while the note is deleted. The next hour brings it to an end.
     let mut store = Store::open(old.path()).unwrap();
     store
         .conn
@@ -588,7 +587,6 @@ fn a_rewrite_that_fails_keeps_nobody_from_the_notes() {
 fn a_rewrite_keeps_the_order_of_notes_and_folders() {
     let profile = TempDir::new().unwrap();
     let mut store = Store::open(profile.path()).unwrap();
-    // The same moment, so only the order of the rows tells them apart, and with holes between them.
     for title in ["d", "x", "a", "y", "c", "b"] {
         meeting(&mut store, title);
         store.create_folder(title).unwrap();
@@ -604,6 +602,9 @@ fn a_rewrite_keeps_the_order_of_notes_and_folders() {
     let before = (store.notes().unwrap(), store.folders().unwrap());
     let titles: Vec<_> = before.0.iter().map(|it| it.title.as_str()).collect();
     assert_eq!(titles, ["b", "c", "a", "d"]);
+    let to_search = store.titles().unwrap();
+    let to_search: Vec<_> = to_search.iter().map(|it| it.title.as_str()).collect();
+    assert_eq!(to_search, titles);
     store
         .conn
         .execute_batch("INSERT INTO rewrite_due VALUES (1)")
@@ -629,13 +630,13 @@ fn only_backups_of_the_store_go_and_only_with_a_deleted_note() {
     for (name, version) in ours {
         back_up(profile.path(), &format!("{DATABASE_FILE}{name}"), version);
     }
+    fs::write(path(".v4-backup.partial"), b"half a copy").unwrap();
     let beside = [
         ".v5-backup-journal",
         ".v5-backup-2-wal",
         ".v3-backup-shm",
         ".v4-backup.partial-journal",
     ];
-    // Similar names, names that something else had first, and a backup of a later update.
     let foreign = [
         ".v5-backup copy",
         ".v5-backup-old",
@@ -689,8 +690,9 @@ fn a_backup_that_cannot_go_keeps_neither_the_note_nor_the_next_launch() {
     let profile = TempDir::new().unwrap();
     let note = two_meetings(profile.path());
     let backup = profile.path().join(BACKUP);
+    let next = profile.path().join("turnlilt.sqlite3.v4-backup");
+    back_up(profile.path(), "turnlilt.sqlite3.v4-backup", 4);
     let set = |mode| fs::set_permissions(&backup, fs::Permissions::from_mode(mode)).unwrap();
-    // Nobody can tell whose it is.
     set(0o000);
     let mut store = Store::open(profile.path()).unwrap();
     store.delete_note(&note).unwrap();
@@ -698,7 +700,8 @@ fn a_backup_that_cannot_go_keeps_neither_the_note_nor_the_next_launch() {
     let store = Store::open(profile.path()).unwrap();
     assert_eq!(store.notes().unwrap().len(), 1);
     drop(store);
-    assert!(backup.exists());
+    assert!(backup.exists(), "nobody can tell whose it is");
+    assert!(!next.exists(), "the others go all the same");
     set(0o600);
     assert!(!is_there(profile.path()));
 }
@@ -714,7 +717,6 @@ fn a_note_that_records_or_saves_is_not_deleted() {
         assert_eq!(refused, ErrorCode::NoteInUse, "{state}");
         assert_eq!(sentences(store)[0], format!("{ENGLISH} / {VIETNAMESE}"));
     };
-    // Recorded again, so an earlier session is finished.
     let id = sessions::NoteId::from(note);
     let resume = Origin::Resume { note: &id };
     let session = store.create_attempt(resume, &BOTH, T0).unwrap().session;
@@ -730,8 +732,6 @@ fn a_note_that_records_or_saves_is_not_deleted() {
     assert_eq!(code(store.delete_note(&note)), ErrorCode::NotFound);
 }
 
-// ---- Folders and titles ----
-
 #[test]
 fn folders_hold_notes_and_give_them_back() {
     let profile = TempDir::new().unwrap();
@@ -743,7 +743,6 @@ fn folders_hold_notes_and_give_them_back() {
     assert_eq!(place(&store), None);
     store.move_note(&note, Some(payments)).unwrap();
     assert_eq!(place(&store), Some(payments));
-    // A name is taken in any case, but not by the folder itself.
     for name in ["THANH TOÁN", "mobile"] {
         assert_eq!(code(store.create_folder(name)), ErrorCode::NameTaken);
     }

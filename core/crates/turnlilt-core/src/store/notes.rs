@@ -1,5 +1,3 @@
-//! Reads notes for lists and for reopening.
-
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, params};
 
@@ -26,7 +24,6 @@ impl FromSql for SessionState {
     }
 }
 
-/// One value for all sources of the row of `sessions`: a state, or the only source that is gone.
 pub(super) const AUDIO: &str = "(SELECT CASE
         WHEN sum(media.state = 'retained') = count(*) THEN 'retained'
         WHEN sum(media.state = 'retained') > 0
@@ -50,7 +47,6 @@ impl FromSql for KeptAudio {
 }
 
 impl Store {
-    /// Newest first.
     pub(crate) fn notes(&self) -> Result<Vec<NoteSummary>, CoreError> {
         summaries(&self.conn, None).map_err(read_error)
     }
@@ -117,7 +113,6 @@ fn summaries(conn: &Connection, only: Option<NoteId>) -> Result<Vec<NoteSummary>
     Ok(notes)
 }
 
-/// A failed read is not a failed write.
 pub(super) fn read_error(fault: Fault) -> CoreError {
     CoreError::new(match fault {
         Fault::Refused => ErrorCode::RequestInvalid,

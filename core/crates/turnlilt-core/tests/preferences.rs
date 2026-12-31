@@ -16,7 +16,6 @@ const OTHER: Shortcut = Shortcut {
     ..Shortcut::DEFAULT
 };
 
-/// A store without a saved position, and with Keep Audio off.
 fn state(hide_shortcut: Option<Shortcut>, revision: u64) -> Preferences {
     Preferences {
         placement: Default::default(),
@@ -190,6 +189,58 @@ fn cancel_waits_for_an_in_flight_callback_and_stops_later_ones() {
 }
 
 #[test]
+fn a_change_while_a_callback_runs_wakes_again() {
+    let profile = TempDir::new().unwrap();
+    let core = Core::open(profile.path()).unwrap();
+    let (entered, entries) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let _subscription = core.on_change(move || {
+        let _ = entered.send(());
+        let _ = released.lock().unwrap().recv_timeout(WAIT);
+    });
+    core.set_hide_shortcut(Some(OTHER)).unwrap();
+    entries.recv_timeout(WAIT).unwrap();
+    core.set_hide_shortcut(None).unwrap();
+    core.set_hide_shortcut(Some(OTHER)).unwrap();
+    release.send(()).unwrap();
+    entries.recv_timeout(WAIT).expect("the later changes");
+    release.send(()).unwrap();
+    drop(core);
+    assert!(entries.try_recv().is_err(), "at most one wake waits");
+}
+
+#[test]
+fn a_change_right_before_the_core_goes_still_reaches_the_client() {
+    let profile = TempDir::new().unwrap();
+    let core = Core::open(profile.path()).unwrap();
+    let (told, wakes) = mpsc::channel();
+    let _subscription = core.on_change(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        let _ = told.send(());
+    });
+    core.set_hide_shortcut(Some(OTHER)).unwrap();
+    drop(core);
+    assert!(wakes.try_recv().is_ok());
+}
+
+#[test]
+fn an_observer_may_own_another_subscription() {
+    let profile = TempDir::new().unwrap();
+    let core = Core::open(profile.path()).unwrap();
+    let owned = core.on_change(|| {});
+    let owner = core.on_change(move || {
+        let _ = &owned;
+    });
+    let (returned, returns) = mpsc::channel();
+    std::thread::spawn(move || {
+        drop(owner);
+        let _ = returned.send(());
+    });
+    returns.recv_timeout(WAIT).expect("no deadlock");
+}
+
+#[test]
 fn callback_may_cancel_its_own_subscription_without_deadlock() {
     let profile = TempDir::new().unwrap();
     let core = Core::open(profile.path()).unwrap();
@@ -198,8 +249,8 @@ fn callback_may_cancel_its_own_subscription_without_deadlock() {
     let _ = own.set(core.on_change({
         let own = Arc::clone(&own);
         move || {
-            // A change right after the launch can come before the subscription is known.
-            if let Some(subscription) = own.get() {
+            let own_once_it_is_known = own.get();
+            if let Some(subscription) = own_once_it_is_known {
                 subscription.cancel();
                 let _ = cancelled.send(());
             }
@@ -308,7 +359,6 @@ fn a_drag_is_saved_per_display_and_restored() {
 fn failed_position_save_stores_nothing_and_can_be_repeated() {
     let profile = TempDir::new().unwrap();
     drop(Core::open(profile.path()).unwrap());
-    // Fails after the bounds are written, so this also proves that both tables change together.
     database(&profile)
         .execute_batch(
             "CREATE TRIGGER fail_writes BEFORE UPDATE ON preferences
@@ -323,7 +373,11 @@ fn failed_position_save_stores_nothing_and_can_be_repeated() {
     let error = core.save_panel_placement().unwrap_err();
     assert_eq!(error.code(), ErrorCode::StoreWriteFailed);
     let stored = core.preferences().unwrap();
-    assert_eq!(stored, state(Some(Shortcut::DEFAULT), 0));
+    assert_eq!(
+        stored,
+        state(Some(Shortcut::DEFAULT), 0),
+        "the bounds were written before the failure"
+    );
     let kept = core.panel_frame(&displays, 440.0, 200.0);
     assert_eq!(kept, Some(low), "the panel stays where it was dropped");
     assert!(core.panel_moved(&displays, at(300.0, 100.0)));
@@ -362,8 +416,8 @@ fn unplugging_while_hidden_reveals_nothing() {
     let hidden = core.panel_event(PanelEvent::Hide);
     let fallback = core.panel_frame(&both[..1], 440.0, 200.0).unwrap();
     assert!(fallback.x + fallback.width <= 1920.0);
-    // A repeated Hide changes nothing, so it reads the state.
-    assert_eq!(core.panel_event(PanelEvent::Hide), hidden);
+    let state_without_a_change = core.panel_event(PanelEvent::Hide);
+    assert_eq!(state_without_a_change, hidden);
     let returned = core.panel_frame(&both, 440.0, 200.0);
     assert_eq!(returned, Some(at(2500.0, 600.0)));
     let shown = core.panel_event(PanelEvent::Show);

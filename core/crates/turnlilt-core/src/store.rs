@@ -45,9 +45,6 @@ const CREATE_V2: &str = "
         revision INTEGER NOT NULL
     );";
 
-/// Runs on a version 2 store, new or migrated, so that both end up with the same tables.
-/// Times are milliseconds since 1970, or nanoseconds since the start of the recording (`_ns`).
-/// Frames are offsets within one source. A gap without an end lasts until the session ends.
 const UPGRADE_TO_V3: &str = "
     ALTER TABLE preferences ADD COLUMN keep_audio TEXT NOT NULL DEFAULT 'off';
     CREATE TABLE spaces (
@@ -115,8 +112,6 @@ const UPGRADE_TO_V3: &str = "
         FOREIGN KEY (session_id, source) REFERENCES session_inputs
     );";
 
-/// Every frame of a source before `transcribed` is in a segment, in a gap or quiet. NULL means that
-/// the session has no transcript. Media rows are not involved, so words outlive the audio.
 const UPGRADE_TO_V4: &str = "
     ALTER TABLE session_inputs ADD COLUMN transcribed INTEGER CHECK (transcribed <= committed);
     CREATE TABLE segments (
@@ -146,15 +141,12 @@ const UPGRADE_TO_V4: &str = "
     );
     CREATE INDEX transcript_gaps_by_input ON transcript_gaps (session_id, source);";
 
-/// How the captions look.
 const UPGRADE_TO_V5: &str = "
     ALTER TABLE preferences ADD COLUMN caption_size TEXT NOT NULL DEFAULT 'm';
     ALTER TABLE preferences ADD COLUMN caption_opacity TEXT NOT NULL DEFAULT '100';
     ALTER TABLE preferences ADD COLUMN show_vietnamese INTEGER NOT NULL DEFAULT 1
         CHECK (show_vietnamese IN (0, 1));";
 
-/// Folders, and the Vietnamese of stored sentences. A translation begins at a byte of its first
-/// segment and stops before a byte of its last one. The words of a segment never change.
 const UPGRADE_TO_V6: &str = "
     CREATE TABLE folders (
         id TEXT PRIMARY KEY NOT NULL,
@@ -182,15 +174,13 @@ const UPGRADE_TO_V6: &str = "
     CREATE TABLE rewrite_due (id INTEGER PRIMARY KEY CHECK (id = 1));
     INSERT INTO rewrite_due SELECT 1 WHERE EXISTS (SELECT 1 FROM notes);";
 
-/// What each version from 2 on needs to become the next one.
-const UPGRADES: [(i64, &str); 4] = [
+const UPGRADES_FROM: [(i64, &str); 4] = [
     (2, UPGRADE_TO_V3),
     (3, UPGRADE_TO_V4),
     (4, UPGRADE_TO_V5),
     (5, UPGRADE_TO_V6),
 ];
 
-/// Points where the tests interrupt a migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Start,
@@ -215,18 +205,19 @@ impl Store {
     fn open_with(profile_dir: &Path, reached: Reached) -> Result<Self, CoreError> {
         fs::create_dir_all(profile_dir).map_err(|_| CoreError::new(ErrorCode::StoreUnavailable))?;
         let conn = Connection::open(profile_dir.join(DATABASE_FILE)).map_err(open_error)?;
-        // One root core per profile: the first exclusive transaction keeps the file lock until close.
+        // Forced by SQLite: the first exclusive transaction takes this lock, and only closing the
+        // store gives it back.
         conn.pragma_update(None, "locking_mode", "EXCLUSIVE")
             .map_err(open_error)?;
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(open_error)?;
-        // Overwrites what is deleted, so that the words of a deleted note do not stay in the file.
         conn.pragma_update_and_check(None, "secure_delete", true, |_| Ok(()))
             .map_err(open_error)?;
-        // Writing the store anew needs a second copy for a moment. It never goes to another folder.
+        // Forced by SQLite: VACUUM writes a second copy of every word, and into a temporary folder
+        // of the system unless it may only use memory.
         conn.pragma_update(None, "temp_store", "MEMORY")
             .map_err(open_error)?;
-        // A held profile is reported at once rather than after rusqlite's 5 s busy wait.
+        // Forced by rusqlite: it waits 5 s for a store that another process holds.
         conn.busy_timeout(std::time::Duration::ZERO)
             .map_err(open_error)?;
         let mut store = Self {
@@ -234,7 +225,7 @@ impl Store {
             media: Media::new(profile_dir),
             recovery: Recovery::default(),
         };
-        match store.version()? {
+        match store.lock_and_read_version()? {
             0 => store.create()?,
             1 => store.migrate_v1(profile_dir, reached)?,
             old @ 2..SCHEMA_VERSION => store.upgrade(old, profile_dir, reached)?,
@@ -255,8 +246,7 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Exclusive)
     }
 
-    /// Also takes the lock, so nobody else writes between the backup and the migration.
-    fn version(&mut self) -> Result<i64, CoreError> {
+    fn lock_and_read_version(&mut self) -> Result<i64, CoreError> {
         let tx = self.exclusive().map_err(open_error)?;
         let version = tx
             .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -272,7 +262,7 @@ impl Store {
                 "INSERT INTO preferences VALUES (1, NULL, ?1, 0)",
                 [Shortcut::DEFAULT.to_string()],
             )?;
-            for (_, upgrade) in UPGRADES {
+            for (_, upgrade) in UPGRADES_FROM {
                 tx.execute_batch(upgrade)?;
             }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -281,7 +271,6 @@ impl Store {
         self.exclusive().and_then(create).map_err(open_error)
     }
 
-    /// Any failure leaves the version 1 store as it was, or a whole store of a later version.
     fn migrate_v1(&mut self, dir: &Path, reached: Reached) -> Result<(), CoreError> {
         let failed = || CoreError::new(ErrorCode::StoreMigrationFailed);
         reached(Stage::Start, &self.conn);
@@ -290,7 +279,6 @@ impl Store {
         let migrate = |tx: Transaction<'_>| {
             tx.execute_batch("ALTER TABLE preferences RENAME TO preferences_v1;")?;
             tx.execute_batch(CREATE_V2)?;
-            // The revision goes on from where it was, so it never repeats.
             let copied = tx.execute(
                 "INSERT INTO preferences SELECT id, NULL, ?1, revision FROM preferences_v1",
                 [Shortcut::DEFAULT.to_string()],
@@ -307,11 +295,9 @@ impl Store {
         self.upgrade(2, dir, reached)
     }
 
-    /// Goes one version at a time, each after a backup of its own. Any failure leaves the store
-    /// whole at the version it had reached.
     fn upgrade(&mut self, from: i64, dir: &Path, reached: Reached) -> Result<(), CoreError> {
         let failed = || CoreError::new(ErrorCode::StoreMigrationFailed);
-        for (version, upgrade) in UPGRADES {
+        for (version, upgrade) in UPGRADES_FROM {
             if version < from {
                 continue;
             }
@@ -329,8 +315,6 @@ impl Store {
         Ok(())
     }
 
-    /// Writes and checks a copy, and only then gives it its final name, which contains the
-    /// version. Never replaces a file.
     fn back_up(&self, dir: &Path, reached: Reached) -> Option<()> {
         let version: i64 = self
             .conn
@@ -368,14 +352,12 @@ impl Store {
                 1 => dir.join(&backup),
                 n => dir.join(format!("{backup}-{n}")),
             };
-            // The profile lock keeps other copies of the app from taking the name meanwhile.
             match fs::symlink_metadata(&name) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     fs::rename(&partial, name).ok()?;
                     break;
                 }
                 Err(_) => return None,
-                // An interrupted migration left the same backup. Repeating it adds no second one.
                 Ok(file) if file.is_file() && fs::read(&name).is_ok_and(|old| old == content) => {
                     fs::remove_file(&partial).ok()?;
                     break;
@@ -452,7 +434,6 @@ impl Store {
         )
     }
 
-    /// Returns the committed state and whether this call changed it.
     fn update(
         &mut self,
         differs: impl FnOnce(&Preferences) -> bool,
@@ -533,13 +514,12 @@ fn open_error(error: rusqlite::Error) -> CoreError {
     CoreError::new(code)
 }
 
-/// A place where the tests end the process or let the work fail. Nothing happens in the app.
 #[cfg(not(test))]
-fn step(_: &Connection) -> std::io::Result<()> {
+fn fault_point(_: &Connection) -> std::io::Result<()> {
     Ok(())
 }
 #[cfg(test)]
-use sessions_tests::step;
+use sessions_tests::fault_point;
 
 #[cfg(test)]
 mod sessions_tests;

@@ -1,11 +1,8 @@
-//! Stored words. Only finals and gaps, as one unbroken beginning per source. They do not depend on
-//! kept audio, so expiry never touches them.
-
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{Row, Transaction, params};
 
 use super::sessions::{Fault, SessionId, Source, frames, one};
-use super::{Store, step};
+use super::{Store, fault_point};
 use crate::transcript::{
     Gap, GapReason, Language, Segment, SegmentId, TranscriptPart, TranscriptView,
 };
@@ -41,9 +38,6 @@ impl FromSql for GapReason {
 }
 
 impl Store {
-    /// Adds finished text of a running session, for all given sources together. Text never goes
-    /// past the committed offset of its source, and nothing stored is ever replaced. Repeating the
-    /// last successful commit changes nothing. Any other content for stored audio is refused.
     pub(crate) fn commit_transcript(
         &mut self,
         session: &SessionId,
@@ -76,13 +70,15 @@ fn commit_part(
         if part.segments.is_empty() && part.gaps.is_empty() {
             return Ok(());
         }
-        // Only the last commit again, word for word.
         let known = read(tx, session)?;
-        let same = part.segments.iter().all(|new| known.segments.contains(new))
+        let is_repeated = part.segments.iter().all(|new| known.segments.contains(new))
             && part.gaps.iter().all(|new| known.gaps.contains(new));
-        return if same { Ok(()) } else { Err(Fault::Refused) };
+        return if is_repeated {
+            Ok(())
+        } else {
+            Err(Fault::Refused)
+        };
     }
-    // Frame and time ranges of a segment or gap that belongs in this part.
     let range = |source, start: (u64, i64), end: (u64, i64)| {
         let (first, last) = (frames(start.0)?, frames(end.0)?);
         let fits = source == part.source && first >= stored && first < last && last <= through;
@@ -142,8 +138,7 @@ fn commit_part(
             ],
         )?;
     }
-    step(tx)?;
-    // A table rule refuses text that is ahead of its committed audio.
+    fault_point(tx)?;
     tx.execute(
         "UPDATE session_inputs SET transcribed = ?3 WHERE session_id = ?1 AND source = ?2",
         params![session.0, input, through],
@@ -151,7 +146,6 @@ fn commit_part(
     Ok(())
 }
 
-/// The words of a session in meeting order.
 pub(super) fn segments(
     conn: &rusqlite::Connection,
     session: &SessionId,
@@ -179,7 +173,6 @@ pub(super) fn segments(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The words of a session in meeting order, with every gap. Needs no audio.
 pub(super) fn read(
     conn: &rusqlite::Connection,
     session: &SessionId,
@@ -188,7 +181,6 @@ pub(super) fn read(
         Ok(())
     })?;
     let segments = segments(conn, session)?;
-    // Where the audio ends early, the words end at the same place or before it.
     let gaps = conn
         .prepare_cached(
             "SELECT source, start_frame, start_ns, end_frame, end_ns, reason FROM (
@@ -208,7 +200,6 @@ pub(super) fn read(
                 source: row.get::<_, Source>(0)?.into(),
                 start_frame: count(row, 1)?,
                 start_ns: row.get(2)?,
-                // Without a time the gap lasts until the end, whatever frames are known.
                 end: match (end, end_ns) {
                     (Some(_), Some(ns)) => Some((count(row, 3)?, ns)),
                     _ => None,

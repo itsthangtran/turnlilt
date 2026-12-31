@@ -73,7 +73,6 @@ pub enum GapReason {
 }
 
 impl GapReason {
-    /// Only words are missing, not audio.
     pub(crate) const fn is_speech(self) -> bool {
         matches!(self, Self::QueueFull | Self::EngineFailed | Self::NoEngine)
     }
@@ -134,7 +133,6 @@ pub enum Applied {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptPart {
     pub(crate) source: Source,
-    /// Everything before this frame is in `segments`, in `gaps`, quiet or already stored.
     pub(crate) through: u64,
     pub(crate) segments: Vec<Segment>,
     pub(crate) gaps: Vec<Gap>,
@@ -148,9 +146,7 @@ impl TranscriptPart {
 
 #[derive(Debug, Default, Clone, Copy)]
 struct Reach {
-    /// Everything before this frame has been judged.
     heard: u64,
-    /// Everything before this frame was given to the store.
     taken: u64,
 }
 
@@ -170,7 +166,6 @@ impl Transcript {
     pub fn open(&mut self, source: Source, start_frame: u64, start_ns: i64) -> SegmentId {
         self.last_id += 1;
         let id = SegmentId(self.last_id);
-        // What the store already has does not change, also when speech turns out to begin earlier.
         let start_frame = start_frame.max(self.reach[source as usize].taken);
         self.open.push(Segment {
             id,
@@ -237,14 +232,12 @@ impl Transcript {
         self.revision += 1;
     }
 
-    /// Forgets the gap of an input that is gone, before the one that replaces it.
     pub(crate) fn drop_open_loss(&mut self, source: Source) {
         self.gaps.retain(|gap| {
             gap.source != source || gap.reason != GapReason::InputLost || gap.end.is_some()
         });
     }
 
-    /// Where audio of the source was lost next after this frame.
     pub(crate) fn next_loss(&self, source: Source, after: u64) -> Option<u64> {
         let is_loss = |gap: &Gap| matches!(gap.reason, GapReason::AudioLost | GapReason::InputLost);
         let of_source = |gap: &&Gap| gap.source == source && is_loss(gap);
@@ -281,7 +274,6 @@ impl Transcript {
                 .filter_map(|gap| Some((gap, gap.end?.0)))
                 .filter(|(_, end)| *end > taken)
                 .collect();
-            // Never cut through a segment or a gap. Moving back may reach into another one.
             loop {
                 let crossed = finals
                     .iter()
@@ -321,7 +313,7 @@ impl Transcript {
     pub fn view(&self) -> TranscriptView {
         let spoken = self.open.iter().filter(|segment| has_words(segment));
         let mut segments: Vec<_> = self.finals.iter().chain(spoken).cloned().collect();
-        segments.sort_by_key(order);
+        segments.sort_by_key(by_time_then_id);
         TranscriptView {
             revision: self.revision,
             segments,
@@ -334,8 +326,7 @@ fn has_words(segment: &Segment) -> bool {
     !segment.text.as_str().trim().is_empty()
 }
 
-/// Meeting time first. The rest only keeps equal times in a stable order.
-fn order(segment: &Segment) -> (i64, SegmentId) {
+fn by_time_then_id(segment: &Segment) -> (i64, SegmentId) {
     (segment.start_ns, segment.id)
 }
 
@@ -344,14 +335,11 @@ fn order(segment: &Segment) -> (i64, SegmentId) {
 #[derive(Debug)]
 pub struct SourceClock {
     rate: u32,
-    /// Frame and time, both ascending.
     marks: Vec<(u64, i64)>,
-    /// The newest mark may still be replaced.
-    loose: bool,
+    last_may_be_replaced: bool,
 }
 
 impl SourceClock {
-    /// Marks closer together than this are merged, so an hour needs few of them.
     const SPACING_NS: i64 = 1_000_000_000;
 
     /// `rate` is in frames per second and not zero.
@@ -359,13 +347,13 @@ impl SourceClock {
         Self {
             rate,
             marks: Vec::new(),
-            loose: false,
+            last_may_be_replaced: false,
         }
     }
 
     /// The end of a batch.
     pub fn mark(&mut self, frame: u64, ns: i64) {
-        if self.loose
+        if self.last_may_be_replaced
             && let [.., (_, before), last] = &mut self.marks[..]
             && ns - *before < Self::SPACING_NS
         {
@@ -373,18 +361,17 @@ impl SourceClock {
             return;
         }
         self.marks.push((frame, ns));
-        self.loose = true;
+        self.last_may_be_replaced = true;
     }
 
     /// Frames that never arrived. Time may have moved on by more or less than their number.
     pub fn gap(&mut self, start: (u64, i64), end: (u64, i64)) {
         self.marks.extend([start, end]);
-        self.loose = false;
+        self.last_may_be_replaced = false;
     }
 
     /// When the frame begins.
     pub fn start_ns(&self, frame: u64) -> i64 {
-        // At a gap without frames, the later time.
         let after = self.marks.partition_point(|(mark, _)| *mark <= frame);
         match after.checked_sub(1).map(|index| self.marks[index]) {
             Some(mark) if mark.0 == frame => mark.1,
@@ -394,12 +381,9 @@ impl SourceClock {
 
     /// When the frame before this offset ends.
     pub fn end_ns(&self, frame: u64) -> i64 {
-        // At a gap without frames, the earlier time.
         self.count_from(self.marks.partition_point(|(mark, _)| *mark < frame), frame)
     }
 
-    /// Counts back from the next mark, because nothing was lost before it. Counts on from the last
-    /// mark when there is no next one.
     fn count_from(&self, next: usize, frame: u64) -> i64 {
         let mark = self.marks.get(next).or(self.marks.last());
         let (mark, ns) = mark.copied().unwrap_or_default();

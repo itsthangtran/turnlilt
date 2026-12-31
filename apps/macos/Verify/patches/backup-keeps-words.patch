@@ -1,8 +1,7 @@
 --- a/core/crates/turnlilt-core/src/store/backups.rs
 +++ b/core/crates/turnlilt-core/src/store/backups.rs
-@@ -62,7 +62,7 @@
+@@ -56,6 +56,6 @@
              let path = dir.join(&name);
-             // Never follows a link. The store makes none, and no folder either.
              if is_ours && fs::symlink_metadata(&path)?.is_file() {
 -                fs::remove_file(path)?;
 +                let _ = path;
