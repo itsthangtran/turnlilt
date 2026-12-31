@@ -558,6 +558,8 @@ impl Store {
             Ok(expiry)
         })?;
         expiry.failed.extend(self.remove_audio()?);
+        // They are no audio. What stays is tried again.
+        let _ = self.remove_backups();
         Ok(expiry)
     }
 
@@ -598,6 +600,8 @@ impl Store {
             Ok(recovery)
         })?;
         self.remove_audio()?;
+        // A backup that cannot go now does not keep the user from the notes.
+        let _ = self.remove_backups();
         self.check_strays(&mut recovery)?;
         self.recovery = recovery;
         Ok(())

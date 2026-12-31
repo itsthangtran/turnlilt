@@ -1,3 +1,4 @@
+mod backups;
 mod ids;
 mod library;
 mod notes;
@@ -22,7 +23,8 @@ use sessions::{Fault, Recovery};
 pub use sessions::{KeepAudio, Opacity, TextSize};
 
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
-/// The store as it was before the version 2 migration. Kept for recovery, never read by the app.
+/// The store as it was before the version 2 migration. Kept for recovery until a note is deleted,
+/// never read by the app.
 /// When the name is taken by something else, a number follows it: `.v1-backup-2`.
 /// The backup of a later version has its number in the name instead.
 pub const V1_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup";
@@ -172,7 +174,9 @@ const UPGRADE_TO_V6: &str = "
         CHECK ((segment, start) < (last_segment, stop))
     ) WITHOUT ROWID;
     -- Files of deleted notes that may still be there.
-    CREATE TABLE removed_audio (file TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;";
+    CREATE TABLE removed_audio (file TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
+    -- Backups of versions before this one have a deleted note and must go.
+    CREATE TABLE removed_backups (before INTEGER PRIMARY KEY NOT NULL);";
 
 /// What each version from 2 on needs to become the next one.
 const UPGRADES: [(i64, &str); 4] = [

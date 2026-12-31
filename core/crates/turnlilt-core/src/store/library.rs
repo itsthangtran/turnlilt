@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::notes::read_error;
 use super::sessions::{self, Fault, SessionId, frames, one};
-use super::{Store, step, transcripts};
+use super::{Store, backups, step, transcripts};
 use crate::captions::{self, Part, WholeTranslation};
 use crate::notes::{FOLDER_NAME, Folder, FolderId, Found, NOTE_TITLE, NoteId, Translated};
 use crate::search::Spoken;
@@ -110,7 +110,7 @@ impl Store {
     }
 
     /// The rows go first, together with a list of the files. So a crash leaves the whole note or a
-    /// deleted one whose files the next launch removes.
+    /// deleted one whose files and old backups the next launch removes.
     pub(crate) fn delete_note(&mut self, note: &NoteId) -> Result<(), CoreError> {
         // Otherwise the words would stay in the finished journal, because the locked store keeps it.
         self.set_journal("TRUNCATE")?;
@@ -118,6 +118,7 @@ impl Store {
         if deleted.is_ok() {
             // The note is gone, whatever happens now. What stays is tried again.
             let _ = self.remove_audio();
+            let _ = self.remove_backups();
         }
         // Either mode is safe.
         let _ = self.set_journal("DELETE");
@@ -153,6 +154,7 @@ impl Store {
                  WHERE session_id IN (SELECT id FROM sessions WHERE note_id = ?1)",
                 [&note],
             )?;
+            backups::condemn(tx)?;
             step(tx)?;
             // Everything else of a session goes with its row.
             tx.execute("DELETE FROM sessions WHERE note_id = ?1", [&note])?;

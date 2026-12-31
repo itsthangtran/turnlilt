@@ -43,7 +43,7 @@ open -n apps/turnlilt/.build/Turnlilt.app --args --profile "$profile" --sample-m
 
 The panel shows the call in English while it is said, and each finished sentence in Vietnamese. Scroll up over the panel to read the meeting from its start, and choose **Back to now** to return. Point at the panel to change the text size, the opacity or **Show Vietnamese**, which are in Settings too. Choose **Turnlilt > Sample Data > Break Translation** to see captions without Vietnamese, or **Break Transcript** to see what happens without a speech engine. Drag the panel, quit, and repeat the command with the same profile. The panel should return to the same place. Control-Shift-Command-H hides it from any app, and **Turnlilt > Show Captions** brings it back. Change the shortcut in Settings.
 
-When this version opens a profile from an earlier one, it keeps a copy of the old data beside the new data, in a file such as `turnlilt.sqlite3.v2-backup`, named after the old version. An older profile gets one copy for each version it passes. It never replaces an existing file. If the name is taken, a number follows it, as in `turnlilt.sqlite3.v1-backup-2`.
+When this version opens a profile from an earlier one, it keeps a copy of the old data beside the new data, in a file such as `turnlilt.sqlite3.v2-backup`, named after the old version. An older profile gets one copy for each version it passes. It never replaces an existing file. If the name is taken, a number follows it, as in `turnlilt.sqlite3.v1-backup-2`. The copies stay until you delete a meeting. They still have its words, so they go with it, and after that there is no way back to the earlier version.
 
 To go back to a backup, quit Turnlilt first. Set `profile` to the profile folder and `backup` to the name of the copy, then run the block below. Without `--profile`, the folder is `com.itsthangtran.turnlilt` in `Library/Application Support` of your home folder. The block moves the current store and its `-journal`, `-wal` and `-shm` files into a new folder and puts the backup in their place. **Never copy a backup over the store while one of those files is still there.** SQLite can then mix newer data into the backup without any error.
 
@@ -60,7 +60,7 @@ To go back to a backup, quit Turnlilt first. Set `profile` to the profile folder
 )
 ```
 
-The next start updates the restored store again. Recordings stay in the `media` folder. To undo the restore, quit Turnlilt, delete the same four files from the profile and move everything in the `newer-store` folder back, all together.
+The next start updates the restored store again. Recordings stay in the `media` folder. To undo the restore, quit Turnlilt, delete the same four files from the profile and move everything in the `newer-store` folder back, all together. Turnlilt never looks into that folder, so a meeting that you delete later stays in it.
 
 ## Check the portable core
 

@@ -62,6 +62,7 @@ Keep “how I speak” distinct from project instructions such as “Explain rol
 - If translation is not available, English captions go on and the panel says so once. Recording never depends on it.
 - The note keeps the Vietnamese under its English sentence, only on this Mac (owner decision of 2026-12-31). Every sentence that had its whole Vietnamese on the screen has it in the note. Saving never waits for a translation. Sentences that still wait at Stop are translated for up to 30 seconds more. If the last words of the speech engine change a sentence, only a translation for the right words stays.
 - Meetings from before this change, and what the participant says, have no Vietnamese.
+- Deleting a meeting removes its words, its Vietnamese and its kept audio, and also the backups that earlier updates left, because they have the same words.
 
 **Your own words.** A global shortcut opens a short input in the same panel. The participant types a thought in Vietnamese, broken English or a mix. Enter returns one English sentence, or two short ones, to say aloud. Escape closes it.
 

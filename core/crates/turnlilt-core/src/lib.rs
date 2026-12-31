@@ -339,6 +339,7 @@ impl Core {
     /// Deletes a note for good, with its words, its Vietnamese and its kept audio. Fails with
     /// [`ErrorCode::NoteInUse`] while it records or saves. Audio that the disk does not give up now
     /// is tried again every hour and at every launch, and [`State::undeleted_audio`] counts it.
+    /// The backups that earlier updates left go too, because they have its words.
     pub fn delete_note(&self, note: &notes::NoteId) -> Result<(), CoreError> {
         self.arrange(|store| store.delete_note(note))?;
         self.shared().woke();

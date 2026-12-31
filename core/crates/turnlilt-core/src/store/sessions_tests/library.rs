@@ -217,6 +217,9 @@ fn is_there(profile: &Path) -> bool {
         assert_eq!(count, notes.len().to_string(), "{table}");
     }
     assert_eq!(text(profile, "SELECT max(file) FROM removed_audio"), "");
+    // The backup has the words of both, so it goes with the first note that is deleted.
+    let backup = profile.join(BACKUP);
+    assert_eq!(backup.exists(), notes.len() == 2);
     notes.len() == 2
 }
 
@@ -224,7 +227,20 @@ fn two_meetings(profile: &Path) -> NoteId {
     let mut store = Store::open(profile).unwrap();
     store.set_keep_audio(KeepAudio::UntilDeleted).unwrap();
     meeting(&mut store, OTHER);
-    meeting(&mut store, "the one to delete")
+    let note = meeting(&mut store, "the one to delete");
+    drop(store);
+    back_up(profile, BACKUP, 5);
+    note
+}
+
+const BACKUP: &str = "turnlilt.sqlite3.v5-backup";
+
+/// Leaves a copy of the store, as an update from this version does.
+fn back_up(profile: &Path, name: &str, version: i64) {
+    let path = profile.join(name);
+    fs::copy(profile.join(DATABASE_FILE), &path).unwrap();
+    let copy = Connection::open(path).unwrap();
+    copy.pragma_update(None, "user_version", version).unwrap();
 }
 
 /// Does nothing on its own. The next test runs it in a process of its own, which dies at a step.
@@ -264,7 +280,7 @@ fn a_crash_at_every_step_of_deleting_leaves_a_whole_note_or_none() {
     }
     // Before the rows are gone, and while the files go.
     assert!(there.iter().filter(|there| **there).count() >= 3);
-    assert!(there.iter().filter(|there| !**there).count() >= 4);
+    assert!(there.iter().filter(|there| !**there).count() >= 6);
     assert!(there.is_sorted_by(|a, b| a >= b), "{there:?}");
 }
 
@@ -336,6 +352,193 @@ fn the_words_of_a_deleted_note_are_not_left_in_the_files() {
     for word in ["zebra", "Zebra plans", "ngựa vằn"] {
         assert!(!holds(word), "{word}");
     }
+}
+
+/// The marks of deleted words that are still in a file of the profile, also inside of its folders.
+fn marks_left(dir: &Path, mark: &str) -> Vec<String> {
+    let mut left = Vec::new();
+    for file in fs::read_dir(dir).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_dir() {
+            left.extend(marks_left(&path, mark));
+            continue;
+        }
+        let bytes = fs::read(&path).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let count = bytes
+            .windows(mark.len())
+            .filter(|it| *it == mark.as_bytes())
+            .count();
+        if count > 0 {
+            left.push(format!("{name}: {count}"));
+        }
+    }
+    left
+}
+
+/// Writes long meetings into an open store file, each word group with the mark of its meeting.
+fn fill(conn: &Connection, has_vietnamese: bool) {
+    let space: String = conn
+        .query_row("SELECT id FROM spaces", [], |row| row.get(0))
+        .unwrap();
+    for meeting in 1..=4 {
+        let id = format!("{:032x}", 0xabc0 + meeting);
+        let add = |sql: &str, values: &[&dyn rusqlite::ToSql]| {
+            conn.execute(sql, values).unwrap();
+        };
+        let title = format!("title-mark{meeting}-");
+        add(
+            "INSERT INTO notes (id, space_id, title, created_at) VALUES (?1, ?2, ?3, ?4)",
+            &[&id, &space, &title, &(5000 + meeting)],
+        );
+        add(
+            "INSERT INTO sessions VALUES (?1, ?1, 1, 'start', 'saved', 'off', 1, 2, 'stopped')",
+            &[&id],
+        );
+        add(
+            "INSERT INTO session_inputs VALUES
+                 (?1, 'system', NULL, 48000, 90000, 90000, 'stopped', 90000)",
+            &[&id],
+        );
+        for segment in 1..=300_i64 {
+            // Lengths from a word to more than a page.
+            let text = format!("-mark{meeting}- word ").repeat((segment * 37 % 40 + 1) as usize);
+            let text = if segment % 50 == 0 {
+                text.repeat(12)
+            } else {
+                text
+            };
+            add(
+                "INSERT INTO segments VALUES (?1, ?2, 'system', 1, ?3, ?4, 0, 1, ?5, 'en')",
+                &[&id, &segment, &segment, &(segment + 1), &text],
+            );
+        }
+        // Older sentences can get theirs later.
+        for number in (1..=300_i64).filter(|_| has_vietnamese) {
+            let text = format!("-mark{meeting}- từ ").repeat((number % 20 + 1) as usize);
+            add(
+                "INSERT INTO translations VALUES (?1, ?2, 0, ?2, 5, ?3)",
+                &[&id, &(number * 11 % 301), &text],
+            );
+        }
+    }
+}
+
+#[test]
+fn long_meetings_leave_no_word_in_unused_parts_of_the_store() {
+    for is_old in [true, false] {
+        let profile = if is_old {
+            crate::store::tests::old_store(5)
+        } else {
+            let profile = TempDir::new().unwrap();
+            drop(Store::open(profile.path()).unwrap());
+            profile
+        };
+        if is_old {
+            fill(
+                &Connection::open(profile.path().join(DATABASE_FILE)).unwrap(),
+                false,
+            );
+        } else {
+            let store = Store::open(profile.path()).unwrap();
+            fill(&store.conn, true);
+        }
+        let mut store = Store::open(profile.path()).unwrap();
+        let note = NoteId(0xabc2_u128.to_be_bytes());
+        assert!(!marks_left(profile.path(), "-mark2-").is_empty());
+        store.delete_note(&note).unwrap();
+        let left = marks_left(profile.path(), "-mark2-");
+        assert!(left.is_empty(), "updated: {is_old}, {left:?}");
+        assert!(!marks_left(profile.path(), "-mark3-").is_empty());
+    }
+}
+
+#[test]
+fn only_backups_of_the_store_go_and_only_with_a_deleted_note() {
+    let profile = TempDir::new().unwrap();
+    let note = two_meetings(profile.path());
+    let path = |name: &str| profile.path().join(format!("{DATABASE_FILE}{name}"));
+    let ours = [
+        (".v5-backup", 5),
+        (".v5-backup-2", 5),
+        (".v1-backup-13", 1),
+        (".v4-backup.partial", 4),
+    ];
+    for (name, version) in ours {
+        back_up(profile.path(), &format!("{DATABASE_FILE}{name}"), version);
+    }
+    let beside = [
+        ".v5-backup-journal",
+        ".v5-backup-2-wal",
+        ".v3-backup-shm",
+        ".v4-backup.partial-journal",
+    ];
+    // Similar names, names that something else had first, and a backup of a later update.
+    let foreign = [
+        ".v5-backup copy",
+        ".v5-backup-old",
+        ".v5-backup-1",
+        ".v05-backup",
+        ".v0-backup",
+        ".v5-backup.partial.txt",
+        ".v2-backup",
+        ".v2-backup-journal",
+        ".backup",
+        "x.v5-backup",
+    ];
+    for name in beside.iter().chain(&foreign) {
+        fs::write(path(name), b"mine").unwrap();
+    }
+    fs::create_dir(path(".v3-backup-2")).unwrap();
+    for (name, version) in [(".v6-backup", 6), (".v4-backup", 5)] {
+        back_up(profile.path(), &format!("{DATABASE_FILE}{name}"), version);
+    }
+    let all_there = |names: &[&str]| names.iter().all(|name| path(name).exists());
+    let ours = ours.map(|(name, _)| name);
+
+    let mut store = Store::open(profile.path()).unwrap();
+    let folder = store.create_folder("Payments").unwrap();
+    store.move_note(&note, Some(folder)).unwrap();
+    store.rename_note(&note, "Rollout").unwrap();
+    store.delete_folder(folder).unwrap();
+    store.expire_media(T0).unwrap();
+    drop(store);
+    let mut store = Store::open(profile.path()).unwrap();
+    assert!(
+        all_there(&ours) && all_there(&beside),
+        "nothing was deleted"
+    );
+
+    store.delete_note(&note).unwrap();
+    for name in ours.iter().chain(&beside) {
+        assert!(!path(name).exists(), "{name}");
+    }
+    assert!(all_there(&foreign));
+    assert!(all_there(&[".v3-backup-2", ".v6-backup", ".v4-backup"]));
+    for name in foreign {
+        assert_eq!(fs::read(path(name)).unwrap(), b"mine", "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backup_that_cannot_go_keeps_neither_the_note_nor_the_next_launch() {
+    use std::os::unix::fs::PermissionsExt;
+    let profile = TempDir::new().unwrap();
+    let note = two_meetings(profile.path());
+    let backup = profile.path().join(BACKUP);
+    let set = |mode| fs::set_permissions(&backup, fs::Permissions::from_mode(mode)).unwrap();
+    // Nobody can tell whose it is.
+    set(0o000);
+    let mut store = Store::open(profile.path()).unwrap();
+    store.delete_note(&note).unwrap();
+    drop(store);
+    let store = Store::open(profile.path()).unwrap();
+    assert_eq!(store.notes().unwrap().len(), 1);
+    drop(store);
+    assert!(backup.exists());
+    set(0o600);
+    assert!(!is_there(profile.path()));
 }
 
 #[test]
