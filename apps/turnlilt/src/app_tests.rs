@@ -419,6 +419,11 @@ fn quit_gives_the_memory_of_the_translator_back() {
     assert_eq!(released(), 0, "the meeting still records");
     assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
     assert_eq!(released(), 1);
+    assert_eq!(
+        Arc::strong_count(&translator),
+        1,
+        "the worker ends its helper before the app exits only if nothing else keeps it"
+    );
 }
 
 #[derive(Default)]
