@@ -3,13 +3,13 @@ use std::time::Duration;
 
 use rune::ElementInfo;
 use rune::{Key, KeyEvent, Runtime};
-use turnlilt_core::notes::{NoteSummary, SessionState, SessionSummary};
+use turnlilt_core::notes::{NoteSummary, Sentence, SessionState, SessionSummary};
 use turnlilt_core::session::{
     Access, Generation, InputState, InputStatus, Meeting, MeetingState, MissingAudio, NoteId,
     Outcome, OutcomeKind, Phase, Problem, SavedSetup, SessionId, Source as Input,
 };
 use turnlilt_core::speech::SpeechState as Engine;
-use turnlilt_core::transcript::{GapReason, Segment};
+use turnlilt_core::transcript::{GapReason, Segment, SegmentId};
 use turnlilt_core::{Core, KeptAudio};
 
 use super::*;
@@ -31,6 +31,7 @@ pub(crate) fn summary(state: SessionState) -> NoteSummary {
         id: NoteId([1; 16]),
         title: "Weekly Sync".into(),
         created_at: START,
+        folder: None,
         sessions: vec![SessionSummary {
             id: SessionId([2; 16]),
             state,
@@ -97,6 +98,7 @@ fn stored(state: SessionState, words: Vec<Segment>, reason: Option<GapReason>) -
     ui.note.open(Note {
         summary: summary(state),
         transcripts: vec![transcript(u64::MAX, words, gaps.into_iter().collect())],
+        sentences: vec![Vec::new()],
     });
     ui
 }
@@ -151,6 +153,7 @@ const STATES: [Case; 29] = [
             ui.note.open(Note {
                 summary: summary(SessionState::Saved),
                 transcripts: vec![transcript(u64::MAX, talk(), vec![lost])],
+                sentences: vec![Vec::new()],
             });
             ui
         },
@@ -557,6 +560,7 @@ fn saved_note() -> Note {
     Note {
         summary: summary(SessionState::Saved),
         transcripts: vec![transcript(u64::MAX, talk(), Vec::new())],
+        sentences: vec![Vec::new()],
     }
 }
 
@@ -581,6 +585,7 @@ fn unfinished_note() -> Note {
     Note {
         summary: summary(SessionState::Stopping),
         transcripts: vec![transcript(u64::MAX, talk()[..1].to_vec(), Vec::new())],
+        sentences: vec![Vec::new()],
     }
 }
 
@@ -863,9 +868,11 @@ fn reading_has_the_first_focus_in_every_state_and_stop_comes_after_it() {
         let mut window = shown(ui, LIGHT);
         assert_eq!(focused(&window).as_deref(), Some("transcript"), "{name}");
         if window.find_by_role("button", "Stop Meeting").is_ok() {
-            window.key(KeyEvent::from(Key::Tab));
-            window.frame(0.0);
-            assert_eq!(focused(&window).as_deref(), Some("stop"), "{name}");
+            for next in ["show-sidebar", "stop"] {
+                window.key(KeyEvent::from(Key::Tab));
+                window.frame(0.0);
+                assert_eq!(focused(&window).as_deref(), Some(next), "{name}");
+            }
         }
     }
     picture("note-focused", view, SIZE, || {
@@ -974,8 +981,100 @@ fn short_gaps_get_a_sign_only_when_they_took_a_second() {
         ui.note.open(Note {
             summary: summary(SessionState::Saved),
             transcripts: vec![transcript(u64::MAX, talk(), steady.collect())],
+            sentences: vec![Vec::new()],
         });
         let window = shown(ui, LIGHT);
         assert_eq!(has_sign(&window, "Short gaps"), warns, "{count} gaps");
+    }
+}
+
+/// A stored meeting of an hour, with Vietnamese under what others said.
+fn hour() -> Note {
+    let mut sentences = Vec::new();
+    let mut segments = Vec::new();
+    for number in 0..900_u32 {
+        let source = if number % 3 == 0 { MIC } else { OTHERS };
+        let words = format!("This is sentence number {number} of the long meeting.");
+        sentences.push(Sentence {
+            source,
+            start_ns: i64::from(number) * 4_000_000_000,
+            places: vec![Place {
+                segment: SegmentId(number.into()),
+                range: 0..words.len(),
+            }],
+            english: words.as_str().into(),
+            vietnamese: (source == OTHERS).then(|| format!("Câu số {number}.").into()),
+        });
+        segments.push(said(number.into(), source, i64::from(number) * 4, &words));
+    }
+    Note {
+        summary: summary(SessionState::Saved),
+        transcripts: vec![transcript(u64::MAX, segments, Vec::new())],
+        sentences: vec![sentences],
+    }
+}
+
+fn found_in_the_hour() -> Ui {
+    let mut ui = during(Phase::Idle, None);
+    let note = hour();
+    let goal = Goal {
+        session: note.summary.sessions[0].id,
+        place: note.sentences[0][700].places[0].clone(),
+    };
+    ui.note.choose(Some(note.summary.id), Some(goal));
+    ui.note.chosen_opened(note.summary.id, Ok(note));
+    ui
+}
+
+#[test]
+fn a_result_opens_at_its_line_with_its_vietnamese() {
+    let window = shown(found_in_the_hour(), LIGHT);
+    let [_, y, _, height] = element(&window, "speech-0-700").expect("in view").rect;
+    assert!(y > 100.0 && y + height < SIZE.1, "{y}");
+    assert!(words(&window).iter().any(|it| it == "Câu số 700."));
+    picture("note-found", view, SIZE, found_in_the_hour);
+}
+
+#[test]
+fn an_hour_opens_in_a_moment() {
+    let mut window = shown(during(Phase::Idle, None), LIGHT);
+    let note = hour();
+    let id = note.summary.id;
+    let begun = std::time::Instant::now();
+    window.update(|ui, _| {
+        ui.note.choose(Some(id), None);
+        ui.note.chosen_opened(id, Ok(note));
+    });
+    window.frame(0.0);
+    let took = begun.elapsed();
+    // An unoptimized build is many times slower, so this catches only work that grows too fast.
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    println!("an hour opens in {took:?}");
+}
+
+#[test]
+fn a_chosen_note_stays_while_a_meeting_starts_and_open_note_goes_back() {
+    let mut ui = found_in_the_hour();
+    let recording = during(Phase::Recording, None);
+    let mut state = State::clone(recording.note.state.as_ref().unwrap());
+    state.meeting.revision += 1;
+    state.meeting.generation = Generation(2);
+    ui.note.follow(&Arc::new(state));
+    assert!(ui.note.saved().is_some());
+    let window = shown(ui, LIGHT);
+    assert!(window.find_by_role("button", "Stop Meeting").is_err());
+    let mut ui = window.state;
+    ui.note.choose(None, None);
+    let window = shown(ui, LIGHT);
+    assert!(window.find_by_role("button", "Stop Meeting").is_ok());
+}
+
+#[test]
+fn a_saved_note_can_be_filed_exported_and_renamed_and_a_live_one_cannot() {
+    let saved = shown(stored(SessionState::Saved, talk(), None), LIGHT);
+    let live = shown(live(Phase::Recording, None, talk()), LIGHT);
+    for name in ["Folder, No Folder", "Export…", "More"] {
+        assert!(saved.find_by_role("button", name).is_ok(), "{name}");
+        assert!(live.find_by_role("button", name).is_err(), "{name}");
     }
 }

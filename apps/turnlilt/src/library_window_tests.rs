@@ -1,0 +1,263 @@
+use std::iter;
+use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
+
+use rune::{Key, KeyEvent, Runtime};
+use turnlilt_core::notes::{
+    Folder, FolderId, FoundLine, NoteId, Sentence, SessionId, SessionSummary, Source,
+};
+use turnlilt_core::transcript::SegmentId;
+
+use super::*;
+use crate::library::Deleting;
+use crate::note_samples::START;
+use crate::testing::{
+    LIGHT, LOOKS, Look, assert_nothing_is_cut, element, focused, picture, settle, ui, window, words,
+};
+
+const DAY: i64 = 86_400_000;
+const PAYMENTS: FolderId = FolderId([1; 16]);
+const MOBILE: FolderId = FolderId([2; 16]);
+const EMPTY: FolderId = FolderId([3; 16]);
+
+fn meeting(number: u8, days_ago: i64, title: &str, folder: Option<FolderId>) -> NoteSummary {
+    let start = START - days_ago * DAY;
+    NoteSummary {
+        id: NoteId([number; 16]),
+        title: title.into(),
+        created_at: start,
+        folder,
+        sessions: vec![SessionSummary {
+            id: SessionId([number; 16]),
+            state: SessionState::Saved,
+            started_at: start,
+            ended_at: Some(start + 42 * 60_000),
+            saved_ns: 0,
+            audio: turnlilt_core::notes::KeptAudio::NotKept,
+            missing: Vec::new(),
+        }],
+    }
+}
+
+fn folder(id: FolderId, name: &str) -> Folder {
+    Folder {
+        id,
+        name: name.into(),
+    }
+}
+
+/// The Library of the design's Home, with a meeting that records.
+fn library() -> Ui {
+    let mut ui = ui(Path::new("none"));
+    ui.note.offset = Some(0);
+    let mut live = meeting(5, 0, "Weekly Sync", Some(PAYMENTS));
+    live.sessions[0].state = SessionState::Recording;
+    live.sessions[0].ended_at = None;
+    ui.library.notes = vec![
+        live,
+        meeting(4, 3, "Incident follow-up", Some(PAYMENTS)),
+        meeting(3, 3, "Release planning", Some(MOBILE)),
+        meeting(2, 7, "Weekly Sync · Rollout", Some(PAYMENTS)),
+        meeting(1, 7, "Call with Minh", None),
+    ];
+    ui.library.folders = vec![
+        folder(PAYMENTS, "Payments Platform"),
+        folder(MOBILE, "Mobile App"),
+        folder(EMPTY, "Hiring"),
+    ];
+    ui.library.is_read = true;
+    ui.library.go(Place::Home);
+    ui
+}
+
+fn at_place(place: Place) -> Ui {
+    let mut ui = library();
+    ui.library.go(place);
+    ui
+}
+
+fn searched() -> Ui {
+    let mut ui = library();
+    ui.library.query = rune::TextEdit::new("rollout");
+    let line = |at: i64, english: &str, vietnamese: Option<&str>| FoundLine {
+        session: SessionId([2; 16]),
+        sentence: Sentence {
+            source: Source::SystemAudio,
+            start_ns: at * 1_000_000_000,
+            places: vec![turnlilt_core::notes::Place {
+                segment: SegmentId(1),
+                range: 0..english.len(),
+            }],
+            english: english.into(),
+            vietnamese: vietnamese.map(Into::into),
+        },
+        english: english
+            .match_indices("rollout")
+            .map(|(at, it)| at..at + it.len())
+            .collect(),
+        vietnamese: Vec::new(),
+    };
+    ui.library.take_found(vec![Found {
+        note: NoteId([2; 16]),
+        title: "Weekly Sync · Rollout".into(),
+        created_at: START - 7 * DAY,
+        folder: Some(PAYMENTS),
+        title_matches: iter::once("Weekly Sync · ".len().."Weekly Sync · Rollout".len()).collect(),
+        lines: vec![
+            line(
+                482,
+                "Can we start the rollout everywhere today?",
+                Some("Hôm nay mình phát hành ở mọi nơi được không?"),
+            ),
+            line(494, "I see the risk with a full rollout.", None),
+        ],
+        has_more: false,
+    }]);
+    ui
+}
+
+fn asks(what: Doomed) -> Ui {
+    let mut ui = library();
+    ui.deleting = Some(Deleting {
+        window: WindowId::Library,
+        what,
+    });
+    ui
+}
+
+fn shown(ui: Ui, look: Look) -> Runtime<Ui> {
+    let mut shown = window(ui, view, SIZE, look);
+    let now = START.unsigned_abs() + 12 * 60_000;
+    shown.set_wall_time(UNIX_EPOCH + Duration::from_millis(now));
+    settle(&mut shown);
+    shown
+}
+
+type Case = (&'static str, fn() -> Ui, &'static [&'static str]);
+
+const STATES: [Case; 7] = [
+    (
+        "library-home",
+        library,
+        &[
+            "Recent",
+            "Recording · 12 min",
+            "Fri",
+            "10:00–10:42 · Mobile App",
+            "7 Dec",
+            "10:00–10:42",
+        ],
+    ),
+    (
+        "library-folder",
+        || at_place(Place::Folder(PAYMENTS)),
+        &["Meetings", "11 Dec", "Incident follow-up"],
+    ),
+    (
+        "library-empty-folder",
+        || at_place(Place::Folder(EMPTY)),
+        &["No meetings in this folder."],
+    ),
+    (
+        "library-empty",
+        || {
+            let mut ui = ui(Path::new("none"));
+            ui.library.is_read = true;
+            ui
+        },
+        &["Your meeting notes appear here."],
+    ),
+    (
+        "library-search",
+        searched,
+        &[
+            "1 meeting",
+            "Mon, 7 Dec 2026 · Payments Platform",
+            "8:02",
+            "Hôm nay mình phát hành ở mọi nơi được không?",
+        ],
+    ),
+    (
+        "library-delete-folder",
+        || asks(Doomed::Folder(PAYMENTS)),
+        &[
+            "Delete “Payments Platform”?",
+            "Its 3 meetings move to No Folder.",
+        ],
+    ),
+    (
+        "library-delete-meeting",
+        || asks(Doomed::Note(NoteId([2; 16]))),
+        &["Delete “Weekly Sync · Rollout”?"],
+    ),
+];
+
+#[test]
+fn every_page_says_what_is_there_in_every_look() {
+    for (name, make, sentences) in STATES {
+        for look in LOOKS {
+            let window = shown(make(), look);
+            assert_nothing_is_cut(&window, SIZE.0);
+            let words = words(&window);
+            for sentence in sentences {
+                assert!(words.iter().any(|it| it == sentence), "{name}: {sentence}");
+            }
+        }
+        picture(name, view, SIZE, make);
+    }
+}
+
+#[test]
+fn a_folder_and_the_rest_hold_every_meeting_once() {
+    let listed = |place| at_place(place).library.shown;
+    assert_eq!(listed(Place::Home), [0, 1, 2, 3, 4]);
+    let folders = [
+        Place::Folder(PAYMENTS),
+        Place::Folder(MOBILE),
+        Place::NoFolder,
+    ];
+    let mut all: Vec<_> = folders.into_iter().flat_map(listed).collect();
+    all.sort_unstable();
+    assert_eq!(all, [0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn a_place_in_the_sidebar_opens_and_leaves_the_search() {
+    let mut window = shown(searched(), LIGHT);
+    window.click_by_role("button", "Mobile App");
+    settle(&mut window);
+    assert_eq!(window.state.library.place, Place::Folder(MOBILE));
+    let title = element(&window, "title").unwrap().text;
+    assert_eq!(title.as_deref(), Some("Mobile App"));
+    assert!(window.state.library.query.text.is_empty());
+}
+
+#[test]
+fn the_question_starts_on_cancel_and_escape_keeps_everything() {
+    let mut window = shown(asks(Doomed::Note(NoteId([2; 16]))), LIGHT);
+    assert_eq!(focused(&window).as_deref(), Some("cancel"));
+    window.key(KeyEvent::from(Key::Escape));
+    settle(&mut window);
+    assert!(window.state.deleting.is_none() && element(&window, "question").is_none());
+}
+
+#[test]
+fn what_is_deleted_is_named_before() {
+    for (folder, detail) in [
+        (MOBILE, "Its meeting moves to No Folder."),
+        (EMPTY, "It has no meetings."),
+    ] {
+        let words = words(&shown(asks(Doomed::Folder(folder)), LIGHT));
+        assert!(words.iter().any(|it| it == detail), "{detail}");
+    }
+}
+
+#[test]
+fn a_narrow_window_still_shows_every_word_of_a_page() {
+    for (_, make, _) in STATES {
+        let mut window = window(make(), view, MIN_SIZE, LIGHT);
+        settle(&mut window);
+        let [x, _, width, _] = element(&window, "title").unwrap().rect;
+        assert!(x >= sidebar::WIDTH && x + width <= MIN_SIZE.0);
+    }
+}

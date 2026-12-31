@@ -8,11 +8,15 @@ pub mod capture;
 pub mod controls;
 pub mod countdown;
 pub mod launch;
+pub mod library;
+pub mod library_window;
 pub mod meeting_text;
 pub mod messages;
+pub mod naming;
 pub mod note;
 #[cfg(test)]
 mod note_samples;
+pub mod note_text;
 pub mod note_window;
 pub mod panel_content;
 pub mod platform;
@@ -23,6 +27,7 @@ pub mod sample_translation;
 pub mod saver;
 pub mod settings;
 pub mod sharing_warning;
+pub mod sidebar;
 pub mod switch_question;
 #[cfg(test)]
 mod testing;

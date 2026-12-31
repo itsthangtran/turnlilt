@@ -5,7 +5,7 @@
 use rune::{Align, Cx, El, MacWindowOptions, SharedWindowSpec, Tx, WindowOptions, col, text};
 
 use crate::app::Ui;
-use crate::controls::{Colors, HELP, STRONG, button, default_button};
+use crate::controls::{Colors, HELP, STRONG, button, default_button, destructive_button};
 use crate::platform;
 use crate::theme::RADIUS;
 
@@ -17,6 +17,8 @@ pub struct Words<'a> {
     pub confirm: &'static str,
     /// The safe answer.
     pub cancel: &'static str,
+    /// Confirming loses something for good.
+    pub destructive: bool,
 }
 
 /// `cancel` is the title of the safe button in `view`.
@@ -63,6 +65,11 @@ pub fn view(
             .w_full()
             .on_press(move |ui: &mut Ui, tx: &mut Tx| answer(ui, confirmed, tx))
     };
+    let confirm = if words.destructive {
+        destructive_button
+    } else {
+        button
+    };
     let line = |words: &str| text(words).align(Align::Center).wrap();
     col()
         .key("question")
@@ -86,6 +93,6 @@ pub fn view(
                 .font(HELP)
                 .color(colors.base.text_secondary),
         )
-        .child(press(button("confirm", words.confirm, colors), true).mt(6.0))
+        .child(press(confirm("confirm", words.confirm, colors), true).mt(6.0))
         .child(press(default_button("cancel", words.cancel, colors), false).autofocus())
 }

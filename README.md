@@ -2,7 +2,7 @@
 
 Turnlilt is a proposed macOS meeting prompter for people working in English as a second language. It follows a conversation and suggests a response the participant can say aloud. The transcript supports evidence and review, not the main live interface.
 
-**Status:** The app records a meeting and turns it into text on this Mac. The note shows the transcript while people speak and after a restart. The live panel shows what others in the call say as English captions with each finished sentence in Vietnamese, translated on this Mac. There are no suggestions yet. Everything was tried with synthetic voices only: real people, real calls and real microphones are untested. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer.
+**Status:** The app records a meeting and turns it into text on this Mac. The note shows the transcript while people speak. The Library lists every meeting, finds words in all of them and opens each one again with its Vietnamese. The live panel shows what others in the call say as English captions with each finished sentence in Vietnamese, translated on this Mac. There are no suggestions yet. Everything was tried with synthetic voices only: real people, real calls and real microphones are untested. The [sprint record](plans/261215-1455-turnlilt/phase-01-native-meeting.md) tracks verification and review. There is no installer.
 
 ## Your first start
 
@@ -18,7 +18,7 @@ This is the short way for a Mac on which you want to use Turnlilt. [Build the me
 2. **Wait a minute before your first meeting.** After the launch, Turnlilt loads the translator once in the background and gives its memory back. The first time after each build this took 45 seconds on an M1 Max, because macOS checks and prepares the new files. Later it takes 2 to 9 seconds. You can start a meeting earlier. English captions come at once, and the panel says “Getting Vietnamese ready…” until Vietnamese works.
 3. **Choose Turnlilt > Start Meeting** in the menu bar, and allow the microphone and system audio when macOS asks. Tell the others in the call that you record.
 4. **Read the panel.** Vietnamese comes about 1.5 seconds after the end of a sentence, and in about one of seven sentences after more than 2 seconds. A sentence can change once when the speech engine corrects it.
-5. **Choose Stop Meeting.** The translator gives back its memory, about 4.2 GB during a meeting. **Open Note** shows the transcript. It keeps no Vietnamese.
+5. **Choose Stop Meeting.** The translator gives back its memory, about 4.2 GB during a meeting. **Open Note** shows the transcript, with the Vietnamese under each sentence that was translated. **Open Turnlilt** shows every meeting.
 
 If the panel says “Vietnamese isn’t available”, the build has no caption model. Run `node scripts/fetch-models.mjs caption` and build again. Recording and English captions work without it.
 
@@ -33,7 +33,7 @@ profile=$(mktemp -d)
 open -n apps/turnlilt/.build/Turnlilt.app --args --profile "$profile" --real-inputs
 ```
 
-The menu bar shows **Turnlilt**. **Start Meeting** records your microphone and the sound of this Mac until you choose **Stop Meeting**. macOS asks for access to each the first time. A launch with `--profile` cannot record without `--real-inputs`. **Open Note** shows the transcript. Sound becomes text on this Mac, and nothing is sent anywhere. The text stays in the profile. The sound is not kept unless you turn on Keep Audio in Settings.
+The menu bar shows **Turnlilt**. **Start Meeting** records your microphone and the sound of this Mac until you choose **Stop Meeting**. macOS asks for access to each the first time. A launch with `--profile` cannot record without `--real-inputs`. **Open Note** shows the live or the newest note. **Open Turnlilt** shows every meeting in the Library, in folders if you make some. The search field there finds words in titles, English and Vietnamese, also without accents, and opens the note at the line. Point at a meeting or folder and right-click to rename, move or delete it. A note can be copied, or saved as plain text or Markdown with **Export…**. Sound becomes text on this Mac, and nothing is sent anywhere. The text and its Vietnamese stay in the profile. The sound is not kept unless you turn on Keep Audio in Settings.
 
 To try the app without recording anyone, quit and open the sample meeting. It has made-up sound, words and translations, opens no microphone and needs a separate profile:
 
