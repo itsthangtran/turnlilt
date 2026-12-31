@@ -8,7 +8,7 @@ Everything below is **not built**. These rules hold from the first feature that 
 
 - **Local access is no consent to send.** A setting for a provider, a chosen file or a started recording allows nothing.
 - The user first sees the destination, the purpose and the exact text, and then agrees. The core checks this again at each send and before it shows a result.
-- One consent covers one purpose. It is never used for another one, and a new destination needs a new one.
+- One consent covers one purpose in one recording. It is never used for another one, and a new destination needs a new one. It never passes to the next recording, also not through Resume, a Folder switch or Switch Meeting.
 - Never send audio, unfinished words, whole files, code, names of the user's profile, or a text that a model made from any of them.
 - Leave out credentials, other projects and meetings outside the question entirely.
 - Never promise that a text is anonymous, or that a service deleted something.
