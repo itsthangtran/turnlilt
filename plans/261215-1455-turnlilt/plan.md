@@ -1,6 +1,6 @@
 ---
 title: "Turnlilt delivery plan"
-description: "Deliver the three parts of Turnlilt in small steps, one approved step at a time."
+description: "The direction and the order of Turnlilt. The state of the work is on GitHub."
 status: in-progress
 priority: P2
 effort: ""
@@ -11,7 +11,9 @@ created: 2026-12-15
 
 # Turnlilt delivery plan
 
-Deliver the [three parts](../../docs/decisions/README.md#adr-014-three-equal-parts) in small steps. Each step is useful alone. **The owner approves each step before work on it starts.** An approved step does not approve the next one, a release or a new model.
+Deliver the [three parts](../../docs/decisions/README.md#adr-014-three-equal-parts) in small steps. Each step is useful alone.
+
+This file has the direction and its reasons. The state is on GitHub: a [milestone](https://github.com/itsthangtran/turnlilt/milestones) is what the owner approved, and an open issue without a milestone is not approved. **An approved milestone does not approve the next one, a release or a new model.**
 
 ## Where we are
 
@@ -30,14 +32,14 @@ Two limits are not met and stay recorded. All numbers come from made-up speech:
 
 ## Order
 
-| Step | Part | Work | Done when | State |
-| --- | --- | --- | --- | --- |
-| 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66)) | The list in the issue | Done 2026-12-31 ([#71](https://github.com/itsthangtran/turnlilt/pull/71)) |
-| 2 | Afterwards | [Trial of the summary model](../../docs/decisions/README.md#adr-004-try-the-bundled-model-first-for-the-summary), two hours at most | The pass marks hold, or the trial stops as written there | Not approved |
-| 3 | Afterwards | Summary and decisions in English. Point at one to see its sentences, click to open the line. | UX-05, UX-16 and UX-31 | Not approved. Needs step 2. |
-| 4 | Understand, afterwards | Two settings: the [language of the meeting and of the summary](../../docs/product-design.md#language) | UX-32 | Not approved. The second needs step 3. |
-| 5 | Speak | [Your own words](../../docs/product-design.md#your-own-words): type a thought, get a sentence to say | UX-30 | Not approved. Needs the owner's own try first. |
-| 6 | Understand | The worst caption problem of the owner's real calls, and hiding when the screen is shared | Agreed when the step is chosen | Not approved |
+| Step | Part | Work | Needs |
+| --- | --- | --- | --- |
+| 1 | All | Tidy the checks, the documents and the code | |
+| 2 | Afterwards | [Trial of the summary model](https://github.com/itsthangtran/turnlilt/issues/89) | |
+| 3 | Afterwards | [Summary and decisions with evidence](https://github.com/itsthangtran/turnlilt/issues/90) | Step 2 |
+| 4 | Understand, afterwards | [Language of the meeting and of the summary](https://github.com/itsthangtran/turnlilt/issues/91) | Step 3, for the summary |
+| 5 | Speak | [Type a thought, get a sentence to say](https://github.com/itsthangtran/turnlilt/issues/92) | The owner's own try |
+| 6 | Understand | [The worst caption problem of real calls, and hiding when the screen is shared](https://github.com/itsthangtran/turnlilt/issues/93) | One real call |
 
 - **Before step 5** the owner tries 5 to 10 real thoughts with the script that exists. The pass mark is fixed before that. If it fails, the input is not built. The next candidate is answers prepared before the call.
 - **Step 6** needs one real call. It can happen at any time and blocks nothing.
@@ -45,15 +47,14 @@ Two limits are not met and stay recorded. All numbers come from made-up speech:
 
 What comes after these steps is in [deferred](../../docs/deferred.md), without an order.
 
-## How a step runs
+## How work runs
 
-1. **Ready.** Write the goal, what is left out, what it needs and how it passes into an issue. Fix limits before the first measurement. The owner approves it.
-2. **Build.** Work on that step only. Keep changes small. Back up before a change of the store's schema, and restore the backup if it fails.
-3. **Check.** Follow the [verification guide](../../docs/verification.md). Say what was not checked.
-4. **Review.** Show the result and its failure case to the owner. He accepts it, asks for changes or stops. A trial that fails is still a result.
-5. **Close.** Update the documents and the table above. Then stop.
+1. **Ready.** Each issue says why, when it is done, what it leaves out and how to check it. Fix limits before the first measurement. The owner approves the milestone.
+2. **Build.** One pull request for one issue. Back up before a change of the store's schema, and restore the backup if it fails.
+3. **Check and review.** Follow the [verification guide](../../docs/verification.md). Merge, update the documents and take the next issue.
+4. **Close.** When the milestone is done, show the owner the result, its failure case and what was not checked. A trial that fails is still a result. Then stop.
 
-**Ask first** before raising the minimum macOS version above 26.0, doing something that cannot be undone, spending money, sending text anywhere, or adding a tool or model.
+**Ask first** before raising the minimum macOS version above 26.0. The [working agreement](../../AGENTS.md) has the other cases.
 
 ## Old names
 
