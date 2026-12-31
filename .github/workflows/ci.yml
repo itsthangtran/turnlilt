@@ -17,6 +17,8 @@ on:
   pull_request:
   schedule:
     - cron: "17 19 * * *"
+    # The key of the cache has the month. This fills the new one before the first pull request.
+    - cron: "7 0 1 * *"
   workflow_dispatch:
 
 permissions:
@@ -58,7 +60,7 @@ jobs:
           BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: |
           build=true model=true faults=true
-          if files=$(git diff --name-only --no-renames "$BEFORE" HEAD); then
+          if files=$(git -c core.quotePath=false diff --name-only --no-renames "$BEFORE" HEAD); then
             if [ "$GITHUB_EVENT_NAME" = push ]; then
               model=false faults=false
               grep -qE '^(Cargo\.lock|rust-toolchain\.toml|apps/turnlilt/scripts/build\.sh)$' <<<"$files" || build=false
@@ -73,6 +75,9 @@ jobs:
         run: node scripts/check-repository-rules.mjs --self-test
       - name: Check
         run: node scripts/check-repository-rules.mjs
+      # The script reads tables of the model's own script, so it can break without a change of its own.
+      - name: Map of the session model
+        run: node scripts/check-mutations.mjs --map
       # The rules allow images in the copied design files only because this pins them.
       - name: Design snapshot
         run: node scripts/design-snapshot.mjs --check
