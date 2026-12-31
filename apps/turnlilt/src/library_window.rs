@@ -119,7 +119,6 @@ fn search_field(ui: &Ui, colors: &Colors) -> El {
         .grow(1.0)
         .min_w(0.0)
         .on_edit(|ui: &mut Ui| &mut ui.library.query)
-        .on_input_change(|ui: &mut Ui, tx: &mut Tx| ui.search(tx))
         .on_submit(|_: &mut Ui, tx: &mut Tx| tx.focus("hit-0", true))
         .on_key_preview(|ui: &mut Ui, key: &KeyEvent, _: &mut Tx| {
             let clears = key.key == rune::Key::Escape && ui.library.is_searching();
@@ -136,6 +135,10 @@ fn search_field(ui: &Ui, colors: &Colors) -> El {
             },
         )
     });
+    // Rune tells of a change only when the text has it, which is after an input method is done with it.
+    let words = el()
+        .key(format!("words-{}", library.words().trim()))
+        .on_mount(|ui: &mut Ui, tx: &mut Tx| ui.search(tx));
     row()
         .no_window_drag()
         .w(230.0)
@@ -148,7 +151,11 @@ fn search_field(ui: &Ui, colors: &Colors) -> El {
         .fill(colors.elevated)
         .border(1.0, colors.border)
         .focus_within_ring(3.0, 0.0, colors.base.accent)
-        .child(symbol(Symbol::Search, 13.0, colors.base.text_tertiary))
+        .child(
+            row()
+                .child(words)
+                .child(symbol(Symbol::Search, 13.0, colors.base.text_tertiary)),
+        )
         .child(field)
         .children(clear)
 }
@@ -365,10 +372,7 @@ fn marked(words: &str, marks: &[Range<usize>], colors: &Colors) -> El {
 fn found_page(library: &Library, clock: Clock, colors: Colors) -> El {
     let count = library.found.as_ref().map(Vec::len);
     let says = match count {
-        Some(0) => Some(format!(
-            "No meetings match “{}”.",
-            library.query.text.trim()
-        )),
+        Some(0) => Some(format!("No meetings match “{}”.", library.words().trim())),
         Some(1) => Some("1 meeting".to_owned()),
         Some(count) => Some(format!("{count} meetings")),
         None => None,

@@ -164,6 +164,7 @@ impl Ui {
             return;
         }
         naming.saving = true;
+        let label = name.clone();
         self.change(
             tx,
             move |core| match what {
@@ -182,6 +183,7 @@ impl Ui {
                             ui.naming = None;
                         }
                         if let Some(folder) = created {
+                            ui.library.add_folder(folder, label);
                             ui.library.go(Place::Folder(folder));
                         }
                     }

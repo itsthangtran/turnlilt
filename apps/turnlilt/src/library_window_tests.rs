@@ -2,7 +2,7 @@ use std::iter;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
-use rune::{Key, KeyEvent, Runtime};
+use rune::{Ime, Key, KeyEvent, Runtime};
 use turnlilt_core::notes::{
     Folder, FolderId, FoundLine, NoteId, Sentence, SessionId, SessionSummary, Source,
 };
@@ -12,7 +12,8 @@ use super::*;
 use crate::library::Deleting;
 use crate::note_samples::START;
 use crate::testing::{
-    LIGHT, LOOKS, Look, assert_nothing_is_cut, element, focused, picture, settle, ui, window, words,
+    LIGHT, LOOKS, Look, assert_nothing_is_cut, element, focused, picture, recording_core, settle,
+    ui, until, window, words,
 };
 
 const DAY: i64 = 86_400_000;
@@ -295,4 +296,49 @@ fn escape_clears_the_search_and_stays_in_its_field() {
     settle(&mut window);
     assert!(window.state.library.query.text.is_empty());
     assert_eq!(focused(&window).as_deref(), Some("search"));
+}
+
+/// The Library of a real core that has one meeting with this title.
+fn real_library(profile: &Path, title: &str) -> Runtime<Ui> {
+    let mut ui = ui(profile);
+    let core = recording_core(profile);
+    core.stop_meeting();
+    until(&core, |state| state.meeting.outcome.is_some());
+    let id = core.notes().unwrap()[0].id;
+    core.rename_note(&id, title).unwrap();
+    ui.core = Some(core);
+    let mut window = shown(ui, LIGHT);
+    window.update(Ui::refresh);
+    settle(&mut window);
+    window
+}
+
+#[test]
+fn a_word_that_an_input_method_still_writes_is_searched() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut window = real_library(profile.path(), "Ngân sách");
+    window.update(|_, tx| tx.focus("search", true));
+    settle(&mut window);
+    for (composed, count) in [("ngân", 1), ("ngang", 0), ("ngân", 1)] {
+        window.ime(Ime::Preedit(composed.into(), None, Vec::new()));
+        settle(&mut window);
+        let found = window.state.library.found.as_ref();
+        assert_eq!(found.map(Vec::len), Some(count), "{composed}");
+    }
+    window.ime(Ime::Preedit(String::new(), None, Vec::new()));
+    settle(&mut window);
+    assert!(window.state.library.found.is_none(), "nothing is asked");
+}
+
+#[test]
+fn a_new_folder_gets_the_keyboard() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut window = real_library(profile.path(), "Weekly Sync");
+    window.click_by_role("button", "New Folder");
+    settle(&mut window);
+    window.key(KeyEvent::from(Key::Text("K".into())));
+    window.key(KeyEvent::from(Key::Enter));
+    settle(&mut window);
+    let folder = window.state.library.folders[0].id;
+    assert_eq!(focused(&window), Some(format!("folder-{}", hex(&folder.0))));
 }

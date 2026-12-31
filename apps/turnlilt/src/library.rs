@@ -1,6 +1,7 @@
 //! What the Library knows: every meeting and folder, the page that is open, and what a search found.
 //! The core owns all of it. This only asks, off the main thread, and keeps the newest answer.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -112,7 +113,21 @@ impl Library {
     }
 
     pub fn is_searching(&self) -> bool {
-        !self.query.text.trim().is_empty()
+        !self.words().trim().is_empty()
+    }
+
+    /// The words in the search field, also those that an input method still composes. With Telex that is
+    /// the last word for as long as nothing follows it.
+    pub fn words(&self) -> Cow<'_, str> {
+        let edit = &self.query;
+        match edit.preedit() {
+            Some((composed, _)) if !composed.is_empty() => {
+                let start = edit.anchor.min(edit.focus);
+                let end = edit.anchor.max(edit.focus);
+                Cow::Owned([&edit.text[..start], composed, &edit.text[end..]].concat())
+            }
+            _ => Cow::Borrowed(&edit.text),
+        }
     }
 
     /// Opens a page and leaves the search.
@@ -147,6 +162,16 @@ impl Library {
             .filter(|(_, note)| is_here(note))
             .map(|(at, _)| at)
             .collect();
+    }
+
+    /// Shows a new folder before the next list has it, so that it can get the keyboard at once.
+    pub fn add_folder(&mut self, id: FolderId, name: String) {
+        if self.folder_name(id).is_none() {
+            self.folders.push(Folder {
+                id,
+                name: name.into(),
+            });
+        }
     }
 
     fn list(&mut self, answer: Result<(Vec<NoteSummary>, Vec<Folder>), CoreError>) {
@@ -221,7 +246,7 @@ impl Ui {
         if !self.library.is_searching() {
             return self.library.forget_hits();
         }
-        let words = self.library.query.text.trim().to_owned();
+        let words = self.library.words().trim().to_owned();
         let asked = Arc::clone(&self.library.asked);
         let number = asked.fetch_add(1, Ordering::Relaxed) + 1;
         self.read(
