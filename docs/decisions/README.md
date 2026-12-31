@@ -129,7 +129,7 @@ The reasons are measured. On synthetic calls, the best on-device model wrote 3 o
 
 **Accepted by owner decision of 2026-12-31.** Turnlilt has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. Before, it was a prompter with a transcript at its side.
 
-- **English first.** Vietnamese supports it, in the captions, the note and the evidence.
+- **English first in the note, the quotes and the summary.** Vietnamese supports it there. The caption panel does not change: during a meeting Vietnamese stays the large line, with the English smaller below it.
 - **After a meeting the summary comes first,** with the decisions. It is written on this Mac only.
 - **Each point has evidence.** Pointing at it shows its sentences. A click opens the transcript at that line, marked.
 - **No replay of sound for now.** Kept audio stays possible, without a player.

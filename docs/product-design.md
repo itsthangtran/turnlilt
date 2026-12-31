@@ -51,7 +51,7 @@ The panel is the only window that opens by itself. It floats above the call, als
 
 **Partly met:** the speed on a MacBook Air, and sentences that a pause cuts in two ([plan](../plans/261215-1455-turnlilt/plan.md#where-we-are)).
 
-**Open question:** the panel shows Vietnamese large and English small. The owner has not yet said whether “English first” should turn that around.
+**Decided:** the panel keeps Vietnamese as the large line with the English smaller below it. English comes first only in the note, the quotes and the summary.
 
 ### Hide, Stop and problems
 
@@ -60,7 +60,7 @@ The panel is the only window that opens by itself. It floats above the call, als
 - **Hide Captions** closes the panel and goes on recording. It is on the panel, in the menu and on a global shortcut, which Settings can change. Only Show Captions brings the panel back during that meeting. The next meeting starts with the panel shown.
 - The sign that it records, Show and Stop are always in the menu, also when the panel is hidden.
 - If an input is lost, the app says which one is missing and goes on with the other. If none is left, the meeting ends as incomplete.
-- The microphone meter follows real sound and rests in silence.
+- Not built: a microphone meter, which follows real sound and rests in silence.
 - The panel plays no sound and shows no badges.
 - If the Mac is silent for a minute, the app says since when. Silence never ends a recording.
 - The speech engine or the translator may fail. Recording goes on, and the app says what is missing.
