@@ -550,7 +550,7 @@ struct TurnliltApp {
 
     /// Presses a key in the window of Turnlilt that has the keyboard. `writes` is what the key writes,
     /// if it is not what the keyboard layout says.
-    private func press(key: CGKeyCode, _ flags: CGEventFlags = [], writes: Character? = nil) throws {
+    private func press(key: CGKeyCode, _ flags: CGEventFlags = [], writes: Character? = nil, in process: pid_t? = nil) throws {
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else {
                 throw StepError.environment("macOS made no key event")
@@ -559,7 +559,7 @@ struct TurnliltApp {
             if let units = writes.map({ Array(String($0).utf16) }) {
                 event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             }
-            event.postToPid(pid)
+            event.postToPid(process ?? pid)
         }
     }
 
@@ -584,17 +584,20 @@ struct TurnliltApp {
         guard let sheet else { throw StepError.failed("no save dialog came") }
         let button = try poll(reaction) { try whole { try tree(sheet) }.first { try text($0, kAXIdentifierAttribute) == "OKButton" } }
         guard let button else { throw StepError.failed("the save dialog has no Save button") }
-        try press(key: 0x05, [.maskCommand, .maskShift])
+        // macOS draws the dialog in a process of its own, which has the keyboard.
+        var process: pid_t = 0
+        AXUIElementGetPid(button, &process)
+        try press(key: 0x05, [.maskCommand, .maskShift], in: process)
         Thread.sleep(forTimeInterval: 1) // the field for the path slides in
-        for letter in folder { try press(key: 0, writes: letter) }
+        for letter in folder { try press(key: 0, writes: letter, in: process) }
         Thread.sleep(forTimeInterval: 1) // the dialog looks for the folder
-        try pressReturn()
+        try press(key: 0x24, in: process)
         let name = URL(fileURLWithPath: folder).lastPathComponent
         let isThere = try poll(reaction) {
             try elements(in: sheet, role: kAXPopUpButtonRole).contains { try text($0, kAXValueAttribute) == name } ? true : nil
         }
         guard isThere != nil else {
-            throw StepError.environment("the save dialog did not go to the folder of the test")
+            throw StepError.environment("the save dialog did not go to the folder of the test (own process: \(process != pid))")
         }
         try perform(kAXPressAction, on: button, "Save")
         guard try poll(reaction, { try window(Self.noteTitle).map(children)?.contains { try text($0, kAXRoleAttribute) == kAXSheetRole } == true ? nil : true }) != nil else {
