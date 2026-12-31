@@ -428,10 +428,9 @@ impl Ui {
     ) {
         let worker = if changes { &self.saver } else { &self.reader };
         if let (Some(worker), Some(app)) = (worker, self.app.clone()) {
-            worker.save(
-                move |core, _| job(core),
-                move |answer| app.update(move |ui, tx| then(ui, answer, tx)),
-            );
+            worker.save(job, move |answer| {
+                app.update(move |ui, tx| then(ui, answer, tx))
+            });
         } else if let Some(core) = self.core.as_ref().map(|core| core.share()) {
             // Without an event loop, as in tests, nothing could bring the answer back.
             then(self, job(&core), tx);

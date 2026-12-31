@@ -601,9 +601,7 @@ impl Ui {
                     self.set_captions(changed(style, change));
                 }
             }
-            Command::PanelMoved => {
-                self.save(Request::Placement, |core, id| core.save_panel_placement(id))
-            }
+            Command::PanelMoved => self.save(Request::Placement, Core::save_panel_placement),
             Command::MenuOpens => {
                 if self.shortcut_taken {
                     self.register_shortcut();
@@ -703,8 +701,8 @@ impl Ui {
     pub fn set_hide_shortcut(&mut self, shortcut: Option<Shortcut>) {
         if !self.saving_shortcut && self.state.is_some() {
             self.saving_shortcut = true;
-            self.save(Request::Shortcut, move |core, id| {
-                core.set_hide_shortcut(id, shortcut)
+            self.save(Request::Shortcut, move |core| {
+                core.set_hide_shortcut(shortcut)
             });
         }
     }
@@ -713,8 +711,8 @@ impl Ui {
     pub fn set_keep_audio(&mut self, keep_audio: KeepAudio) {
         if !self.settings.saving_keep_audio && self.state.is_some() {
             self.settings.saving_keep_audio = true;
-            self.save(Request::KeepAudio, move |core, id| {
-                core.set_keep_audio(id, keep_audio)
+            self.save(Request::KeepAudio, move |core| {
+                core.set_keep_audio(keep_audio)
             });
         }
     }
@@ -723,9 +721,7 @@ impl Ui {
     pub fn set_captions(&mut self, captions: CaptionStyle) {
         if !self.settings.saving_captions && self.state.is_some() {
             self.settings.saving_captions = true;
-            self.save(Request::Captions, move |core, id| {
-                core.set_captions(id, captions)
-            });
+            self.save(Request::Captions, move |core| core.set_captions(captions));
         }
     }
 
@@ -746,7 +742,7 @@ impl Ui {
         let (Some(reader), Some(app)) = (&self.reader, self.app.clone()) else {
             return;
         };
-        let read = move |core: &Core, _: &str| match note {
+        let read = move |core: &Core| match note {
             Some(note) => core.note(&note).map(Some),
             None => core.notes().and_then(|notes| {
                 let newest = notes.first();
@@ -765,7 +761,7 @@ impl Ui {
     fn save(
         &self,
         request: Request,
-        save: impl FnOnce(&Core, &str) -> Result<Preferences, CoreError> + Send + 'static,
+        save: impl FnOnce(&Core) -> Result<Preferences, CoreError> + Send + 'static,
     ) {
         let (Some(saver), Some(app)) = (&self.saver, self.app.clone()) else {
             return;

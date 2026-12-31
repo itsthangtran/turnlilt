@@ -46,28 +46,15 @@ impl ErrorCode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreError {
     code: ErrorCode,
-    request_id: Option<String>,
 }
 
 impl CoreError {
     pub(crate) const fn new(code: ErrorCode) -> Self {
-        Self {
-            code,
-            request_id: None,
-        }
-    }
-
-    pub(crate) fn with_request(mut self, request_id: &str) -> Self {
-        self.request_id = Some(request_id.to_owned());
-        self
+        Self { code }
     }
 
     pub const fn code(&self) -> ErrorCode {
         self.code
-    }
-
-    pub fn request_id(&self) -> Option<&str> {
-        self.request_id.as_deref()
     }
 }
 

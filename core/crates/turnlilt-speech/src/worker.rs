@@ -35,7 +35,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(10);
 /// So many failed calls in a row mean that the engine does not work.
 const FAILURES: u8 = 2;
 
-// Where a segment begins and ends (plans/261215-1455-turnlilt/phase-01-s03-transcript.md).
+// Where a segment begins and ends (docs/architecture/speech.md).
 const SPEECH: f32 = 0.5;
 const QUIET: f32 = 0.35;
 const FRAMES_TO_START: usize = 3; // 96 ms
@@ -117,12 +117,30 @@ struct Batch {
 
 impl SpeechWorker {
     pub fn new(engine: impl Engine + 'static) -> io::Result<Self> {
+        Self::with_limits(engine, CALL_LIMIT, RETRY_AFTER)
+    }
+
+    fn with_limits(
+        engine: impl Engine + 'static,
+        call_limit: Duration,
+        retry_after: Duration,
+    ) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
         thread::Builder::new()
             .name("turnlilt-speech".into())
             .spawn({
                 let shared = Arc::clone(&shared);
-                move || run(&shared, engine)
+                move || {
+                    run(Supervisor {
+                        engine,
+                        shared: &shared,
+                        call_limit,
+                        retry_after,
+                        loaded: false,
+                        cut: false,
+                        retry_at: None,
+                    });
+                }
             })?;
         Ok(Self { shared })
     }
@@ -329,6 +347,9 @@ enum Task {
 struct Supervisor<'a, E> {
     engine: E,
     shared: &'a Shared,
+    /// [`CALL_LIMIT`] and [`RETRY_AFTER`], or less in a test.
+    call_limit: Duration,
+    retry_after: Duration,
     loaded: bool,
     /// The last load had to end early, which says nothing about the engine.
     cut: bool,
@@ -364,7 +385,7 @@ impl<E: Engine> Supervisor<'_, E> {
         self.loaded =
             self.engine.load(&limit) || (!limit.left().is_zero() && self.engine.load(&limit));
         self.cut = !self.loaded && end.get().is_some_and(|at| Instant::now() >= at);
-        self.retry_at = (!self.loaded).then(|| Instant::now() + RETRY_AFTER);
+        self.retry_at = (!self.loaded).then(|| Instant::now() + self.retry_after);
         self.loaded
     }
 
@@ -395,7 +416,7 @@ impl<E: Engine> Supervisor<'_, E> {
                 link.works(false);
                 return Ok(Err(SpeechGap::NoEngine));
             }
-            let limit = Limit::new(Instant::now() + CALL_LIMIT, link.deadline.clone());
+            let limit = Limit::new(Instant::now() + self.call_limit, link.deadline.clone());
             let result = call(&mut self.engine, &limit);
             let lost = matches!(result, Err(Failure::Lost));
             self.loaded = !lost;
@@ -409,7 +430,7 @@ impl<E: Engine> Supervisor<'_, E> {
             }
             let broken = link.count(task, result.is_ok(), timed_out);
             if broken && lost && !timed_out {
-                self.retry_at = Some(Instant::now() + RETRY_AFTER);
+                self.retry_at = Some(Instant::now() + self.retry_after);
             }
             return Ok(result.map_err(|_| SpeechGap::EngineFailed));
         }
@@ -548,14 +569,8 @@ impl Open {
     }
 }
 
-fn run(shared: &Shared, engine: impl Engine) {
-    let mut engine = Supervisor {
-        engine,
-        shared,
-        loaded: false,
-        cut: false,
-        retry_at: None,
-    };
+fn run(mut engine: Supervisor<'_, impl Engine>) {
+    let shared = engine.shared;
     let mut sessions: Vec<Session> = Vec::new();
     loop {
         let mut prepares;
@@ -895,10 +910,12 @@ impl Input {
                 if self.open.is_some() {
                     self.close(first, engine, link)?;
                 }
+                // So does speech that was too short so far to open a segment.
+                let start = (first - self.loud * DETECTOR_FRAME).max(self.settled);
                 self.judged += frames * DETECTOR_FRAME;
                 self.settled = self.judged;
                 (self.loud, self.fresh) = (0, true);
-                let (from, to) = (self.frame(first), self.frame(self.judged));
+                let (from, to) = (self.frame(start), self.frame(self.judged));
                 self.fail(link, from, to, reason);
             }
         }

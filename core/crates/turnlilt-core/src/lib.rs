@@ -38,8 +38,6 @@ pub use store::{DATABASE_FILE, KeepAudio, Opacity, TextSize, V1_BACKUP_FILE};
 pub use text::UserText;
 pub use visibility::{PanelEvent, PanelState, Presentation};
 
-const MAX_REQUEST_ID_BYTES: usize = 128;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preferences {
     pub placement: PanelPlacement,
@@ -71,11 +69,6 @@ impl Default for CaptionStyle {
     }
 }
 
-/// Receives committed preference changes in revision order on the core's event thread.
-pub trait PreferencesObserver: Send + Sync {
-    fn preferences_changed(&self, preferences: Preferences);
-}
-
 /// The whole core. A client reads [`Core::state`] when [`Core::on_change`] wakes it.
 ///
 /// Dropping it closes every input and finishes the queued store work, for at most a few seconds
@@ -92,19 +85,12 @@ pub struct Core {
 
 /// What the event thread delivers.
 enum Notice {
-    Preferences(Preferences),
     /// The state changed. At most one waits.
     Changed,
     End,
 }
 
-#[derive(Clone)]
-enum Observer {
-    Preferences(Arc<dyn PreferencesObserver>),
-    Change(Arc<dyn Fn() + Send + Sync>),
-}
-
-type Observers = Vec<(u64, Observer)>;
+type Observers = Vec<(u64, Arc<dyn Fn() + Send + Sync>)>;
 
 #[derive(Default)]
 struct Delivery {
@@ -163,7 +149,12 @@ impl Core {
     /// Calls back on the core's event thread after the state changed, with no lock held. Several
     /// changes may cause one call. Subscribe first and then read the state.
     pub fn on_change(&self, wake: impl Fn() + Send + Sync + 'static) -> Subscription {
-        self.observe(Observer::Change(Arc::new(wake)))
+        let id = self.delivery.next_id.fetch_add(1, Ordering::Relaxed);
+        lock(&self.delivery.observers).push((id, Arc::new(wake)));
+        Subscription {
+            delivery: Arc::downgrade(&self.delivery),
+            id,
+        }
     }
 
     /// The loudest recent microphone sample from 0 to 1, or `None` when the microphone does not
@@ -242,22 +233,14 @@ impl Core {
 
     /// How long new recordings keep their audio. A recording in progress keeps its own setting. On
     /// failure the stored state is unchanged.
-    pub fn set_keep_audio(
-        &self,
-        request_id: &str,
-        keep_audio: KeepAudio,
-    ) -> Result<Preferences, CoreError> {
-        self.write(request_id, |store| store.set_keep_audio(keep_audio))
+    pub fn set_keep_audio(&self, keep_audio: KeepAudio) -> Result<Preferences, CoreError> {
+        self.write(|store| store.set_keep_audio(keep_audio))
     }
 
     /// How the captions look and whether they are translated. On failure the stored state is
     /// unchanged.
-    pub fn set_captions(
-        &self,
-        request_id: &str,
-        captions: CaptionStyle,
-    ) -> Result<Preferences, CoreError> {
-        self.write(request_id, |store| store.set_captions(captions))
+    pub fn set_captions(&self, captions: CaptionStyle) -> Result<Preferences, CoreError> {
+        self.write(|store| store.set_captions(captions))
     }
 
     /// Translates finished lines for captions. `None` when this platform has no translator. The
@@ -267,12 +250,8 @@ impl Core {
     }
 
     /// Persists an explicit shortcut, or turns it off. On failure the stored state is unchanged.
-    pub fn set_hide_shortcut(
-        &self,
-        request_id: &str,
-        shortcut: Option<Shortcut>,
-    ) -> Result<Preferences, CoreError> {
-        self.write(request_id, |store| {
+    pub fn set_hide_shortcut(&self, shortcut: Option<Shortcut>) -> Result<Preferences, CoreError> {
+        self.write(|store| {
             if shortcut.is_some_and(|shortcut| !shortcut.is_valid()) {
                 return Err(CoreError::new(ErrorCode::RequestInvalid));
             }
@@ -282,8 +261,8 @@ impl Core {
 
     /// Persists the position from the last [`Core::panel_moved`]. After a failure the panel keeps
     /// its position for this run, the stored state is unchanged and the call can be repeated.
-    pub fn save_panel_placement(&self, request_id: &str) -> Result<Preferences, CoreError> {
-        self.write(request_id, |store| {
+    pub fn save_panel_placement(&self) -> Result<Preferences, CoreError> {
+        self.write(|store| {
             let placement = lock(&self.shared().panel).placement.saved.clone();
             store.save_placement(&placement)
         })
@@ -386,18 +365,12 @@ impl Core {
 
     fn write(
         &self,
-        request_id: &str,
         change: impl FnOnce(&mut Store) -> Result<(Preferences, bool), CoreError>,
     ) -> Result<Preferences, CoreError> {
-        if request_id.is_empty() || request_id.len() > MAX_REQUEST_ID_BYTES {
-            return Err(CoreError::new(ErrorCode::RequestInvalid));
-        }
         let mut store = lock(&self.store);
-        let (preferences, changed) =
-            change(&mut store).map_err(|error| error.with_request(request_id))?;
+        let (preferences, changed) = change(&mut store)?;
         if changed {
-            // Queued under the store lock so events keep commit order; delivered without it.
-            let _ = self.events.send(Notice::Preferences(preferences.clone()));
+            // Under the store lock, so that the states keep the order of the commits.
             let preferences = preferences.clone();
             self.shared()
                 .change(|state| state.preferences = preferences);
@@ -428,19 +401,6 @@ impl Core {
     fn shared(&self) -> &Shared {
         let runtime = self.runtime.as_ref();
         runtime.expect("only taken by drop").shared()
-    }
-
-    pub fn subscribe(&self, observer: Arc<dyn PreferencesObserver>) -> Subscription {
-        self.observe(Observer::Preferences(observer))
-    }
-
-    fn observe(&self, observer: Observer) -> Subscription {
-        let id = self.delivery.next_id.fetch_add(1, Ordering::Relaxed);
-        lock(&self.delivery.observers).push((id, observer));
-        Subscription {
-            delivery: Arc::downgrade(&self.delivery),
-            id,
-        }
     }
 }
 
@@ -497,22 +457,15 @@ fn deliver(delivery: &Delivery, events: Receiver<Notice>) {
             // Cleared first, so that a change during the calls wakes the clients again.
             Notice::Changed => delivery.changed.store(false, Ordering::Release),
             Notice::End => return,
-            Notice::Preferences(_) => {}
         }
         let _in_flight = lock(&delivery.in_flight);
         let observers = lock(&delivery.observers).clone();
-        for (id, observer) in observers {
+        for (id, wake) in observers {
             let subscribed = lock(&delivery.observers)
                 .iter()
                 .any(|(live, _)| *live == id);
             if subscribed {
-                match (observer, &notice) {
-                    (Observer::Preferences(observer), Notice::Preferences(preferences)) => {
-                        observer.preferences_changed(preferences.clone());
-                    }
-                    (Observer::Change(wake), Notice::Changed) => wake(),
-                    _ => {}
-                }
+                wake();
             }
         }
     }
