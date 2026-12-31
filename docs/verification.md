@@ -30,11 +30,11 @@ The author never does it. The reviewer is a separate session, on another model o
 2. Name what could go wrong and try it, usually with a small test aimed at that risk.
 3. **Block only on a fault that was reproduced**, or on an item of "Done when" that is not met. For a document, that is a wrong statement, a lost rule or a contradiction, shown with its source. Everything else is a remark, and the author decides.
 
-There are two rounds at most. The second one reads only the fix. If a real fault is still there after it, the pull request waits for the owner and other work goes on.
+There are two rounds at most. The second one reads only the fix. If a real fault or an unmet result is still there after it, the pull request waits for the owner and other work goes on.
 
 The result is a comment in the pull request:
 
-> Commit `<sha>`. Risks tried: … Blocking: none (or what, and how to reproduce it). Remarks: … Journeys: … Not run: …
+> Commit `<sha>`. Risks tried: … Blocking: none (or what, and how to reproduce it). Remarks: … Journeys: … on a Mac (or in a guest). Not run: …
 
 After a later commit, someone other than its author reads the difference, and the journeys of its row run again. All sessions use one GitHub account, so GitHub cannot show who reviewed. The comment must be true.
 

@@ -13,7 +13,7 @@ created: 2026-12-15
 
 Deliver the [three parts](../../docs/decisions/README.md#adr-014-three-equal-parts) in small steps. Each step is useful alone.
 
-This file has the direction and its reasons. The state is on GitHub: a [milestone](https://github.com/itsthangtran/turnlilt/milestones) is what the owner approved, and an open issue without a milestone is not approved. **An approved milestone does not approve the next one, a release or a new model.**
+This file has the direction and its reasons. The state is on GitHub: the owner approves a [milestone](https://github.com/itsthangtran/turnlilt/milestones) or a single issue, and the board shows everything else as waiting for approval. **An approved milestone does not approve the next one, a release or a new model.**
 
 ## Where we are
 
@@ -34,7 +34,7 @@ Two limits are not met and stay recorded. All numbers come from made-up speech:
 
 | Step | Part | Work | Needs |
 | --- | --- | --- | --- |
-| 1 | All | Tidy the checks, the documents and the code | |
+| 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66)) | Done |
 | 2 | Afterwards | [Trial of the summary model](https://github.com/itsthangtran/turnlilt/issues/89) | |
 | 3 | Afterwards | [Summary and decisions with evidence](https://github.com/itsthangtran/turnlilt/issues/90) | Step 2 |
 | 4 | Understand, afterwards | [Language of the meeting and of the summary](https://github.com/itsthangtran/turnlilt/issues/91) | Step 3, for the summary |
@@ -51,10 +51,10 @@ What comes after these steps is in [deferred](../../docs/deferred.md), without a
 
 1. **Ready.** Each issue says why, when it is done, what it leaves out and how to check it. Fix limits before the first measurement. The owner approves the milestone.
 2. **Build.** One pull request for one issue. Back up before a change of the store's schema, and restore the backup if it fails.
-3. **Check and review.** Follow the [verification guide](../../docs/verification.md). Merge, update the documents and take the next issue.
+3. **Check and review.** Follow the [verification guide](../../docs/verification.md). The documents change in the same pull request. Merge, and take the next issue.
 4. **Close.** When the milestone is done, show the owner the result, its failure case and what was not checked. A trial that fails is still a result. Then stop.
 
-**Ask first** before raising the minimum macOS version above 26.0. The [working agreement](../../AGENTS.md) has the other cases.
+The [working agreement](../../AGENTS.md) says when to ask the owner.
 
 ## Old names
 
