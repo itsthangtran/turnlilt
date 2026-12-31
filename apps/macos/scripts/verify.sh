@@ -7,6 +7,7 @@
 #   apps/macos/scripts/verify.sh run                 # build, run the core, speech, capture and app tests, then every journey
 #   apps/macos/scripts/verify.sh run <name...>       # build, then run the named journeys
 #   apps/macos/scripts/verify.sh faults [name...]    # prove that the tests and journeys catch planted faults
+#   apps/macos/scripts/verify.sh faults -            # the same, with the names from standard input
 #   apps/macos/scripts/verify.sh self-test           # prove that cleanup, capture and count checks work
 #   apps/macos/scripts/verify.sh list                # journey, group and fault names
 #   apps/macos/scripts/verify.sh ci-commands         # what ci.yml runs on a Mac, for ci-commands.txt

@@ -13,7 +13,7 @@ Match the evidence to the claim. A passing replay does not establish that a wind
 
 ## Portable core and native evidence
 
-Starting with S00, run the same headless Rust core suite on macOS, Windows and Linux at the same revision. Record OS, architecture, toolchain, command, cases, skips and outcome per runner. Missing or skipped required coverage is unverified and blocks acceptance. Cross-compilation alone is not a test run. No native UI, device, provider, network or production data is required for these cases.
+Starting with S00, run the same headless Rust core suite on macOS and Linux for every change, and on Windows at night on `main` if `main` has changed. Record OS, architecture, toolchain, command, cases, skips and outcome per runner. Missing or skipped required coverage is unverified and blocks acceptance. Cross-compilation alone is not a test run. No native UI, device, provider, network or production data is required for these cases.
 
 | Gate | Exercise | Required evidence |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Starting with S00, run the same headless Rust core suite on macOS, Windows and L
 | Clean integration | From a fresh checkout without cached build outputs, run the documented build with pinned inputs. | Produce the signed app without copying files. Record building, signing and launch separately from the three core runs. |
 | S02 audio transport | Run the bounded buffer handoff under slow consumption, concurrent Stop and teardown, against the [limits set before testing](../plans/261215-1455-turnlilt/phase-01-s02-recording.md#audio-path-limits). | Record callback latency, copies, queue depth, gaps and teardown behavior. Require no blocked callbacks, leaked buffers or frames accepted after cutoff. Control-call results do not count as audio evidence. |
 | S01–S03 native Mac | Test focus and privacy on real displays, permissions on real inputs and buffer pressure during Stop. | No focus theft, silent device substitution, unreported gap, blocked Stop, double release or accepted frame beyond cutoff. Check partial and final ASR ordering separately. |
-| Later shared behavior | As each item lands, extend the three-OS suite with synthetic event sequences and temporary stores for lifecycle, grants, recovery, retention, presentation, evidence, research and stale results. | Equivalent decisions and durable records on each OS. No provider, capture or UI support claim follows from a headless pass. |
+| Later shared behavior | As each item lands, extend the core suite with synthetic event sequences and temporary stores for lifecycle, grants, recovery, retention, presentation, evidence, research and stale results. | Equivalent decisions and durable records on each OS. No provider, capture or UI support claim follows from a headless pass. |
 
 Use the [platform contract](architecture/platform-boundary.md) for boundary failures. A missing provider or signed-device run remains unverified. Only the Mac client is under test in this plan.
 
@@ -91,15 +91,51 @@ What a pull request needs depends on its changed files. `scripts/merge-gate.mjs`
 
 | Risk | Files | Needed before a merge |
 | --- | --- | --- |
-| High | Every file that the next two rows do not name. That includes a new file or folder, capture, sessions, the store, the runtime, speech, permissions, the panel, build scripts, dependencies, the harness, the gate, workflows and this document. | A separate session checks the exact commit: a complete `apps/macos/scripts/verify.sh run`, and every planted fault of what the change touches. For files that the app journeys cannot observe, it reviews the change instead. All CI jobs are green. |
+| High | Every file that the next two rows do not name. That includes a new file or folder, capture, sessions, the store, the runtime, speech, permissions, the panel, build scripts, dependencies, the harness, the gate, workflows and this document. | A separate session reviews the change and names the risks that it tested. It checks the exact commit with a complete `apps/macos/scripts/verify.sh run`, or without one if the app journeys cannot observe any changed file. Each [planted fault that the change touches](#which-faults-a-change-needs) has a result that counts. The required CI jobs and the hosted macOS jobs are green. |
 | Normal | The files listed one by one under `NORMAL` in the gate. They hold only texts, colors and sizes, and decide nothing. | A clean `verify.sh run` with at least the journeys that the list names for each file. All CI jobs are green, and a hosted macOS job without a runner needs a complete run. The author may record the verdict. |
 | Documents | `docs/` without this document, `plans/` and `README.md`. Not a file that instructs agents, such as `AGENTS.md` or `CLAUDE.md` in any folder. | The repository rules pass in CI. The other CI jobs do nothing for such a change. The author may record the verdict with `--no-app-change`. |
 
 One file of a higher risk decides for the whole pull request. When unsure, leave a file out of `NORMAL`: it is then high. A file is high when it decides anything, such as what to say about lost audio or which button Return presses. The self-test of the gate fails when a listed file is gone, calls a system function, is one that a planted fault breaks or names an unknown journey, and when a new file or folder is not high.
 
-**Before a hand-over to the owner, and at the end of a milestone,** a separate session runs all journeys and all planted faults on the final commit, whatever the risk of the last changes was. Nothing may be merged between that check and the hand-over.
+**A hand-over to the owner** needs what a merge needs, and not every planted fault. Those run [at night](#the-night-run). At the end of a milestone, a separate session still runs all journeys and all planted faults on the final commit, and nothing may be merged in between.
 
 Record the result with the gate's `verdict` command. Its `merge` command accepts only that commit, with unchanged evidence and green required checks. The public status names the risk. Run the script from an up-to-date `main` checkout, with the pull request's worktree as the current directory. Use it instead of the GitHub merge button. Its `--help` explains the options and what the status does not prove.
+
+### Which faults a change needs
+
+`scripts/needed-faults.mjs` compares the head commit with `main`. A changed file touches these faults, and one that no row names touches all of them:
+
+| Changed file | Faults |
+| --- | --- |
+| A file that a planted fault breaks | That fault, in addition to the rows below |
+| The patch of a fault, or its entry in `faults.json` | That fault |
+| One journey in `journeys.mjs` | Those of the journey |
+| The rest of `journeys.mjs`, or `sample*.rs`, which has the made-up meeting | Those of every journey |
+| Rust, C++ or Markdown in the crate of a test suite, or a script that a suite runs | Those of the suite |
+| Documents, plans, workflows, experiments, the formal model, and the scripts that the file names | None |
+| Everything else, such as the harness, a build script, a `Cargo.toml`, `Cargo.lock`, a model or a new place | All |
+
+`node scripts/merge-gate.mjs faults` prints the list for the commit of the current directory. The gate computes it again and refuses a pass while one fault has no result that counts.
+
+A result of an earlier commit counts when the same table says that nothing changed since then touches the fault. So after a fix on a verified branch only three things are needed again: the review of the difference, the faults that the fix touches, and the complete run. Name every run of faults with `--faults`, also one that missed a fault. A run that did not finish, or from a changed checkout, never counts.
+
+The public status shows the numbers. `faults 12+8, 107 at night` means that 12 ran at this commit, 8 results are from earlier ones, and 107 are left for the night. The record in `.evidence/verdicts/` has the names, and the squash message has the numbers and the tested risks.
+
+**What this can miss.** A change elsewhere in the app can hide a fault from its journey, although neither the broken file nor the journey changed. The same holds for a change in the core and a test of the app. Only the night run sees that, after the merge.
+
+### The night run
+
+Every planted fault runs on `main` in a macOS guest, outside working hours. A person starts it in a checkout with a detached HEAD that nothing else uses:
+
+```sh
+node scripts/night.mjs faults --until 06:00 | node scripts/night.mjs report -
+```
+
+The guest needs no GitHub login. Run the first half there and the second on a machine that has one. The script does nothing when `main` has not changed since the last night, and starts no fault in the last 10 minutes before the set hour. The rest follows the next night if `main` is still the same. It never waits for the lock of another session or takes it.
+
+The core tests on Windows run from the schedule of `ci.yml`, once a night, if `main` has changed.
+
+A failure of either opens an issue, or adds a comment to the open one. It blocks no merge by itself. Treat a missed fault as a weak check and repair it. Nobody is told when a night was not started.
 
 ### Runs in a macOS guest
 

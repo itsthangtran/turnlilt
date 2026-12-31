@@ -8,7 +8,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { ciChange, hiddenChange, macCommands, restoreCopy } from './checkout.mjs';
-import { FAULTS, GROUPS, JOURNEYS, opensMicrophone } from './journeys.mjs';
+import { FAULTS } from './faults.mjs';
+import { GROUPS, JOURNEYS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNER } from './machine.mjs';
 import {
   EnvironmentProblem, Interrupted, LOCK, SESSION, appsInside, capture, handleSignals, must, processes, removeDir,
@@ -17,7 +18,7 @@ import {
 import { firstLineContrast, hasContent, isDark, topLineShare } from './screenshot.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { selfTest } from './self-test.mjs';
-import { CI_ENV, SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
+import { CI_ENV, SUITES, cleanEnv, judge } from './suites.mjs';
 
 const { TURNLILT_SIGN_IDENTITY, TURNLILT_VERIFY_TMP } = process.env;
 // Before anything starts, so that Git, the compilers, the tests and the apps all get this one.
@@ -34,8 +35,6 @@ const DRIVER_SOURCES = ['TurnliltApp.swift', 'TurnliltVerify.swift', 'TypingDesk
 // Everything that decides what the two apps do.
 // The scripts are those that a build or a suite runs.
 const INPUTS = ['apps/macos', 'apps/turnlilt', 'core', 'scripts/check-app-dependencies.mjs', 'scripts/caption-memory.mjs', 'scripts/fetch-models.mjs', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
-
-const ALL_FAULTS = { ...SUITE_FAULTS, ...FAULTS };
 
 // How `faults` builds, also without a fault. Only `run` proves the app as it ships.
 const LIGHT_BUILD = { CARGO_INCREMENTAL: '1', CARGO_PROFILE_RELEASE_INCREMENTAL: 'true', CARGO_PROFILE_RELEASE_LTO: 'off' };
@@ -689,7 +688,7 @@ async function patchBehindCargo(suite, patch, evidence, buildEnv) {
 
 /** Runs the fault's suite in a copy with the fault. Returns the check that failed, or null. */
 async function failSuite(id, identity, evidence) {
-  const { suite, patch = id, stale = false } = SUITE_FAULTS[id];
+  const { suite, patch = id, stale = false } = FAULTS[id];
   const buildEnv = prepareCopy(identity);
   if (stale) await patchBehindCargo(suite, patch, path.join(evidence, id, 'unpatched'), buildEnv);
   else patchCopy(patch);
@@ -700,13 +699,14 @@ async function failSuite(id, identity, evidence) {
   return results[suite].failedCheck ?? null;
 }
 
-const faults = (ids) => recorded('faults', async (manifest, evidence) => {
+/** Plants these faults. After the time `until`, it starts no other one, and the manifest names those left. */
+const faults = (ids, until) => recorded('faults', async (manifest, evidence) => {
   // Never `fullSet` or `results`: this kind does not prove the real app.
-  manifest.allFaults = ids.length === Object.keys(ALL_FAULTS).length;
+  manifest.allFaults = ids.length === Object.keys(FAULTS).length;
   checkOtherCopies();
   const identity = signingIdentity();
   // What fails without a fault proves nothing, so the unpatched source goes first, built as the faults are.
-  const targets = (kind, all) => Object.keys(all).filter((id) => ids.some((fault) => ALL_FAULTS[fault][kind] === id));
+  const targets = (kind, all) => Object.keys(all).filter((id) => ids.some((fault) => FAULTS[fault][kind] === id));
   const suites = targets('suite', SUITES).filter((id) => id !== 'build');
   const journeys = targets('journey', JOURNEYS);
   const buildLog = path.join(evidence, SUITES.build.log);
@@ -718,8 +718,14 @@ const faults = (ids) => recorded('faults', async (manifest, evidence) => {
   const unpatchedHash = copyHash();
   if (journeys.length && !await runJourneys(journeys, unpatched, manifest, evidence)) return false;
   manifest.faults = [];
-  for (const id of ids) {
-    const { journey, suite, check } = ALL_FAULTS[id];
+  for (const [index, id] of ids.entries()) {
+    if (Date.now() >= until) {
+      manifest.notRun = ids.slice(index);
+      manifest.allFaults = false;
+      console.log(`info the set time has come; ${manifest.notRun.length} faults are left`);
+      break;
+    }
+    const { journey, suite, check } = FAULTS[id];
     const target = suite ?? journey;
     const startedAt = Date.now();
     const failedCheck = await (suite ? failSuite : failJourney)(id, identity, evidence);
@@ -787,15 +793,32 @@ function list() {
   console.log('Groups:');
   for (const [name, ids] of Object.entries(GROUPS)) console.log(`  ${name.padEnd(24)} ${ids.join(', ')}`);
   console.log('Faults:');
-  for (const [id, { journey, suite, check }] of Object.entries(ALL_FAULTS)) {
+  for (const [id, { journey, suite, check }] of Object.entries(FAULTS)) {
     console.log(`  ${id.padEnd(24)} ${suite ?? journey} must fail at ${check}`);
   }
   return PASS;
 }
 
 function main([command, ...names]) {
-  const known = { run: JOURNEYS, faults: ALL_FAULTS }[command];
+  const known = { run: JOURNEYS, faults: FAULTS }[command];
   if (known) {
+    let until;
+    if (command === 'faults' && names[0] === '--until') {
+      until = Date.parse(names[1]);
+      names.splice(0, 2);
+      if (Number.isNaN(until)) {
+        console.error('--until needs a time with its zone, such as 2026-01-31T05:30:00Z');
+        return USAGE;
+      }
+    }
+    if (command === 'faults' && names.length === 1 && names[0] === '-') {
+      names = fs.readFileSync(0, 'utf8').split(/\s+/).filter(Boolean);
+      // No names mean every fault, and the command that wrote the list may have failed.
+      if (!names.length) {
+        console.error('the list of faults is empty; nothing was run');
+        return USAGE;
+      }
+    }
     const unknown = names.filter((name) => ![known, JOURNEYS, GROUPS, command === 'faults' ? SUITES : {}].some((names) => Object.hasOwn(names, name)));
     if (unknown.length) {
       console.error(`unknown name: ${unknown.join(', ')}; see: verify.sh list`);
@@ -805,11 +828,11 @@ function main([command, ...names]) {
     // For `faults`, a suite, journey or group stands for its faults.
     const ids = Object.keys(known).filter((id) => !names.length || names.includes(id)
       || wanted.includes(known[id].suite ?? known[id].journey ?? id));
-    return session(command, () => (command === 'run' ? run(ids) : faults(ids)));
+    return session(command, () => (command === 'run' ? run(ids) : faults(ids, until)));
   }
   const body = { doctor, build: buildOnly, 'self-test': testHarness, list, 'ci-commands': ciCommands }[command];
   if (!body || names.length) {
-    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, suite, journey or group...] | self-test | list | ci-commands');
+    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [--until time] [- | fault, suite, journey or group...] | self-test | list | ci-commands');
     return USAGE;
   }
   return [list, ciCommands].includes(body) ? body() : session(command, body);

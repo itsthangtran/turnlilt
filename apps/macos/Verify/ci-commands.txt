@@ -20,6 +20,7 @@ core:
         run: node scripts/check-core-dependencies.mjs 2>&1 | tee ci-logs/dependency-gate.txt
         run: cargo build --locked -p turnlilt-core --all-targets 2>&1 | tee ci-logs/core-build.txt
         run: |
+          date +%s >ci-logs/core-test-start.txt
           cmd=(cargo test --locked --no-fail-fast -p turnlilt-core)
           set +e
           "${cmd[@]}" 2>&1 | tee ci-logs/core-test.txt
@@ -43,6 +44,17 @@ core:
             echo "| $RUNNER_OS | $RUNNER_ARCH | $(rustc -V) | \`${cmd[*]}\` | $passed | $failed | $skipped | $outcome |"
           } | tee -a "$GITHUB_STEP_SUMMARY" ci-logs/core-summary.md
           [ "$outcome" = pass ]
+        run: |
+          if [ ! -f ci-logs/core-test-start.txt ]; then exit 0; fi
+          seconds=$(($(date +%s) - $(cat ci-logs/core-test-start.txt)))
+          if [ "$seconds" -le 600 ]; then exit 0; fi
+          echo "::warning::The core tests took $seconds seconds, more than 10 minutes. The summary names the slow ones."
+          {
+            echo "### Slow core tests on ${{ matrix.os }}: $seconds seconds"
+            echo '```'
+            grep -E '^ +(Running|Doc-tests) |has been running for over|finished in ' ci-logs/core-test.txt || echo "No test was named."
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
         run: |
           cargo test --locked --no-fail-fast -p turnlilt-speech 2>&1 | tee ci-logs/speech-test.txt
           if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/speech-test.txt; then

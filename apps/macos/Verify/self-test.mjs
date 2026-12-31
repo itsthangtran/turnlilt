@@ -1,18 +1,20 @@
 // Tests the parts of the harness that no journey can: that cleanup stops only our processes, that
 // empty captures are rejected, that test output is counted correctly, and that every journey and
 // suite has a planted fault that still applies.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { deflateSync } from 'node:zlib';
 
-import { FAULTS, JOURNEYS, opensMicrophone } from './journeys.mjs';
+import { FAULTS } from './faults.mjs';
+import { JOURNEYS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNERS, machineFrom } from './machine.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
 import { ciChange, hiddenChange, restoreCopy } from './checkout.mjs';
 import { hasContent, topLineShare } from './screenshot.mjs';
-import { SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
+import { SUITES, cleanEnv, judge } from './suites.mjs';
 
 /** A PNG without checksums, which screenshot.mjs does not read. `color` returns [r, g, b, a]. */
 function png(width, height, color) {
@@ -35,12 +37,20 @@ function png(width, height, color) {
 function testPatches(report) {
   const patches = path.join(import.meta.dirname, 'patches');
   const files = fs.readdirSync(patches).map((file) => path.parse(file).name);
-  const used = new Set([...Object.keys(FAULTS), ...Object.entries(SUITE_FAULTS).map(([id, { patch = id }]) => patch)]);
+  const used = new Set(Object.entries(FAULTS).map(([id, { patch = id }]) => patch));
   report('every patch belongs to a fault', files.toSorted().join() === [...used].toSorted().join());
   for (const id of files) {
     report(`${id}.patch applies`, capture('/usr/bin/git', ['apply', '--check', path.join(patches, `${id}.patch`)],
       { cwd: path.join(import.meta.dirname, '../../..') }) !== null);
   }
+}
+
+/** Without names, every fault runs. A list that got lost must not mean that, and must not pass. */
+function testFaultList(report) {
+  const status = (input, ...args) => spawnSync(process.execPath, [path.join(import.meta.dirname, 'verify.mjs'), 'faults', ...args], { input }).status;
+  report('an empty list of faults is refused', status(' \n', '-') === 64);
+  report('a list with an unknown fault is refused', status(`${Object.keys(FAULTS)[0]}\nother-fault\n`, '-') === 64);
+  report('a deadline that is not a time is refused', status('', '--until', 'morning') === 64);
 }
 
 /** Start Meeting in an ordinary launch would record whoever is near the Mac. */
@@ -317,9 +327,10 @@ export async function selfTest(turnlilt, root) {
     report(`${id} has a planted fault`, Object.values(FAULTS).some(({ journey }) => journey === id));
   }
   for (const id of Object.keys(SUITES)) {
-    report(`${id} has a planted fault`, Object.values(SUITE_FAULTS).some(({ suite }) => suite === id));
+    report(`${id} has a planted fault`, Object.values(FAULTS).some(({ suite }) => suite === id));
   }
   testPatches(report);
+  testFaultList(report);
   testMicrophone(report);
   testMachine(report, turnlilt);
   testCounts(report);

@@ -97,7 +97,7 @@ To cover a new behavior:
 
 1. Add a journey that acts as a user does, then checks what shows and the side effect. Set `unlocked: true` if it reads or
    uses anything in a window.
-2. Add a fault that breaks the behavior: a patch in `apps/macos/Verify/patches/` and a line in `FAULTS` that names the
+2. Add a fault that breaks the behavior: a patch in `apps/macos/Verify/patches/` and a line in `faults.json` that names the
    check it must fail. Every journey needs at least one, and `self-test` rejects a journey without one.
 3. Run `apps/macos/scripts/verify.sh faults <fault>` and see it caught.
 4. Update the feature map.
@@ -109,7 +109,8 @@ copy of every command and environment in the `core` and `macos-app` jobs. A comp
 it. Other jobs, comments and action versions do not count. After such a change:
 
 1. Decide whether a complete run must repeat the new command. If so, change `suites.json`, or `CI_ENV` in `suites.mjs`, and
-   add a fault to `SUITE_FAULTS` for a new suite. A suite that runs tests has the kind `test`, any other `command`.
+   add a fault to `faults.json` for a new suite. A suite that runs tests has the kind `test`, any other `command`. Its
+   `tests` name the crate or the scripts whose change makes its faults run before a merge.
 2. Update the copy: `apps/macos/scripts/verify.sh ci-commands > apps/macos/Verify/ci-commands.txt`.
 3. Run `self-test`.
 
@@ -161,8 +162,16 @@ apps/macos/scripts/verify.sh faults                       # every planted fault
 apps/macos/scripts/verify.sh faults hidden-write-error    # one fault
 apps/macos/scripts/verify.sh faults launch @unlocked      # every fault of a journey or group
 apps/macos/scripts/verify.sh faults build core app        # every fault of the build and tests
+apps/macos/scripts/verify.sh faults - < list.txt          # the faults that a file or pipe names
+apps/macos/scripts/verify.sh faults --until 2026-01-31T05:30:00Z   # start no other fault after this time
 apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
+
+A merge needs only the faults that the change touches. `node scripts/merge-gate.mjs faults` prints them, and leaves out
+those with a result that still counts when you name earlier runs with `--faults <manifest>`. Pipe the list to `faults -`. It
+prints nothing when no fault is left, and `faults -` then ends with 64 and runs nothing. After a deadline, `notRun` in the manifest names the
+faults that are left. See [which faults a change needs](../../../docs/verification.md#which-faults-a-change-needs) and
+[the night run](../../../docs/verification.md#the-night-run).
 
 `faults` works in a disposable copy of the source. It first runs the journeys or tests there without a fault, and they must
 pass. Then it plants each fault in turn, requires the journey or suite to fail at the named check, and restores the copy. A

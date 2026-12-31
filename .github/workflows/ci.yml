@@ -1,7 +1,8 @@
 # Repository rules (AGENTS.md) and S00 evidence (docs/verification.md): dependency gate, core
-# alone on three native OSes with logs and no skipped cases, Rust lint, and the Mac app: build,
+# alone on native OSes with logs and no skipped cases, Rust lint, and the Mac app: build,
 # lint and tests. Job names are required checks on main, and scripts/merge-gate.mjs reads the two macOS
 # jobs of this file by name. Do not rename the jobs or this file.
+# The core runs on Linux and macOS for every change, and on Windows at night if main has changed.
 # The Rust toolchain is pinned by rust-toolchain.toml; actions and runner images are pinned too.
 # Uploaded logs are public. Jobs use no repository secret, sign ad hoc and never print the environment.
 name: CI
@@ -10,6 +11,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The night run on main: only the core on Windows. A failure opens an issue and blocks no merge.
+  schedule:
+    - cron: "17 19 * * *"
+  # By hand, all three systems.
   workflow_dispatch:
 
 permissions:
@@ -35,8 +40,12 @@ jobs:
     name: Repository rules
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       documents: ${{ steps.scope.outputs.documents }}
+      tested: ${{ steps.night.outputs.tested }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,12 +64,25 @@ jobs:
             documents=true
           fi
           echo "documents=$documents" | tee -a "$GITHUB_OUTPUT"
+      # A night run that was cancelled has no result, so the one before it counts.
+      - name: Whether a night run has tested this commit
+        id: night
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=schedule&branch=main&per_page=100" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0].head_sha // "none"')
+          if [ "$last" = "$GITHUB_SHA" ]; then tested=true; else tested=false; fi
+          echo "tested=$tested" | tee -a "$GITHUB_OUTPUT"
       - name: Self-test
         run: node scripts/check-repository-rules.mjs --self-test
       - name: Check
         run: node scripts/check-repository-rules.mjs
       - name: Merge gate self-test
         run: node scripts/merge-gate.mjs --self-test
+      - name: Night run self-test
+        run: node scripts/night.mjs --self-test
       # The rules allow images in the copied design files only because this pins them.
       - name: Design snapshot
         run: node scripts/design-snapshot.mjs --check
@@ -69,7 +91,7 @@ jobs:
   session-model:
     name: Session model
     needs: rules
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -90,11 +112,11 @@ jobs:
   core:
     name: Core (${{ matrix.os }})
     needs: rules
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.rules.outputs.tested == 'false') }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.rules.outputs.documents == 'true' && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04","windows-2025","macos-26"]') }}
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["windows-2025"]' || github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","windows-2025","macos-26"]' || needs.rules.outputs.documents == 'true' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -137,9 +159,12 @@ jobs:
         if: needs.rules.outputs.documents != 'true'
         run: cargo build --locked -p turnlilt-core --all-targets 2>&1 | tee ci-logs/core-build.txt
 
+      # Stops before the limit of the job, so that the next step can name the slow tests.
       - name: Test core
         if: needs.rules.outputs.documents != 'true'
+        timeout-minutes: 20
         run: |
+          date +%s >ci-logs/core-test-start.txt
           cmd=(cargo test --locked --no-fail-fast -p turnlilt-core)
           set +e
           "${cmd[@]}" 2>&1 | tee ci-logs/core-test.txt
@@ -164,6 +189,20 @@ jobs:
             echo "| $RUNNER_OS | $RUNNER_ARCH | $(rustc -V) | \`${cmd[*]}\` | $passed | $failed | $skipped | $outcome |"
           } | tee -a "$GITHUB_STEP_SUMMARY" ci-logs/core-summary.md
           [ "$outcome" = pass ]
+
+      - name: Name slow core tests
+        if: always()
+        run: |
+          if [ ! -f ci-logs/core-test-start.txt ]; then exit 0; fi
+          seconds=$(($(date +%s) - $(cat ci-logs/core-test-start.txt)))
+          if [ "$seconds" -le 600 ]; then exit 0; fi
+          echo "::warning::The core tests took $seconds seconds, more than 10 minutes. The summary names the slow ones."
+          {
+            echo "### Slow core tests on ${{ matrix.os }}: $seconds seconds"
+            echo '```'
+            grep -E '^ +(Running|Doc-tests) |has been running for over|finished in ' ci-logs/core-test.txt || echo "No test was named."
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       # On macOS this also compiles the model runtime. No test needs a model.
       - name: Test speech
@@ -213,7 +252,7 @@ jobs:
   lint:
     name: Rust lint
     needs: rules
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -250,7 +289,7 @@ jobs:
   macos-app:
     name: Mac build and tests
     needs: rules
-    if: ${{ !cancelled() && needs.rules.outputs.documents != 'true' }}
+    if: ${{ !cancelled() && needs.rules.outputs.documents != 'true' && github.event_name != 'schedule' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -337,3 +376,23 @@ jobs:
           name: macos-app
           path: ci-logs/
           if-no-files-found: error
+
+  night-report:
+    name: Report a failed night run
+    needs: [rules, core]
+    if: ${{ always() && github.event_name == 'schedule' && (needs.rules.result != 'success' || !contains(fromJSON('["success","skipped"]'), needs.core.result)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/night.mjs report "Night run: the core failed on Windows" \
+            "Commit $GITHUB_SHA. See https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
