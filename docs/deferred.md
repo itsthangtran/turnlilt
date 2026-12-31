@@ -1,6 +1,6 @@
 # Deferred
 
-None of this is built or approved, and it has no order. Each item needs the owner's approval and its own step in the [plan](../plans/261215-1455-turnlilt/plan.md). The drafts keep the full rules for a return. Do not read them for current work.
+None of this is built or approved, and it has no order. Each item needs the owner's approval, an issue and its own step in the [plan](../plans/261215-1455-turnlilt/plan.md). The drafts keep the full rules for a return. Do not read them for current work.
 
 | Item | What it would do | Why not now | Rules that already hold, and the draft |
 | --- | --- | --- | --- |
