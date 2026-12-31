@@ -13,22 +13,6 @@
 
 ## What the hosted checks enforce
 
-Each script also runs locally with `node`, and its errors name the supported alternative. The rules script never prints a private value that it finds.
-
-| Rule | Enforced by |
-| --- | --- |
-| No `unsafe` in `turnlilt-core`. In `apps/` only in `apps/turnlilt/src/platform`, `apps/macos/capture` and the test of the panel. | `scripts/check-repository-rules.mjs`: `core-forbids-unsafe`, `app-unsafe-in-platform` |
-| M1 sends nothing: no network API, crate or address in `apps/`, except Turnlilt Verify, and no `std::net` or `tokio::net` in `core/` | Same script: `no-network-api`, `no-core-network` |
-| No `SFSpeech*` recognition in `apps/`. Apple may process that audio on a server. | Same script: `no-server-speech` |
-| No database or preference store in `apps/`. The core owns durable state. | Same script: `no-second-store` |
-| The app opens nothing outside itself except four pages of System Settings | Same script: `no-open-url` |
-| No tracked evidence, recording, database, screenshot or log. No home path, private email address or signing identity. | Same script: `no-tracked-artifact`, `no-home-path`, `no-private-email`, `no-signing-identity` |
-| Relative Markdown links resolve, and workflows parse | Same script: `markdown-link`, `workflow-scalar` |
-| The core depends only on reviewed crates: no bindings, GUI or network. No network crate in the speech, caption and capture crates. | `scripts/check-core-dependencies.mjs` |
-| The app depends only on reviewed crates and licenses, and on one pinned commit of Rune with its network, web and media features off. The finished program imports no network function beyond the 12 of Rune’s monitor and accepts macOS 26.0. Its caption helper copies no weight of the model into memory. | `scripts/check-app-dependencies.mjs` |
-| Copied design files match the artifacts | `scripts/design-snapshot.mjs --check` |
-| Rust formatting and lints | `cargo fmt`, `cargo clippy` |
+The scripts in `scripts/` also run locally with `node`, and an error names the supported way. They hold these lines: nothing goes to a network, no speech goes to Apple's servers, only the core stores data, `unsafe` stays in the two places above, crates and licenses are reviewed, and nothing private is tracked. Do not weaken one to get a pass. After you add a rule, plant a violation in the script's self-test.
 
 No check sees a subprocess or plain file that gets around the network and store rules, a load from a URL built elsewhere such as `Data(contentsOf: url)`, or a fork of Rune. The author and the reviewer must.
-
-After you add a rule, plant a violation in the script’s self-test. The self-test fails for a rule without one.

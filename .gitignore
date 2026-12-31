@@ -10,6 +10,9 @@
 !/docs/**
 !/plans/
 !/plans/**
+# Handoffs and local reports. A report that an open step needs is added with --force.
+/plans/handoffs/
+/plans/reports/*
 
 .DS_Store
 .env
