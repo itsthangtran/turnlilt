@@ -258,10 +258,11 @@ fn deleting_child() {
 
 #[test]
 fn a_crash_at_every_step_of_deleting_leaves_a_whole_note_or_none() {
+    let whole = TempDir::new().unwrap();
+    two_meetings(whole.path());
     let mut there = Vec::new();
     for step in 0.. {
-        let profile = TempDir::new().unwrap();
-        two_meetings(profile.path());
+        let profile = copy_of(&whole);
         let name = "store::sessions_tests::library::deleting_child";
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name])
@@ -286,9 +287,10 @@ fn a_crash_at_every_step_of_deleting_leaves_a_whole_note_or_none() {
 
 #[test]
 fn a_failure_at_every_step_of_deleting_can_be_repeated() {
+    let whole = TempDir::new().unwrap();
+    let note = two_meetings(whole.path());
     for step in 0.. {
-        let profile = TempDir::new().unwrap();
-        let note = two_meetings(profile.path());
+        let profile = copy_of(&whole);
         let mut store = Store::open(profile.path()).unwrap();
         PLAN.set(Some((step, Mode::Fail)));
         let deleted = store.delete_note(&note);
@@ -376,8 +378,13 @@ fn marks_left(dir: &Path, mark: &str) -> Vec<String> {
     left
 }
 
+/// In each of the four long meetings. Enough that its tables need many pages.
+const SENTENCES: i64 = 100;
+
 /// Writes long meetings into an open store file, each word group with the mark of its meeting.
 fn fill(conn: &Connection, has_vietnamese: bool) {
+    // One commit, because each one waits for the disk.
+    conn.execute_batch("BEGIN").unwrap();
     let space: String = conn
         .query_row("SELECT id FROM spaces", [], |row| row.get(0))
         .unwrap();
@@ -400,7 +407,7 @@ fn fill(conn: &Connection, has_vietnamese: bool) {
                  (?1, 'system', NULL, 48000, 90000, 90000, 'stopped', 90000)",
             &[&id],
         );
-        for segment in 1..=300_i64 {
+        for segment in 1..=SENTENCES {
             // Lengths from a word to more than a page.
             let text = format!("-mark{meeting}- word ").repeat((segment * 37 % 40 + 1) as usize);
             let text = if segment % 50 == 0 {
@@ -414,14 +421,36 @@ fn fill(conn: &Connection, has_vietnamese: bool) {
             );
         }
         // Older sentences can get theirs later.
-        for number in (1..=300_i64).filter(|_| has_vietnamese) {
+        for number in (1..=SENTENCES).filter(|_| has_vietnamese) {
             let text = format!("-mark{meeting}- từ ").repeat((number % 20 + 1) as usize);
             add(
                 "INSERT INTO translations VALUES (?1, ?2, 0, ?2, 5, ?3)",
-                &[&id, &(number * 11 % 301), &text],
+                &[&id, &(number * 11 % (SENTENCES + 1)), &text],
             );
         }
     }
+    conn.execute_batch("COMMIT").unwrap();
+}
+
+/// A copy of a closed store. Making it anew would wait for the disk many times.
+fn copy_of(profile: &TempDir) -> TempDir {
+    let copy = TempDir::new().unwrap();
+    for folder in ["", MEDIA_DIR] {
+        let from = profile.path().join(folder);
+        // A store that never kept audio has no folder for it.
+        if !from.exists() {
+            continue;
+        }
+        fs::create_dir_all(copy.path().join(folder)).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                let to = copy.path().join(folder).join(entry.file_name());
+                fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    copy
 }
 
 /// A store with the four long meetings of [`fill`], as version 5 left it.
@@ -450,17 +479,22 @@ fn assert_leaves_nothing(profile: &Path, meeting: u128, what: &str) {
     for other in (1..=4).filter(|other| *other != meeting) {
         let words = format!("-mark{other}- word ");
         let query = format!("SELECT count(*) || '' FROM segments WHERE text LIKE '{words}%'");
-        assert_eq!(text(profile, &query), "300", "{what}, meeting {other}");
+        assert_eq!(
+            text(profile, &query),
+            SENTENCES.to_string(),
+            "{what}, meeting {other}"
+        );
     }
 }
 
 #[test]
 fn long_meetings_leave_no_word_in_unused_parts_of_the_store() {
+    let old = long_meetings_of_version_5();
+    let new = TempDir::new().unwrap();
+    fill(&Store::open(new.path()).unwrap().conn, true);
     for meeting in 1..=4 {
-        assert_leaves_nothing(long_meetings_of_version_5().path(), meeting, "updated");
-        let profile = TempDir::new().unwrap();
-        fill(&Store::open(profile.path()).unwrap().conn, true);
-        assert_leaves_nothing(profile.path(), meeting, "new");
+        assert_leaves_nothing(copy_of(&old).path(), meeting, "updated");
+        assert_leaves_nothing(copy_of(&new).path(), meeting, "new");
     }
 }
 
@@ -482,9 +516,10 @@ fn is_due(profile: &Path) -> bool {
 
 #[test]
 fn a_crash_between_the_update_and_the_rewrite_only_delays_it() {
+    let old = long_meetings_of_version_5();
     let mut delayed = 0;
     for step in 0.. {
-        let profile = long_meetings_of_version_5();
+        let profile = copy_of(&old);
         let name = "store::sessions_tests::library::updating_child";
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name])
@@ -509,12 +544,12 @@ fn a_crash_between_the_update_and_the_rewrite_only_delays_it() {
 
 #[test]
 fn a_rewrite_that_fails_keeps_nobody_from_the_notes() {
-    let profile = long_meetings_of_version_5();
+    let old = long_meetings_of_version_5();
     let order = "SELECT group_concat(title) FROM (SELECT title FROM notes ORDER BY rowid)";
-    let before = text(profile.path(), order);
+    let before = text(old.path(), order);
     let mut delayed = 0;
     for step in 0.. {
-        let profile = long_meetings_of_version_5();
+        let profile = copy_of(&old);
         PLAN.set(Some((step, Mode::Fail)));
         let opened = Store::open(profile.path());
         let has_failed = PLAN.take().is_none();
@@ -533,7 +568,7 @@ fn a_rewrite_that_fails_keeps_nobody_from_the_notes() {
     assert!(delayed >= 2, "{delayed}");
 
     // A disk that stays full also while the note is deleted. The next hour brings it to an end.
-    let mut store = Store::open(profile.path()).unwrap();
+    let mut store = Store::open(old.path()).unwrap();
     store
         .conn
         .execute_batch("INSERT INTO rewrite_due VALUES (1)")
