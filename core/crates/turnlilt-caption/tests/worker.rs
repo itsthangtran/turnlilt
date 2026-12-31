@@ -1,5 +1,3 @@
-//! The [`CaptionWorker`] with a made-up engine: which lines get translated, and what is said.
-
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -19,19 +17,15 @@ const SOON: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Seen {
+    first_loads_that_crash: usize,
     loads: usize,
     releases: usize,
     messages: Vec<String>,
-    /// What was left of the limit of the last load and of the last call.
-    load_limit: Duration,
-    call_limit: Duration,
+    left_of_load_limit: Duration,
+    left_of_call_limit: Duration,
 }
 
-/// Answers a line with "VI " and the line. The line says how it misbehaves: `wait` until the test
-/// opens the gate, `crash` once, `refuse`, `break` every time, `hang` until its limit. A line that
-/// starts with `stream` is written word by word first: `stream-wait` waits after the first words,
-/// `stream-crash` crashes once after all, `stream-refuse` refuses after all.
-struct Fake {
+struct EngineThatObeysTheFirstWord {
     seen: Arc<Mutex<Seen>>,
     model: bool,
     gate: Receiver<()>,
@@ -39,14 +33,17 @@ struct Fake {
     crashed: bool,
 }
 
-impl Engine for Fake {
+impl Engine for EngineThatObeysTheFirstWord {
     fn load(&mut self, limit: &Limit) -> Result<(), Unavailable> {
         if !self.model {
             return Err(Unavailable::NoModel);
         }
         let mut seen = self.seen.lock().unwrap();
         seen.loads += 1;
-        seen.load_limit = limit.left();
+        seen.left_of_load_limit = limit.left();
+        if seen.loads <= seen.first_loads_that_crash {
+            return Err(Unavailable::NotWorking);
+        }
         Ok(())
     }
 
@@ -61,7 +58,7 @@ impl Engine for Fake {
         let line = user.rsplit_once("\nLINE: ").unwrap().1.to_owned();
         let mut seen = self.seen.lock().unwrap();
         seen.messages.push(user.to_owned());
-        seen.call_limit = limit.left();
+        seen.left_of_call_limit = limit.left();
         drop(seen);
         let first = line.split(' ').next().unwrap();
         if first.starts_with("stream") {
@@ -84,12 +81,13 @@ impl Engine for Fake {
                 let _ = self.entered.send(());
                 self.gate.recv_timeout(SOON).unwrap();
             }
-            "crash" if !self.crashed => {
+            "crash-once" if !self.crashed => {
                 self.crashed = true;
                 return Err(Failure::Lost);
             }
             "refuse" => return Err(Failure::Refused),
-            "break" => return Err(Failure::Lost),
+            "say-nothing" => return Ok("VI: ".into()),
+            "crash-always" => return Err(Failure::Lost),
             "hang" => {
                 let _ = self.entered.send(());
                 while !limit.left().is_zero() {
@@ -121,7 +119,7 @@ impl Captions {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let (open, gate) = mpsc::channel();
         let (entered, has_entered) = mpsc::channel();
-        let worker = CaptionWorker::new(Fake {
+        let worker = CaptionWorker::new(EngineThatObeysTheFirstWord {
             seen: Arc::clone(&seen),
             model,
             gate,
@@ -212,8 +210,8 @@ fn only_the_newest_of_the_waiting_lines_is_translated() {
     }
     assert_eq!(captions.next(), Captions::translated(100, "queued"));
     captions.nothing_more();
-    // The first load, the line during which the others came and the newest.
-    assert_eq!(captions.seen.lock().unwrap().messages.len(), 3);
+    let asked = captions.seen.lock().unwrap().messages.len();
+    assert_eq!(asked, 3, "for the load, the first line and the newest");
 }
 
 #[test]
@@ -243,8 +241,8 @@ fn release_gives_the_memory_back_and_prepare_loads_again() {
         captions.say(meeting, "hello");
         assert_eq!(captions.next(), Captions::translated(meeting, "hello"));
         captions.worker.release();
-        // Without `prepare` a line is dropped.
-        captions.say(9, "late");
+        captions.nothing_more();
+        captions.say(9, "dropped without prepare");
         captions.nothing_more();
     }
     let seen = captions.seen.lock().unwrap();
@@ -279,18 +277,37 @@ fn without_a_model_captions_are_unavailable_and_lines_fail() {
 fn a_crash_costs_nothing_and_a_line_that_breaks_the_engine_costs_itself() {
     let captions = Captions::new(true);
     assert_eq!(captions.prepare(), Ready);
-    captions.say(1, "crash once");
-    assert_eq!(captions.next(), Captions::translated(1, "crash once"));
-    // A lost engine is loaded again.
-    assert_eq!(captions.seen.lock().unwrap().loads, 2);
+    captions.say(1, "crash-once");
+    assert_eq!(captions.next(), Captions::translated(1, "crash-once"));
+    let loads = captions.seen.lock().unwrap().loads;
+    assert_eq!(loads, 2, "a lost engine is loaded again");
 
     let asked = captions.seen.lock().unwrap().messages.len();
     captions.say(2, "refuse");
     assert_eq!(captions.next(), Failed { line: line(2) });
-    // A refusal would be the same the second time.
-    assert_eq!(captions.seen.lock().unwrap().messages.len(), asked + 1);
+    let asked_after = captions.seen.lock().unwrap().messages.len();
+    assert_eq!(asked_after, asked + 1, "a refusal gets no second try");
     captions.say(3, "fine");
     assert_eq!(captions.next(), Captions::translated(3, "fine"));
+}
+
+#[test]
+fn a_crash_while_loading_gets_a_second_try() {
+    let captions = Captions::new(true);
+    captions.seen.lock().unwrap().first_loads_that_crash = 1;
+    assert_eq!(captions.prepare(), Ready);
+    assert_eq!(captions.seen.lock().unwrap().loads, 2);
+}
+
+#[test]
+fn an_answer_without_a_caption_fails_and_is_not_asked_for_again() {
+    let captions = Captions::new(true);
+    assert_eq!(captions.prepare(), Ready);
+    let asked = captions.seen.lock().unwrap().messages.len();
+    captions.say(1, "say-nothing");
+    assert_eq!(captions.next(), Failed { line: line(1) });
+    let asked_after = captions.seen.lock().unwrap().messages.len();
+    assert_eq!(asked_after, asked + 1);
 }
 
 #[test]
@@ -312,9 +329,9 @@ fn two_failed_lines_say_that_translation_does_not_work_and_a_working_one_says_re
 fn an_engine_that_keeps_crashing_waits_before_it_starts_again() {
     let captions = Captions::new(true);
     assert_eq!(captions.prepare(), Ready);
-    captions.say(1, "break");
+    captions.say(1, "crash-always");
     assert_eq!(captions.next(), Failed { line: line(1) });
-    captions.say(2, "break");
+    captions.say(2, "crash-always");
     let broken = TranslationEvent::Unavailable(Unavailable::NotWorking);
     assert_eq!(captions.next(), broken);
     assert_eq!(captions.next(), Failed { line: line(2) });
@@ -322,8 +339,8 @@ fn an_engine_that_keeps_crashing_waits_before_it_starts_again() {
     captions.say(3, "fine");
     assert_eq!(captions.next(), Failed { line: line(3) });
     assert_eq!(captions.seen.lock().unwrap().loads, loads);
-    // A new meeting does not wait.
-    assert_eq!(captions.prepare(), Ready);
+    let new_meeting = captions.prepare();
+    assert_eq!(new_meeting, Ready);
 }
 
 #[test]
@@ -345,14 +362,14 @@ fn a_load_may_take_minutes_and_a_line_only_seconds() {
     captions.next();
     let seen = captions.seen.lock().unwrap();
     assert!(
-        seen.load_limit > Duration::from_secs(60),
+        seen.left_of_load_limit > Duration::from_secs(60),
         "{:?}",
-        seen.load_limit
+        seen.left_of_load_limit
     );
     assert!(
-        seen.call_limit <= Duration::from_secs(10),
+        seen.left_of_call_limit <= Duration::from_secs(10),
         "{:?}",
-        seen.call_limit
+        seen.left_of_call_limit
     );
 }
 
@@ -363,9 +380,8 @@ fn dropping_the_worker_ends_a_call_that_hangs_and_the_engine() {
     captions.say(1, "hang");
     captions.entered.recv_timeout(SOON).unwrap();
     drop(captions.worker);
-    // The engine holds the other end, so this ends when the engine is dropped.
-    let ended = captions.entered.recv_timeout(SOON);
-    assert_eq!(ended, Err(RecvTimeoutError::Disconnected));
+    let engine_dropped = Err(RecvTimeoutError::Disconnected);
+    assert_eq!(captions.entered.recv_timeout(SOON), engine_dropped);
 }
 
 fn partial(segment: u64, text: &str) -> TranslationEvent {
@@ -412,7 +428,6 @@ fn an_answer_that_fails_after_words_ends_as_failed() {
 fn no_word_of_a_line_comes_after_stop() {
     let captions = Captions::new(true);
     assert_eq!(captions.prepare(), Ready);
-    // Words are left to write when the meeting stops.
     captions.say(1, "stream-wait two three four");
     captions.entered.recv_timeout(SOON).unwrap();
     assert_eq!(captions.next(), partial(1, "VI"));

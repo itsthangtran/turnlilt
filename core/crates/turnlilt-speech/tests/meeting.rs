@@ -1,5 +1,3 @@
-//! Whole meetings with the real [`SpeechWorker`](turnlilt_speech::SpeechWorker) and a made-up engine.
-
 mod mac;
 
 use std::fs;
@@ -15,10 +13,9 @@ const MIC: Source = Source::Microphone;
 const SYSTEM: Source = Source::SystemAudio;
 const RATE: u32 = 48_000;
 
-/// Loud audio is speech, and the text of a segment is its length in tenths of a second.
-struct Loud;
+struct LoudIsSpeech;
 
-impl Engine for Loud {
+impl Engine for LoudIsSpeech {
     fn load(&mut self, _: &Limit) -> bool {
         true
     }
@@ -63,7 +60,7 @@ fn silence(tenths: usize) -> Vec<f32> {
 
 #[test]
 fn a_meeting_shows_its_words_while_it_records_and_stores_the_last_ones_at_stop() {
-    let meeting = Meeting::open(&profile("meeting"), RATE, Loud);
+    let meeting = Meeting::open(&profile("meeting"), RATE, LoudIsSpeech);
     for _ in 0..2 {
         meeting.start();
         let mut at = 0;
@@ -76,8 +73,8 @@ fn a_meeting_shows_its_words_while_it_records_and_stores_the_last_ones_at_stop()
         assert_eq!(state.meeting.phase, Phase::Recording);
         let shown = state.transcript.clone().unwrap();
 
-        // Stop in the middle of a sentence of the others.
-        meeting.play(&mut at, &silence(8), &tone(8));
+        let unfinished_sentence_of_the_others = tone(8);
+        meeting.play(&mut at, &silence(8), &unfinished_sentence_of_the_others);
         let (kind, took, stored, transcript) = meeting.stop();
         assert_eq!(kind, OutcomeKind::Saved);
         assert_eq!(stored, SessionState::Saved);
@@ -89,7 +86,6 @@ fn a_meeting_shows_its_words_while_it_records_and_stores_the_last_ones_at_stop()
         assert_eq!((mine.source, theirs.source), (MIC, SYSTEM));
         assert!(mine.is_final && theirs.is_final);
         assert_eq!(mine, &shown.segments[0]);
-        // Each segment lies where it was spoken, and the last one reaches the end.
         assert!(seconds(mine.start_ns) < 0.5, "{mine:?}");
         assert!(seconds(theirs.start_ns) > 1.5, "{theirs:?}");
         let end = at as u64;

@@ -3,14 +3,16 @@
 // transitive normal and build edges plus the core's own dev edges, for the host and each
 // supported target under every feature set. Fails closed: any package outside the reviewed
 // list, any forbidden package and any output it cannot parse fails, reporting the path.
-// The speech and caption crates and the capture ship with the app, so network crates are rejected there too. The app
-// has its own gate: scripts/check-app-dependencies.mjs.
+// The speech and caption crates and the capture ship with the app, so network crates are rejected there too. The crate
+// that starts and ends the helper processes takes nothing but the standard library. The app has its own gate:
+// scripts/check-app-dependencies.mjs.
 //
 //   node scripts/check-core-dependencies.mjs
 import { execFileSync } from 'node:child_process';
 
 const CORE = 'turnlilt-core';
 const CAPTURE = 'turnlilt-capture-macos';
+const HELPER = 'turnlilt-helper';
 const SPEECH = 'turnlilt-speech';
 const CAPTION = 'turnlilt-caption';
 // The three CI runner targets. `null` is the host default, i.e. no --target.
@@ -58,6 +60,7 @@ const INSTEAD = {
   'network-crate': 'M1 sends nothing. Remove the crate, or the feature that pulls it in, and keep the work local.',
   'forbidden-crate': 'Keep bindings, GUI and platform code in the app or its adapters (docs/architecture/platform-boundary.md).',
   'unreviewed-crate': 'Use the standard library or a reviewed crate, or add the name to REVIEWED in scripts/check-core-dependencies.mjs for review.',
+  'only-std': 'Keep this crate on the standard library (docs/architecture/platform-boundary.md).',
   'unresolved-graph': 'Make cargo tree --locked succeed for this package, and commit Cargo.lock.',
 };
 const manifestOf = (pkg) => (pkg === CAPTURE ? 'apps/macos/capture/Cargo.toml' : `core/crates/${pkg}/Cargo.toml`);
@@ -94,7 +97,8 @@ function inspect(pkg, out) {
     }
     packages.add(name);
     const matches = (list) => list.some((re) => re.test(name));
-    const rule = matches(NETWORK) ? 'network-crate' : matches(FORBIDDEN) ? 'forbidden-crate' : REVIEWED.has(name) ? null : 'unreviewed-crate';
+    const rule = matches(NETWORK) ? 'network-crate' : matches(FORBIDDEN) ? 'forbidden-crate'
+      : pkg === HELPER ? 'only-std' : REVIEWED.has(name) ? null : 'unreviewed-crate';
     if (rule && !violations.has(name)) {
       // The nearest workspace crate above it is the one whose manifest brings it in.
       const owner = stack.slice(0, -1).findLast((parent) => parent.startsWith('turnlilt-'));
@@ -106,13 +110,13 @@ function inspect(pkg, out) {
 }
 
 let failed = false;
-for (const pkg of [CORE, SPEECH, CAPTION, CAPTURE]) {
+for (const pkg of [CORE, HELPER, SPEECH, CAPTION, CAPTURE]) {
   for (const target of TARGETS) {
     for (const [features, featureArgs] of Object.entries(FEATURE_SETS)) {
       const label = `${pkg} target=${target ?? 'host'} features=${features}`;
       try {
         const { packages, violations } = check(pkg, target, featureArgs);
-        const rejected = pkg === CORE ? violations : violations.filter((v) => v.rule === 'network-crate');
+        const rejected = pkg === CORE || pkg === HELPER ? violations : violations.filter((v) => v.rule === 'network-crate');
         if (rejected.length) {
           failed = true;
           console.log(`FAIL ${label}`);
@@ -154,6 +158,19 @@ if (missed.length) {
   console.log(`FAIL negative control: network crates were not rejected: ${missed.join(', ')}`);
 } else {
   console.log(`ok   negative control: ${NETWORK_SAMPLES.length} network crates are rejected`);
+}
+
+// Negative control: the helper crate must take nothing, not even a crate that the core may use.
+const HELPER_SAMPLES = { reqwest: 'network-crate', rune: 'forbidden-crate', objc2: 'forbidden-crate', [CORE]: 'only-std', libc: 'only-std' };
+const accepted = Object.entries(HELPER_SAMPLES).filter(([name, rule]) => {
+  const { violations } = inspect(HELPER, `0${HELPER} v0.1.0\n1${name} v0.1.0\n`);
+  return violations.length !== 1 || !describe(violations[0]).startsWith(`${manifestOf(HELPER)}: ${rule}: ${HELPER} -> ${name}. Instead: `);
+});
+if (accepted.length) {
+  failed = true;
+  console.log(`FAIL negative control: ${HELPER} may take ${accepted.map(([name]) => name).join(', ')}`);
+} else {
+  console.log(`ok   negative control: ${HELPER} takes nothing but the standard library`);
 }
 
 if (failed) {

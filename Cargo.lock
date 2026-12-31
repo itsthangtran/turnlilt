@@ -1394,6 +1394,7 @@ name = "turnlilt-caption"
 version = "0.1.0"
 dependencies = [
  "turnlilt-core",
+ "turnlilt-helper",
 ]
 
 [[package]]
@@ -1423,11 +1424,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "turnlilt-helper"
+version = "0.1.0"
+
+[[package]]
 name = "turnlilt-speech"
 version = "0.1.0"
 dependencies = [
  "transcribe-cpp",
  "turnlilt-core",
+ "turnlilt-helper",
 ]
 
 [[package]]

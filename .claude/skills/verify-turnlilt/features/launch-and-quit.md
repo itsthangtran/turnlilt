@@ -9,6 +9,8 @@ Quit ends the process.
 - `launch` proves the menu bar item, the exact menu, the stored defaults, and that there is no meeting, panel, window or
   Dock icon. It never clicks Start. With `--profile` alone the app cannot record.
 - `quit` proves that Quit ends the process normally, leaves nothing running and lets the same profile open again.
+- `quit-during-load` proves that no helper is left when the app quits or crashes while both models load. It needs a
+  build with the caption model.
 
 ## How to get to it (user POV)
 

@@ -1,0 +1,11 @@
+diff --git a/core/crates/turnlilt-helper/src/lib.rs b/core/crates/turnlilt-helper/src/lib.rs
+--- a/core/crates/turnlilt-helper/src/lib.rs
++++ b/core/crates/turnlilt-helper/src/lib.rs
+@@ -117,7 +117,6 @@ struct Process(Child);
+ 
+ impl Drop for Process {
+     fn drop(&mut self) {
+-        let _ = self.0.kill();
+         let _ = self.0.wait();
+     }
+ }

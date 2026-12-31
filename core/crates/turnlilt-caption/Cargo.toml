@@ -11,3 +11,4 @@ unsafe_code = "forbid"
 
 [dependencies]
 turnlilt-core.workspace = true
+turnlilt-helper.workspace = true

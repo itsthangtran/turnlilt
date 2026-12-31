@@ -3,18 +3,21 @@
 //!
 //! The model runs in a helper process, `turnlilt-speech-engine`. Native code that crashes or hangs
 //! then costs one segment, never the recording, and can be stopped at any moment.
+//!
+//! The example `meeting` plays two recordings, 16-bit mono with the same rate, through the core. It
+//! needs the helper from `cargo build --release -p turnlilt-speech --bins`. The example
+//! `recognition_times` prints the seconds of audio, the seconds it took and the letters it found.
+//! Both use no audio device.
 
 mod process;
 mod worker;
 
 pub use process::{EngineProcess, SPEECH_MODEL, VOICE_MODEL};
+pub use turnlilt_helper::{Deadline, Limit};
 pub use worker::SpeechWorker;
 
 #[doc(hidden)]
 pub use process::protocol;
-
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use turnlilt_core::UserText;
 
@@ -22,41 +25,6 @@ use turnlilt_core::UserText;
 pub const RATE: u32 = 16_000;
 /// The voice detector judges this many samples at a time.
 pub const DETECTOR_FRAME: usize = 512;
-
-/// When the time of a session is over. Open until Stop. All clones are the same deadline.
-#[derive(Clone, Default)]
-pub struct Deadline(Arc<Mutex<Option<Instant>>>);
-
-impl Deadline {
-    pub fn get(&self) -> Option<Instant> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Sets the deadline, or moves it to an earlier time. Never to a later one.
-    pub fn set(&self, at: Instant) {
-        let mut deadline = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        *deadline = Some(deadline.map_or(at, |known| known.min(at)));
-    }
-}
-
-/// When a call has to be over. Stop can bring this forward while the call runs.
-#[derive(Clone)]
-pub struct Limit {
-    latest: Instant,
-    deadline: Deadline,
-}
-
-impl Limit {
-    pub fn new(latest: Instant, deadline: Deadline) -> Self {
-        Self { latest, deadline }
-    }
-
-    pub fn left(&self) -> Duration {
-        let end = self.deadline.get().unwrap_or(self.latest);
-        end.min(self.latest)
-            .saturating_duration_since(Instant::now())
-    }
-}
 
 /// Finds speech and turns it into text. Every call returns soon after nothing of its limit is left.
 pub trait Engine: Send {

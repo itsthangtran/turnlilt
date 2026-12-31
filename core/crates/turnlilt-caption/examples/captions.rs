@@ -1,11 +1,3 @@
-//! Translates lines through the worker and the real helper, one after the other.
-//!
-//!     cargo run --release -p turnlilt-caption --example captions -- <helper> <model folder> <lines.tsv>
-//!
-//! Each line of the input is an ID, the line to translate and up to three earlier lines of the
-//! others, separated by tabs. Each line of the output is the ID, the translation, the seconds from
-//! the request to the answer and the seconds to its first words. Then it releases the model and waits for a line on standard input.
-
 use std::error::Error;
 use std::io::{self, BufRead};
 use std::sync::mpsc;
