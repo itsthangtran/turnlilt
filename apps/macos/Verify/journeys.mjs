@@ -207,7 +207,7 @@ export const JOURNEYS = {
       const app = t.launch(profile);
       const seen = await t.step(app, 'inspect');
       t.check('status-item', seen.statusTitle === 'Turnlilt', 'the menu bar shows Turnlilt');
-      t.check('menu-items', same(steady(seen.menu), IDLE_MENU), 'the menu has Start, its Folder, Settings and Quit, and nothing else');
+      t.check('menu-items', same(steady(seen.menu), IDLE_MENU), 'the menu has Start, its Folder, Open Turnlilt, Settings and Quit, and nothing else');
       checkUsable(t, 'usable', seen);
       t.check('no-dock-icon', seen.dockIcon === false, 'Turnlilt has no Dock icon');
       checkWindows(t, seen, []);

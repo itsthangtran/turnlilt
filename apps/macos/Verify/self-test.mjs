@@ -5,6 +5,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { deflateSync } from 'node:zlib';
 
+import { needsUnlocked, parseActions } from './actions.mjs';
 import { FAULTS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNERS, machineFrom } from './machine.mjs';
 import { pointerInTheWay } from './pointer.mjs';
@@ -96,6 +97,30 @@ function testRestoredCopy(report) {
   report('only a file that a fault changed gets a new time', written.join() === 'src/changed.rs,src/removed.rs');
   report('a restored script can still run', (fs.statSync(path.join(copy, 'build.sh')).mode & 0o111) !== 0);
   report('restoring a copy leaves the speech model alone', fs.existsSync(path.join(outside, 'model')));
+  // `try` keeps its copy, so a change and then its revert must each look new, however old the source says it is.
+  for (const [name, text] of [['changed', 'changed'], ['reverted', 'src/same.rs']]) {
+    fs.utimesSync(path.join(copy, 'src/same.rs'), old, old);
+    write(root, 'src/same.rs', text);
+    fs.utimesSync(path.join(root, 'src/same.rs'), old, old);
+    restoreCopy(root, files, copy);
+    report(`a ${name} source file with an old time reaches the copy with a new one`,
+      fs.readFileSync(path.join(copy, 'src/same.rs'), 'utf8') === text && fs.statSync(path.join(copy, 'src/same.rs')).mtimeMs > 1000);
+  }
+}
+
+function testActions(report) {
+  const steps = parseActions('["inspect", {"do": "menu", "title": "Hide Captions"}, {"do": "capture", "title": "panel"}, "quit"]');
+  report('a file of actions becomes the steps of the driver', steps.map(({ name }) => name).join() === 'inspect,act,quit' && steps[1].actions.length === 2);
+  report('only an action that reads a window needs an unlocked screen', needsUnlocked(steps).join() === 'capture');
+  const refused = (text, say) => { try { parseActions(text); return false; } catch (error) { return error.message.includes(say); } };
+  for (const [name, text, say] of [
+    ['that is not JSON', '[', 'not JSON'],
+    ['with an unknown action', '[{"do": "click"}]', 'one of: menu, button'],
+    ['with an unknown step', '["open"]', '"inspect", "quit"'],
+    ['without a field', '[{"do": "menu"}]', 'title'],
+    ['with a path as a picture name', '[{"do": "capture", "title": "../panel"}]', 'names a picture'],
+    ['with a step after quit', '["quit", "inspect"]', 'nothing can follow'],
+  ]) report(`a file ${name} is refused`, refused(text, say));
 }
 
 function testPointer(report) {
@@ -214,6 +239,7 @@ export async function selfTest(turnlilt) {
   testMachine(report, turnlilt);
   testEnvironment(report);
   testRestoredCopy(report);
+  testActions(report);
   testPointer(report);
   testCaptures(report);
   await testInterrupt(report);
