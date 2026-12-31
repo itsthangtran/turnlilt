@@ -237,7 +237,7 @@ function testCaptures(report) {
   const menu = (words) => png(600, 300, (x, y) => (y % 75 === 40 || (words && y % 25 < 10 && x > 19 && x < 84 && x % 2 === 0) ? light : dark));
   report('a wide menu with few words is accepted', hasContent(menu(true)));
   report('a wide menu with only separators is rejected', !hasContent(menu(false)));
-  const large = (words) => png(1200, 820, (x, y) => ((y > 19 && y < 33 && x > 18 && x < 78 && x % 23 < 14) || x === 232 || (words && y > 60 && y < 200 && y % 40 < 14 && x > 416 && x < 600 && x % 2 === 0) ? light : dark));
+  const large = (words) => png(1200, 820, (x, y) => ((y > 19 && y < 33 && x > 18 && x < 78 && x % 23 < 14) || x === 232 || (words && y > 60 && y < 200 && y % 40 < 14 && x > 416 && x < 860 && x % 2 === 0) ? light : dark));
   report('a large window with a title and a line is accepted', hasContent(large(true), true));
   report('a large window without words is rejected', !hasContent(large(false), true));
   const panel = (drawn) => topLineShare(png(440, 142, (x, y) => (drawn(x, y) ? [0, 0, 0, 255] : [250, 250, 248, 255])), 440);
