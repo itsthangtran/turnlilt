@@ -10,6 +10,8 @@ Everything below is **not built**. These rules hold from the first feature that 
 - The user first sees the destination, the purpose and the exact text, and then agrees. The core checks this again at each send and before it shows a result.
 - One consent covers one purpose. It is never used for another one, and a new destination needs a new one.
 - Never send audio, unfinished words, whole files, code, names of the user's profile, or a text that a model made from any of them.
+- Leave out credentials, other projects and meetings outside the question entirely.
+- Never promise that a text is anonymous, or that a service deleted something.
 - If a local model fails, never switch to a service by itself.
 - The user can take consent back at any time. That stops further sends and never the recording.
 - Keys live in the key store of macOS, never in the database, a log or a prompt. Logs hold times, states and sizes, no content.
