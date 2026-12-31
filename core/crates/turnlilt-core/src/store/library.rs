@@ -112,17 +112,47 @@ impl Store {
     /// The rows go first, together with a list of the files. So a crash leaves the whole note or a
     /// deleted one whose files and old backups the next launch removes.
     pub(crate) fn delete_note(&mut self, note: &NoteId) -> Result<(), CoreError> {
-        // Otherwise the words would stay in the finished journal, because the locked store keeps it.
-        self.set_journal("TRUNCATE")?;
-        let deleted = self.delete_rows(note);
-        if deleted.is_ok() {
-            // The note is gone, whatever happens now. What stays is tried again.
-            let _ = self.remove_audio();
-            let _ = self.remove_backups();
+        self.without_old_journal(|store| store.delete_rows(note))?;
+        // The note is gone, whatever happens now. What stays is tried again.
+        let _ = self.remove_audio();
+        let _ = self.remove_backups();
+        let _ = self.rewrite();
+        Ok(())
+    }
+
+    /// Writes the whole file anew, once after the update from a version that did not overwrite what
+    /// SQLite moved or deleted. Until then, copies of words can stay in unused parts of the file, also
+    /// those of deleted notes. After an error or a crash the store is as before, and the next call
+    /// tries again. Rows keep their order.
+    pub(super) fn rewrite(&mut self) -> Result<(), Fault> {
+        let is_due: bool = self
+            .conn
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM rewrite_due)")?
+            .query_row([], |row| row.get(0))?;
+        if !is_due {
+            return Ok(());
         }
+        self.without_old_journal(|store| {
+            step(&store.conn)?;
+            store.conn.execute_batch("VACUUM")?;
+            store.attempt(|tx, _| {
+                tx.execute("DELETE FROM rewrite_due", [])?;
+                Ok(())
+            })
+        })
+    }
+
+    /// The locked store keeps its finished journal, which has the old content of every changed page.
+    /// Here it is emptied at the end of each transaction.
+    fn without_old_journal<T, E: From<Fault>>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.set_journal("TRUNCATE")?;
+        let result = work(self);
         // Either mode is safe.
         let _ = self.set_journal("DELETE");
-        deleted
+        result
     }
 
     fn set_journal(&self, mode: &str) -> Result<(), Fault> {
