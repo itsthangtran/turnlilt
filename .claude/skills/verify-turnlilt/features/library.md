@@ -15,7 +15,8 @@ All of them need an unlocked screen:
 - `library-folders` proves that a new folder gets the keyboard and takes a meeting, keeps it after a restart, and gives it back to **No Folder**
   when the folder is deleted.
 - `library-delete` proves that a meeting cannot be deleted while it records, that a question with **Cancel** as its default
-  comes first, and that the store keeps no words and no Vietnamese of a deleted meeting.
+  comes first, and that no file of the profile
+  has words or Vietnamese of a deleted meeting, not even the copy that an earlier update left.
 - `note-export` proves that **Export…** writes the title, the times, who spoke, the English and the Vietnamese.
 
 ## How to get to it (user POV)
@@ -38,5 +39,5 @@ Preconditions: the baseline in the [index](README.md), and an unlocked screen.
 - macOS draws the save dialog in a process of its own. `note-export` types the folder with the keyboard, only while
   Turnlilt is in front, and saves only when the dialog shows that folder. macOS then remembers it as the last one.
 - `library-search` plants 120 more lines, so that the last one is far below the window.
-- Not covered: how VoiceOver sounds, an input method, a meeting with kept audio, and the time that a large library takes.
+- Not covered: how VoiceOver sounds, an input method, deleting a meeting with kept audio, and the time that a large library takes.
   `cargo run --release -p turnlilt-core --example library_speed` measures that time with 200 made-up meetings.

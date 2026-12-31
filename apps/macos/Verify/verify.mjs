@@ -307,6 +307,15 @@ class Journey {
   removeDir(dir) { removeDir(dir); }
   hash(profile) { return sha256(fs.readFileSync(path.join(profile, STORE))); }
   writeFile(file, text) { fs.writeFileSync(file, text); }
+  copyFile(profile, from, to) { fs.copyFileSync(path.join(profile, from), path.join(profile, to)); }
+  /** The files of the profile, also in its folders, that have this text anywhere. */
+  filesWith(profile, text) {
+    const files = fs.readdirSync(profile, { recursive: true, withFileTypes: true }).filter((it) => it.isFile());
+    const names = files.map((it) => path.relative(profile, path.join(it.parentPath, it.name)));
+    const found = names.filter((name) => fs.readFileSync(path.join(profile, name)).includes(text));
+    this.log.push({ filesWithWords: found });
+    return found;
+  }
   setWritable(dir, writable) { fs.chmodSync(dir, writable ? 0o755 : 0o555); }
   runningApps() { return appsInside(this.dir); }
   /** The processes of the speech engine that this app started. */
@@ -414,8 +423,8 @@ class Journey {
       `the process ends normally within ${QUIT_SECONDS} seconds`);
   }
 
-  plant(profile, sql) {
-    must('/usr/bin/sqlite3', ['-bail', path.join(profile, STORE), sql]);
+  plant(profile, sql, store = STORE) {
+    must('/usr/bin/sqlite3', ['-bail', path.join(profile, store), sql]);
   }
 
   /** A second reader sees what is on disk after the app has quit. */

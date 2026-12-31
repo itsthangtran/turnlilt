@@ -69,6 +69,7 @@ const V1_STORE = `CREATE TABLE preferences (id INTEGER PRIMARY KEY CHECK (id = 1
     revision INTEGER NOT NULL);
   INSERT INTO preferences VALUES (1, 1, 7); PRAGMA user_version = 1;`;
 const V1_BACKUP = 'turnlilt.sqlite3.v1-backup';
+const OLD_BACKUP = 'turnlilt.sqlite3.v5-backup';
 
 const menu = (title) => ({ do: 'menu', title });
 const button = (title) => ({ do: 'button', title });
@@ -678,12 +679,21 @@ export const JOURNEYS = {
       t.check('cancel-first', asked.now.library.focused === 'Cancel', 'Return presses Cancel');
       const kept = await t.act(app, press(LIBRARY_WINDOW, 'Cancel'));
       t.check('cancel-keeps', Boolean(rowOf(kept.now.library, MEETING)) && !kept.now.library.buttons.includes('Delete'), 'Cancel keeps the meeting');
-      const gone = await t.act(app, fromRow(LIBRARY_WINDOW, MEETING, DELETE), press(LIBRARY_WINDOW, 'Delete'));
-      t.check('gone', !rowOf(gone.now.library, MEETING), 'the list no longer has it');
       await t.quit(app);
+      // An update made this copy while the meeting was there.
+      t.copyFile(profile, 'turnlilt.sqlite3', OLD_BACKUP);
+      t.plant(profile, 'PRAGMA user_version = 5;', OLD_BACKUP);
+      const words = [TALK[0].text, CAPTIONS[0][1]];
+      const before = words.map((text) => t.filesWith(profile, text));
+      t.check('words-in-files', before.every((files) => files.includes('turnlilt.sqlite3') && files.includes(OLD_BACKUP)), 'the store and the old copy have the words before');
+      const again = t.launch(profile);
+      const gone = await t.act(again, menu(LIBRARY), fromRow(LIBRARY_WINDOW, MEETING, DELETE), press(LIBRARY_WINDOW, 'Delete'));
+      t.check('gone', !rowOf(gone.now.library, MEETING), 'the list no longer has it');
+      await t.quit(again);
       const left = t.query(profile, `SELECT (SELECT count(*) FROM notes) AS notes, (SELECT count(*) FROM segments) AS words,
         (SELECT count(*) FROM translations) AS vietnamese`);
       t.check('nothing-left', same(left, [{ notes: 0, words: 0, vietnamese: 0 }]), 'the store has no words and no Vietnamese of it');
+      t.check('in-no-file', words.every((text) => !t.filesWith(profile, text).length), 'no file of the profile has its words or its Vietnamese');
     },
   },
 
@@ -1072,6 +1082,7 @@ export const FAULTS = {
   'result-opens-at-top': { journey: 'library-search', check: 'opens-at-line' },
   'ignored-move': { journey: 'library-folders', check: 'moved' },
   'deletes-without-asking': { journey: 'library-delete', check: 'asks-first' },
+  'backup-keeps-words': { journey: 'library-delete', check: 'in-no-file' },
   'export-in-english-only': { journey: 'note-export', check: 'both-languages' },
   'note-opens-behind': { journey: 'read-the-note', check: 'comes-forward' },
   'unnamed-speakers': { journey: 'read-the-note', check: 'speakers' },
