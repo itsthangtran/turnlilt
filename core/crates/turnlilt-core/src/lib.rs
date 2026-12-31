@@ -90,6 +90,19 @@ enum Notice {
     End,
 }
 
+struct Wake {
+    delivery: Arc<Delivery>,
+    events: Sender<Notice>,
+}
+
+impl Wake {
+    fn queue(&self) {
+        if !self.delivery.changed.swap(true, Ordering::AcqRel) {
+            let _ = self.events.send(Notice::Changed);
+        }
+    }
+}
+
 type Observers = Vec<(u64, Arc<dyn Fn() + Send + Sync>)>;
 
 #[derive(Default)]
@@ -115,15 +128,11 @@ impl Core {
         let store = Arc::new(Mutex::new(Store::open(profile_dir)?));
         let delivery = Arc::new(Delivery::default());
         let (events, receiver) = mpsc::channel();
-        let wake = {
-            let (delivery, events) = (Arc::clone(&delivery), events.clone());
-            move || {
-                if !delivery.changed.swap(true, Ordering::AcqRel) {
-                    let _ = events.send(Notice::Changed);
-                }
-            }
+        let wake = Wake {
+            delivery: Arc::clone(&delivery),
+            events: events.clone(),
         };
-        let runtime = Runtime::start(platform, &store, Box::new(wake))?;
+        let runtime = Runtime::start(platform, &store, wake)?;
         let event_thread = thread::Builder::new()
             .name("turnlilt-events".into())
             .spawn({

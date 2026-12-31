@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "a sleep guesses that another thread is done: wait with `Rig::settled` or `poll` of the runtime tests; a sleep that paces something needs `#[expect]` with its reason" },
+]

@@ -1,5 +1,3 @@
-//! The words of the running session: between the speech engine, the clients and the store.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,17 +8,13 @@ use crate::transcript::{
     Update,
 };
 
-/// Dropping it stops the engine for this session.
 pub(super) struct Words {
-    /// `None` without an engine. Then the whole meeting is a gap.
     speech: Option<Arc<dyn Speech>>,
     generation: Generation,
     transcript: Transcript,
     inputs: Vec<Input>,
-    /// The engine sends no more. That may come before the capture ends.
     pub(super) ended: bool,
     stopped: bool,
-    /// The wait for words is over.
     closed: bool,
     changed: bool,
     shown_at: u64,
@@ -29,9 +23,7 @@ pub(super) struct Words {
 struct Input {
     source: Source,
     clock: SourceClock,
-    /// Frames that the engine got.
     fed: u64,
-    /// The number that the engine gave to the open segment, and ours.
     open: Option<(u32, SegmentId)>,
 }
 
@@ -58,7 +50,6 @@ impl Words {
             ended: speech.is_none(),
             stopped: false,
             closed: false,
-            // Shows at once that words will come.
             changed: true,
             shown_at: 0,
             speech,
@@ -77,7 +68,6 @@ impl Words {
         words
     }
 
-    /// Takes the next accepted frames, which end at `end_ns`. `lost` as in [`Speech::feed`].
     pub(super) fn feed(&mut self, source: Source, lost: Duration, samples: &[f32], end_ns: i64) {
         let generation = self.generation;
         if let Some(input) = self.inputs.iter_mut().find(|input| input.source == source) {
@@ -90,7 +80,6 @@ impl Words {
         }
     }
 
-    /// No audio arrived from `start` to `end`, each a frame and a time.
     pub(super) fn audio_lost(&mut self, source: Source, start: (u64, i64), end: (u64, i64)) {
         if let Some(input) = self.input(source) {
             input.clock.gap(start, end);
@@ -98,16 +87,13 @@ impl Words {
         self.gap(source, start, Some(end), GapReason::AudioLost);
     }
 
-    /// The input gives nothing since `start`, a frame and a time, and may come back.
     pub(super) fn input_away(&mut self, source: Source, start: (u64, i64)) {
-        // Ends the sentence. Otherwise its words would stay open until the input is back.
         if let Some(speech) = &self.speech {
             speech.feed(self.generation, source, start.0, SHORT_LOSS, &[]);
         }
         self.gap(source, start, None, GapReason::InputLost);
     }
 
-    /// The input that was away gives audio again.
     pub(super) fn input_back(&mut self, source: Source, start: (u64, i64), end: (u64, i64)) {
         if let Some(input) = self.input(source) {
             input.clock.gap(start, end);
@@ -116,7 +102,6 @@ impl Words {
         self.gap(source, start, Some(end), GapReason::InputLost);
     }
 
-    /// `start` is the frame and time from which it gave nothing.
     pub(super) fn input_lost(&mut self, cutoff: Cutoff, start: (u64, i64)) {
         if let Some(speech) = &self.speech {
             speech.end_input(self.generation, cutoff);
@@ -125,7 +110,6 @@ impl Words {
         self.gap(cutoff.source, start, None, GapReason::InputLost);
     }
 
-    /// The capture has ended. What was accepted before may still come through [`Words::feed`].
     pub(super) fn stop(&mut self, cutoffs: &[Cutoff], within: Duration) {
         self.stopped = true;
         let began = |cutoff: &&Cutoff| self.inputs.iter().any(|i| i.source == cutoff.source);
@@ -135,7 +119,6 @@ impl Words {
         }
     }
 
-    /// Nothing that the engine says after this counts.
     pub(super) fn close(&mut self) {
         self.closed = true;
     }
@@ -203,7 +186,6 @@ impl Words {
                     SpeechGap::EngineFailed => GapReason::EngineFailed,
                     SpeechGap::NoEngine => GapReason::NoEngine,
                 };
-                // Lost audio is not missing words, so its time must not count as such.
                 let mut from = start_frame;
                 while from < end_frame {
                     let loss = self.transcript.next_loss(source, from);
@@ -217,19 +199,15 @@ impl Words {
                     from = to;
                 }
             }
-            // Says nothing about words. The recorder shows it.
             SpeechEvent::Engine { .. } => {}
-            // What was not heard is missing, and the store sees that.
             SpeechEvent::Ended { .. } => self.ended = true,
         }
     }
 
-    /// What the store can take once it holds this much audio of each source.
     pub(super) fn unsaved(&mut self, committed: &[(Source, u64)]) -> Vec<TranscriptPart> {
         self.transcript.take_unsaved(committed)
     }
 
-    /// The same after the capture ended. Without an engine it says so for everything that was heard.
     pub(super) fn last(&mut self, committed: &[(Source, u64)]) -> Vec<TranscriptPart> {
         if self.speech.is_none() {
             for &(source, frames) in committed {
@@ -242,7 +220,6 @@ impl Words {
         self.unsaved(committed)
     }
 
-    /// The transcript, if it changed and the last one was shown `interval` nanoseconds ago.
     pub(super) fn show(&mut self, now: u64, interval: u64) -> Option<TranscriptView> {
         if !self.changed || now.saturating_sub(self.shown_at) < interval {
             return None;
@@ -275,8 +252,6 @@ impl Words {
 }
 
 impl Drop for Words {
-    /// After a failed write the capture ends without a wait for words, and nobody else stops the
-    /// engine then.
     fn drop(&mut self) {
         if !self.stopped {
             let cutoff = |input: &Input| Cutoff {
