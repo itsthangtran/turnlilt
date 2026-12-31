@@ -183,4 +183,3 @@ Compose the note locally from authorized session sections. Summarize each sessio
 Use arrival order to determine what was knowable and meeting offsets to place evidence. Never expose a future revision during replay. A request captures the [current opportunity](#state-owned-by-the-session). A new answer or correction changes the issue version even within the same topic. Reject a result from an obsolete version even if cancellation loses the race. Do not increment the session generation for unrelated speech.
 
 On hide or manual review, distinguish an accepted card from its first visible render. Check validity again on return. Only render a previously unseen line before its deadline. A closed opportunity cannot reopen from a timeout, late lookup or reconnect. Stop clears working memory and pending timers before local drain.
-
