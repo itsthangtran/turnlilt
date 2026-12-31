@@ -200,7 +200,7 @@ impl Recorder {
                 next = work.try_recv().ok();
             }
             self.pass_time(now);
-            self.read();
+            self.read(now);
             self.show_words();
         }
     }
@@ -339,7 +339,7 @@ impl Recorder {
                     });
                 }
                 // The gates are closed, so this finds the last gap. The final save may come next.
-                self.read();
+                self.read(self.shared.platform.now());
                 if ended {
                     self.shared.apply(Event::SpeechEnded { generation });
                 }
@@ -769,13 +769,15 @@ impl Recorder {
         });
     }
 
-    /// Reads what the inputs delivered and commits it when it is time.
-    fn read(&mut self) {
+    /// Reads what the inputs delivered and commits it when it is time. `heard` is when this thread
+    /// began to take its events, so an input that is away then may have said since that it is back.
+    fn read(&mut self, heard: u64) {
         let Some(recording) = &mut self.recording else {
             return;
         };
         let now = self.shared.platform.now();
         let at = now.cast_signed() - recording.began.cast_signed();
+        let heard = heard.cast_signed() - recording.began.cast_signed();
         let mut level = None;
         let mut away = Vec::new();
         for track in &mut recording.tracks {
@@ -787,7 +789,7 @@ impl Recorder {
             );
             if recording.draining {
                 track.end_away(at);
-            } else if track.tells_away(at, &mut recording.words) {
+            } else if track.tells_away(heard, &mut recording.words) {
                 away.push((track.part.source, track.away));
             }
             if track.part.source == Source::Microphone && !track.ended && !track.told {
