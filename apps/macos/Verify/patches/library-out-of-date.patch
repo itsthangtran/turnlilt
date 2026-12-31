@@ -1,0 +1,12 @@
+--- a/apps/turnlilt/src/library.rs
++++ b/apps/turnlilt/src/library.rs
+@@ -192,7 +192,8 @@
+     /// Lists everything again when the core says that something changed.
+     pub(crate) fn follow_library(&mut self, tx: &mut Tx) {
+         let revision = self.state.as_ref().map(|state| state.library_revision);
+-        if self.library.revision == revision {
++        let records = self.state.as_ref().is_some_and(|it| it.meeting.meeting.is_some());
++        if self.library.revision == revision || (self.library.is_read && !records) {
+             return;
+         }
+         self.library.revision = revision;

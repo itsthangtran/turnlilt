@@ -1,7 +1,7 @@
 --- a/core/crates/turnlilt-core/src/captions.rs
 +++ b/core/crates/turnlilt-core/src/captions.rs
-@@ -445,8 +445,6 @@ impl Captions {
-                 self.lines[sentence.start].has_changed |= is_replacement;
+@@ -549,8 +549,6 @@
+                 self.keep(index);
                  self.retry_one();
              }
 -            // The old one is not written over word by word.

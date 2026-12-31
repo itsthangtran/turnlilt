@@ -119,6 +119,7 @@ struct TurnliltApp {
     static let libraryTitle = "Turnlilt"
     static let settingsItem = "Settings…"
     static let quitItem = "Quit Turnlilt"
+    static let libraryItem = "Open Turnlilt"
 
     init(pid: pid_t) {
         self.pid = pid
@@ -239,7 +240,7 @@ struct TurnliltApp {
     func waitForStart() throws -> Bool {
         try poll(patience) {
             let items = try items()
-            let problem = items.contains { ![Self.settingsItem, Self.quitItem].contains($0.title) }
+            let problem = items.contains { ![Self.libraryItem, Self.settingsItem, Self.quitItem].contains($0.title) }
             return problem || items.contains { $0.title == Self.settingsItem && $0.enabled } ? true : nil
         } ?? false
     }
@@ -526,7 +527,8 @@ struct TurnliltApp {
         let element = try poll(reaction) {
             try whole { try tree(window) }.first {
                 let role = try text($0, kAXRoleAttribute)
-                return [kAXTextFieldRole, kAXTextAreaRole].contains(role) && (try name($0)) == field
+                guard [kAXTextFieldRole, kAXTextAreaRole].contains(role) else { return false }
+                return try name($0) == field
             }
         }
         guard let element else { throw StepError.failed("the window \(title) has no field named \(field)") }
@@ -552,6 +554,26 @@ struct TurnliltApp {
         AXValueGetValue(place as! AXValue, .cgPoint, &frame.origin)
         AXValueGetValue(size as! AXValue, .cgSize, &frame.size)
         return frame
+    }
+
+    /// Presses Save in the save dialog of the note. Only when it saves into this folder, so that no file
+    /// ever lands among the user's own.
+    func save(into folder: String) throws {
+        let sheet = try poll(reaction) { () throws -> AXUIElement? in
+            guard let window = try window(Self.noteTitle) else { return nil }
+            return try children(window).first { try text($0, kAXRoleAttribute) == kAXSheetRole }
+        }
+        guard let sheet else { throw StepError.failed("no save dialog came") }
+        let button = try poll(reaction) { try whole { try tree(sheet) }.first { try text($0, kAXIdentifierAttribute) == "OKButton" } }
+        guard let button else { throw StepError.failed("the save dialog has no Save button") }
+        let places = try elements(in: sheet, role: kAXPopUpButtonRole).map { try text($0, kAXValueAttribute) }
+        guard places.contains(folder) else {
+            throw StepError.environment("the save dialog does not begin in the folder of the test")
+        }
+        try perform(kAXPressAction, on: button, "Save")
+        guard try poll(reaction, { try window(Self.noteTitle).map(children)?.contains { try text($0, kAXRoleAttribute) == kAXSheetRole } == true ? nil : true }) != nil else {
+            throw StepError.failed("the save dialog did not close")
+        }
     }
 
     /// Whether the window shows this text where it can be read, and not only further down.

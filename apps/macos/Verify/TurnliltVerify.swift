@@ -332,6 +332,7 @@ struct Step: Sendable {
                 done.taken = try app.offers(action.path?.first ?? "", of: title, in: action.window ?? "")
             case "write": try app.write(action.path?.first ?? "", into: title, in: action.window ?? "")
             case "return": try app.pressReturn()
+            case "save": try app.save(into: title) // `title` is the name of the folder
             case "inView":
                 done.reached = lasting(0.5) { (try? app.isInView(title, in: action.window ?? "")) ?? false }
             case "waitForWords": // in the note or in the Library

@@ -9,8 +9,12 @@ const SHOW = 'Show Captions';
 const SAMPLE_HEADER = 'Sample Data, Not Recording';
 const SAMPLE = 'Sample Data';
 const START = 'Start Meeting';
-const [SETTINGS_WINDOW, NOTE_WINDOW] = ['Turnlilt Settings', 'Meeting Note'];
+const [SETTINGS_WINDOW, NOTE_WINDOW, LIBRARY_WINDOW] = ['Turnlilt Settings', 'Meeting Note', 'Turnlilt'];
 const NOTE = 'Open Note';
+const LIBRARY = 'Open Turnlilt';
+// The title of the sample meeting.
+const MEETING = 'Weekly Sync';
+const DELETE = 'Delete Meeting…';
 const DISMISS = 'Dismiss';
 const SHARE_QUESTION = 'Show captions while you share your screen?';
 const SWITCH_NOW = 'Switch Without Asking';
@@ -20,7 +24,7 @@ const SAVED = /^Saved · (?:under 1|\d+) min$/;
 const KEPT_AUDIO = 'Audio of an earlier recording is still on this Mac without its meeting · under 1 MB.';
 const FOLDER = 'No Folder';
 const LOADING = 'Getting the transcript ready…';
-const IDLE_MENU = [START, FOLDER, SETTINGS, QUIT];
+const IDLE_MENU = [START, FOLDER, LIBRARY, SETTINGS, QUIT];
 const NO_TRANSCRIPT = 'There is no transcript right now. Recording continues. What is said now won’t be kept, because Keep Audio is off.';
 const WORDS_MISSING = /^Saved · (?:under 1|\d+) min\. Some words are missing\. The audio wasn’t kept\.$/;
 // What sample_speech.rs says first, and who says it. The second sentence is whole after six seconds.
@@ -89,6 +93,19 @@ const inFront = (title) => ({ do: 'inFront', title });
 const closeSettings = { do: 'closeSettings' };
 const keyboard = (title) => ({ do: 'keyboard', title });
 
+/** These act in an ordinary window. A row of a list is found by the title of its meeting. */
+const press = (window, title) => ({ do: 'press', window, title });
+const pick = (window, title, ...path) => ({ do: 'pick', window, title, path });
+const rightClick = (window, title, ...path) => ({ do: 'rightClick', window, title, path });
+/** Whether the menu of a right click offers this item. */
+const offers = (window, title, item) => ({ do: 'offers', window, title, path: [item] });
+/** Writes into a field of the Library. */
+const write = (title, words) => ({ do: 'write', window: LIBRARY_WINDOW, title, path: [words] });
+const pressReturn = { do: 'return' };
+const waitForWords = (window, title) => ({ do: 'waitForWords', window, title });
+/** Whether these words are on the screen, and not only further down. */
+const inView = (window, title) => ({ do: 'inView', window, title });
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const titles = (items) => items.map((item) => item.title);
 const enabled = (items, title) => items.find((item) => item.title === title)?.enabled;
@@ -110,11 +127,14 @@ function checkProblem(t, id, seen, message) {
   t.check(`${id}-disables-action`, enabled(seen.menu, SETTINGS) === false, 'Settings cannot be used');
 }
 
+/** What VoiceOver says for the row of this meeting. */
+const rowOf = (page, title) => page?.buttons.find((name) => name.startsWith(`${title},`));
+
 /** The menu while the sample meeting records. `toggle` is Hide or Show. */
 const recordingMenu = (items, toggle, next = 'Design Review') => {
   const [header, recording, ...rest] = titles(items);
   return header === SAMPLE_HEADER && RECORDING.test(recording)
-    && same(rest, [STOP, switchItem(next), toggle, NOTE, SAMPLE, SETTINGS, QUIT]);
+    && same(rest, [STOP, switchItem(next), toggle, NOTE, SAMPLE, LIBRARY, SETTINGS, QUIT]);
 };
 /** Nothing records, and a meeting can start. */
 const canStart = (items) => titles(items).includes(START) && !titles(items).some((title) => title === STOP || RECORDING.test(title));
@@ -144,6 +164,23 @@ async function plantedStore(t, sql) {
   t.plant(profile, sql);
   return profile;
 }
+
+/** A profile with one meeting, whose first sentence has its Vietnamese. */
+async function storedMeeting(t) {
+  const profile = t.profile('profile');
+  const app = t.launch(profile, { sample: true });
+  await t.act(app, waitForText(CAPTIONS[0][1]), menu(STOP));
+  await t.quit(app);
+  return profile;
+}
+
+/** Makes that meeting much longer than a window. The last line is the only one with its words. */
+const LAST_LINE = 'Buổi đánh giá kế tiếp là thứ Năm.';
+const LONG_MEETING = `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 120)
+  INSERT INTO segments (session_id, id, source, revision, start_frame, end_frame, start_ns, end_ns, text)
+  SELECT session_id, 1000 + n, 'system', 1, 480000000 + n * 480000, 480000000 + n * 480000 + 48000, (10000 + n * 10) * 1000000000,
+    (10001 + n * 10) * 1000000000, CASE n WHEN 120 THEN '${LAST_LINE}' ELSE 'This is planted line ' || n || '.' END
+  FROM c, (SELECT id AS session_id FROM sessions LIMIT 1);`;
 
 /**
  * One change of the shortcut key from H to J. The store file changes when the save commits, so a
@@ -251,7 +288,7 @@ export const JOURNEYS = {
       t.check('leaves-by-itself', settled && !gone.panel, 'the panel leaves without a click');
       const seconds = (samples.at(-1).at - shownAt) / 1000;
       t.check('time-to-read', seconds >= 9.5 && seconds < 20, 'it leaves after about ten seconds');
-      t.check('nothing-left', same(steady(gone.menu), [START, FOLDER, NOTE, SAMPLE, SETTINGS, QUIT]), 'the menu only offers the note of the ended meeting');
+      t.check('nothing-left', same(steady(gone.menu), [START, FOLDER, NOTE, SAMPLE, LIBRARY, SETTINGS, QUIT]), 'the menu only offers the note of the ended meeting');
       checkInactive(t, seen);
       await t.quit(app);
       const saved = t.query(profile, 'SELECT count(*) AS sessions FROM sessions');
@@ -487,9 +524,9 @@ export const JOURNEYS = {
       t.check('words-stored', same(segments(t, profile).slice(0, 2), TALK), 'the store holds the words of both sides in order');
       const again = t.launch(profile);
       const first = await t.step(again, 'firstMenu');
-      t.check('first-menu', same(steady(first.menu), [START, FOLDER, NOTE, SETTINGS, QUIT]), 'the first menu after a launch has every row once and in its place');
+      t.check('first-menu', same(steady(first.menu), [START, FOLDER, NOTE, LIBRARY, SETTINGS, QUIT]), 'the first menu after a launch has every row once and in its place');
       const later = await t.step(again, 'inspect');
-      t.check('offered-later', same(steady(later.menu), [START, FOLDER, NOTE, SETTINGS, QUIT]), 'after a restart the menu offers the note');
+      t.check('offered-later', same(steady(later.menu), [START, FOLDER, NOTE, LIBRARY, SETTINGS, QUIT]), 'after a restart the menu offers the note');
       await t.act(again, menu(NOTE));
       const open = await t.step(again, 'inspect');
       t.check('opens-later', open.windows.length === 1 && open.windows[0].layer === 0, 'the note opens after a restart');
@@ -558,6 +595,110 @@ export const JOURNEYS = {
       t.check('same-words', shows(later.now.note?.texts ?? []), 'the note shows the same words after a restart');
       t.check('no-stop', !later.now.note.buttons.includes(STOP), 'nothing is left to stop');
       await t.quit(again);
+    },
+  },
+
+  'library-reopens': {
+    summary: 'The Library lists a meeting without a restart, and later opens it with the Vietnamese that was on the screen.',
+    unlocked: true,
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const live = await t.act(app, waitForText(CAPTIONS[0][1]), menu(LIBRARY), inFront(LIBRARY_WINDOW), { do: 'captureLibrary', title: 'live' });
+      t.check('comes-forward', live.actions[2].reached, 'the Library comes to the front and has the keyboard');
+      t.check('says-it-records', rowOf(live.now.library, MEETING)?.includes('Recording'), 'the list shows the meeting that records');
+      const stopped = await t.act(app, menu(STOP));
+      const row = rowOf(stopped.now.library, MEETING);
+      t.check('listed-after-stop', Boolean(row) && !/Recording|Saving/.test(row) && /\d:\d\d/.test(row), 'the row says when the meeting was, without a restart');
+      await t.quit(app);
+      const again = t.launch(profile);
+      const seen = await t.act(again, menu(LIBRARY), press(LIBRARY_WINDOW, MEETING), waitForWords(NOTE_WINDOW, CAPTIONS[0][0]), { do: 'captureNote', title: 'reopened' });
+      const { texts } = seen.now.note;
+      t.check('vietnamese-after-restart', texts[texts.indexOf(CAPTIONS[0][0]) + 1] === CAPTIONS[0][1], 'the Vietnamese is under its own sentence after a restart');
+      t.check('own-words-stay', texts.includes(TALK[1].text), 'what the user said is there in English');
+      await t.quit(again);
+    },
+  },
+
+  'library-search': {
+    summary: 'A search without accents finds a line in Vietnamese and in a long meeting, and opens the note at that line.',
+    unlocked: true,
+    async run(t) {
+      const profile = await storedMeeting(t);
+      t.plant(profile, LONG_MEETING);
+      const app = t.launch(profile);
+      const found = await t.act(app, menu(LIBRARY), write('Search meetings', 'chao buoi SANG'), waitForWords(LIBRARY_WINDOW, CAPTIONS[0][1]));
+      t.check('found-without-accents', found.now.library.texts.includes(CAPTIONS[0][1]), 'words without accents and in other case find the Vietnamese');
+      const line = await t.act(app, write('Search meetings', 'danh gia'), waitForWords(LIBRARY_WINDOW, LAST_LINE), { do: 'captureLibrary', title: 'search' });
+      t.check('only-what-matches', !line.now.library.texts.includes(CAPTIONS[0][1]), 'the results are those of the newest words');
+      const hit = line.now.library.buttons.find((name) => name.includes(LAST_LINE));
+      t.check('line-can-be-opened', Boolean(hit), 'the line itself is a result');
+      const open = await t.act(app, press(LIBRARY_WINDOW, hit), waitForWords(NOTE_WINDOW, LAST_LINE), inView(NOTE_WINDOW, LAST_LINE), { do: 'captureNote', title: 'at-the-line' });
+      t.check('opens-at-line', open.actions[2].reached, 'the note opens at the line that was found');
+      await t.quit(app);
+    },
+  },
+
+  'library-folders': {
+    summary: 'A new folder takes a meeting, keeps it after a restart, and gives it back to No Folder when it is deleted.',
+    unlocked: true,
+    async run(t) {
+      const profile = await storedMeeting(t);
+      const app = t.launch(profile);
+      const name = 'Kế hoạch';
+      const made = await t.act(app, menu(LIBRARY), press(LIBRARY_WINDOW, 'New Folder'), write('Folder name', name), pressReturn, waitForWords(LIBRARY_WINDOW, name));
+      t.check('folder-made', made.now.library.buttons.includes(name), 'the new folder is in the sidebar');
+      const moved = await t.act(app, press(LIBRARY_WINDOW, 'Home'), rightClick(LIBRARY_WINDOW, MEETING, 'Move to', name), press(LIBRARY_WINDOW, name), { do: 'captureLibrary', title: 'folder' });
+      t.check('moved', Boolean(rowOf(moved.now.library, MEETING)), 'the folder has the meeting');
+      await t.quit(app);
+      const again = t.launch(profile);
+      const kept = await t.act(again, menu(LIBRARY), press(LIBRARY_WINDOW, FOLDER));
+      t.check('left-the-rest', !rowOf(kept.now.library, MEETING), 'No Folder no longer has it after a restart');
+      const asked = await t.act(again, rightClick(LIBRARY_WINDOW, name, 'Delete Folder…'));
+      t.check('says-what-happens', asked.now.library.texts.includes(`Delete “${name}”?`) && asked.now.library.texts.includes('Its meeting moves to No Folder.'), 'the question says where the meeting goes');
+      const back = await t.act(again, press(LIBRARY_WINDOW, 'Delete'), press(LIBRARY_WINDOW, FOLDER));
+      t.check('meeting-stays', Boolean(rowOf(back.now.library, MEETING)) && !back.now.library.buttons.includes(name), 'the folder is gone and its meeting is in No Folder');
+      await t.quit(again);
+    },
+  },
+
+  'library-delete': {
+    summary: 'A meeting is deleted only after a question, never while it records, and nothing of it is left.',
+    unlocked: true,
+    async run(t) {
+      const profile = t.profile('profile');
+      const app = t.launch(profile, { sample: true });
+      const live = await t.act(app, waitForText(CAPTIONS[0][1]), menu(LIBRARY), offers(LIBRARY_WINDOW, MEETING, DELETE));
+      t.check('not-while-recording', live.actions[2].taken === false, 'a meeting that records cannot be deleted');
+      const asked = await t.act(app, menu(STOP), rightClick(LIBRARY_WINDOW, MEETING, DELETE), { do: 'captureLibrary', title: 'question' });
+      t.check('asks-first', asked.now.library?.texts.includes(`Delete “${MEETING}”?`) && Boolean(rowOf(asked.now.library, MEETING)), 'a question comes before anything is deleted');
+      t.check('cancel-first', asked.now.library.focused === 'Cancel', 'Return presses Cancel');
+      const kept = await t.act(app, press(LIBRARY_WINDOW, 'Cancel'));
+      t.check('cancel-keeps', Boolean(rowOf(kept.now.library, MEETING)) && !kept.now.library.buttons.includes('Delete'), 'Cancel keeps the meeting');
+      const gone = await t.act(app, rightClick(LIBRARY_WINDOW, MEETING, DELETE), press(LIBRARY_WINDOW, 'Delete'));
+      t.check('gone', !rowOf(gone.now.library, MEETING), 'the list no longer has it');
+      await t.quit(app);
+      const left = t.query(profile, `SELECT (SELECT count(*) FROM notes) AS notes, (SELECT count(*) FROM segments) AS words,
+        (SELECT count(*) FROM translations) AS vietnamese`);
+      t.check('nothing-left', same(left, [{ notes: 0, words: 0, vietnamese: 0 }]), 'the store has no words and no Vietnamese of it');
+    },
+  },
+
+  'note-export': {
+    summary: 'Export saves the note as text with its times, speakers, English and Vietnamese where the user says.',
+    unlocked: true,
+    async run(t) {
+      const profile = await storedMeeting(t);
+      const folder = t.profile('exported');
+      t.makeDir(folder);
+      const app = t.launch(profile, { args: ['-NSNavLastRootDirectory', folder] });
+      await t.act(app, menu(NOTE), pick(NOTE_WINDOW, 'Export…', 'Plain Text…'), { do: 'save', title: 'exported' });
+      const file = `${folder}/${MEETING}.txt`;
+      t.check('file-saved', t.exists(file), 'the file is where the dialog said, with the title as its name');
+      const text = t.readFile(file);
+      t.check('says-when-and-who', text.startsWith(`${MEETING}\n\n`) && /\d{4} · \d+:\d\d/.test(text) && /^\d+:\d\d Others$/m.test(text) && /^\d+:\d\d You$/m.test(text), 'the file has the title, the time and the speakers');
+      t.check('both-languages', text.includes(`${CAPTIONS[0][0]}\n${CAPTIONS[0][1]}\n`), 'each Vietnamese sentence is right under its English');
+      await t.quit(app);
     },
   },
 
@@ -922,6 +1063,13 @@ export const FAULTS = {
   'late-note': { journey: 'transcript-kept', check: 'first-menu' },
   'unspoken-outage': { journey: 'transcript-gap', check: 'outage-told' },
   'unspoken-loss': { journey: 'transcript-gap', check: 'end-names-loss' },
+  'library-forgets': { journey: 'library-reopens', check: 'vietnamese-after-restart' },
+  'library-out-of-date': { journey: 'library-reopens', check: 'listed-after-stop' },
+  'search-needs-accents': { journey: 'library-search', check: 'found-without-accents' },
+  'result-opens-at-top': { journey: 'library-search', check: 'opens-at-line' },
+  'ignored-move': { journey: 'library-folders', check: 'moved' },
+  'deletes-without-asking': { journey: 'library-delete', check: 'asks-first' },
+  'export-in-english-only': { journey: 'note-export', check: 'both-languages' },
   'note-opens-behind': { journey: 'read-the-note', check: 'comes-forward' },
   'unnamed-speakers': { journey: 'read-the-note', check: 'speakers' },
   'ignored-quit': { journey: 'quit', check: '01-process-ended' },
