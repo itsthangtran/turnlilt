@@ -477,7 +477,7 @@ async function mutate(filter = '') {
     return verdict;
   });
   console.log(`\n${all.length} edits, ${verdicts.filter((v) => !v).length} survived. `
-    + 'Compare the survivors with the list in the verify-session-model skill.');
+    + 'Compare the survivors with the list in formal/README.md.');
 }
 
 try {

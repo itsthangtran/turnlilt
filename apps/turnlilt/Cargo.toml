@@ -22,6 +22,9 @@ harness = false
 [lints.rust]
 unsafe_code = "deny"
 
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
 [dependencies]
 turnlilt-caption = { path = "../../core/crates/turnlilt-caption" }
 turnlilt-core.workspace = true

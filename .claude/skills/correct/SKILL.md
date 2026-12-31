@@ -21,8 +21,9 @@ not by file. Act once a class has happened **twice**. The first time, fix only t
    rules in `scripts/check-core-dependencies.mjs`. The error names the file, the rule and what to do instead. Plant the
    past mistake in the self-test of the rules script. The dependency script has no self-test, so add the forbidden
    dependency, show the script failing, then remove it.
-3. **Add a test of the behavior.** For the Mac app, add a journey and a fault with
-   [verify-turnlilt](../verify-turnlilt/SKILL.md). Fix or delete a test that still passes when the behavior breaks.
+3. **Add a test of the behavior** and see it fail once without the fix. For the Mac app, prefer a Rust test. Add a journey
+   with [verify-turnlilt](../verify-turnlilt/SKILL.md) only for what a user sees, and a planted fault only when the journey
+   guards recording, storing, deleting, permissions or the visibility of the panel.
 4. **Write a rule last,** only for a judgment call. Nothing fails when an agent skips it.
 
 ## Prove it
@@ -32,8 +33,7 @@ weaken a check to get a pass, and ask the user before adding an exception. Use o
 
 ## Record it
 
-Update the rule table in `AGENTS.md`: one row per rule, with what enforces it. If the broken rule was there as
-**Judgment**, move it up a level in the same change. Drop a rule once its mistake cannot happen.
+If a written rule failed, delete it in the change that enforces it. Add a line to `AGENTS.md` only for a judgment call.
 
 **Reply** with each class, its two occurrences, the level chosen and why a higher level did not work.
 

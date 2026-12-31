@@ -64,6 +64,5 @@ Also report copies per sample and the deepest queue.
 | Stop to inputs closed | ≤ 500 ms in 19 of 20 runs, and never past 2 s without the warning | The system's microphone sign should go out while the user is still looking. |
 | Stop to visible Saving | ≤ 100 ms, measured inside the app | Feels immediate. |
 | Switch check | 2 s | Local checks only. |
-| Microphone level | At most 15 updates a second, 4 with Reduce Motion | The second number is from the design. |
 
 UI journeys do not check speed. Measure these in Rust tests and in one recorded signed run.
