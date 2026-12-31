@@ -1,7 +1,7 @@
 //! Finds words in titles and sentences without regard to case and accents.
 //!
-//! There is no index. The stored words of a hundred hours are a few megabytes, and reading them
-//! takes less time than a keystroke, so nothing can get out of step or be left after a deletion.
+//! There is no index. Reading 200 hours of words takes a fraction of a second, see
+//! `examples/library_speed.rs`, and so nothing can get out of step or be left after a deletion.
 
 use std::ops::Range;
 
@@ -46,23 +46,30 @@ impl Query {
             note.title_matches = title;
         }
         let mut folded = String::new();
-        let mut has_any = |text: &str| {
+        // One bit for each word that the text has. The last bit is for all further words.
+        let mut words_in = |text: &str| {
             folded.clear();
             fold(text, &mut folded);
-            self.0.iter().any(|word| find(&folded, word, 0).is_some())
+            let words = self.0.iter().enumerate();
+            let there = words.filter(|(_, word)| find(&folded, word, 0).is_some());
+            there.fold(0_u64, |all, (index, _)| all | 1 << index.min(63))
         };
+        let every = u64::MAX >> (64 - self.0.len().min(64));
         'note: for spoken in sessions {
             let cuts = Cuts::new(&spoken.segments, &spoken.translations);
-            // Only a few segments have one of the words, and only those are cut into sentences.
-            let mut wanted: Vec<bool> = (spoken.segments.iter())
-                .map(|segment| has_any(segment.text.as_str()))
+            // Only a few segments have all the words, and only those are cut into sentences.
+            let own: Vec<_> = (spoken.segments.iter())
+                .map(|segment| words_in(segment.text.as_str()))
                 .collect();
+            let mut with_translations = own.clone();
             for (parts, vietnamese) in cuts.translated() {
-                if parts.clone().any(|part| wanted[part]) || has_any(vietnamese.as_str()) {
-                    wanted[parts.start] = true;
-                }
+                let first = parts.start;
+                let later = own[parts].iter().fold(0, |all, words| all | words);
+                with_translations[first] |= later | words_in(vietnamese.as_str());
             }
-            let wanted = (0..wanted.len()).filter(|index| wanted[*index]);
+            let wanted = with_translations.iter().enumerate();
+            let wanted = wanted.filter(|(_, words)| **words == every);
+            let wanted = wanted.map(|(index, _)| index);
             for sentence in wanted.flat_map(|index| cuts.sentences(index)) {
                 let vietnamese = sentence.vietnamese.as_ref().map_or("", |it| it.as_str());
                 let texts = [sentence.english.as_str(), vietnamese];
@@ -151,10 +158,20 @@ fn find(folded: &str, word: &str, mut from: usize) -> Option<usize> {
     None
 }
 
+/// Adds the text without case and accents. Most of a call is ASCII, which is copied in runs.
 fn fold(text: &str, folded: &mut String) {
-    for letter in text.chars() {
-        folded.extend(base(letter));
+    let start = folded.len();
+    let mut rest = text;
+    while let Some(at) = rest.bytes().position(|byte| !byte.is_ascii()) {
+        folded.push_str(&rest[..at]);
+        let mut letters = rest[at..].chars();
+        if let Some(letter) = letters.next().and_then(base) {
+            folded.push(letter);
+        }
+        rest = letters.as_str();
     }
+    folded.push_str(rest);
+    folded[start..].make_ascii_lowercase();
 }
 
 /// The letter in lower case without its accents. None for an accent that is a character of its own.
@@ -162,26 +179,25 @@ fn base(letter: char) -> Option<char> {
     if letter.is_ascii() {
         return Some(letter.to_ascii_lowercase());
     }
-    let lower = letter.to_lowercase().next().unwrap_or(letter);
-    Some(match lower {
+    Some(match letter {
         '\u{300}'..='\u{36f}' => return None,
         '’' => '\'',
-        'à'..='å' | 'ā' | 'ă' | 'ą' | 'ǎ' | 'ạ'..='ặ' => 'a',
-        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
-        'ď' | 'đ' => 'd',
-        'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' | 'ẹ'..='ệ' => 'e',
-        'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
-        'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ỉ'..='ị' => 'i',
-        'ĺ' | 'ļ' | 'ľ' | 'ł' => 'l',
-        'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
-        'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' | 'ơ' | 'ọ'..='ợ' => 'o',
-        'ŕ' | 'ŗ' | 'ř' => 'r',
-        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => 's',
-        'ţ' | 'ť' | 'ț' => 't',
-        'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ư' | 'ụ'..='ự' => 'u',
-        'ý' | 'ÿ' | 'ŷ' | 'ỳ'..='ỹ' => 'y',
-        'ź' | 'ż' | 'ž' => 'z',
-        other => other,
+        'À'..='Å' | 'à'..='å' | 'Ā'..='ą' | 'Ǎ' | 'ǎ' | 'Ạ'..='ặ' => 'a',
+        'Ç' | 'ç' | 'Ć'..='č' => 'c',
+        'Ď'..='đ' => 'd',
+        'È'..='Ë' | 'è'..='ë' | 'Ē'..='ě' | 'Ẹ'..='ệ' => 'e',
+        'Ĝ'..='ģ' => 'g',
+        'Ì'..='Ï' | 'ì'..='ï' | 'Ĩ'..='İ' | 'Ỉ'..='ị' => 'i',
+        'Ĺ'..='ł' => 'l',
+        'Ñ' | 'ñ' | 'Ń'..='ň' => 'n',
+        'Ò'..='Ö' | 'Ø' | 'ò'..='ö' | 'ø' | 'Ō'..='ő' | 'Ơ' | 'ơ' | 'Ọ'..='ợ' => 'o',
+        'Ŕ'..='ř' => 'r',
+        'Ś'..='š' | 'Ș' | 'ș' => 's',
+        'Ţ'..='ť' | 'Ț' | 'ț' => 't',
+        'Ù'..='Ü' | 'ù'..='ü' | 'Ũ'..='ų' | 'Ư' | 'ư' | 'Ụ'..='ự' => 'u',
+        'Ý' | 'ý' | 'ÿ' | 'Ŷ'..='Ÿ' | 'Ỳ'..='ỹ' => 'y',
+        'Ź'..='ž' => 'z',
+        other => other.to_lowercase().next().unwrap_or(other),
     })
 }
 
@@ -209,8 +225,8 @@ mod tests {
         ] {
             for letter in letters.chars() {
                 let upper: String = letter.to_uppercase().collect();
-                assert_eq!(marked(plain, &upper), [upper.clone()]);
                 assert_eq!(marked(&upper, plain), [plain]);
+                assert_eq!(marked(plain, &upper), [upper]);
             }
         }
         // The same letters as a base with accents of their own, as macOS writes them in file names.
