@@ -20,7 +20,7 @@ Never weaken a check or repeat a failed run to get a pass.
 
 **On `main`** a push runs only the repository rules: the branch was up to date, so the pull request already checked the same files. A push that changes `Cargo.lock`, `rust-toolchain.toml` or `apps/turnlilt/scripts/build.sh` also builds and tests, to fill the cache for later pull requests.
 
-**At night** `main` runs everything: the lints, the core also on Windows, the Mac app, and the session model with its planted faults. A pull request runs the model check only when it changes `formal/` or its script, and the planted faults only when it changes the coordinator, the model, the faults or their script. A red night holds back no merge. Fix it, or open an issue. To run it by hand: `gh workflow run ci.yml`.
+**At night**, and at the start of each month, `main` runs everything: the lints, the core also on Windows, the Mac app, and the session model with its planted faults. A pull request runs the model check only when it changes `formal/` or its script, and the planted faults only when it changes the coordinator, the model, the faults or their script. A red night holds back no merge. Fix it, or open an issue. To run it by hand: `gh workflow run ci.yml`.
 
 **No Mac at GitHub:** after about 15 minutes GitHub cancels a Mac job that got no runner. Start it again with `gh run rerun <run> --failed`. The merge waits: no local run replaces it.
 

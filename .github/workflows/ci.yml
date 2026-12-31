@@ -17,7 +17,7 @@ on:
   pull_request:
   schedule:
     - cron: "17 19 * * *"
-    # The key of the cache has the month. This fills the new one before the first pull request.
+    # The key of the cache has the month. This fills the new one.
     - cron: "7 0 1 * *"
   workflow_dispatch:
 
