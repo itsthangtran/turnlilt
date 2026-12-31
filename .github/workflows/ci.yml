@@ -1,8 +1,12 @@
-# Repository rules, the core alone on Linux and macOS with logs and no skipped cases, Rust lint, and
-# the Mac app: build, lint and tests. docs/verification.md says what a change needs. The job names are
-# required checks on main: rename one there and here together. A required job that has nothing to do is
-# skipped or ends at once, so that GitHub does not wait for it.
-# At night on main, and by hand: also the core on Windows and the session model.
+# A pull request runs the repository rules, the core alone on Linux and macOS with logs and no skipped
+# cases, Rust lint, and on the same Mac job the app: build, lint and tests. The session model runs only
+# for the files that it checks. For documents only, nothing but the rules does any work.
+# A push to main runs the rules alone, because its tree was already checked on the up-to-date pull
+# request. A change of Cargo.lock, rust-toolchain.toml or build.sh also builds, to fill the cache.
+# At night on main, and by hand: everything, also the core on Windows.
+# docs/verification.md says what a change needs. The job names are required checks on main: rename one
+# there and here together. A required job that has nothing to do is skipped or ends at once, so that
+# GitHub does not wait for it. A matrix job cannot be skipped on a pull request: its names would be lost.
 # The Rust toolchain is pinned by rust-toolchain.toml; actions and runner images are pinned too.
 # Uploaded logs are public. Jobs use no repository secret, sign ad hoc and never print the environment.
 name: CI
@@ -39,29 +43,32 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      documents: ${{ steps.scope.outputs.documents }}
-      session: ${{ steps.scope.outputs.session }}
+      build: ${{ steps.scope.outputs.build }}
+      model: ${{ steps.scope.outputs.model }}
+      faults: ${{ steps.scope.outputs.faults }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
-      # For a change to documents only, no other job does anything. The session model needs a change of
-      # the coordinator, the model or the planted faults. Anything unclear, such as a push of several
-      # commits, a night or a run by hand, is a full run.
+      # Anything unclear, such as a push of several commits, a night or a run by hand, is a full run.
       - name: What changed
         id: scope
         env:
           BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: |
-          documents=false
-          session=true
+          build=true model=true faults=true
           if files=$(git diff --name-only --no-renames "$BEFORE" HEAD); then
-            if ! grep -qvE '^(docs|plans|\.claude)/|^[^/]+\.md$' <<<"$files"; then documents=true; fi
-            if ! grep -qE '^(core/crates/turnlilt-core/src/session|core/mutations/|formal/|scripts/check-(formal|mutations)\.mjs$|\.github/workflows/ci\.yml$)' <<<"$files"; then session=false; fi
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              model=false faults=false
+              grep -qE '^(Cargo\.lock|rust-toolchain\.toml|apps/turnlilt/scripts/build\.sh)$' <<<"$files" || build=false
+            else
+              grep -qvE '^(docs|plans|\.claude)/|^[^/]+\.md$' <<<"$files" || build=false
+              grep -qE '^(formal/|scripts/check-formal\.mjs$)' <<<"$files" || model=false
+              grep -qE '^(core/crates/turnlilt-core/src/session/|core/mutations/|formal/|scripts/check-mutations\.mjs$)' <<<"$files" || faults=false
+            fi
           fi
-          echo "documents=$documents" | tee -a "$GITHUB_OUTPUT"
-          echo "session=$session" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "build=$build" "model=$model" "faults=$faults" | tee -a "$GITHUB_OUTPUT"
       - name: Self-test
         run: node scripts/check-repository-rules.mjs --self-test
       - name: Check
@@ -75,7 +82,7 @@ jobs:
   session-model:
     name: Session model
     needs: rules
-    if: ${{ !cancelled() && needs.rules.outputs.session != 'false' }}
+    if: ${{ !cancelled() && (needs.rules.outputs.model != 'false' || needs.rules.outputs.faults != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -84,35 +91,39 @@ jobs:
           persist-credentials: false
       # The script checks the jar's SHA-256 before every run, also when it comes from the cache.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.rules.outputs.model != 'false'
         with:
           path: .tools/tla2tools.jar
           key: tla2tools-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
       - name: Check
+        if: needs.rules.outputs.model != 'false'
         run: JAVA_HOME="$JAVA_HOME_17_X64" node scripts/check-formal.mjs
       - name: Planted session faults
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.rules.outputs.faults != 'false' }}
         run: rustup toolchain install && node scripts/check-mutations.mjs
 
+  # On macOS also the app, on the same build. Its check keeps the name "Mac build and tests".
   core:
-    name: Core (${{ matrix.os }})
+    name: ${{ matrix.os == 'macos-26' && 'Mac build and tests' || format('Core ({0})', matrix.os) }}
     needs: rules
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.rules.outputs.build != 'false') }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'schedule' && '["windows-2025"]' || github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04","macos-26"]') }}
-    # For documents only, the job for macOS has nothing to do, so it does not wait for a Mac.
-    runs-on: ${{ needs.rules.outputs.documents == 'true' && 'ubuntu-24.04' || matrix.os }}
-    timeout-minutes: 30
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04","macos-26"]') }}
+    # With nothing to build, the job for macOS does not wait for a Mac.
+    runs-on: ${{ needs.rules.outputs.build == 'false' && 'ubuntu-24.04' || matrix.os }}
+    # A Mac without a cache took up to 29 minutes as two jobs: 23 for the app and 6 for the core.
+    timeout-minutes: ${{ matrix.os == 'macos-26' && 50 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.rules.outputs.documents != 'true'
+        if: needs.rules.outputs.build != 'false'
         with:
           persist-credentials: false
 
       - name: Install pinned toolchain
         id: toolchain
-        if: needs.rules.outputs.documents != 'true'
+        if: needs.rules.outputs.build != 'false'
         run: |
           rustup toolchain install
           mkdir -p ci-logs
@@ -122,31 +133,35 @@ jobs:
             rustc -Vv
             cargo -V
             node --version
-          } | tee ci-logs/environment.txt
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
+            if [ "$RUNNER_OS" = macOS ]; then xcodebuild -version; swift --version; fi
+          } 2>&1 | tee ci-logs/environment.txt
+          echo "cache=$ImageOS-$ImageVersion-$(date -u +%Y%m)" >>"$GITHUB_OUTPUT"
 
       # Cargo compares file times, so our own crates always build again. Only other crates are reused.
-      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes.
+      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes,
+      # so it stays in the part of the key that must match. A changed Cargo.lock starts from the last
+      # cache. Its replaced crates stay in target, so the month also starts it again from nothing.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: needs.rules.outputs.documents != 'true'
+        if: needs.rules.outputs.build != 'false'
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.cache }}-${{ hashFiles('rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ github.job }}-${{ steps.toolchain.outputs.cache }}-${{ hashFiles('rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}-
 
       - name: Dependency gate
-        if: needs.rules.outputs.documents != 'true'
+        if: needs.rules.outputs.build != 'false'
         run: node scripts/check-core-dependencies.mjs 2>&1 | tee ci-logs/dependency-gate.txt
 
       - name: Build core alone
-        if: needs.rules.outputs.documents != 'true'
+        if: needs.rules.outputs.build != 'false'
         run: cargo build --locked -p turnlilt-core --all-targets 2>&1 | tee ci-logs/core-build.txt
 
       # Ends before the limit of the job, so that the next step can name the slow tests.
       - name: Test core
-        if: needs.rules.outputs.documents != 'true'
+        if: needs.rules.outputs.build != 'false'
         timeout-minutes: 15
         run: |
           cmd=(cargo test --locked --no-fail-fast -p turnlilt-core)
@@ -175,7 +190,7 @@ jobs:
           [ "$outcome" = pass ]
 
       - name: Name slow core tests
-        if: ${{ !cancelled() && needs.rules.outputs.documents != 'true' }}
+        if: ${{ !cancelled() && needs.rules.outputs.build != 'false' }}
         run: |
           if slow=$(grep -E '^test .* has been running for over' ci-logs/core-test.txt); then
             echo "::warning::Some core tests took over a minute. The summary names them."
@@ -184,7 +199,7 @@ jobs:
 
       # On macOS this also compiles the model runtime. No test needs a model.
       - name: Test speech
-        if: needs.rules.outputs.documents != 'true'
+        if: needs.rules.outputs.build != 'false'
         run: |
           cargo test --locked --no-fail-fast -p turnlilt-speech 2>&1 | tee ci-logs/speech-test.txt
           if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/speech-test.txt; then
@@ -196,11 +211,11 @@ jobs:
 
       # The Rust lint job runs on Linux, where the helper with the model runtime is empty.
       - name: Lint speech
-        if: runner.os == 'macOS' && needs.rules.outputs.documents != 'true'
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: cargo clippy --locked -p turnlilt-speech --all-targets --all-features -- -D warnings
 
       - name: Test captions
-        if: needs.rules.outputs.documents != 'true'
+        if: needs.rules.outputs.build != 'false'
         run: |
           cargo test --locked --no-fail-fast -p turnlilt-caption 2>&1 | tee ci-logs/caption-test.txt
           if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/caption-test.txt; then
@@ -211,88 +226,16 @@ jobs:
           fi
 
       - name: Lint captions
-        if: runner.os == 'macOS' && needs.rules.outputs.documents != 'true'
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: cargo clippy --locked -p turnlilt-caption --all-targets --all-features -- -D warnings
 
-      - name: Upload logs
-        if: always() && needs.rules.outputs.documents != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: core-${{ matrix.os }}
-          path: ci-logs/
-          if-no-files-found: error
-
-  lint:
-    name: Rust lint
-    needs: rules
-    if: ${{ !cancelled() && github.event_name != 'schedule' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.rules.outputs.documents != 'true'
-        with:
-          persist-credentials: false
-      - name: Install pinned toolchain
-        id: toolchain
-        if: needs.rules.outputs.documents != 'true'
-        run: rustup toolchain install && rustc -Vv && echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-      # Cargo compares file times, so our own crates always build again. Only other crates are reused.
-      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: needs.rules.outputs.documents != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}
-      - name: Format
-        if: needs.rules.outputs.documents != 'true'
-        run: cargo fmt --all --check
-      - name: Clippy
-        if: needs.rules.outputs.documents != 'true'
-        # The Mac app builds only on a Mac. The macos-app job lints it.
-        run: cargo clippy --locked --workspace --exclude turnlilt-app --all-targets --all-features -- -D warnings
-      - name: Test the audio ring under loom
-        if: needs.rules.outputs.documents != 'true'
-        run: |
-          RUSTFLAGS="--cfg loom" cargo test --locked --release -p turnlilt-core --lib audio::
-
-  macos-app:
-    name: Mac build and tests
-    needs: rules
-    if: ${{ !cancelled() && needs.rules.outputs.documents != 'true' && github.event_name != 'schedule' }}
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install pinned toolchain
-        id: toolchain
-        run: |
-          rustup toolchain install
-          mkdir -p ci-logs
-          { rustc -Vv; xcodebuild -version; swift --version; } 2>&1 | tee ci-logs/environment.txt
-          echo "image=$ImageOS-$ImageVersion" >>"$GITHUB_OUTPUT"
-
-      # Cargo compares file times, so our own crates always build again. Only other crates are reused.
-      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.image }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}
-
       - name: App dependency gate
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: node scripts/check-app-dependencies.mjs 2>&1 | tee ci-logs/app-gate.txt
 
       # Uses a made-up device. No test opens a real one.
       - name: Test capture
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: |
           cargo test --locked --no-fail-fast -p turnlilt-capture-macos 2>&1 | tee ci-logs/capture-test.txt
           if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/capture-test.txt; then
@@ -305,6 +248,7 @@ jobs:
       # Only an optimized build can fail this test, and other tests in the same process can hide the
       # fault. A name that matches no test must not pass.
       - name: Test the memory of the audio ring
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: |
           cargo test --locked --release -p turnlilt-capture-macos --lib -- --exact acceptance::the_ring_is_in_memory_before_the_first_callback 2>&1 | tee ci-logs/ring-memory-test.txt
           if ! grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; ' ci-logs/ring-memory-test.txt; then
@@ -313,26 +257,32 @@ jobs:
 
       # The Rust lint job runs on Linux, where this crate is empty.
       - name: Lint capture
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: cargo clippy --locked -p turnlilt-capture-macos --all-targets --all-features -- -D warnings
 
       # The only place that lints the app.
       - name: Lint app
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: cargo clippy --locked -p turnlilt-app --all-targets -- -D warnings
 
       # The build checks the SHA-256 of every model, also when it comes from the cache. Without the
       # cache it downloads 530 MB. It does not download the caption model: this app has no captions.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         with:
           path: .tools/speech
           key: speech-${{ hashFiles('core/crates/turnlilt-speech/models.json') }}
 
       - name: Build and sign app
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: apps/turnlilt/scripts/build.sh 2>&1 | tee ci-logs/app-build.txt
 
       - name: Check the program
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: node scripts/check-app-dependencies.mjs --bundle apps/turnlilt/.build/Turnlilt.app 2>&1 | tee ci-logs/app-program.txt
 
       - name: Test app
+        if: runner.os == 'macOS' && needs.rules.outputs.build != 'false'
         run: |
           cargo test --locked --no-fail-fast -p turnlilt-app 2>&1 | tee ci-logs/app-test.txt
           if grep -Eq '^test result:.* [1-9][0-9]* (ignored|filtered out)' ci-logs/app-test.txt; then
@@ -343,9 +293,43 @@ jobs:
           fi
 
       - name: Upload logs
-        if: always()
+        if: always() && needs.rules.outputs.build != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-app
+          name: ${{ runner.os == 'macOS' && 'macos-app' || format('core-{0}', matrix.os) }}
           path: ci-logs/
           if-no-files-found: error
+
+  lint:
+    name: Rust lint
+    needs: rules
+    if: ${{ !cancelled() && needs.rules.outputs.build != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        id: toolchain
+        run: rustup toolchain install && rustc -Vv && echo "cache=$ImageOS-$ImageVersion-$(date -u +%Y%m)" >>"$GITHUB_OUTPUT"
+      # Cargo compares file times, so our own crates always build again. Only other crates are reused.
+      # build.sh sets the oldest macOS, and Cargo does not build other crates again when that changes,
+      # so it stays in the part of the key that must match. A changed Cargo.lock starts from the last
+      # cache. Its replaced crates stay in target, so the month also starts it again from nothing.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ github.job }}-${{ steps.toolchain.outputs.cache }}-${{ hashFiles('rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ github.job }}-${{ steps.toolchain.outputs.cache }}-${{ hashFiles('rust-toolchain.toml', 'apps/turnlilt/scripts/build.sh') }}-
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        # The Mac app builds only on a Mac. The job on macOS lints it.
+        run: cargo clippy --locked --workspace --exclude turnlilt-app --all-targets --all-features -- -D warnings
+      - name: Test the audio ring under loom
+        run: |
+          RUSTFLAGS="--cfg loom" cargo test --locked --release -p turnlilt-core --lib audio::
