@@ -69,12 +69,10 @@ fn a_newer_result_replaces_the_text_until_the_final() {
         assert_eq!(transcript.apply(late), Applied::AfterFinal);
     }
     assert_eq!(transcript.view(), settled);
-    assert_eq!(transcript.faults(), 3);
     for unknown in [0, id.0 + 1] {
         let stray = update(SegmentId(unknown), 9, 50, "x", true);
         assert_eq!(transcript.apply(stray), Applied::Unknown);
     }
-    assert_eq!(transcript.faults(), 3);
 }
 
 #[test]

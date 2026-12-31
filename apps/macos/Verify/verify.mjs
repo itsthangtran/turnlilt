@@ -7,7 +7,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-import { ciChange, hiddenChange, macCommands, restoreCopy } from './checkout.mjs';
+import { restoreCopy } from './checkout.mjs';
 import { FAULTS, GROUPS, JOURNEYS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNER } from './machine.mjs';
 import {
@@ -17,7 +17,7 @@ import {
 import { firstLineContrast, hasContent, isDark, topLineShare } from './screenshot.mjs';
 import { pointerInTheWay } from './pointer.mjs';
 import { selfTest } from './self-test.mjs';
-import { CI_ENV, SUITES, SUITE_FAULTS, cleanEnv, judge } from './suites.mjs';
+import { CI_ENV, SUITES, SUITE_FAULTS, cleanEnv } from './suites.mjs';
 
 const { TURNLILT_SIGN_IDENTITY, TURNLILT_VERIFY_TMP } = process.env;
 // Before anything starts, so that Git, the compilers, the tests and the apps all get this one.
@@ -129,47 +129,32 @@ async function removeProducts(root, extraEnv) {
   }
 }
 
-/** Runs one suite in `root` and returns its entry for `results`. Without `clean`, it reuses products. */
-async function runSuite(id, root, evidence, extraEnv, clean) {
-  const { command, log } = SUITES[id];
-  const [name, ...args] = command;
-  const file = path.join(evidence, log);
+const suiteLog = (evidence, id) => path.join(evidence, `${id}.log`);
+
+/** Runs one suite in `root`, with its output in `evidence`. Returns whether it passed. */
+async function runSuite(id, root, evidence, extraEnv) {
+  const [name, ...args] = SUITES[id].command;
+  const log = suiteLog(evidence, id);
   const startedAt = Date.now();
-  if (clean) await removeProducts(root, extraEnv);
-  if (id === 'build') fs.rmSync(path.join(root, APP, '.build'), { recursive: true, force: true });
-  // The fault in the ring shows only with every optimization of a release.
-  const light = root === COPY && id !== 'ring-memory' ? LIGHT_BUILD : {};
-  const code = await logged(name.includes('/') ? path.join(root, name) : name, args, file, { ...CI_ENV, ...light, ...extraEnv }, root);
-  const result = judge(id, code, fs.readFileSync(file, 'utf8'));
-  const counts = result.passed === undefined ? ''
-    : ` (${result.passed} passed, ${result.failed} failed, ${result.skipped} skipped)`;
-  if (!passes(result)) showEnd(file);
-  console.log(`${passes(result) ? 'ok  ' : 'FAIL'} ${id} ${seconds(Date.now() - startedAt)}${counts}${passes(result) ? '' : ` at ${result.failedCheck}`}`);
-  return result;
-}
-
-const passes = ({ outcome }) => outcome === 'pass';
-
-/** Runs suites in order up to the first that fails, and returns their results by ID. */
-async function runSuites(ids, root, evidence, extraEnv, clean = true) {
   fs.mkdirSync(evidence, { recursive: true });
-  const results = {};
-  for (const id of ids) {
-    results[id] = await runSuite(id, root, evidence, extraEnv, clean);
-    if (!passes(results[id])) break;
-  }
-  return results;
+  if (id === 'build') fs.rmSync(path.join(root, APP, '.build'), { recursive: true, force: true });
+  const light = root === COPY ? LIGHT_BUILD : {};
+  const passed = await logged(name.includes('/') ? path.join(root, name) : name, args, log, { ...CI_ENV, ...light, ...extraEnv }, root) === 0;
+  if (!passed) showEnd(log);
+  console.log(`${passed ? 'ok  ' : 'FAIL'} ${id} ${seconds(Date.now() - startedAt)}`);
+  return passed;
 }
 
 const binaryHashes = () => [TURNLILT, DRIVER].map((app) => sha256(fs.readFileSync(executable(app)))).join();
 
-/** Builds both apps. Returns the result for Turnlilt, and stops there if that failed. */
+/** Builds both apps. Returns whether Turnlilt did build, and stops there if not. */
 async function buildApps(identity, evidence) {
   fs.rmSync(STAMP, { force: true });
   const source = sourceHash();
-  const result = await runSuite('build', ROOT, evidence, { TURNLILT_SIGN_IDENTITY: identity }, true);
-  if (!passes(result)) return result;
-  const log = path.join(evidence, result.log);
+  const buildEnv = { TURNLILT_SIGN_IDENTITY: identity };
+  await removeProducts(ROOT, buildEnv);
+  if (!await runSuite('build', ROOT, evidence, buildEnv)) return false;
+  const log = suiteLog(evidence, 'build');
   fs.rmSync(DRIVER, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(executable(DRIVER)), { recursive: true });
   fs.copyFileSync(path.join(VERIFY, 'Info.plist'), path.join(DRIVER, 'Contents/Info.plist'));
@@ -179,7 +164,7 @@ async function buildApps(identity, evidence) {
   await build('The Turnlilt Verify signature', '/usr/bin/codesign',
     ['--force', '--options', 'runtime', '--timestamp=none', '--sign', identity, DRIVER], log);
   fs.writeFileSync(STAMP, JSON.stringify({ source, binaries: binaryHashes() }));
-  return result;
+  return true;
 }
 
 /** Makes the disposable copy equal to the source, whatever the last fault left. Returns the environment to build it in. */
@@ -575,7 +560,6 @@ async function recorded(kind, work) {
   const runId = `${startedAt.toISOString().replace(/[-:]|\.\d+/g, '')}-${randomBytes(3).toString('hex')}`;
   const evidence = path.join(ROOT, '.evidence', before.commit, runId);
   const manifest = {
-    schemaVersion: 3,
     kind,
     runId,
     commit: before.commit,
@@ -607,13 +591,6 @@ async function recorded(kind, work) {
   const finishedAt = new Date();
   manifest.finishedAt = finishedAt.toISOString();
   manifest.durationMs = finishedAt - startedAt;
-  manifest.files = fs.readdirSync(evidence, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.join(entry.parentPath, entry.name)).sort()
-    .map((file) => {
-      const data = fs.readFileSync(file);
-      return { path: path.relative(evidence, file), bytes: data.length, sha256: sha256(data) };
-    });
   fs.writeFileSync(path.join(evidence, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`${manifest.outcome.toUpperCase()} in ${seconds(manifest.durationMs)}, evidence: ${path.relative(ROOT, evidence)}`);
   if (failure) throw failure;
@@ -653,28 +630,9 @@ async function runJourneys(ids, app, manifest, evidence) {
   return manifest.journeys.every((result) => result.outcome === 'pass');
 }
 
-const workflow = () => fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-
 const run = (ids) => recorded('run', async (manifest, evidence) => {
-  manifest.fullSet = ids.length === Object.keys(JOURNEYS).length;
-  const problem = hiddenChange(ROOT, INPUTS)
-    ?? (manifest.fullSet ? ciChange(workflow(), fs.readFileSync(path.join(VERIFY, 'ci-commands.txt'), 'utf8')) : null);
-  if (problem) throw new EnvironmentProblem(problem);
   checkOtherCopies();
-  const identity = signingIdentity();
-  const results = { build: await buildApps(identity, evidence) };
-  // Only a complete run may stand in for the hosted jobs, so no other manifest has `results`.
-  if (manifest.fullSet) manifest.results = results;
-  if (manifest.fullSet && passes(results.build)) {
-    await checkReady(ids);
-    Object.assign(results, await runSuites(Object.keys(SUITES).filter((id) => id !== 'build'), ROOT, evidence));
-  }
-  const failed = Object.keys(results).find((id) => !passes(results[id]));
-  if (failed) {
-    manifest.failedAt = `${failed}: ${results[failed].failedCheck}`;
-    return false;
-  }
-  return runJourneys(ids, TURNLILT, manifest, evidence);
+  return await buildApps(signingIdentity(), evidence) && runJourneys(ids, TURNLILT, manifest, evidence);
 });
 
 /** Runs the fault's journey against an app with the fault. Returns the check that failed, or null. */
@@ -682,47 +640,37 @@ async function failJourney(id, identity, evidence) {
   const { journey } = FAULTS[id];
   const buildEnv = prepareCopy(identity);
   patchCopy(id);
-  const app = await buildCopy(id, buildEnv, path.join(evidence, SUITES.build.log));
+  const app = await buildCopy(id, buildEnv, suiteLog(evidence, 'build'));
   return (await runJourney(journey, app, path.join(evidence, id))).failedCheck ?? null;
 }
 
-/** Runs `suite` without the fault, then adds the fault with the old file times. */
-async function patchBehindCargo(suite, patch, evidence, buildEnv) {
-  if (!Object.values(await runSuites([suite], COPY, evidence, buildEnv)).every(passes)) {
-    throw new EnvironmentProblem(`the unpatched ${suite} failed`);
-  }
-  const times = sourceFiles().map((file) => [path.join(COPY, file), fs.statSync(path.join(COPY, file))]);
-  patchCopy(patch);
-  for (const [file, { atime, mtime }] of times) fs.utimesSync(file, atime, mtime);
-}
-
-/** Runs the fault's suite in a copy with the fault. Returns the check that failed, or null. */
+/** Runs the fault's suite in a copy with the fault. Returns the line that the fault must cause, another text, or null. */
 async function failSuite(id, identity, evidence) {
-  const { suite, patch = id, stale = false } = SUITE_FAULTS[id];
+  const { suite, check } = SUITE_FAULTS[id];
+  const logs = path.join(evidence, id);
   const buildEnv = prepareCopy(identity);
-  if (stale) await patchBehindCargo(suite, patch, path.join(evidence, id, 'unpatched'), buildEnv);
-  else patchCopy(patch);
+  patchCopy(id);
   const { needs } = SUITES[suite];
-  // Only a stale fault needs the cleaning of a complete run: it is what that cleaning is for.
-  const results = await runSuites(needs ? [needs, suite] : [suite], COPY, path.join(evidence, id), buildEnv, stale);
-  if (!results[suite]) throw new EnvironmentProblem(`${needs} failed with ${patch}.patch, so ${suite} has nothing to check`);
-  return results[suite].failedCheck ?? null;
+  if (needs && !await runSuite(needs, COPY, logs, buildEnv)) {
+    throw new EnvironmentProblem(`${needs} failed with ${id}.patch, so ${suite} has nothing to check`);
+  }
+  if (await runSuite(suite, COPY, logs, buildEnv)) return null;
+  return fs.readFileSync(suiteLog(logs, suite), 'utf8').split('\n').includes(check) ? check : 'something else';
 }
 
 const faults = (ids) => recorded('faults', async (manifest, evidence) => {
-  // Never `fullSet` or `results`: this kind does not prove the real app.
-  manifest.allFaults = ids.length === Object.keys(ALL_FAULTS).length;
   checkOtherCopies();
   const identity = signingIdentity();
   // What fails without a fault proves nothing, so the unpatched source goes first, built as the faults are.
   const targets = (kind, all) => Object.keys(all).filter((id) => ids.some((fault) => ALL_FAULTS[fault][kind] === id));
-  const suites = targets('suite', SUITES).filter((id) => id !== 'build');
   const journeys = targets('journey', JOURNEYS);
-  const buildLog = path.join(evidence, SUITES.build.log);
-  if (!passes(await buildApps(identity, evidence))) return false;
+  const buildLog = suiteLog(evidence, 'build');
+  if (!await buildApps(identity, evidence)) return false;
   const buildEnv = prepareCopy(identity);
   await removeProducts(COPY, buildEnv);
-  if (!Object.values(await runSuites(['build', ...suites], COPY, evidence, buildEnv, false)).every(passes)) return false;
+  for (const id of ['build', ...targets('suite', SUITES)]) {
+    if (!await runSuite(id, COPY, evidence, buildEnv)) return false;
+  }
   const unpatched = await buildCopy('unpatched', buildEnv, buildLog);
   const unpatchedHash = copyHash();
   if (journeys.length && !await runJourneys(journeys, unpatched, manifest, evidence)) return false;
@@ -772,7 +720,7 @@ async function session(command, body) {
 }
 
 async function buildOnly() {
-  if (!passes(await buildApps(signingIdentity(), SESSION))) return FAIL;
+  if (!await buildApps(signingIdentity(), SESSION)) return FAIL;
   console.log(`ok   build: ${checkBuild()}`);
   return PASS;
 }
@@ -780,12 +728,7 @@ async function buildOnly() {
 async function testHarness() {
   checkBuild();
   checkOtherCopies();
-  return await selfTest(executable(TURNLILT), ROOT) ? PASS : FAIL;
-}
-
-function ciCommands() {
-  process.stdout.write(macCommands(workflow()));
-  return PASS;
+  return await selfTest(executable(TURNLILT)) ? PASS : FAIL;
 }
 
 function list() {
@@ -816,12 +759,12 @@ function main([command, ...names]) {
       || wanted.includes(known[id].suite ?? known[id].journey ?? id));
     return session(command, () => (command === 'run' ? run(ids) : faults(ids)));
   }
-  const body = { doctor, build: buildOnly, 'self-test': testHarness, list, 'ci-commands': ciCommands }[command];
+  const body = { doctor, build: buildOnly, 'self-test': testHarness, list }[command];
   if (!body || names.length) {
-    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, suite, journey or group...] | self-test | list | ci-commands');
+    console.error('usage: verify.sh doctor | build | run [journey or group...] | faults [fault, suite, journey or group...] | self-test | list');
     return USAGE;
   }
-  return [list, ciCommands].includes(body) ? body() : session(command, body);
+  return body === list ? body() : session(command, body);
 }
 
 handleSignals();

@@ -106,8 +106,8 @@ struct Native {
     timer: Option<Timer>,
     /// Changes or clears the caption.
     captions: Option<Timer>,
-    /// Says that this Mac has been silent for a minute.
-    silence: Option<Timer>,
+    /// Renders when a line of the menu or the panel changes although the state does not.
+    line: Option<Timer>,
     /// Opens the menu again.
     menu_opens: Option<Timer>,
     _keyboard: Observation,
@@ -142,6 +142,16 @@ impl Problems {
             .map(str::to_owned)
             .or_else(|| self.shortcut_taken.map(messages::shortcut_taken))
     }
+
+    /// For Settings, where the captions have a row of their own.
+    pub fn beside_captions(&self) -> Option<String> {
+        let captions_not_saved = false;
+        Self {
+            captions_not_saved,
+            ..*self
+        }
+        .first()
+    }
 }
 
 /// Chosen in the menu, on the panel or with the shortcut.
@@ -165,15 +175,15 @@ pub enum Command {
     OpenLibrary,
     /// The user came to the panel or left it.
     Attention,
-    /// This Mac has played nothing for a minute.
-    SilenceLasts,
+    /// Another minute was recorded, or this Mac has played nothing for a minute.
+    LineDue,
     /// The caption changes or leaves by itself.
     CaptionsDue,
     /// The saved meeting showed for long enough.
     CountdownOver,
     /// The user put the panel somewhere else.
     PanelMoved,
-    /// The user is about to see the menu.
+    /// The user opened the menu on the screen.
     MenuOpens,
     /// The same letter can be on another key now.
     KeyboardChanged,
@@ -240,7 +250,7 @@ impl Native {
             shortcut: hide_shortcut(main, hide),
             timer: None,
             captions: None,
-            silence: None,
+            line: None,
             menu_opens: None,
             _sleep: None,
             _keyboard: platform::observe_keyboard(main, move || keyboard(Command::KeyboardChanged)),
@@ -502,17 +512,22 @@ impl Ui {
             is_open: self.state.is_some(),
         });
         self.count_down();
-        self.wait_for_silence();
+        self.wait_for_line();
     }
 
-    /// The core publishes silence at once. It is worth a word only when it lasts.
-    fn wait_for_silence(&mut self) {
-        let meeting = self.state.as_ref().map(|state| &state.meeting);
-        let left = meeting.and_then(|it| meeting_text::until_silence(it, SystemTime::now()));
+    /// The menu says how many minutes a meeting records, also while nobody speaks. The core publishes
+    /// silence at once, and it is worth a word only when it lasts.
+    fn wait_for_line(&mut self) {
+        let left = self.state.as_ref().and_then(|state| {
+            let now = SystemTime::now();
+            let minute = meeting_text::until_next_minute(&state.meeting, now);
+            let silence = meeting_text::until_silence(&state.meeting, now);
+            minute.into_iter().chain(silence).min()
+        });
         if let Some(native) = &mut self.native {
-            native.silence = left.map(|left| {
+            native.line = left.map(|left| {
                 let run = sender(&native.app);
-                Timer::after(native.main, left, move || run(Command::SilenceLasts))
+                Timer::after(native.main, left, move || run(Command::LineDue))
             });
         }
     }
@@ -597,13 +612,12 @@ impl Ui {
             Command::Show => self.panel_event(PanelEvent::Show, tx),
             Command::Stop => self.meeting(tx, Core::stop_meeting),
             Command::ChangeStyle(change) => {
-                if let Some(style) = self.preferences().map(|saved| saved.captions) {
+                let saved = self.preferences().map(|saved| saved.captions);
+                if let Some(style) = self.settings.saving_captions.or(saved) {
                     self.set_captions(changed(style, change));
                 }
             }
-            Command::PanelMoved => {
-                self.save(Request::Placement, |core, id| core.save_panel_placement(id))
-            }
+            Command::PanelMoved => self.save(Request::Placement, Core::save_panel_placement),
             Command::MenuOpens => {
                 if self.shortcut_taken {
                     self.register_shortcut();
@@ -611,12 +625,12 @@ impl Ui {
                 if let Some(core) = &self.core {
                     core.meeting_offered(); // the menu has Start
                 }
-                self.render(); // the menu says how long the meeting has been recording
             }
             Command::MenuCloses => {
                 if let Some(core) = &self.core {
                     core.offer_ended();
                 }
+                self.render(); // the menu stood still while it was open
             }
             Command::KeyboardChanged => {
                 if let Some(native) = &mut self.native {
@@ -658,7 +672,7 @@ impl Ui {
             }
             Command::OpenLibrary => windows::open(self, tx, WindowId::Library),
             Command::Attention => self.count_down(),
-            Command::SilenceLasts | Command::CaptionsDue => self.render(),
+            Command::LineDue | Command::CaptionsDue => self.render(),
             Command::CountdownOver => match self.countdown.ended(Instant::now()) {
                 Some(revision) => self.meeting(tx, |core| core.acknowledge(revision)),
                 None => self.count_down(),
@@ -703,8 +717,8 @@ impl Ui {
     pub fn set_hide_shortcut(&mut self, shortcut: Option<Shortcut>) {
         if !self.saving_shortcut && self.state.is_some() {
             self.saving_shortcut = true;
-            self.save(Request::Shortcut, move |core, id| {
-                core.set_hide_shortcut(id, shortcut)
+            self.save(Request::Shortcut, move |core| {
+                core.set_hide_shortcut(shortcut)
             });
         }
     }
@@ -713,19 +727,16 @@ impl Ui {
     pub fn set_keep_audio(&mut self, keep_audio: KeepAudio) {
         if !self.settings.saving_keep_audio && self.state.is_some() {
             self.settings.saving_keep_audio = true;
-            self.save(Request::KeepAudio, move |core, id| {
-                core.set_keep_audio(id, keep_audio)
+            self.save(Request::KeepAudio, move |core| {
+                core.set_keep_audio(keep_audio)
             });
         }
     }
 
-    /// Saves how the captions look. One change at a time.
+    /// Saves how the captions look. One change at a time, and the newest one follows.
     pub fn set_captions(&mut self, captions: CaptionStyle) {
-        if !self.settings.saving_captions && self.state.is_some() {
-            self.settings.saving_captions = true;
-            self.save(Request::Captions, move |core, id| {
-                core.set_captions(id, captions)
-            });
+        if self.state.is_some() && self.settings.saving_captions.replace(captions).is_none() {
+            self.save(Request::Captions, move |core| core.set_captions(captions));
         }
     }
 
@@ -746,7 +757,7 @@ impl Ui {
         let (Some(reader), Some(app)) = (&self.reader, self.app.clone()) else {
             return;
         };
-        let read = move |core: &Core, _: &str| match note {
+        let read = move |core: &Core| match note {
             Some(note) => core.note(&note).map(Some),
             None => core.notes().and_then(|notes| {
                 let newest = notes.first();
@@ -765,7 +776,7 @@ impl Ui {
     fn save(
         &self,
         request: Request,
-        save: impl FnOnce(&Core, &str) -> Result<Preferences, CoreError> + Send + 'static,
+        save: impl FnOnce(&Core) -> Result<Preferences, CoreError> + Send + 'static,
     ) {
         let (Some(saver), Some(app)) = (&self.saver, self.app.clone()) else {
             return;
@@ -776,6 +787,7 @@ impl Ui {
     }
 
     pub fn saved(&mut self, request: Request, failed: bool, tx: &mut Tx) {
+        let mut wanted = None;
         match request {
             Request::Shortcut => {
                 self.saving_shortcut = false;
@@ -787,11 +799,15 @@ impl Ui {
                 self.settings.keep_audio_not_saved = failed;
             }
             Request::Captions => {
-                self.settings.saving_captions = false;
+                wanted = self.settings.saving_captions.take();
                 self.problems.captions_not_saved = failed;
             }
         }
         self.refresh(tx);
+        let saved = self.preferences().map(|it| it.captions);
+        if let Some(wanted) = wanted.filter(|it| !failed && Some(*it) != saved) {
+            self.set_captions(wanted);
+        }
     }
 
     /// Takes everything off the screen, waits for what was accepted and releases the profile. Does

@@ -1,4 +1,6 @@
-# Architecture decisions
+# Decisions
+
+One entry for each decision that still binds or that another one replaced. The newest, [ADR-014](#adr-014-three-equal-parts), says what the product is. ADR-006 to ADR-008 concern [deferred](../deferred.md) work. They bind when it returns.
 
 ## ADR-001: macOS native first
 
@@ -10,11 +12,36 @@ ADR-010 assigns application logic to Rust. This decision still governs native UI
 
 ## ADR-002: Separate lifecycle ownership from model choice
 
-**Accepted.** The session coordinator owns Stop, freshness, deduplication, data grants and card publication. A model may suggest what to do but cannot reveal its own permissions, publish a card directly, or start a new request after Stop. Keep a single-model baseline. Treat Clef as a classifier candidate and OMP as a research runtime candidate, not dependencies of the session core. Selection criteria are in [Agent evaluation](../agent-evaluation.md).
+**Accepted.** The session coordinator owns Stop, freshness, deduplication, data grants and card publication. A model may suggest what to do but cannot reveal its own permissions, publish a card directly, or start a new request after Stop. Keep a single-model baseline. Treat Clef as a classifier candidate and OMP as a research runtime candidate, not dependencies of the session core. The criteria are in the [draft](../../plans/reports/261231-1932-draft-reply-evaluation.md).
 
 ## ADR-003: Local media and isolated storage
 
 **Accepted.** Audio, ASR and persistent meeting storage remain on the machine. Remote inference is optional and text-only with explicit destination and context scope. Turnlilt gets its own app identity and data directory. No access to another app's data or migration without a separate decision.
+
+## ADR-004: Try the bundled model first for the summary
+
+**Accepted as the order of work on 2026-12-31. The trial is not approved, and no model is chosen.** Before, this decision left the local runtime open.
+
+Try **Gemma 4 E4B** first. The app already ships it for the captions, so it needs no download and no second runtime. [Yogurt recommends the same file, but in a public test it found only 2 of 6 decisions](../references.md#summaries-with-evidence). If it fails, try **Qwen3.5 9B** once. A failed summary never harms the recording, the transcript or the captions.
+
+**How it works in the trial.** The app numbers the sentences and gives them to the model in windows of about 3,500 tokens, whole segments with a small overlap. For each window the model lists decisions, actions and key points, each with 1 to 3 numbers and a short quote. Plain code checks the number, the quote (at least 70% of its words in the named sentences or next to them), and that names, numbers and dates occur there. The summary is written only from points that passed.
+
+**The trial:** two hours at most, in a throwaway program. One made-up meeting is for tuning. The others are held back: two public AMI meetings, and three made-up ones (60 minutes in English, 30 minutes mixed, 10 minutes in which nothing is decided). The keys are written before the first run. Two judges score without knowing the variant. Compare naming the sentences while listing the points with asking for them in a second request.
+
+| Held-back meetings | Pass |
+| --- | --- |
+| Invented decisions or actions | At most 1 in all, none in the meeting without decisions |
+| Wrong number, date, “not” or owner in a decision or action | None |
+| Missed decisions, made-up meetings | At most 20%, and at most a third in any third of a meeting |
+| Missed actions, made-up meetings | At most 30% |
+| Points that their sentences do not support | At most 5%, and no decision |
+| Time for 60 minutes of talk | At most 5 minutes on an M2 with 16 GB. More than 8 fails, and the owner decides between. |
+| Growth of the memory of the whole Mac | At most 4.5 GB |
+| Vietnamese points with the right meaning | At least 90% |
+
+Actions are part of the trial. Whether the note shows them is not decided. Report what is missed in the AMI meetings, but do not judge by it: their notes are incomplete. If there is no such M2, time and memory on it stay unverified.
+
+**When it stops.** A variant that passes ends the trial. If both pass, take the one with fewer requests. If both fail, change the instructions once, with the tuning meeting only, and run again. If the content still fails, or more than half of the decisions of the tuning meeting are missed, run Qwen3.5 9B once. If that fails too, stop and ask the owner. Do not ship a text without evidence instead.
 
 ## ADR-005: Separate note identity from capture authority
 
@@ -24,33 +51,27 @@ ADR-010 assigns application logic to Rust. This decision still governs native UI
 
 **Accepted.** An explicit question can search authorized history within a selected scope. Proactive suggestions cannot. Reuse disclosure checks, never a live grant or working memory. This costs a separate consent step for remote Ask but prevents silent history searches. Calendar access remains optional and grants no disclosure rights. No Turnlilt account is required.
 
-## ADR-004: Select local summary independently of live inference
-
-**Proposed.** Choose a local runtime when building meeting review. Evaluate one viable path against requested language, factual accuracy, cancellation, memory and packaging on the target Mac. Compare another only if a requirement fails or a concrete trade-off remains. [Meetily's generation handling](../references.md#meetily-finalization-and-review) informs the job contract, not runtime selection. A failed summary must not invalidate capture, transcript or live help.
-
 ## ADR-007: Prepare selected sources locally
 
-**Accepted.** A Folder can reference multiple local files, directories or checkouts. Choosing a source grants read access for [offline preparation](../architecture/project-sources.md#add-source), not transmission. Avoid a mandatory account, external indexer, model download or setup wizard. Partial coverage must be visible. This trades automatic access to upstream changes for user control and leaves the original files untouched.
+**Accepted.** A Folder can reference multiple local files, directories or checkouts. Choosing a source grants read access for [offline preparation](../../plans/reports/261231-1932-draft-project-sources.md#add-source), not transmission. Avoid a mandatory account, external indexer, model download or setup wizard. Partial coverage must be visible. This trades automatic access to upstream changes for user control and leaves the original files untouched.
 
 ## ADR-008: Retrieve evidence by scope and revision
 
-**Accepted.** Use a [local project map](../architecture/project-sources.md#local-project-map) instead of passing a checkout to the model. Live gets a bounded lookup against pinned revisions. Explicit Ask can investigate further within its own scope. A missing revision costs an answer rather than silently substituting newer content. Evaluate more complex retrieval only against measured misses.
+**Accepted.** Use a [local project map](../../plans/reports/261231-1932-draft-project-sources.md#local-project-map) instead of passing a checkout to the model. Live gets a bounded lookup against pinned revisions. Explicit Ask can investigate further within its own scope. A missing revision costs an answer rather than silently substituting newer content. Evaluate more complex retrieval only against measured misses.
 
 ## ADR-009: Separate offline preparation from optional remote research
 
-**Accepted.** Keep ADR-007 unchanged. A local map locates passages without a provider. An independently authorized [background job](../architecture/project-sources.md#project-brief) may use selected documentation and code excerpts to investigate relationships across files. Connecting a provider does not opt a project in. Use [direct synthesis](../architecture/project-sources.md#project-brief) first. Turnlilt selects the evidence, not an autonomous agent. Additional bounded reads are an evaluation candidate only if the direct path misses necessary evidence.
-
-This adds cost controls, cancellation and [separate disclosure](../architecture/disclosure.md#project-research-grants). In exchange, the user can inspect and correct generated claims without changing the checkout or losing edits on refresh. Live and Ask retain independent permissions and can run without the Brief. Measure improvement over map-only retrieval before expanding research.
+**Withdrawn on 2026-12-31 by [ADR-014](#adr-014-three-equal-parts).** It allowed a background job to research a project with a remote model. The text is in the [draft](../../plans/reports/261231-1932-draft-project-sources.md#project-brief).
 
 ## ADR-010: Shared Rust core with native applications
 
-**Accepted. The separate native interface is superseded by [ADR-012](#adr-012-replace-the-swift-interface-with-rune).** The shared Rust core, its independence from any interface and the three-OS core matrix still hold.
+**Accepted. The separate native interface is superseded by [ADR-012](#adr-012-replace-the-swift-interface-with-rune).** The shared Rust core and its independence from any interface still hold. Since 2026-12-31 Windows no longer holds back a merge.
 
 Implement the session coordinator and shared product logic once in Rust. Keep SwiftUI, AppKit and OS integrations in the macOS application. A Swift-only core would simplify the first build but make later clients duplicate or migrate recording and privacy rules. A shared UI would compromise the native experience in ADR-001.
 
 [TablePro’s staged migration](../references.md#tablepro-shared-core-and-native-clients) illustrates the cost of replacing an existing client’s data ownership. Start with one application-owned Rust instance across views and keep its dependency graph free of native adapters. Rust clients can use the core directly.
 
-Accept the cost of two toolchains and a [three-OS core matrix](../verification.md#portable-core-and-native-evidence) from S00. Only macOS ships in the current plan. Core portability neither requires other app shells nor proves device support.
+The core is [tested without a Mac app](../verification.md#portable-core-and-native-evidence) too. Only macOS ships in the current plan. Core portability neither requires other app shells nor proves device support.
 
 ## ADR-011: Typed in-process native integration
 
@@ -58,41 +79,23 @@ Accept the cost of two toolchains and a [three-OS core matrix](../verification.m
 
 Use a [typed in-process boundary](../architecture/platform-boundary.md) for native commands, queries, events and platform effects. Keep raw audio on a bounded data path. Do not add a local HTTP server or daemon for app integration. An in-process fault can affect the whole app. Reconsider process isolation for a specific runtime only with evidence that it needs a separate failure boundary.
 
-The [TablePro spike](../references.md#tablepro-shared-core-and-native-clients) motivates evaluating generated bindings for commands independently of a specialized C path for high-volume data. It does not prove audio safety. Choose control bindings only after the S00 lifecycle and packaging comparison. Evaluate audio transport separately in S02. The choice must not move business rules into a bridge or export native framework types to the core.
+The [TablePro spike](../references.md#tablepro-shared-core-and-native-clients) motivates evaluating generated bindings for commands independently of a specialized C path for high-volume data. It does not prove audio safety. The choice must not move business rules into a bridge or export native framework types to the core.
 
 ## ADR-012: Replace the Swift interface with Rune
 
-**Accepted by owner decision of 2026-12-25.** Within M1, write the Mac interface in Rust with [Rune](https://github.com/anomalyco/rune), a pre-release Rust interface framework. This supersedes the Swift and SwiftUI choice in ADR-001, the separate native interface in ADR-010, and the bindings and audio transport comparison in ADR-011.
+**Accepted by owner decision of 2026-12-25.** Write the Mac interface in Rust with [Rune](https://github.com/anomalyco/rune), a pre-release Rust interface framework. This supersedes the Swift and SwiftUI choice in ADR-001, the separate native interface in ADR-010, and the bindings and audio transport comparison in ADR-011.
 
-The reasons are that agents can build and check the interface headlessly, that the product uses one language, that a path to Windows and Linux opens later, and the look. The costs are an API that can change without notice, custom-drawn controls that must earn accessibility and native behavior, repeating S01, and a later M1.
+The reasons are that agents can build and check the interface headlessly, that the product uses one language, that a path to Windows and Linux opens later, and the look. The costs are an API that can change without notice, custom-drawn controls that must earn accessibility and native behavior.
 
 - Rune never enters `turnlilt-core`. The Rune app calls the core's public Rust API directly.
 - Pin Rune to one commit with its network features off. Do not fork it.
 - Where a window fails the focus, VoiceOver, menu bar or macOS 26 requirements, write that window with AppKit from Rust.
-- The Rune app replaces the Swift app and `turnlilt-bindings` in one change, which must pass every S01 journey.
-- Capture is written in Rust. Keep a thin Swift layer only if Apple's speech engine wins the S03 comparison.
-- M1 has no Windows or Linux app.
+- Capture is written in Rust.
+- There is no Windows or Linux app.
 
 **The live panel and the menu bar item with its menu are AppKit written in Rust. The global shortcut is our own Carbon code, also in Rust.** Rune draws Settings, the sharing warning and the main window.
 
-**Panel.** The probe of a Rune panel failed in a [hosted run on macOS 15](https://github.com/itsthangtran/turnlilt/actions/runs/51756505691). It tried three variants:
-
-| Variant | Passed | Failed |
-| --- | --- | --- |
-| Default, buttons fully transparent until hover | Window properties | Hide and Stop were missing from the accessibility tree, so no check that needs a button ran |
-| `--faint`, buttons almost transparent | Buttons in the tree, press in 5.9 ms, hide, show and stop in at most 44.8 ms, idle CPU | Focus |
-| `--faint --described`, also with a role description on every element | Buttons in the tree, press in 9.3 ms, hide, show and stop in at most 35.4 ms | Focus. Idle CPU was 1.03% while visible, against a limit of 1%. |
-
-In the two faint variants the app stayed inactive without a key window. Two behaviors that S01 requires rule Rune out, because it cannot serve them in a window that is never key:
-
-- It reports every element as not focused, so VoiceOver could not learn that Hide or Stop has focus. The source shows this, and focus failed in both variants that reached the check.
-- It does not report a move made by assistive technology, so that position would not be saved. This comes from the source and was not measured.
-
-The panel may move to Rune once the journeys that drive the app from outside show both behaviors.
-
-**Menu.** At the pinned commit, Rune's tray cannot show a line that is readable and not an action. macOS dims a disabled line to a contrast of about 1.8:1 in Light and 2.2:1 in Dark, computed from the system colors and not measured. The line that explains a problem needs 7:1. An enabled line is readable, but Rune always gives it an action, so it closes the menu on a click and VoiceOver offers it as a choice. Placing our own view inside Rune's menu was rejected, because Rune may replace the item while the menu is open. The menu may move to Rune once its tray can show such a line.
-
-**Global shortcut.** In the source of the pinned commit, Rune maps a letter to its position on a US keyboard, so on another layout the shortcut can sit on a different key than Settings shows. If macOS refuses an exclusive registration and lists the shortcut as switched off, Rune registers a shared one without telling the app, so another app can hold it too. Neither was tested in a run.
+The reasons, from a [probe and the source of the pinned commit](../../plans/reports/261231-1932-history-native-meeting.md#probe-of-the-rune-panel-and-menu): in a window that is never key, Rune tells VoiceOver no focus and does not report a move by assistive technology. Its menu cannot show a readable line that is no action. Its shortcut can sit on another key than Settings shows. A part may move to Rune once Rune can do what it needs.
 
 **Open.** Focus of controls in an ordinary Rune window is not measured yet. If VoiceOver cannot learn it there, reconsider this decision for Rune. Nothing beside a fullscreen call is proven yet either.
 
@@ -105,24 +108,15 @@ Known limits at the pinned commit:
 
 ## ADR-013: Translated captions instead of unrequested replies
 
-**Accepted by owner decision of 2026-12-28.** The live panel shows [captions with a Vietnamese translation](../product-design.md#captions-and-your-own-words) and, on request, turns the participant's own short thought into an English sentence. Replies that nobody asked for are deferred.
+**Accepted by owner decision of 2026-12-28.** The live panel shows [captions with a Vietnamese translation](../product-design.md#captions) and, on request, turns the participant's own short thought into an English sentence. Replies that nobody asked for are deferred.
 
 The reasons are measured. On synthetic calls, the best on-device model wrote 3 of 14 replies that could be said as they were, and kept silent in 3 of 6 cases that needed it.
 
-**Translator: Gemma 4 E4B through llama.cpp, on this Mac.** Named before one run on 40 held-out lines, half with recognition mistakes, and scored by two blind judges:
+**Translator: Gemma 4 E4B through llama.cpp, on this Mac.** On 40 held-back lines it kept the meaning of 39, in 0.37 seconds at the median. The lines were made up and the judges were models. [Comparison and memory](../../plans/reports/261231-1932-history-captions.md#choice-and-memory-of-the-translator).
 
-| Engine | Meaning right | Terms right | Number, negation or name lost | Time, median / p95 | Peak memory |
-| --- | --- | --- | --- | --- | --- |
-| **Gemma 4 E4B** | 39 of 40 | 40 of 40 | 0 | 0.37 / 0.90 s | 5.8 GB |
-| Gemma 4 12B, reference | 38 of 40 | 40 of 40 | 1 | 0.95 / 2.00 s | 8.6 GB |
-| Apple Translation, reference | 15 of 40 | 12 of 40 | 3 | 0.08 / 0.13 s | not measured |
-
-- The lines are synthetic and the judges are models. Real calls stay unverified.
-- The peak memory in the table is the `footprint` of the trial's server, which copied the whole model into memory.
-- **Memory in a meeting: 4.2 GB for the whole Mac**, since 2026-12-30. Before, it was 7.4 GB. The resident size of the helper went from 6.5 to 3.6 GB. Now it maps the model file, and macOS reads a table of 2.3 GB only where a word needs it. The number for the whole Mac is the growth of wired, anonymous and compressed memory in `vm_stat` from before the load to while captions run, on an M1 Max. It counts buffers of the GPU that the resident size leaves out, and 4.0 GB of it is wired, 0.3 GB less than before. The resident size is `ps -o rss` after 40 lines. `footprint` shows 0.7 GB, because it leaves out the pages of the file, which macOS can drop and read again. All 40 held-out lines and the longest requests gave the same bytes as before.
-- The context stays at 8,192 tokens. Four lines of 4,000 bytes need 4,285 tokens with the instructions and room for the answer. At 4,096 that request is refused. A shorter cache for the sliding window (`swa_full = false`) would save another 0.27 GB, but some requests above 1,536 tokens got other words.
-- A mapped file must not change under a running helper. A new file in its place is safe. A file that is cut off in place ends the helper, and one that is overwritten in place can spoil the translations until the next meeting. The recording is not touched.
-- The model runs in a helper process of its own, `turnlilt-caption-engine`, for the same reasons as the [speech engine](../../plans/261215-1455-turnlilt/phase-01-s03-transcript.md#where-it-runs): it may crash or hang without harm to the recording, opens no connection and writes no meeting text. Pipes only, no local server.
+- **It takes 4.2 GB of the memory of the whole Mac in a meeting,** because the helper maps the model file instead of copying it. Never write into that file while a helper runs. A new file in its place is safe.
+- The context is 8,192 tokens. With 4,096 the longest allowed request is refused.
+- The model runs in a helper process of its own, `turnlilt-caption-engine`, for the same reasons as the [speech engine](../architecture/speech.md#where-it-runs): it may crash or hang without harm to the recording, opens no connection and writes no meeting text. Pipes only, no local server.
 - The model is a build input pinned by revision and SHA-256. It makes the app about 5.7 GB. How to deliver it to other people is decided before a release.
 - It loads when a meeting starts. Its memory is returned after Stop, once the sentences that still wait are translated, and at most 30 seconds later. The captions give it one finished sentence at a time.
 - The unit is the sentence, not the segment of the speech engine. A segment ends at a finished sentence only if the engine gives usable word times, and otherwise at a pause or after 15 seconds. The note keeps segments.
@@ -130,3 +124,27 @@ The reasons are measured. On synthetic calls, the best on-device model wrote 3 o
 - [Luna Translator](../references.md#luna-translator-one-panel-across-displays) is the model for the caption behavior. It translates through a remote service, which Turnlilt does not do.
 
 **Reconsider** if translated captions arrive later than 2 seconds after a sentence ends for more than 5% of sentences in a real call, or if the model and the speech engine do not fit beside the participant's other apps.
+
+## ADR-014: Three equal parts
+
+**Accepted by owner decision of 2026-12-31.** Turnlilt has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. Before, it was a prompter with a transcript at its side.
+
+- **English first in the note, the quotes and the summary.** Vietnamese supports it there. The caption panel does not change: during a meeting Vietnamese stays the large line, with the English smaller below it.
+- **After a meeting the summary comes first,** with the decisions. It is written on this Mac only.
+- **Each point has evidence.** Pointing at it shows its sentences. A click opens the transcript at that line, marked.
+- **No replay of sound for now.** Kept audio stays possible, without a player.
+- **Two choices of language in Settings.** Meeting: Auto, English or Vietnamese. Summary: English by default, Vietnamese, or the same as the meeting.
+
+The reasons: suggested replies failed their trial, captions work, and a summary that leads to the words is the owner’s first wish for the time after a call. Those words are already stored with stable places.
+
+**It replaces**
+
+- the product as a “meeting prompter”, in the README, the product document and the plan,
+- the milestones M2 to M5 and their entry rules, among them that the summary waits for suggested replies. The [plan](../../plans/261215-1455-turnlilt/plan.md) now has one list of steps,
+- the summary as one block of text with a revision of the transcript. The [contract](../lld.md#summary) now has points and evidence,
+- the timestamp that starts the sound, and the player as part of the first release,
+- ADR-009, together with the items K03 and K04.
+
+It keeps ADR-003, and ADR-013 with its captions, its input for the user's own words and its stored Vietnamese.
+
+**Reconsider** the order of the parts after the owner's first real calls, and the summary if no local model passes [its trial](#adr-004-try-the-bundled-model-first-for-the-summary).

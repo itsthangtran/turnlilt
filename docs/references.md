@@ -16,7 +16,7 @@ Turnlilt owns its behavior. These are source observations from pinned local chec
 
 - The [community panel](https://github.com/VUILabsAI/Luna-Translator/blob/edfefef7afc644c8b173940913470889f0346350/macos/Sources/LunaCommunityMac/FloatingSubtitlePanel.swift#L35-L58) starts on the main screen and permits dragging. The [helper panel](https://github.com/VUILabsAI/Luna-Translator/blob/edfefef7afc644c8b173940913470889f0346350/macos/Sources/LunaAudioHelper/Subtitles/SubtitlePanel.swift#L1-L33) explicitly refuses key and main status. Adopt the focus rule, not blanket click-through: Turnlilt needs review controls and a drag handle. The helper leaves screen-share visibility at the default. Never promise that a floating panel is private during sharing.
 - [Display tests](https://github.com/VUILabsAI/Luna-Translator/blob/edfefef7afc644c8b173940913470889f0346350/macos/Tests/LunaAudioHelperTests/SubtitleScreensHostTests.swift#L117-L173) exercise removal, fallback and return with multiple copies. Keep those transitions but project one panel only. A temporary fallback must not overwrite the user's preference. No translation service or audio relay is required.
-- For [captions](product-design.md#captions-and-your-own-words), revision [65c2368](https://github.com/VUILabsAI/Luna-Translator/tree/65c2368/macos/Sources/LunaAudioCore) was read on 2026-12-28. Adopt how long a translated line is held (2.5 s), the fade after 5 s, the two rows that keep the end of a line, and controls that appear on hover. Leave out several languages at once, spoken output, copies on several displays and the remote translation. The game tool of the same name, HIllya51/LunaTranslator, is unrelated and under GPL-3.0: do not copy from it.
+- For [captions](product-design.md#captions), revision [65c2368](https://github.com/VUILabsAI/Luna-Translator/tree/65c2368/macos/Sources/LunaAudioCore) was read on 2026-12-28. Adopt how long a translated line is held (2.5 s), the fade after 5 s, the two rows that keep the end of a line, and controls that appear on hover. Leave out several languages at once, spoken output, copies on several displays and the remote translation. The game tool of the same name, HIllya51/LunaTranslator, is unrelated and under GPL-3.0: do not copy from it.
 
 ## Meetily: finalization and review
 
@@ -37,6 +37,15 @@ Turnlilt owns its behavior. These are source observations from pinned local chec
 | Why start with a shared core? | [Mac migration](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/core/docs/decisions/0010-macos-on-the-core.md#L7-L23) moves existing stores and callers in stages. | Avoid a second session store or preference authority from S00. There is no legacy client to migrate. |
 | Which boundary did we measure? | [ADR 0002](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/core/docs/decisions/0002-uniffi-bindings.md#L7-L17) reports 51 checks on a prototype and separates generated bindings from specialized C calls for high-volume data. | S00 compared typed control calls and chose generated bindings. They left with the Swift app. Grid and terminal results cannot establish audio latency or safe callback ownership in S02. |
 | How is integration checked? | [Apple build](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/apple/scripts/build-core.sh#L1-L16), [local package](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/apple/project.yml#L54-L57) and [core CI](https://github.com/TableProApp/TablePro/blob/932fd332f6acbe9b4298da44f68d7fdc32aa6bdb/.github/workflows/core.yml#L31-L157) | Test clean generation, packaging and target-specific runs independently. These sources do not prove a Turnlilt build or select a binding. |
+
+## Summaries with evidence
+
+Read on 2026-12-31 for the [summary](lld.md#summary). None of the larger projects links a point to its lines. Two small ones do. Take the ideas, not the code or a dependency.
+
+- [Modwen · 251806bb · Apache-2.0](https://github.com/AbdullhRtima/modwen/tree/251806bbd173163721ee00a421dbc528fb67ad10) stores the segments of each point, marks them on a click, and writes the summary from the points. It does not compare the quote, so a wrong but valid number passes.
+- [Hesper · 0a1629a4 · MIT](https://github.com/Gbally/Hesper/tree/0a1629a440bea04874b0eaf6575b88d472787a3c) accepts a line if it has 70% of the words of the quote, and finds more tasks with short windows.
+- [Yogurt · 13509d86 · MIT](https://github.com/FrigadeHQ/yogurt/tree/13509d86b68c4133b48d8afedd436ef1e2a4e6bb) recommends the same Gemma 4 E4B file for its notes. It stops them when a recording starts on Macs with less than 28 GB. It links no evidence.
+- [A test by afterwords](https://github.com/miapb/afterwords/issues/129) found 2 of 6 decisions with E4B and 5 of 6 with Qwen3.5 9B, on one meeting.
 
 ## Other references
 

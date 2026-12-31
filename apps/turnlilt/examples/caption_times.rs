@@ -5,9 +5,10 @@
 //!     cargo run --release -p turnlilt-app --example caption_times -- <Turnlilt.app> <folder>
 //!         [--times <n>] [--english] [--trace <file>]
 //!
-//! `experiments/s04-captions/make-call.mjs` makes the folder. `--times` plays the recording so many
-//! times in one meeting. `--english` turns Vietnamese off, as in the settings, and only the trace
-//! tells something then. `--trace` writes when each engine worked, every text and every caption.
+//! `caption_times/make-call.mjs` makes the folder. `--times` plays the recording so many times in one
+//! meeting. `--english` turns Vietnamese off, as in the settings, and only the trace tells something
+//! then. `--trace` writes when each engine worked, every text and every caption, for
+//! `caption_times/score-trace.mjs`.
 
 #[path = "caption_times/trace.rs"]
 mod trace;
@@ -302,7 +303,7 @@ fn play(options: &Options) -> Result<Vec<Shown>, Box<dyn Error>> {
         vietnamese: !options.english,
         ..CaptionStyle::default()
     };
-    core.set_captions("caption-times", style)?;
+    core.set_captions(style)?;
     let changed = sender.clone();
     let _subscription = core.on_change(move || drop(changed.send(Event::Changed)));
     let mut captioner = Captioner::new(core.translator());

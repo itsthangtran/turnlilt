@@ -17,8 +17,6 @@ Any screen:
 - `saved-goes-away` proves that the panel says that the meeting was saved for 10 seconds, and then leaves by itself.
 - `no-surprise-reveal` proves that a panel the user hid stays off the screen through captions, sharing, a meeting switch and
   opening Settings.
-- `sharing-hides` proves that sharing hides the panel without a fade, Show only asks, a warning that no longer applies closes, and the
-  panel returns after the last share only if the user did not hide it.
 - `display-gone` proves that a panel whose display is not connected shows in full on another one, and that the choice stays.
 
 Unlocked screen:
@@ -35,14 +33,10 @@ Unlocked screen:
 - `captions-look` proves that text size, opacity and Show Vietnamese work in the panel and stay after a relaunch.
 - `drag-and-relaunch` proves that a moved panel stays, is saved, comes back after a relaunch and never ends up off the
   screen.
-- `sharing-warning` proves that Cancel is the default, and Cancel, Show and that Hide outranks a confirmation.
-- `leave-meeting` proves that a switch asks first, that Keep Recording is the default and changes nothing, and
-  that the other meeting records after the confirmation.
-- `second-share` proves that a confirmation ends with its share or meeting.
 - `position-write-failure` proves the message for a position that cannot be saved, and that the next move saves it.
 - `focus` proves that a fullscreen call stays active and keeps the keyboard while Turnlilt starts and its panel changes,
   moves, hides, shows and stops.
-- `focus-returns` proves that the call gets the keyboard back when the warning or Settings closes, also when Settings was
+- `focus-returns` proves that the call gets the keyboard back when Settings closes, also when Settings was
   opened from another app, that the panel stays, and that a panel the user hid stays hidden when Settings closes. Settings that is
   already open comes to the call and does not pull the user out of it.
 
@@ -58,13 +52,11 @@ Unlocked screen:
 Preconditions: the baseline in the [index](README.md).
 
 - **Panel.** Run `apps/macos/scripts/verify.sh run first-placement panel-grows hide-and-show`.
-- **Hiding.** Run `apps/macos/scripts/verify.sh run no-surprise-reveal sharing-hides display-gone`.
+- **Hiding.** Run `apps/macos/scripts/verify.sh run no-surprise-reveal display-gone`.
 - **Unlocked screen.** Run `apps/macos/scripts/verify.sh run @unlocked` and leave the Mac alone until it ends. The `focus`
   journeys fill the screen for a few seconds.
-- **Faults.** Run `apps/macos/scripts/verify.sh faults first-placement panel-grows hide-and-show no-surprise-reveal` and
-  `apps/macos/scripts/verify.sh faults sharing-hides display-gone saved-goes-away`. A journey name stands for all of its faults.
 - **Proof.** No check reads the drawn text, so look at the pictures for cut or overlapping words. `panel-controls` has
-  the buttons in Light and Dark. `panel-grows` has pictures of captions in Light and Dark. `sharing-hides` has one of the warning.
+  the buttons in Light and Dark. `panel-grows` has pictures of captions in Light and Dark.
 
 ## Gotchas
 
@@ -82,7 +74,8 @@ Preconditions: the baseline in the [index](README.md).
   macOS lists no menu item while the bar is hidden. Usually it is hidden, and that case is a device check.
 - `focus` sends letters to whichever window of the call has the keyboard. They are not real key presses, which need a
   permission that Turnlilt Verify does not have.
-- Return and Escape in the warning are pressed in an app test only.
+- Turnlilt does not notice a screen share yet, and only the sample meeting can switch to another one. So no journey covers the
+  warning before sharing and the question before leaving a meeting. App tests do.
 - An app test proves that Hide and Stop stay away with **Keyboard navigation** on. A journey cannot turn that on for one app.
 - `captions-history`, `captions-without-vietnamese` and `focus` move the pointer over the panel for a moment to scroll there.
 - A move is made through the Accessibility API, not with a mouse. A press is not a mouse click.

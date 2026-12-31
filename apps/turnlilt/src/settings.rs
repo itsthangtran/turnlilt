@@ -19,8 +19,8 @@ pub struct Settings {
     pub saving_keep_audio: bool,
     /// Stays until a save works. Choosing again is the only way to retry.
     pub keep_audio_not_saved: bool,
-    /// A change of the captions waits for the core.
-    pub saving_captions: bool,
+    /// The captions as the newest change wants them, while the core saves.
+    pub saving_captions: Option<CaptionStyle>,
     /// The last saved key, which stays in its menu while the shortcut is off.
     key: Option<char>,
 }
@@ -110,20 +110,18 @@ fn held(shortcut: &Shortcut) -> impl Iterator<Item = (char, &'static str)> {
 
 const fn audio_help(keep_audio: KeepAudio) -> &'static str {
     match keep_audio {
-        KeepAudio::Off => {
-            "Notes and transcripts are kept. Audio isn’t, so you can’t play a meeting back."
-        }
+        KeepAudio::Off => "Notes and transcripts are kept. Audio isn’t.",
         KeepAudio::Days7 => {
-            "Audio stays on this Mac for playback for 7 days, then it’s deleted. Applies to new recordings."
+            "Audio stays on this Mac for 7 days, then it’s deleted. Applies to new recordings."
         }
         KeepAudio::Days30 => {
-            "Audio stays on this Mac for playback for 30 days, then it’s deleted. Applies to new recordings."
+            "Audio stays on this Mac for 30 days, then it’s deleted. Applies to new recordings."
         }
         KeepAudio::Days90 => {
-            "Audio stays on this Mac for playback for 90 days, then it’s deleted. Applies to new recordings."
+            "Audio stays on this Mac for 90 days, then it’s deleted. Applies to new recordings."
         }
         KeepAudio::UntilDeleted => {
-            "Audio stays on this Mac for playback until you delete it. Applies to new recordings."
+            "Audio stays on this Mac until you delete it. Applies to new recordings."
         }
     }
 }
@@ -285,12 +283,10 @@ fn vietnamese_menu(ui: &Ui) -> PopupMenu {
 
 /// The settings that the panel has buttons for too.
 fn caption_settings(ui: &Ui, colors: &Colors) -> [El; 3] {
-    let ready = ui.preferences().is_some() && !ui.settings.saving_captions;
+    let ready = ui.preferences().is_some() && ui.settings.saving_captions.is_none();
     let captions = ui.captions();
-    let problem = ui.problem();
-    let problem = problem
-        .as_deref()
-        .filter(|it| *it == messages::CAPTIONS_NOT_SAVED);
+    let failed = ui.problems.captions_not_saved;
+    let problem = failed.then_some(messages::CAPTIONS_NOT_SAVED);
     let button = |key, name, title| pop_up_button(key, name, title, ready, colors);
     let size = menu(
         button("size", "Text size", size_title(captions.size)),
@@ -385,10 +381,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     )
     .w(140.0)
     .self_start();
-    // The captions say this in their own row.
-    let problem = ui
-        .problem()
-        .filter(|problem| problem != messages::CAPTIONS_NOT_SAVED);
+    let problem = ui.problems.beside_captions();
     focus_first(col(), "modifiers")
         .key("settings")
         .w_full()

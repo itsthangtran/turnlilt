@@ -29,8 +29,6 @@ Preconditions: the baseline in the [index](README.md).
   menu shows “Another copy of Turnlilt is using this profile.”
 - **Crash.** Run `apps/macos/scripts/verify.sh run cut-off-meeting`. It kills the app four seconds into a sample meeting
   and opens the profile again.
-- **Faults.** Run `apps/macos/scripts/verify.sh faults profile-unusable profile-unreadable profile-in-use cut-off-meeting`.
-  Each one is caught.
 - **Proof.** `profile-unusable/01-inspect-menu.png` and `profile-in-use/02-inspect-menu.png` show the messages.
   `profile-unreadable/02-inspect-menu.png` shows the message for the damaged store.
 

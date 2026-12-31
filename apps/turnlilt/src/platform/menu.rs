@@ -1,29 +1,27 @@
 //! The menu bar item and its menu, in AppKit. Rune's tray has no line that is readable but not an
 //! action (ADR-012). Order and words follow
 //! docs/design/design-system/components/Native/README.md.
+//!
+//! An open menu stays as the user saw it. Otherwise a line that comes or goes would put "Quit
+//! Turnlilt" under a pointer that is on its way to "Settings…". The core refuses what is out of date.
 #![allow(unsafe_code)] // AppKit targets, actions and views that objc2 cannot check
 
-mod rows;
-
 use std::cell::Cell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject, Sel};
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSCellImagePosition, NSEventModifierFlags, NSFont, NSImageView, NSMenu, NSMenuDelegate,
+    NSApplication, NSCellImagePosition, NSEventModifierFlags, NSFont, NSImageView, NSMenu,
     NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification, NSMenuItem, NSStatusBar,
     NSStatusItem, NSTextField, NSVariableStatusItemLength, NSView,
 };
-use objc2_foundation::{
-    NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
-};
+use objc2_foundation::{NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize, NSString};
 use rune::Color;
 use turnlilt_core::{Presentation, Shortcut};
 
-use self::rows::Rows;
+use super::panel::announce;
 use super::{Observation, Timer, following, symbol};
 use crate::app::Command;
 use crate::meeting_text::{EARLIER, Glyph, Menu};
@@ -39,9 +37,10 @@ struct TargetState {
     revision: Cell<u64>,
     /// The menu says that a meeting was saved.
     says_saved: Cell<bool>,
-    /// The state that said so when the user opened the menu. Whoever closes the menu has read it.
-    read: Cell<Option<u64>>,
-    rows: Rc<Rows>,
+    /// It warns below Start.
+    warns: Cell<bool>,
+    /// The user sees the menu.
+    is_open: Cell<bool>,
 }
 
 define_class!(
@@ -50,23 +49,6 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[ivars = TargetState]
     struct Target;
-
-    // SAFETY: NSObjectProtocol has no rules.
-    unsafe impl NSObjectProtocol for Target {}
-
-    // SAFETY: the methods have the signatures of the protocol.
-    unsafe impl NSMenuDelegate for Target {
-        // AppKit also calls these two when a program reads the closed menu through accessibility.
-        #[unsafe(method(menuNeedsUpdate:))]
-        fn menu_needs_update(&self, _menu: &NSMenu) {
-            (self.ivars().run)(Command::MenuOpens);
-        }
-
-        #[unsafe(method(menuDidClose:))]
-        fn menu_did_close(&self, _menu: &NSMenu) {
-            (self.ivars().run)(Command::MenuCloses);
-        }
-    }
 
     impl Target {
         #[unsafe(method(choose:))]
@@ -84,17 +66,17 @@ define_class!(
 
 impl Target {
     fn opened(&self) {
-        let state = self.ivars();
-        let saved = state.says_saved.get();
-        state.read.set(saved.then(|| state.revision.get()));
-        state.rows.opened();
+        self.ivars().is_open.set(true);
+        (self.ivars().run)(Command::MenuOpens);
     }
 
     fn closed(&self) {
         let state = self.ivars();
-        state.rows.closed();
-        if let Some(revision) = state.read.take() {
-            (state.run)(Command::Dismiss(revision));
+        if state.is_open.take() {
+            (state.run)(Command::MenuCloses);
+            if state.says_saved.get() {
+                (state.run)(Command::Dismiss(state.revision.get())); // the user has read it
+            }
         }
     }
 }
@@ -188,7 +170,8 @@ pub struct StatusItem {
     separators: [Retained<NSMenuItem>; 3],
     /// Menu items and menus do not keep these alive.
     target: Retained<Target>,
-    /// Only a menu that the user opens on the screen posts these.
+    /// Only a menu that the user opens on the screen posts these. A delegate would also hear of a
+    /// program that reads the closed menu through accessibility.
     _tracking: [Observation; 2],
     main: MainThreadMarker,
 }
@@ -202,8 +185,8 @@ impl StatusItem {
             run: Box::new(run),
             revision: Cell::new(0),
             says_saved: Cell::new(false),
-            read: Cell::new(None),
-            rows: Rc::new(Rows::new(menu.clone(), main)),
+            warns: Cell::new(false),
+            is_open: Cell::new(false),
         });
         // SAFETY: NSObject's initializer.
         let target: Retained<Target> = unsafe { msg_send![super(target), init] };
@@ -307,9 +290,8 @@ impl StatusItem {
             &this.separators[2],
             &quit,
         ]) {
-            this.target.ivars().rows.add(item);
+            this.menu.addItem(item);
         }
-        this.target.ivars().rows.add_spares();
         if let Some(button) = this.item.button(main) {
             button.setTitle(&NSString::from_str("Turnlilt"));
         }
@@ -326,8 +308,6 @@ impl StatusItem {
             problem: None,
             is_open: false,
         });
-        this.menu
-            .setDelegate(Some(ProtocolObject::from_ref(&*this.target)));
         this.item.setMenu(Some(&this.menu));
         this
     }
@@ -359,9 +339,23 @@ impl StatusItem {
     }
 
     pub fn render(&self, state: &MenuState) {
+        self.render_button(state.glyph);
         let meeting = state.meeting;
         let target = self.target.ivars();
-        let rows = &target.rows;
+        let speech = meeting.speech.as_ref();
+        let warning = speech.filter(|speech| meeting.offers_start && speech.is_warning);
+        let warns = warning.is_some();
+        if target.is_open.get() {
+            // Nobody starts a meeting without this warning. It is there when the menu opens again.
+            if let Some(warning) = warning
+                && !target.warns.get()
+            {
+                self.menu.cancelTracking();
+                announce(&NSApplication::sharedApplication(self.main), &warning.words);
+            }
+            return;
+        }
+        target.warns.set(warns);
         target.revision.set(state.revision);
         let read_when_closed = meeting.outcome.is_some() && !meeting.offers_dismiss;
         target.says_saved.set(read_when_closed);
@@ -394,7 +388,7 @@ impl StatusItem {
             (show, in_meeting && !visible),
             (note, state.has_note),
         ] {
-            rows.show(item, shown);
+            item.setHidden(!shown);
         }
         if let Some(title) = state.next {
             switch.setTitle(&NSString::from_str(&format!("Switch to {title}…")));
@@ -410,7 +404,10 @@ impl StatusItem {
         );
 
         let header = meeting.header.as_deref();
-        rows.say(&self.header, header);
+        if let Some(header) = header {
+            self.header.setTitle(&NSString::from_str(header));
+        }
+        self.header.setHidden(header.is_none());
         let warning = Some(("exclamationmark.triangle", WARNING));
         let ending = if meeting.outcome_failed {
             ("xmark.octagon", ERROR)
@@ -423,27 +420,24 @@ impl StatusItem {
         let app_problem = state.problem.filter(|_| meeting.problem.is_none());
         let notice = state.fix_path.or(app_problem);
         let lines = &self.lines;
-        rows.say_line(&lines.outcome, meeting.outcome.as_deref(), Some(ending));
-        rows.say_line(&lines.problem, meeting.problem.as_deref(), warning);
-        rows.say_line(&lines.detail, meeting.detail, None);
-        rows.say_line(&lines.lost, meeting.lost, warning);
-        rows.say_line(&lines.silence, meeting.silence.as_deref(), None);
-        rows.say_line(&lines.notice, notice, warning);
+        self.say(&lines.outcome, meeting.outcome.as_deref(), Some(ending));
+        self.say(&lines.problem, meeting.problem.as_deref(), warning);
+        self.say(&lines.detail, meeting.detail, None);
+        self.say(&lines.lost, meeting.lost, warning);
+        self.say(&lines.silence, meeting.silence.as_deref(), None);
+        self.say(&lines.notice, notice, warning);
         for (line, words) in lines.earlier.iter().zip(state.earlier) {
-            rows.say_line(line, words.as_deref(), warning);
+            self.say(line, words.as_deref(), warning);
         }
-        let speech = meeting.speech.as_ref();
         let sign = warning.filter(|_| speech.is_some_and(|speech| speech.is_warning));
-        rows.say_line(&lines.speech, speech.map(|it| it.words.as_str()), sign);
-        rows.say_line(&lines.keeps, meeting.keeps.as_deref(), None);
+        self.say(&lines.speech, speech.map(|it| it.words.as_str()), sign);
+        self.say(&lines.keeps, meeting.keeps.as_deref(), None);
 
         let sample = self.sample.hasSubmenu();
-        rows.show(&self.sample, sample);
-        rows.show(&self.separators[1], sample);
-        rows.show(
-            &self.sample_header,
-            sample && (in_meeting || meeting.offers_stop),
-        );
+        self.sample.setHidden(!sample);
+        self.separators[1].setHidden(!sample);
+        self.sample_header
+            .setHidden(!sample || !(in_meeting || meeting.offers_stop));
         // Between what belongs to the meeting and the rest of the menu.
         let of_meeting = [
             header.is_some(),
@@ -456,13 +450,24 @@ impl StatusItem {
             state.has_note,
             state.earlier.iter().any(Option::is_some),
         ];
-        rows.show(&self.separators[0], of_meeting.contains(&true));
-        rows.arrange();
+        self.separators[0].setHidden(!of_meeting.contains(&true));
+    }
 
+    /// A line that stays readable although it does nothing.
+    fn say(&self, item: &NSMenuItem, words: Option<&str>, sign: Option<Sign>) {
+        if let Some(words) = words
+            && item.title().to_string() != words
+        {
+            item.setTitle(&NSString::from_str(words));
+            item.setView(Some(&line(self.main, words, sign)));
+        }
+        item.setHidden(words.is_none());
+    }
+
+    fn render_button(&self, glyph: &Glyph) {
         let Some(button) = self.item.button(self.main) else {
             return;
         };
-        let glyph = state.glyph;
         let image = glyph
             .symbol
             .and_then(|name| symbol(name, NSFont::systemFontSize()));
@@ -486,7 +491,6 @@ const ACCENT: fn(&Palette) -> Color = |palette| palette.accent;
 
 impl Drop for StatusItem {
     fn drop(&mut self) {
-        self.menu.setDelegate(None);
         NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
     }
 }

@@ -51,7 +51,7 @@ fn until(core: &Core, what: &str, reached: impl Fn(&State) -> bool) -> Arc<State
 
 fn record(profile: &Path, platform: MadeUp) -> Core {
     let core = Core::open_with(profile, Arc::new(platform)).unwrap();
-    core.set_keep_audio("keep", KeepAudio::Days7).unwrap();
+    core.set_keep_audio(KeepAudio::Days7).unwrap();
     core.start_meeting(MeetingSetup {
         title: "Weekly Sync".into(),
         inputs: Inputs::Both,

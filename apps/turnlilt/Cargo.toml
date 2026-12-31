@@ -124,6 +124,3 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 [dev-dependencies]
 rune = { workspace = true, features = ["tooling"] }
 tempfile.workspace = true
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-libc = "0.2"

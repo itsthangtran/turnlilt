@@ -264,6 +264,26 @@ fn a_start_that_waits_for_access_leads_to_the_right_page() {
 }
 
 #[test]
+fn the_time_of_a_quiet_recording_is_told_again_every_minute() {
+    let state = recording_for(119);
+    assert_eq!(recording(&state, now()), "Recording · 1 min");
+    let mut at = now() + until_next_minute(&state, now()).unwrap();
+    assert_eq!(
+        recording(&state, at - Duration::from_millis(1)),
+        "Recording · 1 min"
+    );
+    for minutes in 2..5 {
+        assert_eq!(recording(&state, at), format!("Recording · {minutes} min"));
+        at += until_next_minute(&state, at).unwrap();
+    }
+    let over = MeetingState {
+        phase: Phase::Idle,
+        ..state
+    };
+    assert_eq!(until_next_minute(&over, now()), None);
+}
+
+#[test]
 fn silence_is_told_after_a_minute_and_is_no_problem() {
     let clock = Clock {
         offset: Some(0),

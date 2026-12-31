@@ -1,5 +1,7 @@
 # Session lifecycle
 
+**Built,** except where a line says otherwise. Resume, a Folder switch and Switch Meeting work in the core. The app offers no Resume and no Folder switch, and only the sample meeting offers Switch Meeting. Nothing sends text, so the rules about grants wait.
+
 The Rust session coordinator owns transitions, cutoff and publication. In these sequences, UI and Capture communicate through the [native boundary](platform-boundary.md#state-and-effects). Store is a Rust service. Device results do not change state until the core accepts their operation and generation. Frames use the separate [audio path](platform-boundary.md#audio-data-path).
 
 ```mermaid
@@ -41,7 +43,7 @@ sequenceDiagram
   end
 ```
 
-Use the [shared records](../lld.md#records-and-contracts) for identity and clocks. `Start` allocates a session ID and persists the resolved Space/Folder, language preferences, disclosure policy and retention setting before recording. A per-session serial coordinator owns state transitions. Capture can report `available`, `silence`, `unavailable` or `ended` per source. Silence keeps the session alive. If one input fails to open or is lost, disclose the gap and continue on the remaining input only if that source was already granted. The meeting can still be Saved when all accepted data is committed. A switch destination instead needs [every selected input](#switch-meeting) to open. If no input opens, report that recording did not start. If the last input is lost, finish with a visible incomplete-recording status. A microphone that stops, disconnects or changes its sample rate is not lost yet: it is away, and capture opens the same device again when it is there. Never open another one. While it is away, say so as for a lost input, keep the session alive also when nothing else records, and store the gap up to its first new sound. It is lost when it stays away for ten minutes, fails too often or is no longer allowed. The panel is a projection of state and never becomes a second session owner.
+Use the [shared records](../lld.md#records-and-contracts) for identity and clocks. `Start` allocates a session ID and stores the note, the title and Keep Audio before recording. The [language of the meeting](../product-design.md#language) joins them when that setting is built. A per-session serial coordinator owns state transitions. Capture can report `available`, `silence`, `unavailable` or `ended` per source. Silence keeps the session alive. If one input fails to open or is lost, disclose the gap and continue on the remaining input only if that source was already granted. The meeting can still be Saved when all accepted data is committed. A switch destination instead needs [every selected input](#switch-meeting) to open. If no input opens, report that recording did not start. If the last input is lost, finish with a visible incomplete-recording status. A microphone that stops, disconnects or changes its sample rate is not lost yet: it is away, and capture opens the same device again when it is there. Never open another one. While it is away, say so as for a lost input, keep the session alive also when nothing else records, and store the gap up to its first new sound. It is lost when it stays away for ten minutes, fails too often or is no longer allowed. The panel is a projection of state and never becomes a second session owner.
 
 ## Stop and finalization
 
@@ -62,7 +64,7 @@ sequenceDiagram
   Session-->>UI: Saved, incomplete or failed
 ```
 
-Cancel pending work at the cutoff and reject late completions by session ID and generation. Local drain may finish the transcript. Saving waits for the [last words](#last-words), no longer than speech needs and only up to a limit. The drain must not schedule inference or change the displayed card. Stop is idempotent. After a crash, reopen a recoverable saved prefix and mark the session incomplete. Never resume capture automatically or hide a gap. Post-meeting summary is a separate cancellable job over saved data.
+Cancel pending work at the cutoff and reject late completions by session ID and generation. Local drain may finish the transcript. Saving waits for the [last words](#last-words), no longer than speech needs and only up to a limit. Stop is idempotent. After a crash, reopen a recoverable saved prefix and mark the session incomplete. Never resume capture automatically or hide a gap. Post-meeting summary is a separate cancellable job over saved data.
 
 ### Last words
 
@@ -90,7 +92,7 @@ At the cutoffs, speech recognition still has words to finish. It answers once, c
 ## Continuation
 
 - **Resume:** Accept any finished note. Resolve the proposed scope again and require explicit Start through Resume. Never infer permission from the note’s location. A missing Space blocks capture. Reject a different Space and require a new note.
-- **Switch active Folder:** Confirm the target within the same Space. Follow [Switch Meeting](#switch-meeting) steps 1 to 3, then start a new session in the same note. As in step 4, every selected input must open. Close the old session through Stop, discard live memory and cancel pending work. Never carry transcript, recommendations or grants into the new live context. If the transition fails, show the interruption and preserve prior data. Never silently restart.
+- **Switch active Folder:** Confirm the target within the same Space. Follow [Switch Meeting](#switch-meeting) steps 1 to 3, then start a new session in the same note. As in step 4, every selected input must open. Close the old session through Stop, discard live memory and cancel pending work. Never carry the transcript or captions into the new session. If the transition fails, show the interruption and preserve prior data. Never silently restart.
 - **Duplicate action:** Serialize Start, Resume and switches. Ignore repeated activation while preparing or recording the requested session. Ignore a switch while Preparing. Ignore Start and Resume while another session is Preparing, Recording, Stopping or Saving. Only Switch Meeting or a Folder switch replaces a recording session. A move in Library never triggers a switch.
 
 ## Switch Meeting
@@ -121,7 +123,7 @@ sequenceDiagram
 1. **Check B while A records.** Bind the explicit switch to A and the displayed destination B. Validate Space, Folder, inputs, permissions, retention and processing choice locally. Do not open B’s inputs, test access to system audio, send text or change A. B’s start tests access once A’s inputs are closed. Cancellation or a blocked check leaves A recording with Stop available. Require a fresh action after a blocked attempt. A capture fault in A during the check cancels the switch and follows the ordinary fault path.
 2. **Finish A.** Apply the normal Stop cutoff, close inputs, drain within the deadline, give the [last words](#last-words) their shorter deadline and commit locally. Do not wait for other inference, summary or provider responses. Never admit B on a drain timeout, incomplete audio, failure or an unconfirmed input close. Missing words alone do not stop the switch: A ends as WordsMissing and B goes on. Preserve committed data and offer recovery only when possible. A separate Start requires an informed action after protecting recoverable data.
 3. **Recheck B.** Once all of A's audio is saved, validate the displayed setup and any fresh authorization again. A changed destination, lost input or invalid grant blocks admission. Show the change for explicit review rather than substituting a source or project. A stays saved. Never restart it automatically.
-4. **Start B.** Use ordinary preparation with a new note and session, including across Spaces. Resolve vocabulary and project overrides afresh. Do not reuse A’s memory, transcript, suggestions, Ask results or grants. Only personal preferences and a pending manual Hide carry over. Reassess sharing before rendering. If any selected input fails to open, the displayed setup has changed: close partial inputs and report B as not started.
+4. **Start B.** Use ordinary preparation with a new note and session, including across Spaces. Do not reuse anything of A’s transcript or captions. Only personal preferences and a pending manual Hide carry over. Reassess sharing before rendering. If any selected input fails to open, the displayed setup has changed: close partial inputs and report B as not started.
 
 ## Ordering and failure rules
 
@@ -130,7 +132,6 @@ sequenceDiagram
 - When the Mac sleeps, treat every input of a recording session as lost. Cancel a preparation or pending switch as Stop does. Waking never starts capture.
 - Silence of the Mac never ends a recording and is no gap, because a Mac that plays nothing looks like one that withholds its sound. Say since when it has lasted, until the next sound. If the user withdraws the microphone, its gap begins at the last moment at which it was allowed.
 - Quit applies Stop without asking, waits within the close, drain and [speech](#last-words) deadlines and exits. A second Quit does not shorten this. If the save is unfinished by then, the state still says Stopping, and the next launch treats it like a crash.
-- Enforce [live disclosure](disclosure.md#live-grants) before sending.
-- Accept only newer revisions of the same segment. If a supporting revision changes, invalidate pending results and retire the affected live card. Keep its original evidence revision in history. Do not resolve a saved citation through the latest Folder contents.
+- Accept only newer revisions of the same segment. The captions follow a changed text. Stored words have no later revision.
 - With retention off, keep raw frames in memory only. On a write failure, stop capture, preserve the last committed prefix and report any missing tail. If nothing was committed, report a failed save rather than promising recovery.
 - Resolve Keep Audio from the app setting (initially Off) at Start and pin it to the session. For 7, 30 or 90 days, expire media relative to capture end. Until Deleted has no automatic expiry. Block expired playback, remove expired media including on restart, and preserve transcript timestamps. Surface deletion failures. Never change earlier sessions when a preference changes.

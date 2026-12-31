@@ -40,7 +40,7 @@ use crate::controls::{
     CAPSULE, Colors, HELP, Icon, LABEL, NOTE_TITLE, SMALL, SPEAKER, SPEECH, Symbol, TIME,
     TRANSLATION, button, capsule, focus_first, icon, message, symbol,
 };
-use crate::library::{folder_menu, pick_for_note};
+use crate::library::{folder_menu, hex, pick_for_note};
 use crate::library_window::{clock, question};
 use crate::meeting_text::{self, until_silence};
 use crate::naming::{self, Named, Naming};
@@ -63,6 +63,8 @@ const INDENT: f32 = TIMES + 8.0;
 const COLUMN: f32 = 620.0;
 const EDGE: f32 = 24.0;
 const LINE: f32 = 56.0;
+/// The width of the bar beside the marked line, and of the space after it.
+const BAR: f32 = 3.0;
 
 /// The line at which a note opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,30 +73,56 @@ pub struct Goal {
     pub place: Place,
 }
 
-/// A stored note that the user opened from the Library.
-struct Chosen {
-    id: NoteId,
-    goal: Option<Goal>,
-    /// `None` until it is read.
+/// What the window shows of one note, the newest one like any other.
+#[derive(Clone, Default)]
+struct Page {
+    /// `None` until it is read, and while the meeting is on.
     stored: Option<NoteSummary>,
     unreadable: bool,
     rows: Vec<Row>,
-    /// The key of the row with the goal.
+    goal: Option<Goal>,
+    /// The key of the row with the goal. It is marked.
     target: Option<String>,
+}
+
+impl Page {
+    /// What was read before stays when the note cannot be read again.
+    fn open(&mut self, note: Result<Note, CoreError>) {
+        match note {
+            Ok(note) => {
+                self.unreadable = false;
+                self.rows = stored_rows(&note);
+                self.stored = Some(note.summary);
+                self.mark();
+            }
+            Err(_) => self.unreadable = self.stored.is_none(),
+        }
+    }
+
+    fn mark(&mut self) {
+        let spot = self.goal.as_ref().and_then(|goal| {
+            let mut sessions = self.stored.as_ref()?.sessions.iter();
+            let part = sessions.position(|it| it.id == goal.session)?;
+            let place = goal.place.clone();
+            Some(Spot { part, place })
+        });
+        let row = spot.and_then(|spot| note::row_at(&self.rows, &spot));
+        self.target = row.map(|row| row.key.clone());
+    }
 }
 
 /// The one note that the window shows: the live or the newest one, or another one that the user
 /// chose.
 #[derive(Default)]
 pub struct NotePane {
-    chosen: Option<Chosen>,
-    /// Counts what was chosen, so that each time begins at its own line.
-    choices: u64,
+    /// From the Library.
+    chosen: Option<(NoteId, Page)>,
+    /// The live or the newest note.
+    newest: Page,
+    /// Counts what was chosen, so that the window goes to its line each time.
+    jumps: u64,
     /// The newest state of the core.
     state: Option<Arc<State>>,
-    stored: Option<NoteSummary>,
-    /// The newest note is there but cannot be read.
-    unreadable: bool,
     live: Option<Live>,
     /// How the meeting ended whose live words are shown. Dismissing the outcome keeps them.
     ended: Option<Outcome>,
@@ -102,7 +130,6 @@ pub struct NotePane {
     unfinished: bool,
     /// The title of the meeting that was on when the core broke.
     broken: Option<String>,
-    rows: Vec<Row>,
     /// Seconds east of UTC, for tests. `None` follows macOS.
     pub(crate) offset: Option<i32>,
 }
@@ -126,8 +153,8 @@ impl NotePane {
             && let Some(meeting) = old.and_then(|old| old.meeting.as_ref())
         {
             self.broken = Some(meeting.title.as_str().to_owned());
-            self.stored = None;
-            note::settle(&mut self.rows);
+            self.newest.stored = None;
+            note::settle(&mut self.newest.rows);
         }
         let shown = self.live.as_ref().map(|live| live.generation);
         // A meeting that never records leaves the note that was there.
@@ -140,18 +167,16 @@ impl NotePane {
         }
         let outcome = new.outcome.as_ref().filter(|_| has_ended)?;
         self.ended = Some(outcome.clone());
-        note::settle(&mut self.rows);
+        note::settle(&mut self.newest.rows);
         (outcome.kind != OutcomeKind::NotSaved).then_some(outcome.saved.note)
     }
 
     fn clear(&mut self) {
-        self.stored = None;
-        self.unreadable = false;
+        self.newest = Page::default();
         self.live = None;
         self.ended = None;
         self.unfinished = false;
         self.broken = None;
-        self.rows.clear();
     }
 
     fn meeting(&self) -> Option<&MeetingState> {
@@ -187,70 +212,59 @@ impl NotePane {
         match note {
             Ok(Some(note)) => self.open(note),
             Ok(None) => {}
-            Err(_) => self.unreadable = true,
+            Err(error) => self.newest.open(Err(error)),
         }
     }
 
     /// Shows a saved note, also right after its meeting ended.
     fn open(&mut self, stored: Note) {
         self.clear();
-        self.rows = stored_rows(&stored);
-        self.stored = Some(stored.summary);
+        self.newest.open(Ok(stored));
     }
 
-    /// Shows this note from now on, once it is read. `None` goes back to the live or newest one.
+    /// Shows this note from now on, at `goal`. What is already read shows at once, and [`Ui`] reads
+    /// the rest. `None` goes back to the live or newest one.
     pub fn choose(&mut self, id: Option<NoteId>, goal: Option<Goal>) {
-        self.choices += 1;
-        self.chosen = id.map(|id| Chosen {
-            id,
-            goal,
-            stored: None,
-            unreadable: false,
-            rows: Vec::new(),
-            target: None,
-        });
+        self.jumps += 1;
+        let Some(id) = id else {
+            self.chosen = None;
+            return;
+        };
+        if self.chosen() != Some(id) {
+            let is_read = self.newest() == Some(id);
+            let page = is_read.then(|| self.newest.clone());
+            self.chosen = Some((id, page.unwrap_or_default()));
+        }
+        if let Some((_, page)) = &mut self.chosen {
+            page.goal = goal;
+            page.mark();
+        }
     }
 
     pub fn chosen(&self) -> Option<NoteId> {
-        self.chosen.as_ref().map(|it| it.id)
+        self.chosen.as_ref().map(|(id, _)| *id)
     }
 
     pub fn chosen_opened(&mut self, id: NoteId, note: Result<Note, CoreError>) {
-        let Some(chosen) = self.chosen.as_mut().filter(|it| it.id == id) else {
-            return;
-        };
-        match note {
-            Ok(note) => {
-                chosen.unreadable = false;
-                chosen.rows = stored_rows(&note);
-                let spot = chosen.goal.as_ref().and_then(|goal| {
-                    let mut sessions = note.summary.sessions.iter();
-                    let part = sessions.position(|it| it.id == goal.session)?;
-                    let place = goal.place.clone();
-                    Some(Spot { part, place })
-                });
-                let row = spot.and_then(|spot| note::row_at(&chosen.rows, &spot));
-                chosen.target = row.map(|row| row.key.clone());
-                chosen.stored = Some(note.summary);
-            }
-            // What was read before stays.
-            Err(_) => chosen.unreadable = chosen.stored.is_none(),
+        if let Some((_, page)) = self.chosen.as_mut().filter(|it| it.0 == id) {
+            page.open(note);
         }
+    }
+
+    fn page(&self) -> &Page {
+        self.chosen.as_ref().map_or(&self.newest, |(_, page)| page)
     }
 
     /// The stored note on the screen. `None` while it is live.
     pub fn saved(&self) -> Option<&NoteSummary> {
-        let saved = match &self.chosen {
-            Some(chosen) => chosen.stored.as_ref(),
-            None if self.starts() => None,
-            None => self.stored.as_ref(),
-        };
-        saved.filter(|it| !it.is_in_use())
+        let is_hidden = self.chosen.is_none() && self.starts();
+        let saved = self.page().stored.as_ref();
+        saved.filter(|it| !is_hidden && !it.is_in_use())
     }
 
     /// The newest note, once it is stored.
     pub fn newest(&self) -> Option<NoteId> {
-        self.stored.as_ref().map(|it| it.id)
+        self.newest.stored.as_ref().map(|it| it.id)
     }
 
     pub fn shows(&self, id: NoteId) -> bool {
@@ -271,8 +285,9 @@ impl NotePane {
 
     /// Takes new titles and folders from the list.
     pub fn name(&mut self, notes: &[NoteSummary]) {
-        let chosen = self.chosen.as_mut().and_then(|it| it.stored.as_mut());
-        for shown in chosen.into_iter().chain(&mut self.stored) {
+        let chosen = self.chosen.as_mut().map(|(_, page)| page);
+        let pages = chosen.into_iter().chain([&mut self.newest]);
+        for shown in pages.filter_map(|it| it.stored.as_mut()) {
             if let Some(note) = notes.iter().find(|it| it.id == shown.id) {
                 shown.title = note.title.clone();
                 shown.folder = note.folder;
@@ -297,8 +312,8 @@ impl NotePane {
             generation,
             revision: transcript.revision,
         });
-        self.stored = None;
-        self.rows = note::rows(&[Part {
+        self.newest.stored = None;
+        self.newest.rows = note::rows(&[Part {
             started_at: epoch_ms(started_at),
             ended: false,
             transcript,
@@ -307,22 +322,23 @@ impl NotePane {
     }
 
     pub fn rows(&self) -> &[Row] {
-        self.chosen.as_ref().map_or(&self.rows, |it| &it.rows)
+        &self.page().rows
     }
 
     fn target(&self) -> Option<&str> {
-        self.chosen.as_ref()?.target.as_deref()
+        self.page().target.as_deref()
     }
 
     /// Whether the window has anything to show.
     pub fn has_note(&self) -> bool {
-        self.records() || self.live.is_some() || self.stored.is_some() || self.unreadable
+        let newest = &self.newest;
+        self.records() || self.live.is_some() || newest.stored.is_some() || newest.unreadable
     }
 
     /// `keeps_audio` tells whether the running meeting keeps its audio.
     fn header(&self, keeps_audio: bool, clock: &Clock, now: SystemTime) -> Option<Header> {
-        if let Some(chosen) = &self.chosen {
-            let stored = chosen.stored.as_ref()?;
+        if let Some((_, page)) = &self.chosen {
+            let stored = page.stored.as_ref()?;
             return Some(note::stored_header(stored, None, clock, now));
         }
         let meeting = self.meeting();
@@ -346,7 +362,7 @@ impl NotePane {
             });
         }
         let outcome = meeting.and_then(|state| state.outcome.as_ref());
-        let Some(stored) = &self.stored else {
+        let Some(stored) = &self.newest.stored else {
             let ended = self.ended.as_ref()?;
             return Some(Header {
                 message: self.unfinished.then(note::unfinished),
@@ -413,13 +429,12 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
     let kept = pane.state.as_ref().filter(|_| !is_chosen);
     let kept = kept.and_then(|state| note::kept_audio(&state.kept_audio, clock, now));
     let header = pane.header(ui.keeps_audio(), clock, now);
-    let unreadable = pane.chosen.as_ref().map(|it| it.unreadable);
-    let empty = match (&header, unreadable) {
-        (Some(header), _) => header.empty.clone(),
-        (None, Some(true)) => "This note couldn’t be opened.".to_owned(),
-        (None, Some(false)) => String::new(), // it is being read
-        (None, None) if pane.unreadable => "The newest note couldn’t be opened.".to_owned(),
-        (None, None) => "Your meeting notes appear here.".to_owned(),
+    let empty = match (&header, is_chosen, pane.page().unreadable) {
+        (Some(header), ..) => header.empty.clone(),
+        (None, true, true) => "This note couldn’t be opened.".to_owned(),
+        (None, true, false) => String::new(), // it is being read
+        (None, false, true) => "The newest note couldn’t be opened.".to_owned(),
+        (None, false, false) => "Your meeting notes appear here.".to_owned(),
     };
     let has_rows = header.is_some() && (is_chosen || !pane.starts()) && !pane.rows().is_empty();
     let problem = ui.library.problem;
@@ -460,25 +475,23 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
             ),
         );
     }
-    // What the user chose begins anew each time. The live note keeps its place when it ends.
-    let key = if is_chosen {
-        format!("rows-{}", pane.choices)
-    } else {
-        "rows".to_owned()
-    };
+    // The live note keeps its place when it ends.
+    let key = pane.chosen().map(|id| format!("rows-{}", hex(&id.0)));
+    // It appears anew for each choice, also when the note was open before.
+    let jump = el().key(format!("jump-{}", pane.jumps)).on_mount(jump);
     let clock = *clock;
-    page.child(
+    page.children(is_chosen.then_some(jump)).child(
         reading
             .items_center()
             .scroll(ScrollSpec {
-                stick_bottom: !is_chosen && pane.stored.is_none(),
+                stick_bottom: !is_chosen && pane.newest.stored.is_none(),
             })
             .scroll_anchor()
             // An animation above the reader would move the text.
             .instant_changes()
             .child(
                 col()
-                    .key(key)
+                    .key(key.unwrap_or_else(|| "rows".to_owned()))
                     .w_full()
                     .max_w(INDENT + COLUMN + margin + 2.0 * EDGE)
                     .pl(EDGE)
@@ -487,11 +500,6 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
                     .pb(120.0)
                     // One selection over all the words, so that copying keeps both languages.
                     .selection_group(true)
-                    .on_mount(|ui: &mut Ui, tx: &mut Tx| {
-                        if let Some(target) = ui.note.target() {
-                            tx.scroll_center_in_instant("transcript", target);
-                        }
-                    })
                     .growth(GrowthSpec::default())
                     .virtual_rows(
                         pane.rows().len(),
@@ -506,6 +514,19 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
                     .virtual_keep_mounted_up_to(200),
             ),
     )
+}
+
+/// Goes to the marked line and says it, or to the beginning.
+fn jump(ui: &mut Ui, tx: &mut Tx) {
+    let page = ui.note.page();
+    let target = page.target.as_ref();
+    let Some(row) = target.and_then(|key| page.rows.iter().find(|it| it.key == *key)) else {
+        return tx.scroll_to_instant("transcript", 0.0, 0.0);
+    };
+    tx.scroll_center_in_instant("transcript", row.key.as_str());
+    if let Content::Speech { text, .. } = &row.content {
+        tx.announce(format!("{MARKED}: {}", text.as_str()), LiveRegion::Polite);
+    }
 }
 
 /// Beside the window's own buttons: the way to the Library, and what can be done with a saved note.
@@ -729,6 +750,9 @@ fn margin_text(words: String, colors: &Colors) -> El {
         .child(text(words).font(TIME).color(colors.base.text_tertiary))
 }
 
+/// What VoiceOver calls the line that a search or a quote points at.
+const MARKED: &str = "Marked line";
+
 fn speech(
     before: Option<&UserText>,
     words: &UserText,
@@ -776,7 +800,16 @@ fn speech(
                 .font(HELP)
                 .color(colors.base.text_secondary)
         }));
-    let line = row().w_full().pl(INDENT).pb(4.0).child(bubble);
+    let line = row().w_full().pb(4.0);
+    let line = if is_target {
+        let bar = el().w(BAR).radius(BAR / 2.0).fill(colors.base.accent);
+        line.pl(INDENT - 2.0 * BAR)
+            .gap(BAR)
+            .child(bar)
+            .child(bubble.role("group").label_static(MARKED))
+    } else {
+        line.pl(INDENT).child(bubble)
+    };
     // Words that still change may grow or vanish, so the reading position never holds on to them.
     if state == SpeechState::Open && before.is_none() {
         line.no_scroll_anchor()

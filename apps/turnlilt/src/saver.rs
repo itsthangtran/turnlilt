@@ -7,7 +7,7 @@ use turnlilt_core::Core;
 
 use crate::worker::Worker;
 
-type Save = Box<dyn FnOnce(&Core, &str) + Send>;
+type Save = Box<dyn FnOnce(&Core) + Send>;
 
 pub struct Saver {
     /// `None` only while it is dropped.
@@ -19,8 +19,8 @@ impl Saver {
     pub fn new(core: Arc<Core>) -> std::io::Result<Self> {
         let (saves, queue) = mpsc::channel::<Save>();
         let worker = Worker::spawn("turnlilt-save", move || {
-            for (number, save) in queue.into_iter().enumerate() {
-                save(&core, &format!("save-{number}"));
+            for save in queue {
+                save(&core);
             }
         })?;
         Ok(Self {
@@ -29,13 +29,13 @@ impl Saver {
         })
     }
 
-    /// `save` gets a request ID. `finished` runs on the saver's thread.
+    /// `finished` runs on the saver's thread.
     pub fn save<T: 'static>(
         &self,
-        save: impl FnOnce(&Core, &str) -> T + Send + 'static,
+        save: impl FnOnce(&Core) -> T + Send + 'static,
         finished: impl FnOnce(T) + Send + 'static,
     ) {
-        let save: Save = Box::new(move |core, request| finished(save(core, request)));
+        let save: Save = Box::new(move |core| finished(save(core)));
         if let Some(saves) = &self.saves {
             let _ = saves.send(save);
         }
@@ -77,7 +77,7 @@ mod tests {
             };
             let results = results.clone();
             saver.save(
-                move |core, request| core.set_hide_shortcut(request, Some(shortcut)),
+                move |core| core.set_hide_shortcut(Some(shortcut)),
                 move |result| {
                     results
                         .send(result.unwrap().hide_shortcut.unwrap().key)
@@ -101,7 +101,7 @@ mod tests {
         let saved = Arc::new(AtomicBool::new(false));
         let done = Arc::clone(&saved);
         saver.save(
-            move |_, _| {
+            move |_| {
                 thread::sleep(Duration::from_millis(300)); // a slow disk
                 done.store(true, Ordering::Relaxed);
             },

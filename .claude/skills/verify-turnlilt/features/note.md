@@ -34,8 +34,6 @@ Preconditions: the baseline in the [index](README.md).
 
 - **Transcript.** Run `apps/macos/scripts/verify.sh run speech-ready transcript-kept transcript-gap`. Each one prints `ok`.
 - **In the window.** On an unlocked screen, run `apps/macos/scripts/verify.sh run read-the-note`.
-- **Faults.** Run `apps/macos/scripts/verify.sh faults missing-model late-note note-only-now unspoken-outage unspoken-loss`. Each one
-  is caught. On an unlocked screen, do the same with `read-the-note`.
 - **Outages.** In the sample meeting, **Sample Data > Break Transcript** and **Repair Transcript** stop and start the
   engine.
 

@@ -4,18 +4,16 @@
 #
 #   apps/macos/scripts/verify.sh doctor              # read-only check of this Mac and the last build
 #   apps/macos/scripts/verify.sh build               # build and sign both apps
-#   apps/macos/scripts/verify.sh run                 # build, run the core, speech, capture and app tests, then every journey
-#   apps/macos/scripts/verify.sh run <name...>       # build, then run the named journeys
+#   apps/macos/scripts/verify.sh run core-journeys   # build, then run the 15 journeys of docs/verification.md
+#   apps/macos/scripts/verify.sh run [name...]       # build, then run the named journeys or groups, or all
 #   apps/macos/scripts/verify.sh faults [name...]    # prove that the tests and journeys catch planted faults
-#   apps/macos/scripts/verify.sh self-test           # prove that cleanup, capture and count checks work
+#   apps/macos/scripts/verify.sh self-test           # prove that cleanup and capture checks work
 #   apps/macos/scripts/verify.sh list                # journey, group and fault names
-#   apps/macos/scripts/verify.sh ci-commands         # what ci.yml runs on a Mac, for ci-commands.txt
 #
-# Only a complete run records the results that can stand in for a hosted macOS job.
+# Journeys in the group @unlocked need an unlocked screen, as do three of core-journeys. Those in
+# @any-screen do not.
 #
-# Journeys in the group @unlocked need an unlocked screen. Those in @any-screen do not.
-#
-# Exit codes: 0 pass, 1 the build, a test or a journey failed or a fault was missed, 2 environment
+# Exit codes: 0 pass, 1 the build or a journey failed or a fault was missed, 2 environment
 # problem (never a pass), 64 wrong usage, 128 plus the signal number when interrupted.
 set -euo pipefail
 

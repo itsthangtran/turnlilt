@@ -107,8 +107,8 @@ const SETTINGS_PAGE_MAY = [
 ];
 const SETTINGS_PAGE_SAMPLE = `${SETTINGS_PAGE_ENTRY}\n${SETTINGS_PAGE_MAY.join('\n')}\n}\n`;
 
-// The panel's test and probe call AppKit as macOS does.
-const MAY_BE_UNSAFE = /^apps\/(?:turnlilt\/(?:src\/platform(?:\.rs$|\/)|tests\/panel\.rs$|examples\/panel_probe\.rs$)|macos\/capture\/)/;
+// The panel's test calls AppKit as macOS does.
+const MAY_BE_UNSAFE = /^apps\/(?:turnlilt\/(?:src\/platform(?:\.rs$|\/)|tests\/panel\.rs$)|macos\/capture\/)/;
 
 const RULES = [
   patternRule({
@@ -475,8 +475,8 @@ function linkProblem(from, raw, repo) {
 
 // --- Output ---------------------------------------------------------------------------------
 
-/** Whether text holds a private value. merge-gate.mjs also applies this to everything it posts. */
-export const isPrivate = (text) => RULES.some((rule) => rule.privateValue && rule.matches(text));
+/** Whether text holds a private value. */
+const isPrivate = (text) => RULES.some((rule) => rule.privateValue && rule.matches(text));
 
 /** The only function that prints. */
 function say(line) {
@@ -614,5 +614,4 @@ function main(args) {
   }
 }
 
-// Run as a command, not when imported.
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === import.meta.filename) main(process.argv.slice(2));
+main(process.argv.slice(2));

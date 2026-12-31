@@ -6,7 +6,6 @@ import ApplicationServices
 let patience = 120.0
 /// How long an awaited message may take before it counts as missing.
 let reaction = 30.0
-let warningLayer = Int(CGWindowLevelForKey(.modalPanelWindow))
 /// A state counts as settled when nothing changed for this long.
 let quiet = 0.4
 
@@ -36,15 +35,6 @@ struct Panel: Codable, Equatable {
     var buttons: [String]?
 }
 
-/// The question on the screen: about sharing, or about leaving a meeting.
-struct Warning: Codable, Equatable {
-    /// Can be read only on an unlocked screen, like all of it.
-    var title: String?
-    var buttons: [String]?
-    /// The button that Return presses.
-    var defaultButton: String?
-}
-
 struct Settings: Codable, Equatable {
     var modifiers: String
     var key: String
@@ -66,7 +56,6 @@ struct Snapshot: Codable, Equatable {
     /// The menu items that show, without separators. Items of the sample menu are left out.
     var menu: [Item]
     var panel: Panel?
-    var warning: Warning?
     /// Nil also while the screen is locked.
     var settings: Settings?
     /// Nil also while the screen is locked.
@@ -336,19 +325,6 @@ struct TurnliltApp {
         return panel
     }
 
-    /// The only window that is neither the panel nor Settings. Every other one ends in a question mark.
-    private func question() throws -> AXUIElement? {
-        guard let windows = try readableWindows() else { return nil }
-        return try windows.first { try title($0).hasSuffix("?") }
-    }
-
-    private func warning(readable: Bool) throws -> Warning? {
-        guard windowID(layer: warningLayer) != nil else { return nil }
-        guard readable, let window = try question() else { return Warning() }
-        return Warning(title: try title(window), buttons: try elements(in: window, role: kAXButtonRole).map(name).filter { !$0.isEmpty },
-            defaultButton: try attribute(window, kAXDefaultButtonAttribute).map { try name($0 as! AXUIElement) })
-    }
-
     private func settings() throws -> Settings? {
         guard let window = try window(Self.settingsTitle) else { return nil }
         let controls = try elements(in: window, role: kAXPopUpButtonRole)
@@ -371,7 +347,7 @@ struct TurnliltApp {
             // An app without windows has none that macOS hides, so the list alone would call a locked
             // screen readable, and a panel that appears during this snapshot would then end the step.
             let readable = try !Step.isLocked() && readableWindows() != nil
-            return Snapshot(menu: try items(), panel: try panel(readable: readable), warning: try warning(readable: readable),
+            return Snapshot(menu: try items(), panel: try panel(readable: readable),
                 settings: readable ? try settings() : nil, note: readable ? try page(Self.noteTitle) : nil,
                 library: readable ? try page(Self.libraryTitle) : nil, active: isActive)
         }
@@ -437,14 +413,6 @@ struct TurnliltApp {
         event.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.1)
         if let before { CGWarpMouseCursorPosition(before) }
-    }
-
-    func answerWarning(_ button: String) throws {
-        guard let window = try question(),
-              let target = try elements(in: window, role: kAXButtonRole).first(where: { try name($0) == button }) else {
-            throw StepError.failed("the warning has no button named \(button)")
-        }
-        try perform(kAXPressAction, on: target, button)
     }
 
     var isActive: Bool { NSRunningApplication(processIdentifier: pid)?.isActive ?? false }

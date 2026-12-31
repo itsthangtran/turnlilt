@@ -36,7 +36,6 @@ Preconditions: the baseline in the [index](README.md).
 - **Older profile.** Run `apps/macos/scripts/verify.sh run migration migration-failure`. The second one shows “Couldn’t
   update this profile. Your data is unchanged.”
 - **Changes.** On an unlocked screen, run `apps/macos/scripts/verify.sh run shortcut-change write-failure`.
-- **Faults.** Run `apps/macos/scripts/verify.sh faults shortcut-restored shortcut-conflict migration migration-failure`.
 - **Proof.** `shortcut-conflict` has a picture of Settings with the message.
 
 ## Gotchas

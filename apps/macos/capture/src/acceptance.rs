@@ -1,4 +1,4 @@
-//! The transport limits of S02 (plans/261215-1455-turnlilt/phase-01-s02-recording.md), measured on
+//! The transport limits of S02 (docs/architecture/recording.md), measured on
 //! the path that the app uses: callback, ring, reader. A measurement needs a quiet Mac, so this
 //! runs only on request, and one round prints one line:
 //!
