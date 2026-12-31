@@ -23,20 +23,25 @@ apps/macos/scripts/verify.sh run launch quit     # build, then run the named jou
 apps/macos/scripts/verify.sh run                 # build, then run every journey
 apps/macos/scripts/verify.sh run @any-screen     # build, then run what works behind the lock
 apps/macos/scripts/verify.sh run @unlocked       # build, then run what needs an unlocked screen
+apps/macos/scripts/verify.sh try hide-and-show   # quick look: build what changed, then run these journeys
+apps/macos/scripts/verify.sh try --actions a.json  # the same, doing your own actions in the sample meeting
 ```
+
+Use `try` while you work and `run` for proof. `try` builds light in `target/try`, keeps the products and writes
+`kind: "try"`. The file of `--actions` is a list such as `["inspect", {"do": "menu", "title": "Hide Captions"}, "quit"]`.
 
 `run` repeats no test and no lint of the hosted jobs, so it proves nothing about them.
 
-Every build starts without earlier products of our own code, because Cargo would accept a restored file with an old time.
-Builds and tests get only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR` and `LANG` from your shell. Rust must have the version
-in `rust-toolchain.toml`. The manifest records the Xcode version, which the repository does not pin.
+Every build of `build`, `run` and `faults` starts without earlier products of our own code, because Cargo would accept a
+restored file with an old time. `try` instead writes each changed or reverted file into its copy. Builds and tests get
+only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR` and `LANG` from your shell. Rust must have the version in
+`rust-toolchain.toml`. The manifest records the Xcode version, which the repository does not pin.
 
 Local results do not cover ad hoc signing. The runner signs with the Apple Development identity and CI signs ad hoc, so a
 change that breaks only ad hoc signing shows up in the next hosted run.
 
-`run` needs no setup. It starts Turnlilt with an empty temporary profile and treats it as ready when Settings is usable or
-the menu shows a problem. The Mac must have one Apple Development
-identity; with several, set `TURNLILT_SIGN_IDENTITY` to the certificate SHA-1. Never print that value.
+`run` starts Turnlilt with an empty temporary profile and needs no setup but one Apple Development
+identity on the Mac; with several, set `TURNLILT_SIGN_IDENTITY` to the certificate SHA-1. Never print that value.
 
 **In a macOS guest** the runner signs with an identity named `Turnlilt Verify Guest`. It checks the certificate's name, not
 who made it, so make it in the guest and never copy the owner's certificate there: the runner would ignore it, not report
@@ -68,10 +73,8 @@ reports a process that did not stop.
 apps/macos/scripts/verify.sh doctor
 ```
 
-Run it first when anything looks wrong. It changes neither the apps nor the source, and exits 2 when it finds a missing
-identity, another running Turnlilt, a missing or stale build, a wrong signature, a missing permission, a second session
-or files from a killed run. It also says whether the screen is locked and which
-journeys that blocks. On a fresh checkout, run `build` before it.
+Run it first when anything looks wrong. It changes nothing, exits 2 when something is missing
+or stale, and says which journeys a locked screen blocks. On a fresh checkout, run `build` before it.
 
 Doctor sees that the driver holds a permission. Only a journey proves that the permission covers Turnlilt: the first step
 exits 2 when macOS refuses.
@@ -80,7 +83,7 @@ If another Turnlilt is running, it may belong to the user. Ask them to quit it. 
 
 ## Drive
 
-Journeys are in `apps/macos/Verify/journeys.mjs`. Each one is a list of steps and checks with stable names. List them with:
+Journeys are in `apps/macos/Verify/journeys.mjs`. List them with:
 
 ```sh
 apps/macos/scripts/verify.sh list
@@ -110,20 +113,20 @@ Each run writes `.evidence/<commit>/<run-id>/`:
 - `manifest.json` has the kind, commit, `cleanTree`, tool versions, screen lock state, outcomes and timings. It holds no
   paths, user names or signing data.
 - `<journey>/journey.json` has every check, state and stored row.
-- `<journey>/<step>-<name>.png` shows the open menu, the panel, the warning or Settings. A blank capture stops the run with
-  exit code 2.
+- `<journey>/<step>-<name>.png` shows the open menu, the panel, Settings, the Note or the Library. A blank capture stops
+  the run with exit code 2.
 - `build.log`, and in a round of faults the log of each suite, contain machine paths.
 
-A proof for a commit needs `kind: "run"`, `outcome: "pass"` and `cleanTree: true` at that commit, with all 15 core journeys
-in `journeys`. A `faults` manifest is never a proof of the app. If `environment.screen` is `changed`, the screen was locked or
-unlocked during the run, and the unlocked journeys count as not run.
+A proof for a commit needs `kind: "run"`, `outcome: "pass"` and `cleanTree: true` at that commit, with all 15 core
+journeys in `journeys`. A `faults` or `try` manifest is never a proof of the app. If `environment.screen` is `changed`,
+the screen was locked or unlocked during the run, and the unlocked journeys count as not run.
 Post only results that the manifest holds. Never post the other files.
 
 ## Cleanup
 
-Every run stops what it started and removes its profile, patched sources and lock, also after an error, Ctrl-C, SIGTERM or
-SIGHUP. Evidence stays. Nothing can clean up after SIGKILL, so the next command except `doctor` removes what a killed run
-left. The lock is held until every process has ended.
+Every run stops what it started and removes its profile, patched sources and lock, also after an error, Ctrl-C, SIGTERM
+or SIGHUP. Evidence and `target/try` stay. Nothing can clean up after SIGKILL, so the next command except `doctor`
+removes what a killed run left. The lock is held until every process has ended.
 
 Cleanup stops a process only if this or a killed run started it, or if it runs one of our two apps by code signature on a
 path inside the session. A program that merely names a session file is left alone. Never stop Turnlilt by name.
@@ -140,17 +143,15 @@ apps/macos/scripts/verify.sh faults speech app            # every fault of these
 apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
 
-`faults` works in a disposable copy of the source. It first runs the journeys or tests there without a fault, and they must
-pass. Then it plants each fault in turn, requires the journey or suite to fail at the named check, and restores the copy. A
-patch that no longer applies exits 2. Update that patch to break the same behavior in the new source. A fault of a suite
-names the line that must come, such as the one of the test that must fail: another failed test does not count.
+`faults` works in a disposable copy of the source. The journeys and tests must first pass there without a fault. Then
+each planted fault must fail its journey or suite at the named check. A patch that no longer applies exits 2. Update
+that patch to break the same behavior in the new source. A fault of a suite names the line that must come, such as the
+one of the test that must fail: another failed test does not count.
 
-To be fast, these builds leave out link-time optimization and reuse what earlier builds left, also the ones without a fault.
-So `faults` proves that the checks notice a fault, and only `run` proves the app as it ships. After the last fault, the restored source must
+Its builds are light like those of `try`, so it proves that the checks notice a fault, and only `run` proves the app as
+it ships. After the last fault, the restored source must
 give the same program as before the first one, or the command exits 2.
 
-`self-test` starts look-alike processes and requires cleanup to stop ours and leave the others. It also requires blank
-captures to be rejected and every fault to apply to the current source. Run it after
-you change the runner.
+`self-test` checks cleanup, blank captures, action files and that every fault applies. Run it after you change the runner.
 
 Adapted from the pstack `create-verification-skill`; see [NOTICE.md](NOTICE.md).
