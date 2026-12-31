@@ -1,5 +1,5 @@
 //! Everything that calls AppKit. The only place in the app where `unsafe` is allowed.
-#![allow(unsafe_code)] // plain AppKit getters and setters without a safe binding
+#![allow(unsafe_code)]
 
 mod displays;
 mod menu;
@@ -108,21 +108,20 @@ pub fn answer_default_button(number: u32, title: &str) {
         );
         ffi::objc_setAssociatedObject(
             ptr::from_ref(window).cast_mut(),
-            (&raw const DEFAULT_BUTTON).cast(),
+            (&raw const DEFAULT_BUTTON_KEY).cast(),
             Retained::as_ptr(&title).cast_mut().cast(),
             ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
         );
     }
 }
 
-/// Its address is the key of a window's title of the default button.
-static DEFAULT_BUTTON: u8 = 0;
+static DEFAULT_BUTTON_KEY: u8 = 0;
 
 extern "C-unwind" fn default_button(window: &NSWindow, _: Sel) -> *mut AnyObject {
     let object: &AnyObject = window;
     // SAFETY: only `answer_default_button` uses this key, and only for a string.
     let title = unsafe {
-        ffi::objc_getAssociatedObject(object, (&raw const DEFAULT_BUTTON).cast())
+        ffi::objc_getAssociatedObject(object, (&raw const DEFAULT_BUTTON_KEY).cast())
             .cast::<NSString>()
             .as_ref()
     };
@@ -161,7 +160,6 @@ fn find_button(parent: &AnyObject, title: &NSString) -> Option<Retained<AnyObjec
 
 /// Calls back on the main thread when the user picks another keyboard layout.
 pub fn observe_keyboard(main: MainThreadMarker, changed: impl Fn() + 'static) -> Observation {
-    // The value of kTISNotifySelectedKeyboardInputSourceChanged.
     let name = ns_string!("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged");
     Observation::of_other_apps(main, name, changed)
 }
@@ -187,8 +185,7 @@ fn palette(appearance: &NSAppearance) -> Palette {
     Palette::current(best.is_some_and(|best| *best == *dark), contrast)
 }
 
-/// A color of the palette that follows the appearance of the view that uses it.
-fn following(ink: fn(&Palette) -> Color) -> Retained<NSColor> {
+fn following_appearance(ink: fn(&Palette) -> Color) -> Retained<NSColor> {
     let provider = RcBlock::new(move |appearance: NonNull<NSAppearance>| {
         // SAFETY: AppKit passes a live appearance.
         let color = color(ink(&palette(unsafe { appearance.as_ref() })));
@@ -198,14 +195,13 @@ fn following(ink: fn(&Palette) -> Color) -> Retained<NSColor> {
     unsafe { NSColor::colorWithName_dynamicProvider(None, &provider) }
 }
 
-/// An SF Symbol.
 fn symbol(name: &str, size: f64) -> Option<Retained<NSImage>> {
     let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str(name),
         None,
     )?;
-    // The value of NSFontWeightRegular.
-    let size = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, 0.0);
+    const REGULAR_WEIGHT: f64 = 0.0;
+    let size = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, REGULAR_WEIGHT);
     image.imageWithSymbolConfiguration(&size)
 }
 

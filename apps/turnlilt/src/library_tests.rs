@@ -1,12 +1,14 @@
+use std::sync::mpsc;
+use std::time::Duration;
+
 use rune::Runtime;
 use turnlilt_core::notes::NoteId;
 use turnlilt_core::session::Phase;
 
 use super::*;
 use crate::capture::OpenCore;
-use crate::testing::{app, recording_core, until};
+use crate::testing::{app, app_with_workers, recording_core, until};
 
-/// The app after `titles` were recorded, with the core and without an event loop.
 fn after(profile: &std::path::Path, count: usize) -> Runtime<Ui> {
     let core = recording_core(profile);
     for number in 1..=count {
@@ -57,13 +59,13 @@ fn a_meeting_is_listed_filed_renamed_and_deleted() {
         "Rollout"
     );
 
-    // A folder that goes keeps its meetings.
     app.update(|ui, tx| {
         ui.ask_to_delete(WindowId::Library, Doomed::Folder(folder));
         ui.answer_delete(true, tx);
     });
     assert_eq!(app.state.library.place, Place::Home);
-    assert_eq!(app.state.library.note(id).unwrap().folder, None);
+    let kept = app.state.library.note(id).expect("the folder's meeting");
+    assert_eq!(kept.folder, None);
 
     for (confirmed, left) in [(false, 2), (true, 1)] {
         app.update(|ui, tx| {
@@ -74,6 +76,33 @@ fn a_meeting_is_listed_filed_renamed_and_deleted() {
             (stored(&app).len(), app.state.library.notes.len()),
             (left, left)
         );
+    }
+}
+
+#[test]
+fn changes_and_reads_do_not_wait_for_each_other() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = app_with_workers(profile.path());
+    let mut begin = |changes: bool, job: Box<dyn FnOnce() + Send>| {
+        app.update(|ui, tx| match changes {
+            true => ui.change(tx, |_| job(), |_, (), _| {}),
+            false => ui.read(tx, |_| job(), |_, (), _| {}),
+        });
+    };
+    for change_hangs in [true, false] {
+        let (go_on, wait) = mpsc::channel::<()>();
+        let (starts, started) = mpsc::channel();
+        let hang = move || {
+            starts.send(()).unwrap();
+            let _ = wait.recv();
+        };
+        begin(change_hangs, Box::new(hang));
+        started.recv().unwrap();
+        let (done, finished) = mpsc::channel();
+        begin(!change_hangs, Box::new(move || done.send(()).unwrap()));
+        let answer = finished.recv_timeout(Duration::from_secs(20));
+        assert!(answer.is_ok(), "waits, change hangs: {change_hangs}");
+        drop(go_on);
     }
 }
 
@@ -103,11 +132,11 @@ fn a_meeting_that_records_cannot_be_deleted() {
     let id = app.state.library.notes[0].id;
     let menu = note_menu(&app.state.library, id);
     assert!(!menu.find(DELETE).unwrap().is_enabled());
-    // The question can have been there when the meeting began.
-    app.update(|ui, tx| {
+    let answer_a_question_from_before_the_meeting = |ui: &mut Ui, tx: &mut Tx| {
         ui.ask_to_delete(WindowId::Library, Doomed::Note(id));
         ui.answer_delete(true, tx);
-    });
+    };
+    app.update(answer_a_question_from_before_the_meeting);
     assert_eq!(app.state.library.problem, Some(IN_USE));
     assert_eq!(stored(&app).len(), 1);
 }
@@ -180,13 +209,8 @@ fn a_result_whose_meeting_was_deleted_says_so_and_leaves_the_list() {
     });
     let found = app.state.library.found.as_ref().unwrap();
     let hit = found.iter().position(|it| it.note == older).unwrap();
-    // The app has not heard of the deletion when the user opens the result.
-    app.state
-        .core
-        .as_ref()
-        .unwrap()
-        .delete_note(&older)
-        .unwrap();
+    let unknown_to_the_app = app.state.core.as_ref().unwrap().delete_note(&older);
+    unknown_to_the_app.unwrap();
     app.update(|ui, tx| ui.open_hit(Hit::Note(hit), tx));
 
     let ui = &app.state;

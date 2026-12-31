@@ -44,7 +44,6 @@ pub(crate) fn summary(state: SessionState) -> NoteSummary {
     }
 }
 
-/// The app with this meeting state, 12 minutes after the start.
 fn during(phase: Phase, problem: Option<Problem>) -> Ui {
     let open = |source| InputStatus {
         source,
@@ -116,9 +115,7 @@ fn talking() -> Vec<Segment> {
     words
 }
 
-/// Every state of the window by name, and the sentences that must be on it.
 #[rustfmt::skip]
-/// A name, the state and the words it shows.
 type Case = (&'static str, fn() -> Ui, &'static [&'static str]);
 
 const STATES: [Case; 29] = [
@@ -564,7 +561,6 @@ fn saved_note() -> Note {
     }
 }
 
-/// A meeting that stopped after 31 minutes while someone was speaking.
 fn stopped(kind: OutcomeKind) -> Ui {
     let mut ui = live(Phase::Recording, None, talking());
     let mut state = State::clone(ui.note.state.as_ref().unwrap());
@@ -580,7 +576,6 @@ fn stopped(kind: OutcomeKind) -> Ui {
     ui
 }
 
-/// The note as the store has it when it could not finish the session.
 fn unfinished_note() -> Note {
     Note {
         summary: summary(SessionState::Stopping),
@@ -604,7 +599,6 @@ fn the_live_words_stay_when_the_note_is_unfinished_or_cannot_be_read() {
     let cases: [(OutcomeKind, Answer, bool); 4] = [
         (OutcomeKind::Incomplete, Ok(Some(unfinished_note())), true),
         (OutcomeKind::Incomplete, unreadable(), true),
-        // It is saved, only not readable now.
         (OutcomeKind::Saved, unreadable(), false),
         (OutcomeKind::WordsMissing, unreadable(), false),
     ];
@@ -617,11 +611,10 @@ fn the_live_words_stay_when_the_note_is_unfinished_or_cannot_be_read() {
         let heard = pane.rows().to_vec();
         pane.opened(answer);
         assert_eq!(pane.rows(), heard);
-        // The user dismisses the outcome in the panel.
-        let mut state = State::clone(pane.state.as_ref().unwrap());
-        state.meeting.revision += 1;
-        state.meeting.outcome = None;
-        pane.follow(&Arc::new(state));
+        let mut dismissed = State::clone(pane.state.as_ref().unwrap());
+        dismissed.meeting.revision += 1;
+        dismissed.meeting.outcome = None;
+        pane.follow(&Arc::new(dismissed));
         let header = pane.header(false, &clock, at(42)).unwrap();
         assert_eq!(header.message.is_some(), warns);
         assert_eq!(header.title, "Weekly Sync");
@@ -702,9 +695,6 @@ fn a_meeting_that_was_not_saved_has_no_note_to_read() {
     assert_eq!(pane.follow(&Arc::new(state.clone())), None);
 }
 
-// Reading position
-
-/// Sixty finals, two seconds of silence between them.
 fn long_talk() -> Vec<Segment> {
     (0..60)
         .map(|id| {
@@ -722,7 +712,6 @@ fn speech_y(window: &Runtime<Ui>, id: u64) -> f32 {
         .rect[1]
 }
 
-/// Applies a change and checks at every frame of its animation that the row did not move.
 fn stays(window: &mut Runtime<Ui>, id: u64, what: &str, change: impl FnOnce(&mut Ui)) {
     let before = speech_y(window, id);
     window.update(|ui, _| change(ui));
@@ -733,7 +722,6 @@ fn stays(window: &mut Runtime<Ui>, id: u64, what: &str, change: impl FnOnce(&mut
     }
 }
 
-/// Scrolls up by this much, as a trackpad does, until nothing moves.
 fn scroll(window: &mut Runtime<Ui>, by: f32) {
     window.wheel(300.0, 400.0, by);
     for _ in 0..90 {
@@ -741,7 +729,6 @@ fn scroll(window: &mut Runtime<Ui>, by: f32) {
     }
 }
 
-/// The first settled row that starts inside the transcript.
 fn reading(window: &Runtime<Ui>) -> u64 {
     let top = element(window, "transcript").unwrap().rect[1];
     let settled =
@@ -805,8 +792,7 @@ fn a_partial_at_the_top_edge_does_not_hold_the_position() {
     let mut words = long_talk();
     words[29].is_final = false;
     let mut window = shown(live(Phase::Recording, None, words.clone()), LIGHT);
-    // Scrolls until the top edge cuts through the words that still change.
-    for _ in 0..40 {
+    for _until_the_top_edge_cuts_the_partial in 0..40 {
         let top = element(&window, "transcript").unwrap().rect[1];
         let by = element(&window, "speech-0-30").map_or(400.0, |it| {
             let [_, y, _, height] = it.rect;
@@ -898,7 +884,6 @@ fn a_start_that_never_records_leaves_the_newest_note() {
     ui.note.follow(&Arc::new(state.clone()));
     let mut window = window(ui, view, SIZE, LIGHT);
     assert!(!words(&window).contains(&sentence), "not of this meeting");
-    // The user stops it while an input still opens.
     state.meeting.revision = 3;
     state.meeting.phase = Phase::Stopping;
     window.update(|ui, _| {
@@ -924,9 +909,11 @@ fn voiceover_does_not_count_the_minutes_but_hears_the_end() {
         let tree = window.accessibility_json().to_string();
         tree.matches("live-polite").count()
     };
-    // Rune itself always has one, for announcements.
-    assert_eq!(live(during(Phase::Recording, None)), 1);
-    assert_eq!(live(during(Phase::Stopping, None)), 2);
+    let announcements_of_rune = 1;
+    let recording = live(during(Phase::Recording, None));
+    assert_eq!(recording, announcements_of_rune);
+    let stopping = live(during(Phase::Stopping, None));
+    assert_eq!(stopping, announcements_of_rune + 1);
 }
 
 #[test]
@@ -955,7 +942,6 @@ fn stop_in_the_note_window_stops_the_meeting() {
     until(&shared, |state| state.meeting.outcome.is_some());
 }
 
-/// Whether one of the signs of `controls` stands right before these words.
 fn has_sign(window: &Runtime<Ui>, start: &str) -> bool {
     let elements = window.elements();
     let is_text = |it: &&ElementInfo| it.text.as_ref().is_some_and(|it| it.starts_with(start));
@@ -988,7 +974,6 @@ fn short_gaps_get_a_sign_only_when_they_took_a_second() {
     }
 }
 
-/// A stored meeting of an hour, with Vietnamese under what others said.
 fn hour() -> Note {
     let mut sentences = Vec::new();
     let mut segments = Vec::new();
@@ -1045,7 +1030,6 @@ fn a_jump_in_the_open_note_moves_only_the_mark() {
         place: note.sentences[0][number].places[0].clone(),
     };
     let (first, second) = (goal(700), goal(100));
-    // The newest one, as after Stop.
     ui.note.opened(Ok(Some(note)));
     let mut window = shown(ui, LIGHT);
     for (goal, key) in [(first, "speech-0-700"), (second, "speech-0-100")] {
@@ -1080,8 +1064,8 @@ fn an_hour_opens_in_a_moment() {
     });
     window.frame(0.0);
     let took = begun.elapsed();
-    // An unoptimized build is many times slower, so this catches only work that grows too fast.
-    assert!(took < Duration::from_secs(3), "{took:?}");
+    let enough_for_an_unoptimized_build = Duration::from_secs(3);
+    assert!(took < enough_for_an_unoptimized_build, "{took:?}");
     println!("an hour opens in {took:?}");
 }
 

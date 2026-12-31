@@ -30,7 +30,6 @@ pub struct Content {
     pub microphone: bool,
 }
 
-/// Without the texts, because they can name a meeting or say what was said in it.
 impl fmt::Debug for Content {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Content")
@@ -58,7 +57,7 @@ impl Content {
         let mut microphone = meeting.microphone;
         if message.is_none() && captions.says_unavailable && meeting.keeps_captions {
             message = Some((Icon::Warning, NO_VIETNAMESE.to_owned()));
-            microphone = false; // the message takes its place
+            microphone = false;
         }
         let quiet = match (captions.prepares, captions.begun) {
             (true, _) => PREPARES,

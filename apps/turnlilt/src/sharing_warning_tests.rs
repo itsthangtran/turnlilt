@@ -17,7 +17,6 @@ fn ended(share: &str) -> PanelEvent {
     }
 }
 
-/// The app during a share, after Show Captions was chosen.
 fn asked_app() -> (Runtime<Ui>, String, tempfile::TempDir) {
     let profile = tempfile::tempdir().unwrap();
     let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| rune::el());

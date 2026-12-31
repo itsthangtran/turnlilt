@@ -108,8 +108,6 @@ impl Fix {
     }
 }
 
-// Menu bar
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Glyph {
     /// An SF Symbol. `None` shows the mark alone.
@@ -178,15 +176,12 @@ pub fn glyph(state: &MeetingState) -> Glyph {
     glyph(Some("exclamationmark.triangle"), &attention)
 }
 
-/// A sentence as part of a longer label.
 fn spoken(sentence: &str) -> String {
     let text = sentence.strip_suffix('.').unwrap_or(sentence);
     let mut rest = text.chars();
     let first = rest.next().into_iter().flat_map(char::to_lowercase);
     first.chain(rest).collect()
 }
-
-// Menu
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Menu {
@@ -214,7 +209,6 @@ pub struct Menu {
     pub offers_dismiss: bool,
 }
 
-/// Without the texts, because they can name a meeting or say what was said in it.
 impl fmt::Debug for Menu {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Menu")
@@ -253,8 +247,7 @@ pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu 
         ),
         Some(Problem::NextNotStarted { title, blocker }) => (
             Some(next_not_started(title.as_str(), state.outcome.as_ref())),
-            // The sentence about the meeting before it already says this.
-            (*blocker != Blocker::PreviousNotSaved).then(|| reason(*blocker)),
+            reason_beside_the_previous_meeting(*blocker),
             Some(*blocker),
         ),
         None => (None, waiting(state).map(|(_, why)| why), None),
@@ -292,12 +285,9 @@ pub fn menu(state: &MeetingState, panel_visible: bool, now: SystemTime) -> Menu 
         offers_stop: matches!(state.phase, Phase::Preparing | Phase::Recording),
         offers_switch: records && state.switch.is_none(),
         offers_keep_recording: records && state.switch.is_some(),
-        // A complete meeting goes away by itself.
         offers_dismiss: is_action || outcome.is_some_and(|it| !is_complete(it)),
     }
 }
-
-// Panel
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Controls {
@@ -404,15 +394,18 @@ pub const BROKEN: (&str, &str) = (
     "Quit and open it again. It then recovers what was saved.",
 );
 
-/// `may_hear` tells whether an input is or may be open.
-fn broken(may_hear: bool) -> Shown {
+fn reason_beside_the_previous_meeting(blocker: Blocker) -> Option<&'static str> {
+    (blocker != Blocker::PreviousNotSaved).then(|| reason(blocker))
+}
+
+fn broken(input_may_be_open: bool) -> Shown {
     let (problem, advice) = BROKEN;
     let menu = Menu {
         problem: Some(problem.to_owned()),
         detail: Some(advice),
         ..Menu::default()
     };
-    let (symbol, label) = if may_hear {
+    let (symbol, label) = if input_may_be_open {
         (
             "exclamationmark.circle",
             "Turnlilt can’t record any more, an input may still be on",
@@ -428,7 +421,6 @@ fn broken(may_hear: bool) -> Shown {
         message: Some((Icon::Error, format!("{problem} {advice}"))),
         hint: None,
         keeps_captions: false,
-        // There is nothing to stop, and dismissing would repair nothing.
         controls: Controls::Saving,
         microphone: false,
     };
@@ -449,8 +441,6 @@ pub fn outcome_icon(outcome: &Outcome) -> Icon {
         _ => Icon::Warning,
     }
 }
-
-// Questions
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Question {
@@ -476,8 +466,6 @@ pub fn switch_question(from: &str, to: &str) -> Question {
         cancel: "Keep Recording",
     }
 }
-
-// Sentences
 
 /// The meeting goes on, but every input is lost. One of them may come back.
 pub fn records_nothing(state: &MeetingState) -> bool {
@@ -559,14 +547,15 @@ pub fn waiting(state: &MeetingState) -> Option<(Source, &'static str)> {
     (state.phase == Phase::Preparing).then_some((input.source, why))
 }
 
-/// A Mac that plays nothing for less than this is not worth a word.
-const SILENCE: Duration = Duration::from_secs(60);
+const SILENCE_WORTH_A_WORD: Duration = Duration::from_secs(60);
 
 /// How long until [`silence`] says something. `None` when it already does, or never will.
 pub fn until_silence(state: &MeetingState, now: SystemTime) -> Option<Duration> {
     let since = state.silent_since?;
     let quiet = now.duration_since(since).unwrap_or_default();
-    SILENCE.checked_sub(quiet).filter(|left| !left.is_zero())
+    SILENCE_WORTH_A_WORD
+        .checked_sub(quiet)
+        .filter(|left| !left.is_zero())
 }
 
 /// "No sound from this Mac since 14:05". Not a problem: a Mac that plays nothing looks the same.
@@ -576,7 +565,7 @@ pub fn silence(state: &MeetingState, clock: &Clock, now: SystemTime) -> Option<S
         .filter(|_| state.phase == Phase::Recording)?;
     let quiet = now.duration_since(since).ok()?;
     let since = clock.time(epoch_ms(since));
-    (quiet >= SILENCE).then(|| format!("No sound from this Mac since {since}"))
+    (quiet >= SILENCE_WORTH_A_WORD).then(|| format!("No sound from this Mac since {since}"))
 }
 
 /// The core names one problem at a time. A gap in the recording must show beside any other.
@@ -651,7 +640,6 @@ pub fn not_recorded(missing: &[MissingAudio]) -> Option<String> {
             return whole.to_owned();
         }
         let lost = lost_length(it.length);
-        // None of them is long enough to cost a word, so this must not sound like it.
         if it.most_at_once < SHORT_LOSS {
             return format!("{pieces} short gaps, {lost} in all.");
         }
@@ -664,13 +652,11 @@ pub fn not_recorded(missing: &[MissingAudio]) -> Option<String> {
     (!sentences.is_empty()).then(|| sentences.join(" "))
 }
 
-/// Adds what the inputs did not record, if anything of the meeting is left.
 fn with_missing(sentence: String, outcome: &Outcome) -> String {
     let is_left = !matches!(
         outcome.kind,
         OutcomeKind::NotSaved | OutcomeKind::NothingTranscribed
     );
-    // Words that are missing always say what became of the audio.
     let lost = audio_lost(outcome.audio, &outcome.missing)
         .filter(|_| outcome.kind != OutcomeKind::WordsMissing)
         .map(str::to_owned);
@@ -726,7 +712,6 @@ pub fn speech(state: &State, keeps_audio: bool) -> Option<Speech> {
     })
 }
 
-/// What stays on this Mac besides the note, before a meeting starts.
 fn keeps(keep_audio: KeepAudio) -> Option<String> {
     let until = match keep_audio {
         KeepAudio::Off => return None,
@@ -882,8 +867,6 @@ pub const fn reason(blocker: Blocker) -> &'static str {
     }
 }
 
-/// Titles come from calendars and can be long. The words around them must stay readable. An accent
-/// that is stored apart from its letter never counts and is never cut off.
 fn short(title: &str) -> String {
     const LONGEST: usize = 30;
     let is_accent = |letter: char| ('\u{300}'..='\u{36F}').contains(&letter);

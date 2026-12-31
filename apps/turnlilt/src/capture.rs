@@ -36,7 +36,6 @@ impl Engines {
         let Some(contents) = program.parent().and_then(Path::parent) else {
             return Self::default();
         };
-        // Where `scripts/build.sh` puts them.
         let helper = |name| contents.join("Helpers").join(name);
         let models = |name| contents.join("Resources").join(name);
         let speech = EngineProcess::new(helper("turnlilt-speech-engine"), models("speech"));
@@ -51,7 +50,6 @@ impl Engines {
     }
 }
 
-/// Turns speech into text on this Mac and has no inputs, so no meeting can start.
 struct NoInputs(Engines);
 
 impl NoInputs {
@@ -95,8 +93,6 @@ impl CaptureInput for NoInput {
     fn close(&mut self) {}
 }
 
-/// The microphone and the sound of this Mac. Not part of any test build, so that no mistake in a
-/// test can record whoever is near.
 #[cfg(not(test))]
 struct Mac(NoInputs);
 
@@ -132,7 +128,6 @@ fn real_inputs() -> Arc<dyn Platform> {
     panic!("a test asked for the real inputs")
 }
 
-/// Made-up sound and words for the sample meeting. It opens no device and needs no permission.
 struct MadeUp {
     outages: Outages,
 }
@@ -196,7 +191,6 @@ impl Drop for OpenCore {
     }
 }
 
-/// The core closes its inputs and saves in less. The app ends without its word after that.
 const LONGEST_END: Duration = Duration::from_secs(12);
 const _: () = assert!(LONGEST_END.as_secs() > SPEECH_DEADLINE.as_secs());
 

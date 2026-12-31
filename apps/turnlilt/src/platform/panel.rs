@@ -1,11 +1,4 @@
-//! The one floating panel, in AppKit. It can never take the keyboard or activate Turnlilt, so the
-//! call keeps both whatever happens here. Its controls still work with one click and through
-//! VoiceOver.
-//!
-//! It is not a Rune overlay for two reasons (ADR-012). Rune reports focus to assistive technology
-//! only in a key window, and this panel is never key. And Rune does not report when assistive
-//! technology moves the panel, so that position would be lost.
-#![allow(unsafe_code)] // AppKit subclasses, and setters that objc2 cannot check
+#![allow(unsafe_code)]
 
 mod content;
 
@@ -39,11 +32,10 @@ use crate::app::Command;
 use crate::panel_content::Content;
 use content::PanelView;
 
-/// How often a drag is checked for its end. AppKit reports no end of a window drag.
-const DRAG_CHECK: f64 = 0.02;
+// Forced by AppKit: it reports no end of a window drag, so a timer looks for it.
+const DRAG_CHECK_SECONDS: f64 = 0.02;
 
 struct WindowState {
-    /// Assistive technology moved the panel, which is an explicit move by the user.
     moved_by_assistant: RefCell<Option<Box<dyn Fn()>>>,
 }
 
@@ -66,8 +58,7 @@ define_class!(
             false
         }
 
-        /// Where assistive technology asks AppKit to move a window. The system and Turnlilt itself
-        /// never come through here. AppKit has no newer method that sees the request.
+        // Forced by AppKit: only this old method sees that assistive technology moves the window.
         #[unsafe(method(accessibilitySetValue:forAttribute:))]
         fn set_accessibility_value(&self, value: Option<&AnyObject>, attribute: &NSString) {
             // SAFETY: the same method of the superclass with the same arguments.
@@ -90,11 +81,8 @@ struct Inner {
     core: Arc<Core>,
     run: Rc<dyn Fn(Command)>,
     presentation: Cell<Presentation>,
-    /// Set while Turnlilt itself moves the window.
-    placing: Cell<bool>,
-    /// Whether the user holds the primary button. Tests answer for the mouse.
+    moves_itself: Cell<bool>,
     is_mouse_down: Cell<fn() -> bool>,
-    /// Runs while the user holds the panel. A held panel is left alone.
     drag: RefCell<Option<Retained<NSTimer>>>,
     main: MainThreadMarker,
 }
@@ -115,7 +103,7 @@ impl LivePanel {
             core,
             run,
             presentation: Cell::new(Presentation::NoMeeting),
-            placing: Cell::new(false),
+            moves_itself: Cell::new(false),
             is_mouse_down: Cell::new(is_mouse_down),
             drag: RefCell::new(None),
             main,
@@ -148,8 +136,6 @@ impl LivePanel {
                     Some(&inner.window),
                     on(Inner::window_moved),
                 ),
-                // The system may already have moved the window to a remaining display. That is not
-                // a choice by the user, so nothing is saved.
                 Observation::new(
                     &center,
                     NSApplicationDidChangeScreenParametersNotification,
@@ -194,16 +180,20 @@ impl LivePanel {
     /// `content` is about.
     pub fn render(&self, presentation: Presentation, content: Content, revision: u64) {
         if presentation == Presentation::NoMeeting {
-            return self.present(presentation); // keeps its content while it leaves the screen
+            return self.present(presentation);
         }
         self.inner.view.set_revision(revision);
         if self.inner.window.isVisible() {
             self.present(presentation);
             self.show(content);
         } else {
-            self.show(content); // so that it appears with its new content
-            self.present(presentation);
+            self.appear_with(content, presentation);
         }
+    }
+
+    fn appear_with(&self, content: Content, presentation: Presentation) {
+        self.show(content);
+        self.present(presentation);
     }
 
     fn present(&self, presentation: Presentation) {
@@ -232,7 +222,6 @@ impl Drop for LivePanel {
 }
 
 impl Inner {
-    /// Puts the panel where it belongs, or takes it off the screen.
     fn place(&self) {
         let window = &self.window;
         let frame = (self.presentation.get() == Presentation::Visible)
@@ -242,8 +231,7 @@ impl Inner {
                     let (width, height) = (self.view.width(), self.view.fitting_height());
                     self.core.panel_frame(&displays, width, height)
                 };
-                // How high the panel can be depends on the display that it is on.
-                let display = display_of(&displays, frame()?);
+                let display = height_of_display_with(&displays, frame()?);
                 self.view.set_display_height(display);
                 frame()
             })
@@ -251,22 +239,23 @@ impl Inner {
         let Some(frame) = frame else {
             self.end_drag();
             window.makeFirstResponder(None);
-            // A fade would leave the caption in the first frames that others see.
+            // Forced by AppKit: a fade would leave the caption in the first frames that others see.
             if self.presentation.get() == Presentation::HiddenForSharing {
                 window.setAnimationBehavior(NSWindowAnimationBehavior::None);
             }
             window.orderOut(None);
-            self.view.back_to_now(); // it comes back with what is said then
+            self.view.back_to_now();
+            // Forced by Core Animation: else it leaves at the end of this turn of the event loop.
             if self.presentation.get() == Presentation::HiddenForSharing {
-                CATransaction::flush(); // now, and not at the end of this turn of the event loop
+                CATransaction::flush();
             }
             return;
         };
         let frame = displays::unflip(frame, displays::top(self.main));
         if self.drag.borrow().is_none() && window.frame() != frame {
-            self.placing.set(true);
+            self.moves_itself.set(true);
             window.setFrame_display(frame, true);
-            self.placing.set(false);
+            self.moves_itself.set(false);
         }
         let reduced = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
         window.setAnimationBehavior(if reduced {
@@ -275,6 +264,7 @@ impl Inner {
             NSWindowAnimationBehavior::UtilityWindow
         });
         if !window.isVisible() {
+            // Forced by AppKit: it moves the focus by itself.
             // With "Keyboard navigation" on, AppKit focuses the first button of a window that
             // appears, also when it cannot have the keyboard. Only the user may do that here.
             self.view.set_focusable(false);
@@ -283,9 +273,8 @@ impl Inner {
         }
     }
 
-    /// A move counts as the user's only while the primary button is down.
     fn window_moved(self: &Rc<Self>) {
-        if self.placing.get() || self.drag.borrow().is_some() || !self.is_mouse_down.get()() {
+        if self.moves_itself.get() || self.drag.borrow().is_some() || !self.is_mouse_down.get()() {
             return;
         }
         let inner = Rc::downgrade(self);
@@ -300,7 +289,8 @@ impl Inner {
         // SAFETY: the timer runs on this thread's run loop, so its block never leaves the thread.
         // Common modes include the one of a drag.
         let timer = unsafe {
-            let timer = NSTimer::timerWithTimeInterval_repeats_block(DRAG_CHECK, true, &check);
+            let timer =
+                NSTimer::timerWithTimeInterval_repeats_block(DRAG_CHECK_SECONDS, true, &check);
             NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
             timer
         };
@@ -316,14 +306,13 @@ impl Inner {
     fn user_moved(self: &Rc<Self>) {
         let frame = displays::flip(self.window.frame(), displays::top(self.main));
         if self.core.panel_moved(&displays::current(self.main), frame) {
-            self.place(); // brings a panel that was dropped partly off the screen back into view
+            self.place();
             (self.run)(Command::PanelMoved);
         }
     }
 }
 
-/// The height of the display with the middle of this panel.
-fn display_of(displays: &[Display], panel: Rect) -> f64 {
+fn height_of_display_with(displays: &[Display], panel: Rect) -> f64 {
     let (x, y) = (panel.x + panel.width / 2.0, panel.y + panel.height / 2.0);
     let has = |it: &&Display| {
         let area = it.visible;
@@ -364,7 +353,7 @@ fn window(main: MainThreadMarker, view: &PanelView) -> Retained<PanelWindow> {
             | NSWindowCollectionBehavior::IgnoresCycle,
     );
     window.setHidesOnDeactivate(false);
-    window.setCanHide(false); // closing Settings hides the app
+    window.setCanHide(false);
     // SAFETY: this app keeps the window, so closing must not release it as well.
     unsafe { window.setReleasedWhenClosed(false) };
     super::set_restorable(&window, false);
@@ -376,8 +365,7 @@ fn window(main: MainThreadMarker, view: &PanelView) -> Retained<PanelWindow> {
     window
 }
 
-/// VoiceOver reads a new message without moving its cursor. `from` is a window of the app or the
-/// application. macOS drops what comes from the window of the menu bar item.
+// Forced by macOS: it drops an announcement from the window of the menu bar item.
 pub(super) fn announce(from: &AnyObject, text: &str) {
     let text = NSString::from_str(text);
     let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::Medium.0);

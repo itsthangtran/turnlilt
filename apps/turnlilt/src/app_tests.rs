@@ -13,10 +13,10 @@ use turnlilt_core::{Core, Platform, UserText};
 use super::*;
 use crate::sample::Outages;
 use crate::testing::{
-    app, app_with_a_slow_switch, recording_app, recording_core, saved_ui, ui, until,
+    app, app_with_a_slow_switch, app_with_workers, recording_app, recording_core, saved_ui, ui,
+    until,
 };
 
-/// Every input is closed, and the store has everything that was recorded.
 fn assert_ended_well(core: Arc<Core>, profile: &std::path::Path, route: &str) {
     let state = core.state();
     assert!(state.may_exit, "{route}: the core was told to quit");
@@ -35,11 +35,9 @@ fn every_way_out_quits_the_core_first() {
         Some(app)
     }
     let routes: [(&str, End); 3] = [
-        // The menu, Command-Q and the Dock.
         ("Quit", |app| quit(app, QuitReason::User)),
         ("Logout", |app| quit(app, QuitReason::SessionEnd)),
-        // Rune panics, or cannot start: nothing asks the app, and its state is dropped.
-        ("Dropped", |app| {
+        ("Rune panics or cannot start", |app| {
             drop(app);
             None
         }),
@@ -93,10 +91,30 @@ fn a_save_that_hangs_keeps_neither_the_inputs_open_nor_the_app_running() {
     });
     assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
     let closed = closed.recv().unwrap();
-    // The app waits five seconds for the save.
-    assert!(closed < Duration::from_secs(4), "{closed:?}");
+    let sooner_than_the_app_waits_for_a_save = Duration::from_secs(4);
+    assert!(closed < sooner_than_the_app_waits_for_a_save, "{closed:?}");
     let state = core.state();
     assert!(state.may_exit && !state.meeting.indicator);
+    drop(go_on);
+}
+
+#[test]
+fn a_search_that_hangs_holds_back_no_save() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = app_with_workers(profile.path());
+    let core = app.state.core.as_ref().unwrap().share();
+    let (go_on, wait) = mpsc::channel::<()>();
+    let (starts, started) = mpsc::channel();
+    let hang = move |_: &Core| {
+        starts.send(()).unwrap();
+        wait.recv()
+    };
+    app.state.reader.as_ref().unwrap().save(hang, |_| {});
+    started.recv().unwrap();
+    app.update(|ui, _| ui.set_keep_audio(KeepAudio::Days7));
+    until(&core, |state| {
+        state.preferences.keep_audio == KeepAudio::Days7
+    });
     drop(go_on);
 }
 
@@ -104,8 +122,8 @@ fn a_save_that_hangs_keeps_neither_the_inputs_open_nor_the_app_running() {
 fn the_core_also_quits_when_nothing_asks() {
     let profile = tempfile::tempdir().unwrap();
     let spec = AppSpec::new("Turnlilt", (100.0, 100.0), saved_ui, |_, _| el());
-    // As after `Tx::quit`, only `on_quit` is left.
-    let app = quits(App::new(spec)).on_quit_request(|_, _| QuitResponse::Quit);
+    let leaves_only_on_quit = |_: &mut Ui, _: &mut Tx| QuitResponse::Quit;
+    let app = quits(App::new(spec)).on_quit_request(leaves_only_on_quit);
     let mut app = app.headless_runtime((100.0, 100.0), Env::default());
     app.state.core = Some(recording_core(profile.path()));
     let core = app.state.core.as_ref().unwrap().share();
@@ -140,7 +158,6 @@ fn keep_recording_gives_up_the_switch() {
     assert_eq!((kept.phase, kept.generation), (Phase::Recording, from));
 }
 
-/// The user allowed no input, so that Start fails.
 struct NoAccess;
 
 impl Platform for NoAccess {
@@ -168,7 +185,7 @@ fn a_problem_goes_once_its_page_of_system_settings_is_open() {
     );
     let core = Core::open_with(profile.path(), Arc::new(NoAccess)).map(OpenCore::from);
     app.update(|ui, tx| {
-        ui.options.sound = Sound::Real; // the core has made-up ones
+        ui.options.sound = Sound::Real;
         ui.opened(core, tx);
         ui.run(Command::Start, tx);
     });
@@ -209,7 +226,6 @@ fn a_menu_that_can_start_a_meeting_gets_the_engine_ready() {
     until(&core, |state| state.speech == SpeechState::Ready);
 }
 
-/// Its clock runs ahead, and it notices when the engine gives its memory back.
 struct Rests {
     ahead: Arc<AtomicU64>,
     released: Arc<AtomicBool>,
@@ -257,10 +273,10 @@ fn the_engine_rests_only_after_the_menu_closed_without_a_start() {
     let opened = OpenCore::from(Core::open_with(profile.path(), Arc::new(platform)).unwrap());
     let core = opened.share();
     let mut app = app(opened);
-    // Hours pass in at most this many looks.
-    let rests = |looks: u32| {
-        (0..looks).any(|_| {
-            ahead.fetch_add(120_000_000_000, Ordering::Relaxed);
+    let rests = |most_looks: u32| {
+        (0..most_looks).any(|_| {
+            let two_minutes = 120_000_000_000;
+            ahead.fetch_add(two_minutes, Ordering::Relaxed);
             core.woke();
             std::thread::sleep(Duration::from_millis(5));
             released.load(Ordering::Relaxed)
@@ -287,7 +303,6 @@ fn a_changed_setting_does_not_count_for_the_running_meeting() {
     assert!(!app.state.keeps_audio());
 }
 
-/// Notes which inputs the core asks for.
 struct Noting(Arc<Mutex<Vec<Source>>>);
 
 impl Platform for Noting {
@@ -339,19 +354,56 @@ fn only_start_opens_the_inputs_and_it_opens_both() {
     }
 }
 
-/// Counts how often the memory of its model is given back.
 #[derive(Default)]
-struct Loaded(AtomicU64);
+struct Loaded {
+    prepared: AtomicU64,
+    released: AtomicU64,
+}
 
 impl Translate for Loaded {
-    fn prepare(&self, _: TranslateSink) {}
+    fn prepare(&self, _: TranslateSink) {
+        self.prepared.fetch_add(1, Ordering::Relaxed);
+    }
 
     fn release(&self) {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.released.fetch_add(1, Ordering::Relaxed);
     }
 
     fn translate(&self, _: TranslationRequest) {}
     fn stop(&self) {}
+}
+
+struct Translates(Arc<Loaded>);
+
+impl Platform for Translates {
+    fn input(&self, _: Source, report: Report) -> Box<dyn CaptureInput> {
+        turnlilt_capture_macos::synthetic(Script::default(), report)
+    }
+
+    fn now(&self) -> u64 {
+        turnlilt_capture_macos::now()
+    }
+
+    fn translator(&self) -> Option<Arc<dyn Translate>> {
+        Some(Arc::clone(&self.0) as _)
+    }
+}
+
+#[test]
+fn a_launch_that_cannot_record_loads_no_caption_model() {
+    for (sound, loads) in [(Sound::Real, 1), (Sound::None, 0)] {
+        let profile = tempfile::tempdir().unwrap();
+        let translator = Arc::new(Loaded::default());
+        let platform = Arc::new(Translates(Arc::clone(&translator)));
+        let core = Core::open_with(profile.path(), platform).map(OpenCore::from);
+        let mut app = Runtime::new(saved_ui(), |_, _| el(), (100.0, 100.0), Env::default());
+        app.update(|ui, tx| {
+            ui.options.sound = sound;
+            ui.opened(core, tx);
+        });
+        let prepared = translator.prepared.load(Ordering::Relaxed);
+        assert_eq!(prepared, loads, "{sound:?}");
+    }
 }
 
 #[test]
@@ -363,13 +415,12 @@ fn quit_gives_the_memory_of_the_translator_back() {
         ui.captioner = Captioner::new(Some(Arc::clone(&translator) as _));
         ui.refresh(tx);
     });
-    let released = || translator.0.load(Ordering::Relaxed);
+    let released = || translator.released.load(Ordering::Relaxed);
     assert_eq!(released(), 0, "the meeting still records");
     assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
     assert_eq!(released(), 1);
 }
 
-/// Hears one sentence during the meeting and the end of another one only at Stop.
 #[derive(Default)]
 struct TwoSentences {
     sink: Mutex<Option<SpeechSink>>,
@@ -455,7 +506,6 @@ impl Platform for Talks {
     }
 }
 
-/// Keeps what it is asked, and answers only when the test does.
 #[derive(Default)]
 struct Asked(Mutex<Vec<TranslationRequest>>);
 
@@ -483,7 +533,6 @@ impl Asked {
 const FIRST: &str = "We ship it on Friday.";
 const SECOND: &str = "The budget is too high.";
 
-/// A meeting was just stopped and saved. Its first sentence has its Vietnamese, the second one waits.
 fn just_stopped(profile: &std::path::Path) -> (Runtime<Ui>, Arc<Asked>, NoteId) {
     let platform = Arc::new(Talks(Arc::default()));
     let opened = OpenCore::from(Core::open_with(profile, platform).unwrap());

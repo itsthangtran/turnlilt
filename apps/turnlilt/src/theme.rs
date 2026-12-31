@@ -208,7 +208,6 @@ mod tests {
         0.2126 * part(color.r) + 0.7152 * part(color.g) + 0.0722 * part(color.b)
     }
 
-    /// The worst case: a black or white window right behind the panel.
     #[test]
     fn captions_stay_readable_over_anything() {
         for dark in [false, true] {
@@ -217,7 +216,8 @@ mod tests {
                 let solid = palette.background(opacity, true);
                 assert_eq!(solid, palette.bg_panel, "{opacity:?}");
                 let panel = palette.background(opacity, false);
-                for behind in [0.0, 1.0] {
+                let (black_window, white_window) = (0.0, 1.0);
+                for behind in [black_window, white_window] {
                     let mix = |part: f32| part * panel.a + behind * (1.0 - panel.a);
                     let panel = Color {
                         r: mix(panel.r),

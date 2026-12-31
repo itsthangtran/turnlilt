@@ -1,6 +1,3 @@
-//! Writes down when each engine worked and what the captions showed, one JSON object per line. Times
-//! are seconds since the trace began. It holds every word of the recording, so use made-up ones.
-
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -18,7 +15,6 @@ use turnlilt_speech::{SpeechWorker, Words};
 #[derive(Clone)]
 pub struct Trace {
     began: Instant,
-    /// `None` when nobody asked for a trace.
     file: Option<Arc<Mutex<LineWriter<File>>>>,
 }
 
@@ -80,10 +76,8 @@ pub fn engines(app: &str, trace: &Trace) -> Engines {
     let contents = Path::new(app).join("Contents");
     let helper = |name| contents.join("Helpers").join(name);
     let models = |name| contents.join("Resources").join(name);
-    let speech = turnlilt_speech::EngineProcess::new(
-        helper("turnlilt-speech-engine"), //
-        models("speech"),
-    );
+    let speech =
+        turnlilt_speech::EngineProcess::new(helper("turnlilt-speech-engine"), models("speech"));
     let captions =
         turnlilt_caption::EngineProcess::new(helper("turnlilt-caption-engine"), models("caption"));
     let speech = SpeechWorker::new(Timed(speech, trace.clone())).ok();
@@ -169,7 +163,6 @@ fn length(samples: usize) -> Value<'static> {
     Value::Number(samples as f64 / f64::from(turnlilt_speech::RATE))
 }
 
-/// Notes when the captions gave a line away.
 struct Asked(CaptionWorker, Trace);
 
 impl Translate for Asked {

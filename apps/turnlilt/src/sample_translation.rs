@@ -14,8 +14,7 @@ use turnlilt_core::caption::{
 use crate::sample_speech::Outage;
 
 const DELAY: Duration = Duration::from_millis(400);
-/// A translation comes in parts of so many words, one after the other.
-const PART: usize = 4;
+const WORDS_PER_PART: usize = 4;
 const PART_DELAY: Duration = Duration::from_millis(60);
 
 /// What the call says in `sample_speech`, and its translation.
@@ -37,10 +36,8 @@ pub const LINES: [(&str, &str); 3] = [
 type Requests = Mutex<Option<Sender<(u64, TranslationRequest)>>>;
 
 pub struct SampleTranslator {
-    /// Whether it is out of order. The sample menu changes it.
     outage: Outage,
     requests: Requests,
-    /// Counts the calls of `stop` and `release`. A request from before gets no answer.
     epoch: Arc<AtomicU64>,
 }
 
@@ -87,10 +84,9 @@ impl Translate for SampleTranslator {
             }
         };
         let started = thread::Builder::new().name("turnlilt-sample-captions".into());
-        // Without the thread, nothing is translated and captions go on in English.
-        let started = started.spawn(work).is_ok();
+        let can_translate = started.spawn(work).is_ok();
         let mut current = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-        *current = started.then_some(sender);
+        *current = can_translate.then_some(sender);
     }
 
     fn release(&self) {
@@ -125,7 +121,7 @@ fn answer(works: bool, request: &TranslationRequest) -> Vec<TranslationEvent> {
         return vec![TranslationEvent::Failed { line }];
     };
     let spaces = vietnamese.match_indices(' ').map(|(at, _)| at);
-    let parts = spaces.skip(PART - 1).step_by(PART);
+    let parts = spaces.skip(WORDS_PER_PART - 1).step_by(WORDS_PER_PART);
     let parts = parts.map(|end| TranslationEvent::Partial {
         line,
         text: vietnamese[..end].into(),

@@ -14,27 +14,20 @@ use turnlilt_core::session::{Generation, OutcomeKind, Phase};
 use turnlilt_core::transcript::TranscriptView;
 use turnlilt_core::{Presentation, State};
 
-/// The last sentences of a meeting may take this long after Stop. Then the model goes.
-const FINISH: Duration = Duration::from_secs(30);
+const LONGEST_FINISH: Duration = Duration::from_secs(30);
 
-/// A meeting that was stopped, and whose last sentences may still get their Vietnamese.
 struct Finishing {
     generation: Generation,
     until: Instant,
-    /// The stored words were read, so no more come.
-    has_all: bool,
+    has_stored_words: bool,
 }
 
 #[derive(Default)]
 pub struct Captioner {
     captions: Captions,
-    /// `None` when this Mac cannot translate.
     translator: Option<Arc<dyn Translate>>,
-    /// The model was asked for and not given back.
     prepared: bool,
-    /// It was asked for only to have it loaded once, not for a meeting.
     warming: bool,
-    /// The meeting whose lines the translator may work on.
     meeting: Option<Generation>,
     finishing: Option<Finishing>,
 }
@@ -56,8 +49,8 @@ impl Captioner {
         if let Some(before) = self.meeting.filter(|_| wanted && !records) {
             self.finishing = Some(Finishing {
                 generation: before,
-                until: now + FINISH,
-                has_all: false,
+                until: now + LONGEST_FINISH,
+                has_stored_words: false,
             });
             self.meeting = None;
         }
@@ -67,7 +60,7 @@ impl Captioner {
             if wanted && is_same && ends {
                 let outcome = meeting.outcome.as_ref();
                 let stores = outcome.is_none_or(|it| it.kind != OutcomeKind::NotSaved);
-                finishing.has_all |= meeting.phase == Phase::Idle && !stores;
+                finishing.has_stored_words |= meeting.phase == Phase::Idle && !stores;
                 if let Some(words) = &state.transcript {
                     self.captions.follow(meeting.generation, Some(words), now);
                 }
@@ -77,8 +70,9 @@ impl Captioner {
             self.stop_finishing();
         }
         if wanted && (records || meeting.phase == Phase::Preparing) {
-            if mem::take(&mut self.warming) {
-                self.captions.set_preparing(); // the meeting takes the load that runs
+            let takes_the_early_load = mem::take(&mut self.warming);
+            if takes_the_early_load {
+                self.captions.set_preparing();
             }
             self.prepare(sink);
         } else if !wanted || (meeting.phase == Phase::Idle && !self.warming) {
@@ -104,7 +98,7 @@ impl Captioner {
         let Some(finishing) = finishing.filter(|it| it.generation == generation) else {
             return;
         };
-        finishing.has_all = true;
+        finishing.has_stored_words = true;
         if let Some(words) = words {
             self.captions.follow(generation, Some(words), now);
         }
@@ -114,14 +108,14 @@ impl Captioner {
 
     fn finish_if_done(&mut self, now: Instant) {
         let finishing = self.finishing.as_ref();
-        let is_done = |it: &Finishing| now >= it.until || (it.has_all && !self.captions.waits());
+        let is_done =
+            |it: &Finishing| now >= it.until || (it.has_stored_words && !self.captions.waits());
         if finishing.is_some_and(is_done) {
             self.stop_finishing();
             self.release();
         }
     }
 
-    /// What is not translated by now stays in English.
     fn stop_finishing(&mut self) {
         if let Some(finishing) = self.finishing.take() {
             if let Some(translator) = self.translator.as_ref().filter(|_| self.prepared) {
@@ -172,7 +166,6 @@ impl Captioner {
         (self.prepared, self.warming) = (false, false);
     }
 
-    /// Gives the translator its next line once it is done with the one before.
     fn translate(&mut self) {
         if let Some(translator) = &self.translator
             && let Some(request) = self.captions.next_request()
@@ -183,9 +176,8 @@ impl Captioner {
 
     pub fn hear(&mut self, event: TranslationEvent, now: Instant) {
         if self.warming {
-            return self.release(); // it is loaded, or cannot be
+            return self.release();
         }
-        // One that was on its way when the model went says nothing about the next meeting.
         if self.prepared {
             self.captions.hear(event, now);
             self.translate();
@@ -201,7 +193,6 @@ impl Captioner {
     ) -> (CaptionView, Option<Instant>) {
         self.finish_if_done(now);
         if let Some(finishing) = &self.finishing {
-            // Nothing of the meeting is left on the screen after Stop.
             return (CaptionView::default(), Some(finishing.until));
         }
         let visible = presentation == Presentation::Visible;
@@ -228,7 +219,6 @@ mod tests {
         view.sentences[view.live.clone()].last().unwrap()
     }
 
-    /// Writes down what it is asked.
     #[derive(Default)]
     struct Recorder(Mutex<Vec<String>>);
 
@@ -300,14 +290,12 @@ mod tests {
             (Phase::Recording, 1, None, vec![]),
             (Phase::Recording, 1, Some("One."), vec!["translate One."]),
             (Phase::Recording, 1, Some("One."), vec![]),
-            // Straight to another meeting, which has a first line too.
             (
                 Phase::Recording,
                 2,
                 Some("Two."),
                 vec!["stop", "translate Two."],
             ),
-            // The last words get their Vietnamese after Stop, for the note.
             (Phase::Stopping, 2, Some("Late."), vec![]),
             (Phase::Idle, 2, None, vec![]),
             (Phase::Idle, 2, None, vec![]),
@@ -380,7 +368,6 @@ mod tests {
         assert!(!view.says_unavailable);
     }
 
-    /// A model that loads when the test says so, and writes down the lines it translates.
     struct Scripted {
         gate: Receiver<Result<(), Unavailable>>,
         done: Sender<String>,
@@ -443,7 +430,6 @@ mod tests {
             self.captioner.warm_up(&self.state, sink);
         }
 
-        /// Passes the next event of the translator on, like the main thread of the app.
         fn hear(&mut self) -> TranslationEvent {
             let event = self.events.1.recv_timeout(SOON).unwrap();
             self.captioner.hear(event.clone(), Instant::now());
@@ -517,7 +503,8 @@ mod tests {
         rig.enter(Phase::Preparing, None);
         rig.enter(Phase::Recording, Some("We ship it on Monday."));
         assert!(rig.view().prepares);
-        rig.load.send(Ok(())).unwrap(); // only one load gets an answer
+        let answer_to_the_only_load = Ok(());
+        rig.load.send(answer_to_the_only_load).unwrap();
         assert_eq!(rig.hear(), TranslationEvent::Ready);
         assert!(!rig.view().prepares);
         assert!(matches!(rig.hear(), TranslationEvent::Translated { .. }));

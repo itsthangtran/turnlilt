@@ -15,11 +15,8 @@ pub const GAP: f64 = 16.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scroll {
     anchor: CaptionId,
-    /// Where the anchor was in the list last.
     index: usize,
-    /// From the top of the view to the top of the anchor.
     top: f64,
-    /// So many sentences were there when the user began to read back, or have been on the screen since.
     seen: usize,
     last_seen: CaptionId,
 }
@@ -51,14 +48,15 @@ impl Scroll {
     /// a longer one that starts above it. Then [`Self::shift`] keeps what is below it where it is.
     pub fn follow(&mut self, sentences: &[Arc<Caption>]) -> Option<usize> {
         let last = sentences.len().checked_sub(1)?;
-        let seen = (sentences.iter()).rposition(|it| has(it, self.last_seen));
+        let seen = (sentences.iter()).rposition(|it| is_or_joined(it, self.last_seen));
         self.seen = seen.map_or(self.seen.min(last + 1), |index| index + 1);
         let is_same = |it: &Arc<Caption>| it.id == self.anchor;
         if sentences.get(self.index).is_some_and(is_same) {
             return None;
         }
-        // The oldest ones went, or this one has other words now and its place is the same.
-        let index = sentences.iter().rposition(|it| has(it, self.anchor));
+        let index = sentences
+            .iter()
+            .rposition(|it| is_or_joined(it, self.anchor));
         let is_joined = index.is_some_and(|index| !is_same(&sentences[index]));
         self.index = index.unwrap_or(self.index).min(last);
         self.anchor = sentences[self.index].id;
@@ -85,14 +83,14 @@ impl Scroll {
     ) -> bool {
         self.top += by;
         let bottom = self.find_first(sentences.len(), room, heights);
-        if bottom < room {
-            // Nothing is below the last sentence, unless all of them fit.
+        let shows_nothing_below_the_last = bottom < room;
+        if shows_nothing_below_the_last {
             self.top += room - bottom;
             self.find_first(sentences.len(), room, heights);
         }
-        // Of the first one only the space below it can be left.
         let bottom_of_first = self.top + heights(self.index);
-        if bottom_of_first <= GAP && self.index + 1 < sentences.len() {
+        let only_its_gap_shows = bottom_of_first <= GAP;
+        if only_its_gap_shows && self.index + 1 < sentences.len() {
             self.top = bottom_of_first;
             self.index += 1;
         }
@@ -120,8 +118,6 @@ impl Scroll {
         self.anchor = sentences[self.index].id;
     }
 
-    /// Goes to the first sentence on the screen. Returns where the last sentence ends, or somewhere
-    /// below the screen.
     fn find_first(&mut self, count: usize, room: f64, heights: &mut impl Heights) -> f64 {
         while self.top > 0.0 && self.index > 0 {
             self.index -= 1;
@@ -182,8 +178,7 @@ impl Scroll {
     }
 }
 
-/// Whether this is the sentence with that number, or it is a part of it.
-fn has(sentence: &Caption, id: CaptionId) -> bool {
+fn is_or_joined(sentence: &Caption, id: CaptionId) -> bool {
     sentence.id == id || sentence.joined.contains(&id)
 }
 
@@ -259,30 +254,25 @@ mod tests {
         scroll.scroll(&all, 130.0, ROOM, &mut heights);
         let rows = scroll.rows(&all, ROOM, &mut heights);
         assert_eq!(rows, [(4, -10.0), (5, 30.0), (6, 70.0)]);
-        // Two new ones, and one above gets higher.
         all.extend(sentences(10..12));
         scroll.follow(&all);
-        let mut heights = |index| if index < 4 { 55.0 } else { 40.0 };
-        let rows = scroll.rows(&all, ROOM, &mut heights);
+        let mut higher_above = |index| if index < 4 { 55.0 } else { 40.0 };
+        let rows = scroll.rows(&all, ROOM, &mut higher_above);
         assert_eq!(rows, [(4, -10.0), (5, 30.0), (6, 70.0)]);
-        // The topmost one itself gets higher and moves only what is below it.
-        let mut heights = |index| if index == 4 { 60.0 } else { 40.0 };
-        let rows = scroll.rows(&all, ROOM, &mut heights);
+        let mut higher_topmost = |index| if index == 4 { 60.0 } else { 40.0 };
+        let rows = scroll.rows(&all, ROOM, &mut higher_topmost);
         assert_eq!(rows, [(4, -10.0), (5, 50.0), (6, 90.0)]);
         assert_eq!(scroll.unseen(12), 2);
-        // The oldest ones went.
-        let left = &all[3..];
-        scroll.follow(left);
+        let without_the_oldest = &all[3..];
+        scroll.follow(without_the_oldest);
         let mut heights = |_| 40.0;
-        let rows = scroll.rows(left, ROOM, &mut heights);
+        let rows = scroll.rows(without_the_oldest, ROOM, &mut heights);
         assert_eq!(rows, [(1, -10.0), (2, 30.0), (3, 70.0)]);
         assert_eq!(scroll.unseen(9), 2);
-        // Scrolling down to one of the new ones.
-        scroll.scroll(left, -170.0, ROOM, &mut heights);
-        assert_eq!(scroll.unseen(9), 1);
+        scroll.scroll(without_the_oldest, -170.0, ROOM, &mut heights);
+        assert_eq!(scroll.unseen(9), 1, "one of the new ones was reached");
     }
 
-    /// The reader sees nothing of the first one any more, so the second one is the one that stays.
     #[test]
     fn a_sentence_that_just_left_moves_nothing_when_it_grows() {
         let all = sentences(0..10);
@@ -323,7 +313,6 @@ mod tests {
         assert_eq!(scroll.rows(&all[..1], ROOM, &mut heights)[0].0, 0);
     }
 
-    /// Sentence 5 is the end of 4 now, and 7 the end of 6.
     #[test]
     fn a_sentence_that_joins_the_one_above_moves_nothing_below_it() {
         let mut all = sentences(0..10);
@@ -365,7 +354,6 @@ mod tests {
         assert_eq!(Scroll::at_end(&[], ROOM, &mut heights), None);
     }
 
-    /// A sentence that is higher than the view can be read to its end.
     #[test]
     fn a_very_long_sentence_scrolls_through() {
         let all = sentences(0..2);

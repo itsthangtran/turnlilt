@@ -26,7 +26,6 @@ pub fn ask(ui: &mut Ui, to: Destination, tx: &mut Tx) {
     };
     close(ui);
     let words = switch_question(&title, to.setup.title.as_str());
-    // Every question has a window of its own, so that no answer reaches another one.
     let key = format!("switch-{}-{}", from.0, ui.questions);
     ui.questions += 1;
     let window =
@@ -68,7 +67,7 @@ fn answer(ui: &mut Ui, confirmed: bool, tx: &mut Tx) {
 fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let (from, to) = match &ui.leaving {
         Some(leaving) => (leaving.title.as_str(), leaving.to.setup.title.as_str()),
-        None => ("", ""), // it is closing
+        None => ("", ""),
     };
     let words = switch_question(from, to);
     let words = Words {

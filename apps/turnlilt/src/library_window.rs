@@ -26,8 +26,7 @@ use crate::windows::WindowId;
 pub const SIZE: (f32, f32) = (1200.0, 820.0);
 pub const MIN_SIZE: (f32, f32) = (640.0, 400.0);
 const COLUMN: f32 = 600.0;
-/// Rows reach this far beyond the column on both sides, so that their words line up with it.
-const BLEED: f32 = 10.0;
+const ROW_BLEED: f32 = 10.0;
 const ROW: f32 = 60.0;
 
 pub fn clock(ui: &Ui, cx: &mut Cx<Ui>) -> Clock {
@@ -42,15 +41,14 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let clock = clock(ui, cx);
     let library = &ui.library;
     let now = epoch_ms(cx.wall_time());
-    // The rows say "Today" and for how long a meeting records.
     let records = library.notes.iter().any(NoteSummary::is_in_use);
     let minute = 60_000 - now.rem_euclid(60_000);
-    let changes = if records {
+    let next_change = if records {
         minute
     } else {
         clock.until_midnight(now)
     };
-    cx.wake_at_unix(now + changes);
+    cx.wake_at_unix(now + next_change);
 
     let band = row()
         .w_full()
@@ -136,7 +134,7 @@ fn search_field(ui: &Ui, colors: &Colors) -> El {
             },
         )
     });
-    // Rune tells of a change only when the text has it, which is after an input method is done with it.
+    // Forced by Rune: it tells of a change only once an input method is done with the text.
     let words = el()
         .key(format!("words-{}", library.words().trim()))
         .on_mount(|ui: &mut Ui, tx: &mut Tx| ui.search(tx));
@@ -161,7 +159,6 @@ fn search_field(ui: &Ui, colors: &Colors) -> El {
         .children(clear)
 }
 
-/// A page that scrolls, with its heading above the rows.
 fn page(key: String, heading: El, rows: El) -> El {
     col()
         .key(key)
@@ -200,14 +197,13 @@ fn quiet(words: impl Into<String>, colors: &Colors) -> El {
         .wrap()
 }
 
-/// The rows of a list. Arrow keys move in it, so Tab passes a long list with one press.
 fn list(label: &'static str) -> El {
     col()
         .key("rows")
         .role("list")
         .label_static(label)
         .focus_group()
-        .mx(-BLEED)
+        .mx(-ROW_BLEED)
         .growth(GrowthSpec::default())
 }
 
@@ -238,7 +234,6 @@ fn place_page(library: &Library, clock: Clock, now: i64, colors: Colors) -> El {
                 .color(colors.base.text_primary)
                 .mb(8.0)
         }))
-        // Nothing is said before the first answer, because it could be wrong.
         .children((is_empty && library.is_read).then(|| quiet(empty, &colors)));
     let rows = list("Meetings").virtual_rows(
         library.shown.len(),
@@ -263,7 +258,6 @@ fn note_key(library: &Library, index: usize) -> String {
     format!("note-{}", hex(&note.id.0))
 }
 
-/// "Recording · 12 min", or when it was and in which folder.
 fn about(library: &Library, note: &NoteSummary, clock: &Clock, now: i64) -> String {
     let last = note.sessions.last();
     match last.map(|it| (it.state, it.started_at)) {
@@ -274,7 +268,6 @@ fn about(library: &Library, note: &NoteSummary, clock: &Clock, now: i64) -> Stri
         Some((SessionState::Stopping, _)) => "Saving…".to_owned(),
         _ => {
             let times = note::times(note, clock);
-            // The page of a folder has its name above.
             let folder = note.folder.filter(|_| library.place == Place::Home);
             match folder.and_then(|id| library.folder_name(id)) {
                 Some(folder) => format!("{times} · {folder}"),
@@ -343,7 +336,7 @@ fn list_row(colors: &Colors) -> El {
     row()
         .w_full()
         .gap(14.0)
-        .px(BLEED)
+        .px(ROW_BLEED)
         .py(4.0)
         .radius(6.0)
         .fill(colors.window)
@@ -357,15 +350,14 @@ fn date_text(date: &str, colors: &Colors) -> El {
 }
 
 fn row_title(title: &str, marks: &[Range<usize>], colors: &Colors) -> El {
-    marked(title, marks, colors)
+    with_matches_marked(title, marks, colors)
         .font(ROW_TITLE)
         .color(colors.base.text_primary)
         .truncate()
         .help_when_truncated(title)
 }
 
-/// Text with what the search matched.
-fn marked(words: &str, marks: &[Range<usize>], colors: &Colors) -> El {
+fn with_matches_marked(words: &str, marks: &[Range<usize>], colors: &Colors) -> El {
     let marks = marks.iter().cloned();
     text(words).text_highlights(marks.map(|it| TextHighlight::new(it, colors.selected)))
 }
@@ -405,7 +397,7 @@ fn hit_row(library: &Library, index: usize, clock: &Clock, colors: &Colors) -> E
             let words = text("More lines match in this meeting.")
                 .font(HELP)
                 .color(colors.base.text_tertiary);
-            return row().w_full().pl(BLEED + 58.0).pb(8.0).child(words);
+            return row().w_full().pl(ROW_BLEED + 58.0).pb(8.0).child(words);
         }
     };
     content
@@ -421,7 +413,6 @@ fn hit_row(library: &Library, index: usize, clock: &Clock, colors: &Colors) -> E
 fn found_note(library: &Library, note: &Found, clock: &Clock, colors: &Colors) -> (String, El) {
     let known = library.note(note.note);
     let started = known.map_or(note.created_at, note::started);
-    // The year is always there, because the hits can be from any time.
     let date = clock.whole_date(started);
     let folder = note.folder.and_then(|id| library.folder_name(id));
     let about = match folder {
@@ -473,13 +464,13 @@ fn found_line(note: &Found, line: usize, colors: &Colors) -> (String, El) {
                         .color(colors.base.text_secondary),
                 )
                 .child(
-                    marked(english, &line.english, colors)
+                    with_matches_marked(english, &line.english, colors)
                         .font(SPEECH)
                         .color(colors.base.text_primary)
                         .wrap(),
                 )
                 .children(vietnamese.map(|it| {
-                    marked(it, &line.vietnamese, colors)
+                    with_matches_marked(it, &line.vietnamese, colors)
                         .font(TRANSLATION)
                         .color(colors.base.text_secondary)
                         .wrap()

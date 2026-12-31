@@ -1,6 +1,3 @@
-//! Lays out the captions, and what the user must know about the recording. The sizes are the reading
-//! sizes of docs/design/design-system/foundations/03-live-typography.md.
-
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -39,35 +36,25 @@ use crate::platform::{color, symbol};
 use crate::theme::{self, Palette, Reading, TypeSize};
 
 const TOP_LINE: f64 = 24.0;
-/// Between the top line and the captions.
 const CAPTION_GAP: f64 = 8.0;
-/// Between English and Vietnamese.
 const LANGUAGE_GAP: f64 = 4.0;
-/// Between two sentences of the live view.
-const SENTENCE_GAP: f64 = 10.0;
-/// What is being said shows only its newest rows.
-const SPOKEN_ROWS: f64 = 2.0;
-/// The captions are never higher than so many rows of Vietnamese.
-const MOST_ROWS: f64 = 14.0;
-/// The panel is never higher than this share of the display.
-const DISPLAY_SHARE: f64 = 0.6;
-/// The line of the button under the history.
-const BACK_LINE: f64 = 34.0;
-/// The share of the view that the buttons for earlier and later sentences move by.
-const PAGE: f64 = 0.8;
-/// A finger that only rests on the trackpad does not leave the live view.
-const PULL: f64 = 8.0;
-/// What a wheel with steps moves in one of them.
-const WHEEL_STEP: f64 = 22.0;
-/// The sign before a message, with the space after it.
-const ICON_WIDTH: f64 = 20.0;
+const LIVE_SENTENCE_GAP: f64 = 10.0;
+const MOST_SPOKEN_ROWS: f64 = 2.0;
+const MOST_CAPTION_ROWS: f64 = 14.0;
+const MOST_DISPLAY_SHARE: f64 = 0.6;
+const BACK_BUTTON_LINE: f64 = 34.0;
+const PAGE_SHARE: f64 = 0.8;
+const LEAST_PULL: f64 = 8.0;
+const POINTS_PER_WHEEL_STEP: f64 = 22.0;
+const ICON_ROOM: f64 = 20.0;
 const BUTTON_GAP: f64 = 6.0;
+// Forced by AppKit: a text field insets its text by this much on each side.
+const TEXT_FIELD_INSET: f64 = 2.0;
 
 type Callback = Box<dyn Fn()>;
 
 struct ButtonState {
     pressed: Callback,
-    /// The keyboard focus of Full Keyboard Access or VoiceOver. It does not need a key window.
     focused: Cell<bool>,
     focus_changed: OnceCell<Callback>,
 }
@@ -80,7 +67,6 @@ define_class!(
     #[name = "TurnliltPanelButton"]
     struct PanelButton;
 
-    /// A button that works on the first click in a panel that never becomes key.
     impl PanelButton {
         #[unsafe(method(press:))]
         fn press(&self, _sender: Option<&AnyObject>) {
@@ -128,8 +114,8 @@ impl PanelButton {
         this.setTitle(&NSString::from_str(title));
         this.setBezelStyle(NSBezelStyle::Push);
         this.setControlSize(NSControlSize::Regular);
-        // The button itself, because its cell cannot take the focus of assistive technology.
-        hide_cell(&this);
+        // Forced by AppKit: the cell of a button cannot take the focus of assistive technology.
+        hide_cell_from_accessibility(&this);
         // SAFETY: plain setters. The target is the button itself, which AppKit does not retain.
         unsafe {
             let () = msg_send![&*this, setAccessibilityElement: true];
@@ -141,8 +127,7 @@ impl PanelButton {
         this
     }
 
-    /// A button without words: a symbol, and its name for VoiceOver and the pointer.
-    fn show(&self, name: &str, label: &str) {
+    fn show_symbol(&self, name: &str, label: &str) {
         self.setImage(symbol(name, 12.0).as_deref());
         let label = NSString::from_str(label);
         self.setToolTip(Some(&label));
@@ -152,8 +137,7 @@ impl PanelButton {
         }
     }
 
-    /// A button with these words, also for VoiceOver.
-    fn name(&self, title: &str) {
+    fn show_title(&self, title: &str) {
         let title = NSString::from_str(title);
         self.setTitle(&title);
         // SAFETY: a plain setter.
@@ -177,7 +161,6 @@ define_class!(
     #[name = "TurnliltClipView"]
     struct ClipView;
 
-    /// Cuts off what is outside of it. Its content goes from the top down, like in the panel.
     impl ClipView {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
@@ -196,27 +179,21 @@ impl ClipView {
     }
 }
 
-/// What shows of one sentence.
 struct Sentence<'a> {
-    /// The Vietnamese, or the English in its place.
     main: &'a str,
-    /// Under it in the history.
     small: Option<&'a str>,
-    /// The Vietnamese is still to come.
-    waits: bool,
+    awaits_vietnamese: bool,
 }
 
 impl Sentence<'_> {
-    /// English that only stands in for Vietnamese is not emphasized.
     const fn size(&self, reading: &Reading) -> TypeSize {
         TypeSize {
-            medium: !self.waits,
+            medium: !self.awaits_vietnamese,
             ..reading.vietnamese
         }
     }
 }
 
-/// The measured heights of a sentence.
 struct Room {
     caption: Arc<Caption>,
     translates: bool,
@@ -230,7 +207,6 @@ impl Room {
     }
 }
 
-/// The height of a sentence in the list, with the space below it.
 fn entry_height(main: f64, small: f64) -> f64 {
     let small = if small > 0.0 {
         LANGUAGE_GAP + small
@@ -241,52 +217,36 @@ fn entry_height(main: f64, small: f64) -> f64 {
 }
 
 pub struct ViewState {
-    /// Smaller, larger, opacity and Vietnamese.
-    style: [Retained<PanelButton>; 4],
-    /// Hide and Stop.
-    meeting: [Retained<PanelButton>; 2],
+    style_buttons: [Retained<PanelButton>; 4],
+    hide_and_stop: [Retained<PanelButton>; 2],
     dismiss: Retained<PanelButton>,
-    /// For the history without a pointer.
     earlier: Retained<PanelButton>,
     later: Retained<PanelButton>,
     back: Retained<PanelButton>,
-    /// The state of the meeting that is on the screen, for Dismiss.
     revision: Rc<Cell<u64>>,
     icon: Retained<NSImageView>,
     microphone: Retained<NSImageView>,
     context: Retained<NSTextField>,
-    /// The part of the panel with the captions.
     stage: Retained<ClipView>,
-    /// The live view. They stay the same objects while their words change, so that VoiceOver keeps
-    /// its place.
     before: Retained<NSTextField>,
     now: Retained<NSTextField>,
     speaking: Retained<NSTextField>,
     speaking_clip: Retained<ClipView>,
-    /// The history: both texts of each sentence on the screen.
-    pairs: RefCell<Vec<[Retained<NSTextField>; 2]>>,
-    /// Only measures.
+    history_pairs: RefCell<Vec<[Retained<NSTextField>; 2]>>,
     ruler: Retained<NSTextField>,
     rooms: RefCell<HashMap<CaptionId, Room>>,
-    /// Where the user reads back. `None` in the live view.
     scroll: RefCell<Option<Scroll>>,
-    /// How much of the history shows, and where it starts in the panel. Its end stays in place until
-    /// the user scrolls.
-    viewport: Cell<f64>,
+    history_height: Cell<f64>,
     history_top: Cell<f64>,
-    /// How far the user has pulled in the live view.
     pull: Cell<f64>,
     display_height: Cell<f64>,
     shown: RefCell<Content>,
     palette: Cell<Palette>,
     fitting_height: Cell<f64>,
-    /// Higher than one line when a message wraps.
     top_height: Cell<f64>,
     hovered: Cell<bool>,
     controls_shown: Cell<bool>,
-    /// Runs after each change, because the panel is as high as its content.
     resize: OnceCell<Callback>,
-    /// The user came to the panel or left it.
     attention: OnceCell<Callback>,
     contrast: OnceCell<Observation>,
 }
@@ -344,24 +304,23 @@ define_class!(
             self.set_hovered(true);
         }
 
-        /// macOS sends it to the window under the pointer, also when that is never key.
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
             let state = self.ivars();
             let mut by = event.scrollingDeltaY();
             if !event.hasPreciseScrollingDeltas() {
-                by *= WHEEL_STEP;
+                by *= POINTS_PER_WHEEL_STEP;
             }
             if !self.reads_back() {
-                // What is left of a movement that ended in the live view does not leave it again.
-                if event.momentumPhase() != NSEventPhase::None {
+                let goes_on_by_itself = event.momentumPhase() != NSEventPhase::None;
+                if goes_on_by_itself {
                     return;
                 }
                 if event.phase() == NSEventPhase::Began {
                     state.pull.set(0.0);
                 }
                 by = (state.pull.get() + by).max(0.0);
-                if by < PULL {
+                if by < LEAST_PULL {
                     return state.pull.set(by);
                 }
                 state.pull.set(0.0);
@@ -402,17 +361,17 @@ impl PanelView {
         let turn = |name, label, then| {
             let button = PanelButton::new(main, "", label, here(then));
             button.setImagePosition(NSCellImagePosition::ImageOnly);
-            button.show(name, label);
+            button.show_symbol(name, label);
             button
         };
         let style = |name, label, change| {
             let button = PanelButton::new(main, "", label, press(Command::ChangeStyle(change)));
             button.setImagePosition(NSCellImagePosition::ImageOnly);
-            button.show(name, label);
+            button.show_symbol(name, label);
             button
         };
         let ivars = ViewState {
-            style: [
+            style_buttons: [
                 style(
                     "textformat.size.smaller",
                     "Smaller Text",
@@ -426,7 +385,7 @@ impl PanelView {
                 ),
                 style("character.bubble", "", StyleChange::Vietnamese),
             ],
-            meeting: [
+            hide_and_stop: [
                 PanelButton::new(main, "Hide", "Hide Captions", press(Command::Hide)),
                 PanelButton::new(main, "Stop", "Stop Meeting", press(Command::Stop)),
             ],
@@ -447,11 +406,11 @@ impl PanelView {
             now: text_field(main),
             speaking: text_field(main),
             speaking_clip: ClipView::new(main),
-            pairs: RefCell::default(),
+            history_pairs: RefCell::default(),
             ruler: text_field(main),
             rooms: RefCell::default(),
             scroll: RefCell::default(),
-            viewport: Cell::new(0.0),
+            history_height: Cell::new(0.0),
             history_top: Cell::new(0.0),
             pull: Cell::new(0.0),
             display_height: Cell::new(f64::INFINITY),
@@ -499,7 +458,7 @@ impl PanelView {
             let label = NSString::from_str("Microphone on");
             let () = msg_send![&*state.microphone, setAccessibilityLabel: &*label];
         }
-        hide_cell(&state.icon);
+        hide_cell_from_accessibility(&state.icon);
         state.speaking_clip.addSubview(&state.speaking);
         let live: [&NSView; 3] = [&state.before, &state.now, &state.speaking_clip];
         for part in live {
@@ -597,12 +556,10 @@ impl PanelView {
         let history = [&state.earlier, &state.later, &state.back, &state.dismiss];
         history
             .into_iter()
-            .chain(&state.style)
-            .chain(&state.meeting)
+            .chain(&state.style_buttons)
+            .chain(&state.hide_and_stop)
     }
 
-    /// The buttons in the top line, in reading order. Those for the style, which Settings has too,
-    /// leave their room to a message and to the history.
     fn offered(&self) -> impl DoubleEndedIterator<Item = &Retained<PanelButton>> {
         let state = self.ivars();
         let reads_back = self.reads_back();
@@ -610,16 +567,18 @@ impl PanelView {
             let shown = state.shown.borrow();
             let has_history = !shown.captions.sentences.is_empty();
             let (styles, others) = match shown.controls {
-                Controls::Meeting if shown.icon.is_none() && !reads_back => (4, &state.meeting[..]),
-                Controls::Meeting => (0, &state.meeting[..]),
-                Controls::Saving => (0, &state.meeting[..1]),
+                Controls::Meeting if shown.icon.is_none() && !reads_back => {
+                    (4, &state.hide_and_stop[..])
+                }
+                Controls::Meeting => (0, &state.hide_and_stop[..]),
+                Controls::Saving => (0, &state.hide_and_stop[..1]),
                 Controls::Outcome => (0, std::slice::from_ref(&state.dismiss)),
             };
             (has_history, styles, others)
         };
         let earlier = has_history.then_some(&state.earlier).into_iter();
         let history = earlier.chain(reads_back.then_some(&state.later));
-        history.chain(&state.style[..styles]).chain(others)
+        history.chain(&state.style_buttons[..styles]).chain(others)
     }
 
     fn reading(&self) -> Reading {
@@ -630,7 +589,6 @@ impl PanelView {
         self.reading().width
     }
 
-    /// Solid whenever the user asked macOS for that.
     fn background(&self, palette: Palette) -> rune::Color {
         let workspace = NSWorkspace::sharedWorkspace();
         let solid = workspace.accessibilityDisplayShouldReduceTransparency()
@@ -642,8 +600,6 @@ impl PanelView {
     pub fn fitting_height(&self) -> f64 {
         self.ivars().fitting_height.get()
     }
-
-    // Content
 
     /// Which state of the meeting the panel shows from now on.
     pub fn set_revision(&self, revision: u64) {
@@ -664,8 +620,9 @@ impl PanelView {
                 state.rooms.borrow_mut().clear();
             }
             let mut scroll = state.scroll.borrow_mut();
-            if shown.captions.sentences.is_empty() {
-                *scroll = None; // the meeting is over
+            let meeting_is_over = shown.captions.sentences.is_empty();
+            if meeting_is_over {
+                *scroll = None;
             } else if let Some(scroll) = scroll.as_mut() {
                 let old = state.rooms.borrow().get(&scroll.anchor()).map(Room::height);
                 let joined = scroll.follow(&shown.captions.sentences);
@@ -675,9 +632,13 @@ impl PanelView {
             }
         }
         self.replace();
-        self.setNeedsDisplay(true); // the opacity
+        self.redraw_background();
         self.resized();
         old
+    }
+
+    fn redraw_background(&self) {
+        self.setNeedsDisplay(true);
     }
 
     fn replace(&self) {
@@ -728,36 +689,33 @@ impl PanelView {
         };
         state.top_height.set(lines.max(TOP_LINE));
         self.update_controls();
-        let mut cells = Vec::new();
+        let mut voiceover_order = Vec::new();
         if !shown.context.is_empty() {
-            cells.push(cell(&state.context));
+            voiceover_order.push(cell(&state.context));
         }
         if shown.microphone {
-            cells.push(Some(Retained::clone(&state.microphone).into()));
+            voiceover_order.push(Some(Retained::clone(&state.microphone).into()));
         }
-        cells.extend(
+        voiceover_order.extend(
             self.offered()
                 .map(|button| Some(Retained::clone(button).into())),
         );
         let top = reading.top + state.top_height.get();
         let bottom = if self.reads_back() {
-            self.lay_out_history(&shown, &reading, top, &mut cells)
+            self.lay_out_history(&shown, &reading, top, &mut voiceover_order)
         } else {
-            self.lay_out_live(&shown, &reading, top, &mut cells)
+            self.lay_out_live(&shown, &reading, top, &mut voiceover_order)
         };
         state.fitting_height.set(bottom + reading.bottom);
         self.setNeedsLayout(true);
-        // VoiceOver reads the panel in this order. The controls come first, in the top line.
-        let cells: Vec<Retained<AnyObject>> = cells.into_iter().flatten().collect();
-        let cells = NSArray::from_retained_slice(&cells);
+        let children: Vec<Retained<AnyObject>> = voiceover_order.into_iter().flatten().collect();
+        let children = NSArray::from_retained_slice(&children);
         // SAFETY: every child is an accessibility element.
         unsafe {
-            let () = msg_send![self, setAccessibilityChildren: &*cells];
+            let () = msg_send![self, setAccessibilityChildren: &*children];
         }
     }
 
-    /// The sentence before, the one to read now and the newest rows of what is being said. What does
-    /// not fit goes at the top, where the user can scroll to it. Returns where it ends.
     fn lay_out_live(
         &self,
         shown: &Content,
@@ -772,14 +730,13 @@ impl PanelView {
             let sentences = captions.sentences[live.clone()].iter();
             sentences.into_iter().any(|it| it.id == *id)
         });
-        for field in state.pairs.borrow().iter().flatten() {
+        for field in state.history_pairs.borrow().iter().flatten() {
             field.setHidden(true);
         }
         let speaking = captions.speaking.as_str();
         state.speaking_clip.setHidden(speaking.is_empty());
         let palette = state.palette.get();
         let width = text_width(reading);
-        // Each part with its place, before it is known how much of it fits.
         let (mut y, mut places) = (0.0, Vec::new());
         for (field, back) in [(&state.before, 1), (&state.now, 0)] {
             let index = live.end.checked_sub(back + 1);
@@ -787,7 +744,7 @@ impl PanelView {
             field.setHidden(index.is_none());
             let Some(index) = index else { continue };
             let sentence = self.sentence(shown, index);
-            let ink = match (back, sentence.waits) {
+            let ink = match (back, sentence.awaits_vietnamese) {
                 (0, false) => palette.text_primary,
                 (0, true) => palette.text_secondary,
                 _ => palette.faint(shown.style.opacity),
@@ -798,7 +755,7 @@ impl PanelView {
             let height = self.room(shown, index, false).0;
             let view: &NSView = field;
             places.push((view, y, height));
-            y += height + SENTENCE_GAP;
+            y += height + LIVE_SENTENCE_GAP;
         }
         if !speaking.is_empty() {
             let field = &state.speaking;
@@ -806,19 +763,19 @@ impl PanelView {
             field.setAttributedStringValue(&styled(speaking, reading.english, &ink));
             cells.push(cell(field));
             let whole = height(field, width);
-            let part = whole.min(SPOKEN_ROWS * reading.english.line_height);
+            let part = whole.min(MOST_SPOKEN_ROWS * reading.english.line_height);
             let origin = NSPoint::new(0.0, part - whole);
             field.setFrame(NSRect::new(origin, NSSize::new(width, whole)));
             let view: &NSView = &state.speaking_clip;
             places.push((view, y, part));
-            y += part + SENTENCE_GAP;
+            y += part + LIVE_SENTENCE_GAP;
         }
         if places.is_empty() {
             state.stage.setHidden(true);
             return top;
         }
-        let whole = y - SENTENCE_GAP;
-        let height = whole.min(self.most_room(reading, top, 0.0));
+        let whole = y - LIVE_SENTENCE_GAP;
+        let height = whole.min(self.most_room_for_captions(reading, top, 0.0));
         for (view, y, part) in places {
             let origin = NSPoint::new(0.0, y + height - whole);
             view.setFrame(NSRect::new(origin, NSSize::new(width, part)));
@@ -826,8 +783,6 @@ impl PanelView {
         self.set_stage(reading, top, height)
     }
 
-    /// All sentences of the meeting, from where the user has scrolled to, and the button that goes
-    /// back. Returns where it ends.
     fn lay_out_history(
         &self,
         shown: &Content,
@@ -842,11 +797,9 @@ impl PanelView {
         }
         state.speaking_clip.setHidden(true);
         let sentences = &shown.captions.sentences;
-        // A message of several rows covers what is under it and moves nothing.
         let down = top - state.history_top.replace(top);
-        // Below zero while a message needs more room than a short history has.
-        state.viewport.set(state.viewport.get() - down);
-        let (count, room) = (sentences.len(), state.viewport.get().max(0.0));
+        state.history_height.set(state.history_height.get() - down);
+        let (count, room) = (sentences.len(), state.history_height.get().max(0.0));
         let mut heights = |index| self.entry_height(shown, index);
         let (rows, unseen) = {
             let mut scroll = state.scroll.borrow_mut();
@@ -861,13 +814,13 @@ impl PanelView {
                 scroll.unseen(count),
             )
         };
-        let mut pairs = state.pairs.borrow_mut();
-        while pairs.len() < rows.len() {
+        let mut history_pairs = state.history_pairs.borrow_mut();
+        while history_pairs.len() < rows.len() {
             let pair = [(); 2].map(|()| text_field(self.mtm()));
             pair.iter().for_each(|field| state.stage.addSubview(field));
-            pairs.push(pair);
+            history_pairs.push(pair);
         }
-        for (number, [main, small]) in pairs.iter().enumerate() {
+        for (number, [main, small]) in history_pairs.iter().enumerate() {
             let row = rows.get(number);
             main.setHidden(row.is_none());
             small.setHidden(true);
@@ -875,7 +828,7 @@ impl PanelView {
             let sentence = self.sentence(shown, index);
             let (main_room, small_room) = self.room(shown, index, true);
             let faint = palette.faint(shown.style.opacity);
-            let inks = if sentence.waits {
+            let inks = if sentence.awaits_vietnamese {
                 (palette.text_secondary, faint)
             } else {
                 (palette.text_primary, palette.text_secondary)
@@ -894,57 +847,48 @@ impl PanelView {
             }
         }
         let bottom = self.set_stage(reading, top, room);
-        state.back.name(&back_title(unseen));
+        state.back.show_title(&back_title(unseen));
         let size = state.back.intrinsicContentSize();
-        let origin = NSPoint::new(reading.inset, bottom + (BACK_LINE - size.height));
+        let origin = NSPoint::new(reading.inset, bottom + (BACK_BUTTON_LINE - size.height));
         let visible = NSRect::new(origin, size);
-        // SAFETY: a plain getter of NSView.
-        let frame = unsafe { msg_send![&*state.back, frameForAlignmentRect: visible] };
-        state.back.setFrame(frame);
+        state.back.setFrame(frame_with_margin(&state.back, visible));
         cells.push(Some(Retained::clone(&state.back).into()));
-        bottom + BACK_LINE
+        bottom + BACK_BUTTON_LINE
     }
 
-    /// Shows the captions in this part of the panel. Returns where it ends.
     fn set_stage(&self, reading: &Reading, top: f64, height: f64) -> f64 {
         let stage = &self.ivars().stage;
         stage.setHidden(false);
-        // A text field insets its text by two points on each side.
-        let origin = NSPoint::new(reading.inset - 2.0, top + CAPTION_GAP);
+        let origin = NSPoint::new(reading.inset - TEXT_FIELD_INSET, top + CAPTION_GAP);
         let size = NSSize::new(text_width(reading), height);
         stage.setFrame(NSRect::new(origin, size));
         top + CAPTION_GAP + height
     }
 
-    /// The most room for captions below `top` and above `line`, so that the panel leaves the call
-    /// visible.
-    fn most_room(&self, reading: &Reading, top: f64, line: f64) -> f64 {
+    fn most_room_for_captions(&self, reading: &Reading, top: f64, line: f64) -> f64 {
         let others = top + CAPTION_GAP + line + reading.bottom;
         let row = reading.vietnamese.line_height;
-        let left = self.ivars().display_height.get() * DISPLAY_SHARE - others;
-        left.min(MOST_ROWS * row).max(2.0 * row).round()
+        let left = self.ivars().display_height.get() * MOST_DISPLAY_SHARE - others;
+        left.min(MOST_CAPTION_ROWS * row).max(2.0 * row).round()
     }
 
-    /// What shows of a sentence.
     fn sentence<'a>(&self, shown: &'a Content, index: usize) -> Sentence<'a> {
         let caption = &shown.captions.sentences[index];
         let english = caption.english.as_str();
         let translation = caption.translation().filter(|_| shown.style.vietnamese);
-        let waits = shown.captions.translates
+        let awaits_vietnamese = shown.captions.translates
             && shown.style.vietnamese
             && caption.vietnamese == Vietnamese::Awaited;
         Sentence {
             main: translation.map_or(english, |text| text.as_str()),
             small: match translation {
                 Some(_) => Some(english),
-                None => waits.then_some(WAITS),
+                None => awaits_vietnamese.then_some(WAITS),
             },
-            waits,
+            awaits_vietnamese,
         }
     }
 
-    /// The height of a sentence and, for the list, of the small text under it. It keeps the room for
-    /// what is still to come, and never shrinks while it is on the screen, so that nothing jumps.
     fn room(&self, shown: &Content, index: usize, lists: bool) -> (f64, f64) {
         let state = self.ivars();
         let (captions, reading) = (&shown.captions, theme::reading(shown.style.size));
@@ -966,9 +910,9 @@ impl PanelView {
         let sentence = self.sentence(shown, index);
         let english = caption.english.as_str();
         let mut main = measure(sentence.main, sentence.size(&reading));
-        // Vietnamese takes about as much room as the same in English.
-        if sentence.waits || matches!(caption.vietnamese, Vietnamese::Partial(_)) {
-            main = main.max(measure(english, reading.vietnamese));
+        if sentence.awaits_vietnamese || matches!(caption.vietnamese, Vietnamese::Partial(_)) {
+            let expected_vietnamese = measure(english, reading.vietnamese);
+            main = main.max(expected_vietnamese);
         }
         let mut small = 0.0;
         if lists && sentence.small.is_some() {
@@ -984,7 +928,6 @@ impl PanelView {
             main,
             small,
         };
-        // Its parts had places of their own, and nothing below them moves.
         let parts = caption.joined.iter().filter_map(|id| rooms.remove(id));
         let parts: f64 = parts.map(|it| it.height()).sum();
         if let Some(old) = old.filter(|_| lists && parts > 0.0) {
@@ -1005,14 +948,11 @@ impl PanelView {
         entry_height(main, small)
     }
 
-    // Reading back
-
     /// Whether the user has scrolled up. The meeting goes on, but nothing on the screen moves.
     pub fn reads_back(&self) -> bool {
         self.ivars().scroll.borrow().is_some()
     }
 
-    /// Moves the captions down by `by`, or up if that is negative. The way down ends in the live view.
     fn scroll(&self, by: f64) {
         let state = self.ivars();
         let ended = {
@@ -1024,13 +964,14 @@ impl PanelView {
             if sentences.is_empty() || is_new && by <= 0.0 {
                 return;
             }
-            if is_new {
-                state.rooms.borrow_mut().clear(); // the list has room for both languages
+            let has_rooms_for_one_language = is_new;
+            if has_rooms_for_one_language {
+                state.rooms.borrow_mut().clear();
             }
             let mut heights = |index| self.entry_height(&shown, index);
-            let most = self.most_room(&reading, top, BACK_LINE);
+            let most = self.most_room_for_captions(&reading, top, BACK_BUTTON_LINE);
             let room = total(sentences.len(), most, &mut heights);
-            state.viewport.set(room);
+            state.history_height.set(room);
             state.history_top.set(top);
             let mut scroll = state.scroll.borrow_mut();
             if is_new {
@@ -1046,11 +987,10 @@ impl PanelView {
         self.resized();
     }
 
-    /// Most of a view further, so that the user sees where it went on.
     fn turn_page(&self, direction: f64) {
         let state = self.ivars();
         let page = if self.reads_back() {
-            state.viewport.get().max(0.0) * PAGE
+            state.history_height.get().max(0.0) * PAGE_SHARE
         } else {
             self.reading().vietnamese.line_height
         };
@@ -1064,12 +1004,12 @@ impl PanelView {
             return;
         }
         state.rooms.borrow_mut().clear();
-        let had_focus = [&state.back, &state.later]
+        let focused_button_goes = [&state.back, &state.later]
             .iter()
             .any(|button| button.ivars().focused.get());
         self.replace();
-        if had_focus && let Some(window) = self.window() {
-            window.makeFirstResponder(Some(&state.earlier)); // the focused button is gone
+        if focused_button_goes && let Some(window) = self.window() {
+            window.makeFirstResponder(Some(&state.earlier));
         }
         self.resized();
     }
@@ -1087,17 +1027,16 @@ impl PanelView {
         }
     }
 
-    /// What the buttons for the style do next.
     fn name_style_buttons(&self, shown: &Content) {
-        let [down, up, opacity, vietnamese] = &self.ivars().style;
+        let [down, up, opacity, vietnamese] = &self.ivars().style_buttons;
         down.setEnabled(smaller(shown.style.size).is_some());
         up.setEnabled(larger(shown.style.size).is_some());
         let percent = percent(shown.style.opacity);
-        opacity.show("circle.lefthalf.filled", &format!("Opacity, {percent}"));
+        opacity.show_symbol("circle.lefthalf.filled", &format!("Opacity, {percent}"));
         if shown.style.vietnamese {
-            vietnamese.show("character.bubble.fill", "Hide Vietnamese");
+            vietnamese.show_symbol("character.bubble.fill", "Hide Vietnamese");
         } else {
-            vietnamese.show("character.bubble", "Show Vietnamese");
+            vietnamese.show_symbol("character.bubble", "Show Vietnamese");
         }
     }
 
@@ -1116,38 +1055,41 @@ impl PanelView {
             right -= size.width;
             let y = reading.top + (TOP_LINE - size.height) / 2.0;
             let visible = NSRect::new(NSPoint::new(right, y), size);
-            // The size leaves out the margin that AppKit keeps around a button.
-            // SAFETY: a plain getter of NSView.
-            button.setFrame(unsafe { msg_send![&**button, frameForAlignmentRect: visible] });
+            button.setFrame(frame_with_margin(button, visible));
             right -= BUTTON_GAP;
         }
         if state.shown.borrow().icon.is_some() {
             return self.lay_out_message();
         }
-        // The controls cover the end of the line only while they show, so nothing moves.
-        let end = if state.controls_shown.get() {
+        let uncovered_end = if state.controls_shown.get() {
             right
         } else {
             end
         };
         let height = state.context.intrinsicContentSize().height;
         state.context.setFrame(NSRect::new(
-            NSPoint::new(reading.inset - 2.0, reading.top + (TOP_LINE - height) / 2.0),
-            NSSize::new(end - reading.inset + 4.0, height),
+            NSPoint::new(
+                reading.inset - TEXT_FIELD_INSET,
+                reading.top + (TOP_LINE - height) / 2.0,
+            ),
+            NSSize::new(
+                uncovered_end - reading.inset + 2.0 * TEXT_FIELD_INSET,
+                height,
+            ),
         ));
     }
 
-    /// The controls keep their place beside a message, so that it reads the same with and without
-    /// them.
-    fn message_width(&self) -> f64 {
+    fn message_width_beside_controls(&self) -> f64 {
         let buttons = self.offered();
         let widths = buttons.map(|button| button.intrinsicContentSize().width + BUTTON_GAP);
-        self.reading().measure() - ICON_WIDTH - widths.sum::<f64>()
+        self.reading().measure() - ICON_ROOM - widths.sum::<f64>()
     }
 
     fn message_height(&self) -> f64 {
-        // A text field insets its text by two points on each side.
-        height(&self.ivars().context, self.message_width() + 4.0)
+        height(
+            &self.ivars().context,
+            self.message_width_beside_controls() + 2.0 * TEXT_FIELD_INSET,
+        )
     }
 
     fn lay_out_message(&self) {
@@ -1155,22 +1097,22 @@ impl PanelView {
         let (height, room) = (self.message_height(), state.top_height.get());
         let y = reading.top + (room - height) / 2.0;
         state.context.setFrame(NSRect::new(
-            NSPoint::new(reading.inset + ICON_WIDTH - 2.0, y),
-            NSSize::new(self.message_width() + 4.0, height),
+            NSPoint::new(reading.inset + ICON_ROOM - TEXT_FIELD_INSET, y),
+            NSSize::new(
+                self.message_width_beside_controls() + 2.0 * TEXT_FIELD_INSET,
+                height,
+            ),
         ));
-        // On the first line.
-        let top = if room > TOP_LINE {
+        let first_line = if room > TOP_LINE {
             y - 5.0
         } else {
             reading.top
         };
         state.icon.setFrame(NSRect::new(
-            NSPoint::new(reading.inset - 1.0, top),
+            NSPoint::new(reading.inset - 1.0, first_line),
             NSSize::new(16.0, TOP_LINE),
         ));
     }
-
-    // Appearance
 
     fn update_palette(&self) {
         let palette = crate::platform::palette(&self.effectiveAppearance());
@@ -1178,10 +1120,9 @@ impl PanelView {
             self.ivars().palette.set(palette);
             self.replace();
         }
-        self.setNeedsDisplay(true); // Reduce Transparency is not in the palette
+        self.redraw_background();
     }
 
-    /// Transparent, never removed, so VoiceOver can always reach them.
     fn update_controls(&self) {
         let state = self.ivars();
         let focused = self.has_focus();
@@ -1205,9 +1146,14 @@ impl PanelView {
     }
 }
 
-/// A text field insets its text by two points on each side.
 fn text_width(reading: &Reading) -> f64 {
-    reading.measure() + 4.0
+    reading.measure() + 2.0 * TEXT_FIELD_INSET
+}
+
+// Forced by AppKit: the size of a button leaves out the margin that its frame has.
+fn frame_with_margin(button: &PanelButton, visible: NSRect) -> NSRect {
+    // SAFETY: a plain getter of NSView.
+    unsafe { msg_send![button, frameForAlignmentRect: visible] }
 }
 
 fn text_field(main: MainThreadMarker) -> Retained<NSTextField> {
@@ -1223,7 +1169,7 @@ fn styled(text: &str, size: TypeSize, ink: &NSColor) -> Retained<NSAttributedStr
     paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
     paragraph.setLineBreakStrategy(NSLineBreakStrategy::PushOut);
     let font = font(size);
-    // AppKit puts the extra line height above the text. The design centers it.
+    // Forced by AppKit: it puts the extra line height above the text, and the design centers it.
     let extra = size.line_height - (font.ascender() - font.descender() + font.leading());
     let offset = NSNumber::new_f64((extra / 2.0).max(0.0));
     // SAFETY: the types that AppKit documents for these attributes.
@@ -1246,7 +1192,6 @@ fn styled(text: &str, size: TypeSize, ink: &NSColor) -> Retained<NSAttributedStr
     }
 }
 
-/// The height of the text when it wraps at this width.
 fn height(field: &NSTextField, width: f64) -> f64 {
     let bounds = NSRect::new(NSPoint::ZERO, NSSize::new(width, f64::MAX));
     let size = field.cell().map(|cell| cell.cellSizeForBounds(bounds));
@@ -1269,8 +1214,7 @@ fn cell(field: &NSTextField) -> Option<Retained<AnyObject>> {
     field.cell().map(Into::into)
 }
 
-/// Leaves the cell of a control out of the accessibility tree.
-fn hide_cell(control: &objc2_app_kit::NSControl) {
+fn hide_cell_from_accessibility(control: &objc2_app_kit::NSControl) {
     if let Some(cell) = control.cell() {
         // SAFETY: a plain setter.
         unsafe {

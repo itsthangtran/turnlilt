@@ -101,7 +101,7 @@ impl Colors {
     }
 }
 
-/// The palette holds sRGB values, as AppKit takes them. Rune mixes colors in linear light.
+// Forced by Rune: it mixes colors in linear light, and the palette holds sRGB values.
 fn for_rune(palette: Palette) -> Palette {
     let linear = |color: Color| {
         let [r, g, b] = [color.r, color.g, color.b].map(|part| (part * 255.0).round() as u8);
@@ -230,7 +230,6 @@ pub fn icon(icon: Icon, colors: &Colors) -> El {
 
 const CIRCLE: &str = "M12 3.4a8.6 8.6 0 1 0 0 17.2a8.6 8.6 0 1 0 0-17.2z";
 
-/// Lines on a square canvas of `canvas` units, shown `size` points wide.
 fn drawing(paths: &[&str], canvas: f32, size: f32, width: f32, color: Color) -> El {
     let scale = size / canvas;
     let shape = paths.iter().fold(Shape::new(), |shape, path| {
@@ -504,8 +503,7 @@ pub fn message(sign: Icon, title: &str, detail: Option<&str>, colors: &Colors) -
 mod tests {
     use super::*;
 
-    /// Relative luminance. Rune's colors are linear already.
-    fn luminance(color: Color) -> f32 {
+    fn luminance_of_linear(color: Color) -> f32 {
         0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
     }
 
@@ -530,7 +528,7 @@ mod tests {
                 pairs.push((colors.border, surface, 3.0));
             }
             for (ink, surface, floor) in pairs {
-                let (a, b) = (luminance(ink), luminance(surface));
+                let (a, b) = (luminance_of_linear(ink), luminance_of_linear(surface));
                 let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
                 let (ink, surface) = (ink.hex(), surface.hex());
                 assert!(ratio >= floor, "{ink} on {surface}: {ratio}");

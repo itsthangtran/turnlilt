@@ -1,15 +1,3 @@
-//! Plays a recorded call through the real core, speech engine, translator and captions, and prints
-//! the time from the end of each spoken sentence to its Vietnamese. Opens no window and no audio
-//! device. It takes as long as the recording.
-//!
-//!     cargo run --release -p turnlilt-app --example caption_times -- <Turnlilt.app> <folder>
-//!         [--times <n>] [--english] [--trace <file>]
-//!
-//! `caption_times/make-call.mjs` makes the folder. `--times` plays the recording so many times in one
-//! meeting. `--english` turns Vietnamese off, as in the settings, and only the trace tells something
-//! then. `--trace` writes when each engine worked, every text and every caption, for
-//! `caption_times/score-trace.mjs`.
-
 #[path = "caption_times/trace.rs"]
 mod trace;
 
@@ -33,13 +21,12 @@ use trace::{Trace, Value};
 const RATE: u32 = 16_000;
 const GOAL: f64 = 2.0;
 const LOAD: Duration = Duration::from_secs(300);
+const WAV_HEADER_BYTES: usize = 44;
+const LAST_WORDS: usize = 6;
 
-/// Gives the engine the recording in place of what the made-up inputs deliver.
 struct Recorded {
     engine: Arc<dyn Speech>,
-    /// In the order of [`Source::ALL`].
     samples: [Vec<f32>; 2],
-    /// When the first frame of the call was captured.
     began: Mutex<Option<Instant>>,
 }
 
@@ -72,10 +59,10 @@ impl Speech for Recorded {
     ) {
         let end = frame as usize + samples.len();
         if source == Source::SystemAudio {
-            // The batch that came with the least delay is nearest to the truth.
             let began = Instant::now().checked_sub(Duration::from_secs_f64(seconds(end)));
             let mut known = self.began.lock().unwrap_or_else(PoisonError::into_inner);
-            *known = known.map_or(began, |known| began.map(|began| known.min(began)));
+            let by_the_least_delay = known.map_or(began, |known| began.map(|it| known.min(it)));
+            *known = by_the_least_delay;
         }
         let index = usize::from(source == Source::ALL[1]);
         let mut recorded = self.samples[index]
@@ -129,10 +116,9 @@ enum Event {
     Translation(TranslationEvent),
 }
 
-/// A sentence with its Vietnamese on the screen, in seconds from the first frame.
 struct Shown {
-    from: f64,
-    until: f64,
+    from_seconds: f64,
+    until_seconds: f64,
     english: String,
     vietnamese: String,
 }
@@ -141,10 +127,9 @@ fn seconds(frame: usize) -> f64 {
     frame as f64 / f64::from(RATE)
 }
 
-/// The samples of a file that `make-call.mjs` wrote: 16-bit mono at [`RATE`] after 44 bytes.
 fn read(file: &str) -> Result<Vec<f32>, Box<dyn Error>> {
     let bytes = fs::read(file)?;
-    let data = bytes.get(44..).ok_or("not a recording")?;
+    let data = bytes.get(WAV_HEADER_BYTES..).ok_or("not a recording")?;
     let samples = data.as_chunks().0.iter();
     Ok(samples
         .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.0)
@@ -157,9 +142,8 @@ fn words(text: &str) -> Vec<String> {
     words.map(str::to_lowercase).collect()
 }
 
-/// How many of the last six words of a sentence come in this order in a caption, as a share.
-fn share(spoken: &[String], caption: &[String]) -> f64 {
-    let tail = &spoken[spoken.len().saturating_sub(6)..];
+fn share_of_last_words_in_order(spoken: &[String], caption: &[String]) -> f64 {
+    let tail = &spoken[spoken.len().saturating_sub(LAST_WORDS)..];
     let mut row = vec![0_u32; caption.len() + 1];
     for word in tail {
         let mut diagonal = 0;
@@ -219,7 +203,6 @@ fn options() -> Result<Options, Box<dyn Error>> {
     Ok(options)
 }
 
-/// Writes the texts of the transcript that are new since the last call.
 fn note_texts(trace: &Trace, core: &Core, known: &mut Vec<(u64, u32, bool)>) {
     let state = core.state();
     let Some(transcript) = state.transcript.as_deref() else {
@@ -273,8 +256,8 @@ fn play(options: &Options) -> Result<Vec<Shown>, Box<dyn Error>> {
     });
     let translator = engines.translator.ok_or("no translator")?;
     let (sender, events) = mpsc::channel();
-    // A first load takes long and would measure the disk.
-    if !options.english {
+    let loads_before_the_call = !options.english;
+    if loads_before_the_call {
         let loading = Instant::now();
         let loaded = sender.clone();
         translator.prepare(Box::new(move |event| {
@@ -388,10 +371,10 @@ fn play(options: &Options) -> Result<Vec<Shown>, Box<dyn Error>> {
             }
             (None, Some(last)) => {
                 last.1 = now;
-                // It stays while a second part is written after it.
-                is_shown = read_now.is_some_and(|caption| {
+                let gets_a_second_part = read_now.is_some_and(|caption| {
                     words(caption.english.as_str()).starts_with(&words(&last.2))
                 });
+                is_shown = gets_a_second_part;
             }
             (None, None) => {}
         }
@@ -404,8 +387,8 @@ fn play(options: &Options) -> Result<Vec<Shown>, Box<dyn Error>> {
     let shown = shown
         .into_iter()
         .map(|(from, until, english, vietnamese)| Shown {
-            from: at(from),
-            until: at(until),
+            from_seconds: at(from),
+            until_seconds: at(until),
             english,
             vietnamese,
         });
@@ -431,27 +414,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         let end = end.parse::<f64>()? + round as f64 * length;
         let sentence = words(text);
         total += 1;
-        // The same passages come more than once, so only captions near the sentence count.
+        let of_this_round = end - 1.0..end + 20.0;
         let near = shown
             .iter()
             .zip(&captions)
-            .filter(|(it, _)| (end - 1.0..end + 20.0).contains(&it.from));
+            .filter(|(it, _)| of_this_round.contains(&it.from_seconds));
         let mut best: Option<(&Shown, f64)> = None;
         for (it, caption) in near {
-            let share = share(&sentence, caption);
+            let share = share_of_last_words_in_order(&sentence, caption);
             if share >= 0.66 && best.is_none_or(|(_, known)| share > known + 0.01) {
                 best = Some((it, share));
             }
         }
         match best {
             Some((it, _)) => {
-                let delay = it.from - end;
+                let delay = it.from_seconds - end;
                 late += usize::from(delay > GOAL);
                 delays.push(delay);
-                lasted.push(it.until - it.from);
+                lasted.push(it.until_seconds - it.from_seconds);
                 println!(
                     "{end:.2}\t{delay:.2}\t{:.2}\t{text}\t{}",
-                    it.until - it.from,
+                    it.until_seconds - it.from_seconds,
                     it.vietnamese
                 );
             }

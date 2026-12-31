@@ -7,10 +7,8 @@ const LENGTH: Duration = Duration::from_secs(10);
 /// Counts only while it runs. `Instant` stands still while the Mac sleeps.
 #[derive(Debug, Default)]
 pub struct Countdown {
-    /// The state of the meeting that was on the screen when the count began.
     revision: Option<u64>,
-    /// What was counted before the last pause.
-    counted: Duration,
+    counted_before_pause: Duration,
     since: Option<Instant>,
 }
 
@@ -25,19 +23,20 @@ impl Countdown {
             };
         }
         if let Some(since) = self.since.take() {
-            self.counted += now.duration_since(since);
+            self.counted_before_pause += now.duration_since(since);
         }
         if saved.is_none() || paused {
             return None;
         }
         self.since = Some(now);
-        Some(LENGTH.saturating_sub(self.counted))
+        Some(LENGTH.saturating_sub(self.counted_before_pause))
     }
 
     /// The revision to acknowledge, once the count has ended.
     pub fn ended(&self, now: Instant) -> Option<u64> {
         let running = now.duration_since(self.since?);
-        self.revision.filter(|_| self.counted + running >= LENGTH)
+        self.revision
+            .filter(|_| self.counted_before_pause + running >= LENGTH)
     }
 }
 

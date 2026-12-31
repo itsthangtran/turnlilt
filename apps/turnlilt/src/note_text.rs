@@ -44,7 +44,6 @@ pub fn text(
         let words = [Some(message.title.as_str()), detail].into_iter().flatten();
         blocks.push(mark(&words.collect::<Vec<_>>().join(" ")));
     }
-    // A speaker stands right above the words in a text file, and above a paragraph in Markdown.
     let mut speaks = String::new();
     for row in rows {
         match &row.content {
@@ -86,7 +85,6 @@ pub fn text(
     blocks.join("\n\n") + "\n"
 }
 
-/// What nobody said.
 fn aside(format: Format, words: &str) -> String {
     match format {
         Format::Plain => format!("[{words}]"),
@@ -94,7 +92,6 @@ fn aside(format: Format, words: &str) -> String {
     }
 }
 
-/// Shows these words as they are, whatever signs they have.
 fn escaped(words: &str) -> String {
     let mut text = String::with_capacity(words.len());
     for (index, word) in words.char_indices() {

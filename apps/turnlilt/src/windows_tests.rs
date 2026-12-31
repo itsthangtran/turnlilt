@@ -14,7 +14,6 @@ use crate::note::{Content, SpeechState};
 use crate::testing::{app, focused, recording_app, until};
 use crate::{sample, switch_question};
 
-/// Hears one sentence from the microphone. Its end comes only after Stop.
 #[derive(Default)]
 struct OneSentence(Mutex<Option<SpeechSink>>, Mutex<bool>);
 
@@ -134,8 +133,8 @@ fn live_words_reach_the_note_and_keep_their_row_when_it_is_saved() {
 #[test]
 fn space_and_return_in_a_new_window_change_nothing() {
     type Open = fn(&mut Ui, &mut Tx);
-    // What opens the window, and what then has the keyboard.
-    let windows: [(Open, &str); 5] = [
+    type Focused = &'static str;
+    let windows: [(Open, Focused); 5] = [
         (|ui, tx| open(ui, tx, WindowId::Library), "home"),
         (|ui, tx| open(ui, tx, WindowId::Settings), "modifiers"),
         (|ui, tx| open(ui, tx, WindowId::Note), "transcript"),
@@ -147,7 +146,6 @@ fn space_and_return_in_a_new_window_change_nothing() {
     ];
     let profile = tempfile::tempdir().unwrap();
     let mut app = recording_app(profile.path());
-    // During a share, with the captions hidden.
     app.update(|ui, tx| {
         let share = PanelEvent::SharingStarted {
             share: "screen".into(),
@@ -176,8 +174,8 @@ fn space_and_return_in_a_new_window_change_nothing() {
                 app.with_window(&shown, |window| {
                     window.frame(0.0);
                     window.frame(0.0);
-                    // A question always takes the keyboard, on its safe answer.
-                    let expected = (navigation || first == "cancel").then_some(first);
+                    let is_question = first == "cancel";
+                    let expected = (navigation || is_question).then_some(first);
                     assert_eq!(focused(window).as_deref(), expected, "{shown}");
                     window.key(KeyEvent::from(key.clone()));
                     window.frame(0.0);
@@ -202,8 +200,8 @@ fn choosing_settings_again_brings_the_open_window_to_the_front() {
         assert_eq!(app.shared_window_keys(), ["settings"]);
     };
     choose(&mut app);
-    // The user is in the call, and Settings is behind it.
-    app.with_window("settings", |window| window.window_focus(false));
+    let go_to_the_call = |window: &mut Runtime<Ui>| window.window_focus(false);
+    app.with_window("settings", go_to_the_call);
     assert_eq!(app.focused_window_key(), None);
     choose(&mut app);
     assert_eq!(app.focused_window_key(), Some("settings"));

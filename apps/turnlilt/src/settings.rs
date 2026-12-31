@@ -21,11 +21,9 @@ pub struct Settings {
     pub keep_audio_not_saved: bool,
     /// The captions as the newest change wants them, while the core saves.
     pub saving_captions: Option<CaptionStyle>,
-    /// The last saved key, which stays in its menu while the shortcut is off.
     key: Option<char>,
 }
 
-/// Every combination with Control or Command, simplest first.
 const MODIFIERS: [Shortcut; 12] = {
     const fn held(keys: &[u8]) -> Shortcut {
         let mut shortcut = Shortcut {
@@ -90,7 +88,6 @@ fn keys() -> impl Iterator<Item = char> {
     ('A'..='Z').chain('0'..='9')
 }
 
-/// "⌃⇧⌘  Control-Shift-Command".
 fn modifiers(shortcut: &Shortcut) -> String {
     let symbols: String = held(shortcut).map(|(symbol, _)| symbol).collect();
     let words: Vec<_> = held(shortcut).map(|(_, word)| word).collect();
@@ -208,7 +205,6 @@ impl Ui {
     }
 }
 
-/// Opens the menu of a pop-up button. A menu that is dismissed changes nothing.
 fn menu(
     button: El,
     key: &'static str,
@@ -281,7 +277,6 @@ fn vietnamese_menu(ui: &Ui) -> PopupMenu {
     PopupMenu::picker([(ON, ON), (OFF, OFF)], title)
 }
 
-/// The settings that the panel has buttons for too.
 fn caption_settings(ui: &Ui, colors: &Colors) -> [El; 3] {
     let ready = ui.preferences().is_some() && ui.settings.saving_captions.is_none();
     let captions = ui.captions();
@@ -436,7 +431,6 @@ fn setting(
                         .w_full(),
                 )
                 .children(problem.map(|problem| {
-                    // Announced once, because the user looks at the control and not at this line.
                     el().live_region(rune::LiveRegion::Polite)
                         .w_full()
                         .child(field_problem(problem, colors))

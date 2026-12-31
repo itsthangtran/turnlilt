@@ -25,7 +25,6 @@ fn key(warning: u64) -> String {
     format!("sharing-warning-{warning}")
 }
 
-/// Which question this window asks.
 fn asked(key: Option<&str>) -> Option<u64> {
     key?.strip_prefix("sharing-warning-")?.parse().ok()
 }
@@ -49,7 +48,6 @@ pub fn show_warning(ui: &mut Ui, warning: Option<u64>, tx: &mut Tx) {
     });
 }
 
-/// The core ignores an answer to an earlier question.
 fn answer(ui: &mut Ui, warning: u64, show: bool, tx: &mut Tx) {
     let event = if show {
         PanelEvent::ConfirmShow { warning }

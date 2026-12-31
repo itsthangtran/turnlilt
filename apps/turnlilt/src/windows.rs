@@ -9,12 +9,10 @@ use crate::app::Ui;
 use crate::controls::load_serif;
 use crate::{library_window, note_window, platform, settings};
 
-/// The ordinary title bar of macOS, above the content.
 const TITLED: Chrome = Chrome {
     full_size_content: false,
     ..Chrome::DEFAULT
 };
-/// The content reaches the top, and the buttons of the window stand in it, 26 points from there.
 const FULL: Chrome = Chrome {
     full_size_content: true,
     traffic_lights: Some((18.0, 19.0)),
@@ -48,7 +46,6 @@ impl WindowId {
         }
     }
 
-    /// Exists while the window is open.
     const fn window(self, ui: &mut Ui) -> &mut Option<WindowHandle> {
         match self {
             Self::Library => &mut ui.library_window,
@@ -83,12 +80,12 @@ impl WindowId {
             .min_size(note_window::MIN_SIZE)
             .on_close(|ui, _| closed(ui, Self::Note)),
         };
-        // Comes to the Space the user is in. Otherwise it would pull the user out of a fullscreen
-        // call, and closing it would leave the keyboard in another Space.
         let chrome = match self {
             Self::Settings => TITLED,
             Self::Library | Self::Note => FULL,
         };
+        // Forced by macOS: a window that stays in its Space pulls the user out of a fullscreen call,
+        // and closing it leaves the keyboard in that Space.
         spec.chrome(chrome).centered().macos_window(
             MacWindowOptions::default().collection_behavior(platform::MOVE_TO_ACTIVE_SPACE),
         )
@@ -99,7 +96,7 @@ fn closed(ui: &mut Ui, id: WindowId) {
     *id.window(ui) = None;
     ui.naming.take_if(|it| it.window == id);
     ui.deleting.take_if(|it| it.window == id);
-    // Another window may still be in use, and giving the keyboard back hides all of them.
+    // Forced by AppKit: giving the keyboard back hides every window, also one that is in use.
     let windows = [&ui.library_window, &ui.note_window, &ui.settings_window];
     let is_open = |it: &&Option<WindowHandle>| it.as_ref().is_some_and(|it| !it.is_closed());
     if !windows.iter().any(is_open) {
@@ -113,12 +110,11 @@ pub fn open(ui: &mut Ui, tx: &mut Tx, id: WindowId) {
         load_serif(tx);
     }
     let window = id.window(ui);
-    // Closed without `on_close` when it could not open.
+    // Forced by Rune: a window that could not open is closed without `on_close`.
     if window.as_ref().is_none_or(WindowHandle::is_closed) {
         *window = Some(tx.open_shared_window(id.spec()));
     }
-    // Rune opens the window first. A new one would stay behind the app in front without this,
-    // because Rune does not activate the app for it.
+    // Forced by Rune: it does not activate the app for a new window.
     tx.focus_window(id.key());
 }
 

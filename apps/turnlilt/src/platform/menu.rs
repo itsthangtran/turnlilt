@@ -1,10 +1,4 @@
-//! The menu bar item and its menu, in AppKit. Rune's tray has no line that is readable but not an
-//! action (ADR-012). Order and words follow
-//! docs/design/design-system/components/Native/README.md.
-//!
-//! An open menu stays as the user saw it. Otherwise a line that comes or goes would put "Quit
-//! Turnlilt" under a pointer that is on its way to "Settings…". The core refuses what is out of date.
-#![allow(unsafe_code)] // AppKit targets, actions and views that objc2 cannot check
+#![allow(unsafe_code)]
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -22,24 +16,19 @@ use rune::Color;
 use turnlilt_core::{Presentation, Shortcut};
 
 use super::panel::announce;
-use super::{Observation, Timer, following, symbol};
+use super::{Observation, Timer, following_appearance, symbol};
 use crate::app::Command;
 use crate::meeting_text::{EARLIER, Glyph, Menu};
 use crate::sample::SampleAction;
 use crate::theme::Palette;
 
-/// Meeting titles can make a message longer than a menu should be wide.
-const LINE_WIDTH: f64 = 480.0;
+const MOST_LINE_WIDTH: f64 = 480.0;
 
 struct TargetState {
     run: Box<dyn Fn(Command)>,
-    /// The state of the meeting that the menu shows.
     revision: Cell<u64>,
-    /// The menu says that a meeting was saved.
     says_saved: Cell<bool>,
-    /// It warns below Start.
-    warns: Cell<bool>,
-    /// The user sees the menu.
+    warns_below_start: Cell<bool>,
     is_open: Cell<bool>,
 }
 
@@ -75,14 +64,13 @@ impl Target {
         if state.is_open.take() {
             (state.run)(Command::MenuCloses);
             if state.says_saved.get() {
-                (state.run)(Command::Dismiss(state.revision.get())); // the user has read it
+                (state.run)(Command::Dismiss(state.revision.get()));
             }
         }
     }
 }
 
-/// What an item does, and its title. The item's tag is the index.
-const COMMANDS: [(Command, &str); SAMPLE + 7] = [
+const COMMANDS: [(Command, &str); FIRST_SAMPLE_COMMAND + 7] = [
     (Command::Fix, "Fix…"),
     (Command::Dismiss(0), "Dismiss"),
     (Command::Start, "Start Meeting"),
@@ -117,8 +105,7 @@ const COMMANDS: [(Command, &str); SAMPLE + 7] = [
         "Repair Translation",
     ),
 ];
-/// The first command of the menu that stands in for a call.
-const SAMPLE: usize = 11;
+const FIRST_SAMPLE_COMMAND: usize = 11;
 
 /// What the menu shows.
 pub struct MenuState<'a> {
@@ -142,7 +129,8 @@ pub struct MenuState<'a> {
     pub is_open: bool,
 }
 
-/// Lines that say something and do nothing.
+const LINES_BELOW_START: usize = 2;
+
 struct Lines {
     outcome: Retained<NSMenuItem>,
     problem: Retained<NSMenuItem>,
@@ -151,7 +139,6 @@ struct Lines {
     silence: Retained<NSMenuItem>,
     notice: Retained<NSMenuItem>,
     earlier: [Retained<NSMenuItem>; EARLIER],
-    /// Below Start.
     speech: Retained<NSMenuItem>,
     keeps: Retained<NSMenuItem>,
 }
@@ -160,18 +147,15 @@ pub struct StatusItem {
     item: Retained<NSStatusItem>,
     menu: Retained<NSMenu>,
     sample_header: Retained<NSMenuItem>,
-    /// "Recording · 12 min" or "Saving…".
     header: Retained<NSMenuItem>,
     lines: Lines,
     folder: Retained<NSMenuItem>,
-    /// In the order of [`COMMANDS`].
-    commands: [Retained<NSMenuItem>; SAMPLE],
+    commands: [Retained<NSMenuItem>; FIRST_SAMPLE_COMMAND],
     sample: Retained<NSMenuItem>,
     separators: [Retained<NSMenuItem>; 3],
-    /// Menu items and menus do not keep these alive.
+    // Forced by AppKit: menu items and menus do not keep their target alive.
     target: Retained<Target>,
-    /// Only a menu that the user opens on the screen posts these. A delegate would also hear of a
-    /// program that reads the closed menu through accessibility.
+    // Forced by AppKit: a delegate would also hear of a program that reads the closed menu.
     _tracking: [Observation; 2],
     main: MainThreadMarker,
 }
@@ -185,7 +169,7 @@ impl StatusItem {
             run: Box::new(run),
             revision: Cell::new(0),
             says_saved: Cell::new(false),
-            warns: Cell::new(false),
+            warns_below_start: Cell::new(false),
             is_open: Cell::new(false),
         });
         // SAFETY: NSObject's initializer.
@@ -252,7 +236,7 @@ impl StatusItem {
                 let () = msg_send![&**line, setAccessibilityEnabled: false];
             }
         }
-        // Without a target it goes to the application.
+        // Forced by AppKit: without a target the action goes to the application.
         let quit = item(main, "Quit Turnlilt", Some(sel!(terminate:)), "q");
         let [
             fix,
@@ -268,7 +252,7 @@ impl StatusItem {
             settings,
         ] = &this.commands;
         let first = [&this.sample_header, &this.header];
-        let above = told().take(told().count() - 2); // the last two stand below Start
+        let above = told().take(told().count() - LINES_BELOW_START);
         for item in first.into_iter().chain(above).chain([
             fix,
             dismiss,
@@ -316,7 +300,7 @@ impl StatusItem {
     pub fn add_sample(&self) {
         let items = NSMenu::new(self.main);
         items.setAutoenablesItems(false);
-        for index in SAMPLE..COMMANDS.len() {
+        for index in FIRST_SAMPLE_COMMAND..COMMANDS.len() {
             items.addItem(&command_item(self.main, &self.target, index));
         }
         self.sample.setSubmenu(Some(&items));
@@ -344,18 +328,17 @@ impl StatusItem {
         let target = self.target.ivars();
         let speech = meeting.speech.as_ref();
         let warning = speech.filter(|speech| meeting.offers_start && speech.is_warning);
-        let warns = warning.is_some();
+        let warns_below_start = warning.is_some();
         if target.is_open.get() {
-            // Nobody starts a meeting without this warning. It is there when the menu opens again.
             if let Some(warning) = warning
-                && !target.warns.get()
+                && !target.warns_below_start.get()
             {
                 self.menu.cancelTracking();
                 announce(&NSApplication::sharedApplication(self.main), &warning.words);
             }
             return;
         }
-        target.warns.set(warns);
+        target.warns_below_start.set(warns_below_start);
         target.revision.set(state.revision);
         let read_when_closed = meeting.outcome.is_some() && !meeting.offers_dismiss;
         target.says_saved.set(read_when_closed);
@@ -416,7 +399,6 @@ impl StatusItem {
         } else {
             ("checkmark.circle", ACCENT)
         };
-        // One problem at a time, and the meeting comes first.
         let app_problem = state.problem.filter(|_| meeting.problem.is_none());
         let notice = state.fix_path.or(app_problem);
         let lines = &self.lines;
@@ -438,7 +420,6 @@ impl StatusItem {
         self.separators[1].setHidden(!sample);
         self.sample_header
             .setHidden(!sample || !(in_meeting || meeting.offers_stop));
-        // Between what belongs to the meeting and the rest of the menu.
         let of_meeting = [
             header.is_some(),
             meeting.outcome.is_some(),
@@ -453,7 +434,6 @@ impl StatusItem {
         self.separators[0].setHidden(!of_meeting.contains(&true));
     }
 
-    /// A line that stays readable although it does nothing.
     fn say(&self, item: &NSMenuItem, words: Option<&str>, sign: Option<Sign>) {
         if let Some(words) = words
             && item.title().to_string() != words
@@ -529,13 +509,12 @@ fn item(
     }
 }
 
-/// A view keeps the contrast of ordinary text, which AppKit dims in an item that does nothing, and
-/// it never highlights. The sign tells it from an action.
+// Forced by AppKit: it dims the title of an item that does nothing, but not a view.
 fn line(main: MainThreadMarker, message: &str, sign: Option<Sign>) -> Retained<NSView> {
     let label = NSTextField::wrappingLabelWithString(&NSString::from_str(message), main);
     label.setFont(Some(&NSFont::menuFontOfSize(0.0)));
     label.setSelectable(false);
-    let bounds = NSRect::new(NSPoint::ZERO, NSSize::new(LINE_WIDTH, f64::MAX));
+    let bounds = NSRect::new(NSPoint::ZERO, NSSize::new(MOST_LINE_WIDTH, f64::MAX));
     let text = label.cell().map(|cell| cell.cellSizeForBounds(bounds));
     let text = text.unwrap_or(NSSize::ZERO);
     label.setFrameSize(text);
@@ -543,17 +522,16 @@ fn line(main: MainThreadMarker, message: &str, sign: Option<Sign>) -> Retained<N
     one_line.setFont(Some(&NSFont::menuFontOfSize(0.0)));
     one_line.sizeToFit();
     let icon = NSImageView::new(main);
-    // Without a sign it still takes the room, so that a second line starts below the first one.
-    let (name, ink) = sign.unwrap_or(("exclamationmark.triangle", WARNING));
+    let keeps_the_room_of_a_sign = ("exclamationmark.triangle", WARNING);
+    let (name, ink) = sign.unwrap_or(keeps_the_room_of_a_sign);
     icon.setImage(symbol(name, NSFont::systemFontSize()).as_deref());
-    icon.setContentTintColor(Some(&following(ink)));
+    icon.setContentTintColor(Some(&following_appearance(ink)));
     icon.setHidden(sign.is_none());
     icon.sizeToFit();
     let size = icon.frame().size;
-    // The icon lines up with the items below, and with the first line of the text.
     label.setFrameOrigin(NSPoint::new(14.0 + size.width + 4.0, 3.0));
-    let first = (one_line.frame().size.height + size.height) / 2.0;
-    icon.setFrameOrigin(NSPoint::new(14.0, 3.0 + text.height - first));
+    let beside_first_line = (one_line.frame().size.height + size.height) / 2.0;
+    icon.setFrameOrigin(NSPoint::new(14.0, 3.0 + text.height - beside_first_line));
     let whole = NSSize::new(
         14.0 + size.width + 4.0 + text.width + 12.0,
         text.height + 6.0,

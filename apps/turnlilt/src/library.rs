@@ -14,9 +14,7 @@ use crate::naming::Named;
 use crate::note_window::Goal;
 use crate::windows::{self, WindowId};
 
-/// So many lines of one meeting show at most. The words are common then, and more of them help
-/// nobody.
-const MOST_LINES: usize = 20;
+const MOST_LINES_PER_MEETING: usize = 20;
 
 pub const UNREADABLE: &str = "Turnlilt couldn’t read your meetings.";
 const NOT_FOUND: &str = "Couldn’t search your meetings. Try again.";
@@ -61,7 +59,6 @@ pub struct Deleting {
 
 /// Without `Debug`, because names and titles are private.
 pub struct Library {
-    /// The revision of the core that was asked for last.
     revision: Option<u64>,
     /// Newest first.
     pub notes: Vec<NoteSummary>,
@@ -76,8 +73,7 @@ pub struct Library {
     pub problem: Option<&'static str>,
     pub sidebar: bool,
     pub query: TextEdit,
-    /// The number of the newest search. An older one that still waits is left out.
-    asked: Arc<AtomicU64>,
+    newest_search: Arc<AtomicU64>,
     /// `None` until the first answer. The last one stays while the next one is looked for.
     pub found: Option<Vec<Found>>,
     pub hits: Vec<Hit>,
@@ -95,7 +91,7 @@ impl Default for Library {
             problem: None,
             sidebar: true,
             query: TextEdit::default(),
-            asked: Arc::default(),
+            newest_search: Arc::default(),
             found: None,
             hits: Vec::new(),
         }
@@ -134,18 +130,21 @@ impl Library {
     pub fn go(&mut self, place: Place) {
         self.place = place;
         self.query = TextEdit::default();
-        self.leave_gone();
+        self.forget_gone_problem();
         self.forget_hits();
         self.arrange();
     }
 
-    /// What was gone no longer matters once the user goes on.
-    fn leave_gone(&mut self) {
+    fn read_again_with_the_next_change(&mut self) {
+        self.revision = None;
+    }
+
+    fn forget_gone_problem(&mut self) {
         self.problem.take_if(|it| *it == GONE);
     }
 
     fn forget_hits(&mut self) {
-        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.newest_search.fetch_add(1, Ordering::Relaxed);
         self.found = None;
         self.hits.clear();
     }
@@ -178,7 +177,6 @@ impl Library {
         match answer {
             Ok((notes, folders)) => {
                 (self.notes, self.folders, self.is_read) = (notes, folders, true);
-                // A new folder can be open before the first list that has it, but not a deleted one.
                 if let Place::Folder(id) = self.place
                     && self.folder_name(id).is_none()
                 {
@@ -190,7 +188,7 @@ impl Library {
             }
             Err(_) => {
                 self.problem = Some(UNREADABLE);
-                self.revision = None; // the next change of any kind tries again
+                self.read_again_with_the_next_change();
             }
         }
         self.arrange();
@@ -221,7 +219,6 @@ pub fn hex(id: &[u8; 16]) -> String {
 }
 
 impl Ui {
-    /// Lists everything again when the core says that something changed.
     pub(crate) fn follow_library(&mut self, tx: &mut Tx) {
         let revision = self.state.as_ref().map(|state| state.library_revision);
         if self.library.revision == revision {
@@ -247,18 +244,17 @@ impl Ui {
             return self.library.forget_hits();
         }
         let words = self.library.words().trim().to_owned();
-        let asked = Arc::clone(&self.library.asked);
-        let number = asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let newest_search = Arc::clone(&self.library.newest_search);
+        let number = newest_search.fetch_add(1, Ordering::Relaxed) + 1;
         self.read(
             tx,
             move |core| {
-                // While the user types, only the newest words are worth a look.
-                let is_newest = asked.load(Ordering::Relaxed) == number;
-                is_newest.then(|| core.search(&words, MOST_LINES))
+                let is_newest = newest_search.load(Ordering::Relaxed) == number;
+                is_newest.then(|| core.search(&words, MOST_LINES_PER_MEETING))
             },
             move |ui, found, _| {
                 let library = &mut ui.library;
-                if library.asked.load(Ordering::Relaxed) != number {
+                if library.newest_search.load(Ordering::Relaxed) != number {
                     return;
                 }
                 match found {
@@ -279,7 +275,7 @@ impl Ui {
     }
 
     pub fn clear_search(&mut self) {
-        // An edit that is not focused would take the keyboard from its field.
+        // Forced by Rune: an edit that is not focused takes the keyboard from its field.
         let has_keyboard = self.library.query.focused;
         self.library.query = TextEdit::default();
         self.library.query.focused = has_keyboard;
@@ -317,7 +313,6 @@ impl Ui {
             tx,
             move |core| core.note(&id),
             move |ui, note, tx| {
-                // The list or the result can be older than a deletion.
                 let is_gone = |error: &CoreError| error.code().as_str() == "request.invalid";
                 if note.as_ref().is_err_and(is_gone) {
                     ui.library.problem = Some(GONE);
@@ -325,7 +320,7 @@ impl Ui {
                     ui.library.revision = None;
                     return ui.follow_library(tx);
                 }
-                ui.library.leave_gone();
+                ui.library.forget_gone_problem();
                 ui.note.chosen_opened(id, note);
                 windows::open(ui, tx, WindowId::Note);
             },
@@ -387,7 +382,6 @@ impl Ui {
         );
     }
 
-    /// The note is gone, so its words leave the screen at once.
     fn forget_note(&mut self, id: NoteId) {
         if self.note.shows(id)
             && let Some(window) = &self.note_window
@@ -395,11 +389,10 @@ impl Ui {
             window.close();
         }
         if self.note.forget(id) {
-            self.read_note(None); // the menu offers the newest one that is left
+            self.read_note(None);
         }
     }
 
-    /// Reads the store off the main thread and brings the answer back.
     fn read<T: Send + 'static>(
         &mut self,
         tx: &mut Tx,
@@ -409,7 +402,6 @@ impl Ui {
         self.off_thread(false, tx, read, then);
     }
 
-    /// The same for a change. Changes and reads do not wait for each other.
     pub(crate) fn change<T: Send + 'static>(
         &mut self,
         tx: &mut Tx,
@@ -432,7 +424,6 @@ impl Ui {
                 app.update(move |ui, tx| then(ui, answer, tx))
             });
         } else if let Some(core) = self.core.as_ref().map(|core| core.share()) {
-            // Without an event loop, as in tests, nothing could bring the answer back.
             then(self, job(&core), tx);
             if changes {
                 self.refresh(tx);
@@ -440,8 +431,6 @@ impl Ui {
         }
     }
 }
-
-// Menus
 
 const OPEN: &str = "open";
 const RENAME: &str = "rename";

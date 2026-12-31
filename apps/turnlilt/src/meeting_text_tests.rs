@@ -109,7 +109,6 @@ fn never_opened(source: Source) -> MeetingState {
     state
 }
 
-/// Lost for a reason that macOS told.
 fn lost(source: Source, cause: InputCause) -> MeetingState {
     let mut state = never_opened(source);
     let mut inputs = state.inputs.iter_mut();
@@ -121,7 +120,6 @@ fn lost(source: Source, cause: InputCause) -> MeetingState {
     state
 }
 
-/// Before the start, while this input gives nothing.
 fn preparing(source: Source) -> MeetingState {
     let mut state = recording_for(0);
     state.phase = Phase::Preparing;
@@ -165,7 +163,6 @@ fn part(source: Source, seconds: u64) -> MissingAudio {
     }
 }
 
-/// Many losses that are too short for a word.
 fn pieces(source: Source, millis: u64) -> MissingAudio {
     MissingAudio {
         length: Duration::from_millis(millis),
@@ -181,7 +178,6 @@ fn whole(source: Source) -> MissingAudio {
     }
 }
 
-/// Ended after 42 minutes without all of the audio.
 fn lacking(kind: OutcomeKind, missing: Vec<MissingAudio>) -> MeetingState {
     let mut state = ended(kind, 2520);
     state.outcome.as_mut().unwrap().missing = missing;
@@ -474,7 +470,6 @@ fn core_state(meeting: MeetingState) -> State {
     state
 }
 
-/// Every message that replaces the heading of the panel.
 fn messages() -> Vec<(MeetingState, Icon, String)> {
     use OutcomeKind::{Incomplete, NotSaved, NothingTranscribed, Saved, WordsMissing};
     let mut audio_kept = ended(WordsMissing, 1862);
@@ -969,10 +964,9 @@ fn long_titles_keep_their_accents_and_short_ones_are_not_touched() {
     assert_eq!(short(&format!("{thirty}a")), format!("{}…", "a".repeat(29)));
     let composed = "Nguyễn Thị Phương Thảo và nhóm sản phẩm";
     assert_eq!(short(composed), "Nguyễn Thị Phương Thảo và nhó…");
-    // Each letter with two marks of its own.
-    let stacked = "e\u{302}\u{301}".repeat(30);
-    assert_eq!(short(&stacked), stacked);
-    let cut = short(&format!("{stacked}a"));
+    let two_marks_each = "e\u{302}\u{301}".repeat(30);
+    assert_eq!(short(&two_marks_each), two_marks_each);
+    let cut = short(&format!("{two_marks_each}a"));
     assert_eq!(cut, format!("{}…", "e\u{302}\u{301}".repeat(29)));
 }
 
@@ -1150,7 +1144,6 @@ fn a_loss_is_never_understated() {
     }
 }
 
-/// The meeting goes on while the inputs that the user chose are away.
 fn away(chosen: &[Source]) -> MeetingState {
     let mut state = during(Problem::InputMissing { source: chosen[0] });
     state.inputs.retain(|it| chosen.contains(&it.source));
@@ -1192,13 +1185,12 @@ fn nothing_claims_to_record_while_every_input_is_away() {
         let sign = glyph(&state);
         assert_eq!(sign.symbol, Some("exclamationmark.triangle"));
         assert_eq!(sign.label, label);
-        // Until the device has let go of the input.
-        let in_use = glyph(&MeetingState {
+        let not_let_go_yet = glyph(&MeetingState {
             indicator: true,
             ..state.clone()
         });
-        assert_eq!(in_use.symbol, Some("exclamationmark.circle"));
-        assert_eq!(in_use.label, label);
+        assert_eq!(not_let_go_yet.symbol, Some("exclamationmark.circle"));
+        assert_eq!(not_let_go_yet.label, label);
 
         let mut core = core_state(state.clone());
         core.speech = SpeechState::NotWorking;
@@ -1213,15 +1205,15 @@ fn nothing_claims_to_record_while_every_input_is_away() {
         assert!(message.starts_with("Couldn’t switch. Weekly Sync is not over."));
         assert!(message.ends_with("Nothing is being recorded right now."));
 
-        // One input comes back, and it is the only one that anything claims to record.
-        let mut back = state;
-        back.inputs[0].state = InputState::Open;
-        back.indicator = true;
-        back.problem = (chosen.len() > 1).then_some(Problem::InputMissing { source: SYSTEM });
-        let header = menu(&back, true, now()).header;
+        let mut one_is_back = state;
+        one_is_back.inputs[0].state = InputState::Open;
+        one_is_back.indicator = true;
+        one_is_back.problem =
+            (chosen.len() > 1).then_some(Problem::InputMissing { source: SYSTEM });
+        let header = menu(&one_is_back, true, now()).header;
         assert_eq!(header.as_deref(), Some("Recording · 1 min"));
-        assert!(glyph(&back).label.starts_with("Turnlilt, recording"));
-        let message = panel(&back).message.map(|it| it.1);
+        assert!(glyph(&one_is_back).label.starts_with("Turnlilt, recording"));
+        let message = panel(&one_is_back).message.map(|it| it.1);
         let rest = "System audio stopped. Your microphone is still being recorded.";
         assert_eq!(message.as_deref(), (chosen.len() > 1).then_some(rest));
     }

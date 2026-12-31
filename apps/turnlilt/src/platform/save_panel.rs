@@ -1,5 +1,3 @@
-//! The save dialog of macOS. The user chooses the place, and macOS asks before it replaces a file.
-
 use std::cell::Cell;
 use std::path::PathBuf;
 
@@ -25,7 +23,6 @@ pub fn ask_where_to_save(
     };
     let panel = NSSavePanel::savePanel(main);
     let extensions = NSArray::from_retained_slice(&[NSString::from_str(extension)]);
-    // The newer way needs one more framework for the same two endings.
     #[allow(deprecated)]
     panel.setAllowedFileTypes(Some(&extensions));
     panel.setExtensionHidden(false);
