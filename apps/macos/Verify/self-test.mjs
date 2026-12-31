@@ -234,6 +234,9 @@ function testCaptures(report) {
   for (const [name, expected, color] of cases) {
     report(`capture with ${name} is ${expected ? 'accepted' : 'rejected'}`, hasContent(png(300, 130, color)) === expected);
   }
+  const menu = (words) => png(600, 300, (x, y) => (y % 75 === 40 || (words && y % 25 < 10 && x > 19 && x < 84 && x % 2 === 0) ? light : dark));
+  report('a wide menu with few words is accepted', hasContent(menu(true)));
+  report('a wide menu with only separators is rejected', !hasContent(menu(false)));
   const large = (words) => png(1200, 820, (x, y) => ((y > 19 && y < 33 && x > 18 && x < 78 && x % 23 < 14) || x === 232 || (words && y > 60 && y < 200 && y % 40 < 14 && x > 416 && x < 600 && x % 2 === 0) ? light : dark));
   report('a large window with a title and a line is accepted', hasContent(large(true), true));
   report('a large window without words is rejected', !hasContent(large(false), true));

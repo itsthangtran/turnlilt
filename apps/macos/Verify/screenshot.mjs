@@ -4,7 +4,8 @@ import { inflateSync } from 'node:zlib';
 
 const EDGE = 10; // skips the window's border and rounded corners
 const DIFFERENT = 24; // of 255, in any channel
-const MIN_CONTENT = 0.04; // real menus measure 0.10 or more, an empty one with only a separator 0.02
+// The sparsest real menu measures 0.039, the same menus with only their separators at most 0.015.
+const MIN_CONTENT = 0.03;
 // The note and the Library are large and can hold one line: that measures 0.012, the empty window 0.002.
 const MIN_CONTENT_OF_LARGE = 0.006;
 
