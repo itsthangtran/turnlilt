@@ -76,6 +76,7 @@ fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         detail: &words.detail,
         confirm: words.confirm,
         cancel: words.cancel,
+        destructive: false,
     };
     question::view(&words, &Colors::of(cx), answer)
 }

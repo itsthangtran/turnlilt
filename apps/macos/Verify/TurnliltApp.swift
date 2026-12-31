@@ -53,6 +53,7 @@ struct Settings: Codable, Equatable {
     var texts: [String]
 }
 
+/// The note window or the Library.
 struct Note: Codable, Equatable {
     /// Every text that VoiceOver reads, in order.
     var texts: [String]
@@ -70,6 +71,8 @@ struct Snapshot: Codable, Equatable {
     var settings: Settings?
     /// Nil also while the screen is locked.
     var note: Note?
+    /// Nil also while the screen is locked.
+    var library: Note?
     /// Whether Turnlilt is the active app.
     var active: Bool
 }
@@ -112,9 +115,11 @@ struct TurnliltApp {
     private let application: AXUIElement
     private static let panelTitle = "Captions"
     private static let settingsTitle = "Turnlilt Settings"
-    private static let noteTitle = "Meeting Note"
+    static let noteTitle = "Meeting Note"
+    static let libraryTitle = "Turnlilt"
     static let settingsItem = "Settings…"
     static let quitItem = "Quit Turnlilt"
+    static let libraryItem = "Open Turnlilt"
 
     init(pid: pid_t) {
         self.pid = pid
@@ -235,7 +240,7 @@ struct TurnliltApp {
     func waitForStart() throws -> Bool {
         try poll(patience) {
             let items = try items()
-            let problem = items.contains { ![Self.settingsItem, Self.quitItem].contains($0.title) }
+            let problem = items.contains { ![Self.libraryItem, Self.settingsItem, Self.quitItem].contains($0.title) }
             return problem || items.contains { $0.title == Self.settingsItem && $0.enabled } ? true : nil
         } ?? false
     }
@@ -245,12 +250,12 @@ struct TurnliltApp {
         return try openMenu(of: item)
     }
 
-    private func openMenu(of element: AXUIElement) throws -> CGWindowID {
+    private func openMenu(of element: AXUIElement, by action: String = kAXPressAction) throws -> CGWindowID {
         let before = menuLevelWindows()
         // The press can return only after the menu closes, so it gets its own thread. The
         // element is immutable and is only pressed there.
         nonisolated(unsafe) let target = element
-        Thread.detachNewThread { _ = AXUIElementPerformAction(target, kAXPressAction as CFString) }
+        Thread.detachNewThread { _ = AXUIElementPerformAction(target, action as CFString) }
         guard let window = poll(patience, { menuLevelWindows().subtracting(before).first }) else {
             throw StepError.failed("the menu did not open")
         }
@@ -353,8 +358,8 @@ struct TurnliltApp {
             texts: try elements(in: window, role: kAXStaticTextRole).map { try text($0, kAXValueAttribute) })
     }
 
-    private func note() throws -> Note? {
-        guard let window = try window(Self.noteTitle) else { return nil }
+    private func page(_ title: String) throws -> Note? {
+        guard let window = try window(title) else { return nil }
         let focused = try attribute(application, kAXFocusedUIElementAttribute)
         return Note(texts: try elements(in: window, role: kAXStaticTextRole).map { try text($0, kAXValueAttribute) },
             buttons: try elements(in: window, role: kAXButtonRole).map(name),
@@ -367,7 +372,8 @@ struct TurnliltApp {
             // screen readable, and a panel that appears during this snapshot would then end the step.
             let readable = try !Step.isLocked() && readableWindows() != nil
             return Snapshot(menu: try items(), panel: try panel(readable: readable), warning: try warning(readable: readable),
-                settings: readable ? try settings() : nil, note: readable ? try note() : nil, active: isActive)
+                settings: readable ? try settings() : nil, note: readable ? try page(Self.noteTitle) : nil,
+                library: readable ? try page(Self.libraryTitle) : nil, active: isActive)
         }
     }
 
@@ -456,6 +462,160 @@ struct TurnliltApp {
             throw StepError.failed("Settings is not open")
         }
         try perform(kAXPressAction, on: button as! AXUIElement, "the close button")
+    }
+
+    /// A button of an ordinary window by its name, or by the name up to a comma: a meeting in a list
+    /// also says when it was.
+    private func control(_ wanted: String, in title: String) throws -> (window: AXUIElement, button: AXUIElement) {
+        guard let window = try window(title) else { throw StepError.failed("the window \(title) is not open") }
+        let button = try poll(reaction) {
+            try elements(in: window, role: kAXButtonRole).first {
+                let name = try name($0)
+                return name == wanted || name.hasPrefix(wanted + ",")
+            }
+        }
+        guard let button else { throw StepError.failed("the window \(title) has no button named \(wanted)") }
+        return (window, button)
+    }
+
+    func press(_ wanted: String, in title: String) throws {
+        try perform(kAXPressAction, on: control(wanted, in: title).button, wanted)
+    }
+
+    /// The action of VoiceOver that opens the menu which a right click opens. macOS makes its name from a
+    /// title and an address.
+    private func showMenu(of element: AXUIElement) throws -> String {
+        var names: CFArray?
+        AXUIElementCopyActionNames(element, &names)
+        guard let name = (names as? [String])?.first(where: { $0.hasPrefix("Name:Show Menu\n") }) else {
+            throw StepError.failed("VoiceOver has no action that shows the menu")
+        }
+        return name
+    }
+
+    /// Opens the menu of a button, or the menu that a row of a list has for itself, and chooses an item by
+    /// the titles that lead to it.
+    func pick(_ path: [String], of wanted: String, in title: String, isRow: Bool) throws {
+        let (window, button) = try control(wanted, in: title)
+        let opened = try openMenu(of: button, by: isRow ? showMenu(of: button) : kAXPressAction)
+        let menus = try poll(patience) { () throws -> [AXUIElement]? in
+            let menus = try (children(window) + children(button)).filter { try text($0, kAXRoleAttribute) == kAXMenuRole }
+            return menus.isEmpty ? nil : menus
+        }
+        var items = try (menus ?? []).flatMap(children)
+        for (depth, name) in path.enumerated() {
+            guard let item = try items.first(where: { try self.title($0) == name }) else {
+                throw StepError.failed("the menu of \(wanted) has no item named \(name)")
+            }
+            guard depth == path.count - 1 else {
+                items = try children(item).flatMap(children)
+                continue
+            }
+            guard try enabled(item) else { throw StepError.failed("the item \(name) of \(wanted) is disabled") }
+            try perform(kAXPressAction, on: item, name)
+        }
+        try waitUntilClosed(opened)
+    }
+
+    /// Whether the menu of a row has this item, and whether it can be chosen.
+    func offers(_ name: String, of wanted: String, in title: String) throws -> Bool {
+        let (window, button) = try control(wanted, in: title)
+        let opened = try openMenu(of: button, by: showMenu(of: button))
+        let menu = try poll(patience) {
+            try (children(window) + children(button)).first { try text($0, kAXRoleAttribute) == kAXMenuRole }
+        }
+        guard let menu else { throw StepError.failed("\(wanted) has no menu") }
+        let item = try children(menu).first { try self.title($0) == name }
+        let offers = try item.map(enabled) ?? false
+        AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+        try waitUntilClosed(opened)
+        return offers
+    }
+
+    /// Writes into the text field that has this name, as assistive technology does.
+    func write(_ words: String, into field: String, in title: String) throws {
+        guard let window = try window(title) else { throw StepError.failed("the window \(title) is not open") }
+        let element = try poll(reaction) {
+            try whole { try tree(window) }.first {
+                let role = try text($0, kAXRoleAttribute)
+                guard [kAXTextFieldRole, kAXTextAreaRole].contains(role) else { return false }
+                return try name($0) == field
+            }
+        }
+        guard let element else { throw StepError.failed("the window \(title) has no field named \(field)") }
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        let result = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, words as CFString)
+        guard result == .success else { throw StepError.failed("writing into \(field) returned \(result.rawValue)") }
+    }
+
+    /// Presses a key in the window of Turnlilt that has the keyboard. `writes` is what the key writes,
+    /// if it is not what the keyboard layout says. `toWhateverHasIt` types as the keyboard does, and only while Turnlilt
+    /// is in front.
+    private func press(key: CGKeyCode, _ flags: CGEventFlags = [], writes: Character? = nil, toWhateverHasIt isShared: Bool = false) throws {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else {
+                throw StepError.environment("macOS made no key event")
+            }
+            event.flags = flags
+            if let units = writes.map({ Array(String($0).utf16) }) {
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            }
+            guard isShared else {
+                event.postToPid(pid)
+                continue
+            }
+            guard isActive else { throw StepError.environment("another app has the keyboard") }
+            event.post(tap: .cghidEventTap)
+        }
+    }
+
+    func pressReturn() throws { try press(key: 0x24) }
+
+    private func frame(_ element: AXUIElement) throws -> CGRect? {
+        guard let place = try attribute(element, kAXPositionAttribute), let size = try attribute(element, kAXSizeAttribute) else { return nil }
+        var frame = CGRect.zero
+        // The two attributes only have these types.
+        AXValueGetValue(place as! AXValue, .cgPoint, &frame.origin)
+        AXValueGetValue(size as! AXValue, .cgSize, &frame.size)
+        return frame
+    }
+
+    /// Goes to this folder in the save dialog of the note, as Command-Shift-G does, and presses Save. Only
+    /// when the dialog says that it is there, so that no file ever lands among the user's own.
+    func save(into folder: String) throws {
+        let sheet = try poll(reaction) { () throws -> AXUIElement? in
+            guard let window = try window(Self.noteTitle) else { return nil }
+            return try children(window).first { try text($0, kAXRoleAttribute) == kAXSheetRole }
+        }
+        guard let sheet else { throw StepError.failed("no save dialog came") }
+        let button = try poll(reaction) { try whole { try tree(sheet) }.first { try text($0, kAXIdentifierAttribute) == "OKButton" } }
+        guard let button else { throw StepError.failed("the save dialog has no Save button") }
+        // macOS draws the dialog in a process of its own, which never sees keys that are sent to Turnlilt.
+        try press(key: 0x05, [.maskCommand, .maskShift], toWhateverHasIt: true)
+        Thread.sleep(forTimeInterval: 1) // the field for the path slides in
+        for letter in folder { try press(key: 0, writes: letter, toWhateverHasIt: true) }
+        Thread.sleep(forTimeInterval: 1) // the dialog looks for the folder
+        try press(key: 0x24, toWhateverHasIt: true)
+        let name = URL(fileURLWithPath: folder).lastPathComponent
+        let isThere = try poll(reaction) {
+            try elements(in: sheet, role: kAXPopUpButtonRole).contains { try text($0, kAXValueAttribute) == name } ? true : nil
+        }
+        guard isThere != nil else {
+            throw StepError.environment("the save dialog did not go to the folder of the test")
+        }
+        try perform(kAXPressAction, on: button, "Save")
+        guard try poll(reaction, { try window(Self.noteTitle).map(children)?.contains { try text($0, kAXRoleAttribute) == kAXSheetRole } == true ? nil : true }) != nil else {
+            throw StepError.failed("the save dialog did not close")
+        }
+    }
+
+    /// Whether the window shows this text where it can be read, and not only further down.
+    func isInView(_ words: String, in title: String) throws -> Bool {
+        guard let window = try window(title), let visible = try frame(window) else { return false }
+        return try elements(in: window, role: kAXStaticTextRole).contains {
+            guard try text($0, kAXValueAttribute) == words, let frame = try frame($0) else { return false }
+            return frame.height > 0 && visible.contains(frame)
+        }
     }
 
     /// Chooses a value in one of the two pop-up buttons in Settings.

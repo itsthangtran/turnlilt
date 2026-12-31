@@ -25,6 +25,10 @@ struct Action: Codable {
     var `do`: String
     /// The item, button, value or message.
     var title: String?
+    /// The title of the window, or none for the panel.
+    var window: String?
+    /// The menu items that lead to the wanted one, or the words to write.
+    var path: [String]?
     var x: Double?
     var y: Double?
 }
@@ -41,9 +45,9 @@ struct ActionResult: Codable {
     var settled: Bool
     /// Every distinct state after the action. The last one is where it settled.
     var samples: [Sample]
-    /// For shortcut: whether another app holds it.
+    /// For shortcut: whether another app holds it. For offers: whether the item can be chosen.
     var taken: Bool?
-    /// For keyboard: whether the call had it, or had lost it, in time.
+    /// For keyboard: whether the call had it, or had lost it, in time. For inView: whether it came into view.
     var reached: Bool?
     /// In the focus step: whether the user is still in the fullscreen Space of the call.
     var inCall: Bool?
@@ -153,13 +157,14 @@ struct Step: Sendable {
     }
 
     /// Has the runner take a picture of one window.
-    private func capture(_ window: CGWindowID?, _ name: String) throws {
+    private func capture(_ window: CGWindowID?, _ name: String, mayBeSparse: Bool = false) throws {
         guard let window else { throw StepError.failed("there is no window to capture for \(name)") }
         struct Request: Encodable {
             var windowID: CGWindowID
             var name: String
+            var mayBeSparse: Bool
         }
-        try write(Request(windowID: window, name: name), to: "capture.json")
+        try write(Request(windowID: window, name: name, mayBeSparse: mayBeSparse), to: "capture.json")
         guard poll(patience, { exists("capture.json") ? nil : true }) != nil else {
             throw StepError.environment("the runner took no picture")
         }
@@ -321,6 +326,21 @@ struct Step: Sendable {
             case "focusButton": try app.focusPanelButton(title)
             case "scroll": try app.scrollPanel(by: action.y ?? 0)
             case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)
+            case "press": try app.press(title, in: action.window ?? "")
+            case "pick", "pickInRow":
+                try app.pick(action.path ?? [], of: title, in: action.window ?? "", isRow: action.do == "pickInRow")
+            case "offers": // whether the menu of a row has it
+                done.taken = try app.offers(action.path?.first ?? "", of: title, in: action.window ?? "")
+            case "write": try app.write(action.path?.first ?? "", into: title, in: action.window ?? "")
+            case "return": try app.pressReturn()
+            case "save": try app.save(into: title) // `title` is the folder
+            case "inView":
+                done.reached = lasting(0.5) { (try? app.isInView(title, in: action.window ?? "")) ?? false }
+            case "waitForWords": // in the note or in the Library
+                awaited = { state in
+                    let page = action.window == TurnliltApp.noteTitle ? state.note : state.library
+                    return page.map { $0.texts.contains(title) || $0.buttons.contains { $0.contains(title) } } ?? false
+                }
             case "answer": try app.answerWarning(title)
             case "closeSettings": try app.closeSettings()
             case "inFront": // `title` is the one of the window
@@ -352,8 +372,8 @@ struct Step: Sendable {
             case "waitForSeconds": (awaited, limit) = ({ _ in false }, action.y ?? 0)
             case "capture":
                 try capture(app.panelID, title)
-            case "captureSettings", "captureNote":
-                try capture(app.windowID(layer: 0), title)
+            case "captureSettings", "captureNote", "captureLibrary": // the one in front
+                try capture(app.windowID(layer: 0), title, mayBeSparse: action.do != "captureSettings")
             case "captureWarning":
                 try capture(app.windowID(layer: warningLayer), title)
             case "shortcut":

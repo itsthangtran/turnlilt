@@ -135,7 +135,8 @@ fn live_words_reach_the_note_and_keep_their_row_when_it_is_saved() {
 fn space_and_return_in_a_new_window_change_nothing() {
     type Open = fn(&mut Ui, &mut Tx);
     // What opens the window, and what then has the keyboard.
-    let windows: [(Open, &str); 4] = [
+    let windows: [(Open, &str); 5] = [
+        (|ui, tx| open(ui, tx, WindowId::Library), "home"),
         (|ui, tx| open(ui, tx, WindowId::Settings), "modifiers"),
         (|ui, tx| open(ui, tx, WindowId::Note), "transcript"),
         (|ui, tx| ui.panel_event(PanelEvent::Show, tx), "cancel"),

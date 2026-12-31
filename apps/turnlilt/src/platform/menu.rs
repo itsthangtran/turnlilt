@@ -110,6 +110,7 @@ const COMMANDS: [(Command, &str); SAMPLE + 7] = [
     (Command::Hide, "Hide Captions"),
     (Command::Show, "Show Captions"),
     (Command::OpenNote, "Open Note"),
+    (Command::OpenLibrary, "Open Turnlilt"),
     (Command::Settings, "Settings…"),
     (Command::Sample(SampleAction::StartSharing), "Start Sharing"),
     (Command::Sample(SampleAction::EndSharing), "End Sharing"),
@@ -135,7 +136,7 @@ const COMMANDS: [(Command, &str); SAMPLE + 7] = [
     ),
 ];
 /// The first command of the menu that stands in for a call.
-const SAMPLE: usize = 10;
+const SAMPLE: usize = 11;
 
 /// What the menu shows.
 pub struct MenuState<'a> {
@@ -155,7 +156,8 @@ pub struct MenuState<'a> {
     pub fix_path: Option<&'a str>,
     /// A problem of the app itself. It shows while the meeting has none.
     pub problem: Option<&'a str>,
-    pub settings_enabled: bool,
+    /// The profile is open, so the Library and Settings have something to show.
+    pub is_open: bool,
 }
 
 /// Lines that say something and do nothing.
@@ -279,6 +281,7 @@ impl StatusItem {
             hide,
             show,
             note,
+            library,
             settings,
         ] = &this.commands;
         let first = [&this.sample_header, &this.header];
@@ -299,6 +302,7 @@ impl StatusItem {
             &this.separators[0],
             &this.sample,
             &this.separators[1],
+            library,
             settings,
             &this.separators[2],
             &quit,
@@ -320,7 +324,7 @@ impl StatusItem {
             shortcut: None,
             fix_path: None,
             problem: None,
-            settings_enabled: false,
+            is_open: false,
         });
         this.menu
             .setDelegate(Some(ProtocolObject::from_ref(&*this.target)));
@@ -374,6 +378,7 @@ impl StatusItem {
             hide,
             show,
             note,
+            library,
             settings,
         ] = &self.commands;
         let offers_start = meeting.offers_start;
@@ -394,7 +399,8 @@ impl StatusItem {
         if let Some(title) = state.next {
             switch.setTitle(&NSString::from_str(&format!("Switch to {title}…")));
         }
-        settings.setEnabled(state.settings_enabled);
+        library.setEnabled(state.is_open);
+        settings.setEnabled(state.is_open);
         let key = state
             .shortcut
             .map(|shortcut| shortcut.key.to_ascii_lowercase().to_string());

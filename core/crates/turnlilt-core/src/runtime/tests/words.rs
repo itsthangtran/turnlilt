@@ -15,14 +15,14 @@ const MIC: Source = Source::Microphone;
 const SYSTEM: Source = Source::SystemAudio;
 
 /// What the core gave to the engine for one session.
-struct Heard {
+pub(super) struct Heard {
     generation: Generation,
     sink: Option<SpeechSink>,
     /// Source, first frame, frames and how much was lost before them.
     fed: Vec<(Source, u64, u64, Duration)>,
     /// Inputs that ended while the meeting went on.
     ended: Vec<Cutoff>,
-    stop: Option<(Vec<Cutoff>, Duration)>,
+    pub(super) stop: Option<(Vec<Cutoff>, Duration)>,
 }
 
 #[derive(Default)]
@@ -94,7 +94,7 @@ impl Engine {
     }
 
     #[track_caller]
-    fn with<T>(&self, generation: Generation, look: impl FnOnce(&mut Heard) -> T) -> T {
+    pub(super) fn with<T>(&self, generation: Generation, look: impl FnOnce(&mut Heard) -> T) -> T {
         self.once(generation, |_| true, look)
     }
 
@@ -107,7 +107,7 @@ impl Engine {
         });
     }
 
-    fn open(&self, generation: u64, source: Source, segment: u32, start_frame: u64) {
+    pub(super) fn open(&self, generation: u64, source: Source, segment: u32, start_frame: u64) {
         let event = SpeechEvent::Opened {
             source,
             segment,
@@ -117,7 +117,7 @@ impl Engine {
     }
 
     /// The text of a segment up to a frame. A final one also moves the end of what was judged.
-    fn text(
+    pub(super) fn text(
         &self,
         generation: u64,
         (source, segment, revision): (Source, u32, u32),
@@ -150,7 +150,7 @@ impl Engine {
     }
 
     /// Finishes a stopped session: everything up to its cutoffs was judged.
-    fn finish(&self, generation: u64) {
+    pub(super) fn finish(&self, generation: u64) {
         let stop = self.with(Generation(generation), |heard| heard.stop.clone());
         for cutoff in stop.expect("stopped").0 {
             self.heard(generation, cutoff.source, cutoff.frames);
@@ -229,7 +229,7 @@ impl Engine {
     }
 }
 
-fn listening(profile: &TempDir) -> (Rig, Arc<Engine>) {
+pub(super) fn listening(profile: &TempDir) -> (Rig, Arc<Engine>) {
     let engine = Arc::new(Engine::default());
     engine.busy.store(true, Ordering::SeqCst);
     let rig = Rig::open_with(profile.path(), Some(Arc::clone(&engine)));

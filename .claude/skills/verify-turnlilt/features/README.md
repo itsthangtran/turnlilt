@@ -33,6 +33,7 @@ Each file has a title, one paragraph on what the user sees, and four sections in
 
 - [Captions panel](panel.md) covers captions, recording, placement, size, Hide, Show, Stop, sharing and the keyboard focus of a call.
 - [Meeting note](note.md) covers the live and saved transcript, missing words and the speech engine.
+- [Library](library.md) covers the list of meetings, folders, search, deletion and export.
 - [Preferences](preferences.md) covers the Hide shortcut, conflicts, failed saves and profiles from an older version.
 - [Launch and quit](launch-and-quit.md) covers the first menu, no window or Dock icon, and Quit.
 - [Profile errors](profile-errors.md) covers a profile that cannot be opened, cannot be read or is already in use, and recordings that a crash left behind.

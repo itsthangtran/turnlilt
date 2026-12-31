@@ -4,6 +4,7 @@
 //! of the core moves only when a test moves it.
 
 mod faults;
+mod library;
 mod words;
 
 use std::collections::BTreeMap;

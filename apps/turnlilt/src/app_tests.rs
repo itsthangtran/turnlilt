@@ -7,8 +7,8 @@ use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::audio::{CaptureInput, InputProblem};
 use turnlilt_core::caption::{Translate, TranslateSink, TranslationRequest};
 use turnlilt_core::session::{Cutoff, Source};
-use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechSink, SpeechState};
-use turnlilt_core::{Core, Platform};
+use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechSink, SpeechState};
+use turnlilt_core::{Core, Platform, UserText};
 
 use super::*;
 use crate::sample::Outages;
@@ -367,4 +367,179 @@ fn quit_gives_the_memory_of_the_translator_back() {
     assert_eq!(released(), 0, "the meeting still records");
     assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
     assert_eq!(released(), 1);
+}
+
+/// Hears one sentence during the meeting and the end of another one only at Stop.
+#[derive(Default)]
+struct TwoSentences {
+    sink: Mutex<Option<SpeechSink>>,
+    opened: AtomicBool,
+}
+
+impl TwoSentences {
+    fn say(&self, event: SpeechEvent) {
+        if let Some(sink) = &*self.sink.lock().unwrap() {
+            sink(event);
+        }
+    }
+
+    fn text(&self, revision: u32, end_frame: u64, text: &str, is_final: bool) {
+        self.say(SpeechEvent::Revised {
+            source: Source::SystemAudio,
+            segment: 1,
+            revision,
+            end_frame,
+            text: text.into(),
+            language: None,
+            is_final,
+            at_pause: false,
+        });
+    }
+}
+
+impl Speech for TwoSentences {
+    fn prepare(&self, answer: SpeechAnswer) {
+        answer(true);
+    }
+
+    fn release(&self) {}
+
+    fn begin(&self, _: Generation, _: &[(Source, u32)], _: Option<&str>, sink: SpeechSink) {
+        *self.sink.lock().unwrap() = Some(sink);
+        self.say(SpeechEvent::Engine { works: true });
+    }
+
+    fn feed(&self, _: Generation, source: Source, frame: u64, _: Duration, samples: &[f32]) {
+        if source == Source::SystemAudio && !self.opened.swap(true, Ordering::Relaxed) {
+            self.say(SpeechEvent::Opened {
+                source,
+                segment: 1,
+                start_frame: frame,
+            });
+            let end = frame + samples.len() as u64;
+            self.text(1, end, "We ship it on Friday. The budget", false);
+        }
+    }
+
+    fn end_input(&self, _: Generation, _: Cutoff) {}
+
+    fn stop(&self, _: Generation, cutoffs: &[Cutoff], _: Duration) {
+        let mut ends = cutoffs.iter();
+        if let Some(end) = ends.find(|it| it.source == Source::SystemAudio) {
+            let text = "We ship it on Friday. The budget is too high.";
+            self.text(2, end.frames, text, true);
+        }
+        for &Cutoff { source, frames } in cutoffs {
+            self.say(SpeechEvent::Heard {
+                source,
+                through_frame: frames,
+            });
+        }
+        self.say(SpeechEvent::Ended { complete: true });
+    }
+}
+
+struct Talks(Arc<TwoSentences>);
+
+impl Platform for Talks {
+    fn input(&self, _: Source, report: Report) -> Box<dyn CaptureInput> {
+        turnlilt_capture_macos::synthetic(Script::default(), report)
+    }
+
+    fn now(&self) -> u64 {
+        turnlilt_capture_macos::now()
+    }
+
+    fn speech(&self) -> Option<Arc<dyn Speech>> {
+        Some(Arc::clone(&self.0) as _)
+    }
+}
+
+/// Keeps what it is asked, and answers only when the test does.
+#[derive(Default)]
+struct Asked(Mutex<Vec<TranslationRequest>>);
+
+impl Translate for Asked {
+    fn prepare(&self, _: TranslateSink) {}
+    fn release(&self) {}
+
+    fn translate(&self, request: TranslationRequest) {
+        self.0.lock().unwrap().push(request);
+    }
+
+    fn stop(&self) {}
+}
+
+impl Asked {
+    fn answer(&self, app: &mut Runtime<Ui>, sentence: &str) {
+        let request = self.0.lock().unwrap().pop().unwrap();
+        assert_eq!(request.text.as_str(), sentence);
+        let text = format!("VI {sentence}").into();
+        let line = request.line;
+        app.update(|ui, _| ui.translated(TranslationEvent::Translated { line, text }));
+    }
+}
+
+const FIRST: &str = "We ship it on Friday.";
+const SECOND: &str = "The budget is too high.";
+
+/// A meeting was just stopped and saved. Its first sentence has its Vietnamese, the second one waits.
+fn just_stopped(profile: &std::path::Path) -> (Runtime<Ui>, Arc<Asked>, NoteId) {
+    let platform = Arc::new(Talks(Arc::default()));
+    let opened = OpenCore::from(Core::open_with(profile, platform).unwrap());
+    let core = opened.share();
+    let asked = Arc::new(Asked::default());
+    let mut app = app(opened);
+    app.state.captioner = Captioner::new(Some(Arc::clone(&asked) as _));
+    core.start_meeting(crate::sample::destination(None).setup);
+    until(&core, |state| {
+        let words = state.transcript.as_ref();
+        state.meeting.phase == Phase::Recording && words.is_some_and(|it| !it.segments.is_empty())
+    });
+    app.update(Ui::refresh);
+    app.update(|ui, _| ui.translated(TranslationEvent::Ready));
+    asked.answer(&mut app, FIRST);
+
+    core.stop_meeting();
+    let state = until(&core, |state| state.meeting.outcome.is_some());
+    app.update(Ui::refresh);
+    let id = state.meeting.outcome.as_ref().unwrap().saved.note;
+    let note = core.note(&id).map(Some);
+    app.update(|ui, _| ui.finish_translations(&note));
+    (app, asked, id)
+}
+
+fn vietnamese(core: &Core, note: &NoteId) -> Vec<(String, Option<String>)> {
+    let note = core.note(note).unwrap();
+    let sentences = note.sentences[0].iter();
+    let text = |it: &UserText| it.as_str().trim().to_owned();
+    sentences
+        .map(|it| (text(&it.english), it.vietnamese.as_ref().map(text)))
+        .collect()
+}
+
+#[test]
+fn a_sentence_that_waits_at_stop_gets_its_vietnamese_into_the_note() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut app, asked, note) = just_stopped(profile.path());
+    asked.answer(&mut app, SECOND);
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
+    let core = Core::open(profile.path()).unwrap();
+    let both = [FIRST, SECOND].map(|it| (it.to_owned(), Some(format!("VI {it}"))));
+    assert_eq!(vietnamese(&core, &note), both);
+}
+
+#[test]
+fn quit_right_after_stop_keeps_what_is_translated_and_waits_for_nothing_else() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut app, _asked, note) = just_stopped(profile.path());
+    let asked_at = std::time::Instant::now();
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
+    assert!(asked_at.elapsed() < Duration::from_secs(5));
+    let core = Core::open(profile.path()).unwrap();
+    let expected = [
+        (FIRST.to_owned(), Some(format!("VI {FIRST}"))),
+        (SECOND.to_owned(), None),
+    ];
+    assert_eq!(vietnamese(&core, &note), expected);
 }

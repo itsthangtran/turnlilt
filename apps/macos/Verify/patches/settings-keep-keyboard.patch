@@ -1,10 +1,11 @@
 --- a/apps/turnlilt/src/windows.rs
 +++ b/apps/turnlilt/src/windows.rs
-@@ -60,7 +60,6 @@
- 
- fn closed(ui: &mut Ui, id: WindowId) {
-     *id.window(ui) = None;
--    platform::give_keyboard_back();
+@@ -103,7 +103,7 @@
+     let windows = [&ui.library_window, &ui.note_window, &ui.settings_window];
+     let is_open = |it: &&Option<WindowHandle>| it.as_ref().is_some_and(|it| !it.is_closed());
+     if !windows.iter().any(is_open) {
+-        platform::give_keyboard_back();
++        // Turnlilt keeps it.
+     }
  }
  
- /// Opens the window, or brings the open one to the front.

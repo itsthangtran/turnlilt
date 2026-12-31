@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::audio::{CaptureInput, Gate, InputEvent, InputProblem, Report};
 use crate::caption::Translate;
+use crate::captions::WholeTranslation;
 use crate::media::AudioFile;
 use crate::placement::Placement;
 use crate::session::{
@@ -92,6 +93,11 @@ pub struct State {
     /// Increases with every change of any part.
     pub revision: u64,
     pub preferences: Preferences,
+    /// Increases when [`crate::Core::notes`] or [`crate::Core::folders`] would answer otherwise, also
+    /// when a meeting starts or ends.
+    pub library_revision: u64,
+    /// Increases when Vietnamese was stored, so that an open note can be read again.
+    pub translations_revision: u64,
     pub meeting: MeetingState,
     /// What was said in `meeting` so far, from its first recorded moment until its outcome shows.
     /// Every final in it is stored by then, unless a write failed.
@@ -331,6 +337,15 @@ impl Shared {
         let _ = self.work.send(Work::Offered(offered));
     }
 
+    /// Queued behind the work of the meeting. Never waits.
+    pub(crate) fn keep_translations(&self, whole: Vec<WholeTranslation>) {
+        let _ = self.work.send(Work::Translations(whole));
+    }
+
+    pub(crate) fn library_changed(&self) {
+        self.change(|state| state.library_revision += 1);
+    }
+
     /// Checks timers and due audio again, because the clocks may have moved.
     pub(crate) fn woke(&self) {
         let _ = self.work.send(Work::Woke);
@@ -382,6 +397,8 @@ impl Runtime {
         let state = State {
             revision: 0,
             preferences,
+            library_revision: 0,
+            translations_revision: 0,
             meeting: coordinator.state().clone(),
             transcript: None,
             speech: match speech {

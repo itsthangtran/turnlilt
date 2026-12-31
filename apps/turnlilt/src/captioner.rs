@@ -1,14 +1,29 @@
 //! Brings the transcript, the translator and the captions together. Runs on the main thread and
 //! works from published state, so nothing here can hold up sound, speech or saving.
+//!
+//! After Stop the screen is empty at once, but the sentences that still wait get their Vietnamese for
+//! the note, as long as no other meeting starts and it does not take long.
 
 use std::mem;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use turnlilt_core::caption::{Translate, TranslateSink, TranslationEvent};
-use turnlilt_core::captions::{CaptionView, Captions};
-use turnlilt_core::session::{Generation, Phase};
+use turnlilt_core::captions::{CaptionView, Captions, WholeTranslation};
+use turnlilt_core::session::{Generation, OutcomeKind, Phase};
+use turnlilt_core::transcript::TranscriptView;
 use turnlilt_core::{Presentation, State};
+
+/// The last sentences of a meeting may take this long after Stop. Then the model goes.
+const FINISH: Duration = Duration::from_secs(30);
+
+/// A meeting that was stopped, and whose last sentences may still get their Vietnamese.
+struct Finishing {
+    generation: Generation,
+    until: Instant,
+    /// The stored words were read, so no more come.
+    has_all: bool,
+}
 
 #[derive(Default)]
 pub struct Captioner {
@@ -21,6 +36,7 @@ pub struct Captioner {
     warming: bool,
     /// The meeting whose lines the translator may work on.
     meeting: Option<Generation>,
+    finishing: Option<Finishing>,
 }
 
 impl Captioner {
@@ -35,7 +51,31 @@ impl Captioner {
     pub fn follow(&mut self, state: &State, sink: impl FnOnce() -> TranslateSink, now: Instant) {
         let (meeting, wanted) = (&state.meeting, state.preferences.captions.vietnamese);
         let records = meeting.phase == Phase::Recording;
+        let current = records.then_some(meeting.generation);
         self.captions.set_vietnamese(wanted);
+        if let Some(before) = self.meeting.filter(|_| wanted && !records) {
+            self.finishing = Some(Finishing {
+                generation: before,
+                until: now + FINISH,
+                has_all: false,
+            });
+            self.meeting = None;
+        }
+        if let Some(finishing) = &mut self.finishing {
+            let is_same = finishing.generation == meeting.generation;
+            let ends = matches!(meeting.phase, Phase::Stopping | Phase::Idle);
+            if wanted && is_same && ends {
+                let outcome = meeting.outcome.as_ref();
+                let stores = outcome.is_none_or(|it| it.kind != OutcomeKind::NotSaved);
+                finishing.has_all |= meeting.phase == Phase::Idle && !stores;
+                if let Some(words) = &state.transcript {
+                    self.captions.follow(meeting.generation, Some(words), now);
+                }
+                self.translate();
+                return self.finish_if_done(now);
+            }
+            self.stop_finishing();
+        }
         if wanted && (records || meeting.phase == Phase::Preparing) {
             if mem::take(&mut self.warming) {
                 self.captions.set_preparing(); // the meeting takes the load that runs
@@ -44,7 +84,6 @@ impl Captioner {
         } else if !wanted || (meeting.phase == Phase::Idle && !self.warming) {
             self.release();
         }
-        let current = records.then_some(meeting.generation);
         if self.meeting != current {
             if self.meeting.is_some()
                 && let Some(translator) = self.translator.as_ref().filter(|_| self.prepared)
@@ -56,6 +95,46 @@ impl Captioner {
         let transcript = state.transcript.as_deref().filter(|_| records);
         self.captions.follow(meeting.generation, transcript, now);
         self.translate();
+    }
+
+    /// Takes the stored words of the meeting that was stopped, or nothing when they cannot be read. The
+    /// last ones can be only there.
+    pub fn finish(&mut self, generation: Generation, words: Option<&TranscriptView>, now: Instant) {
+        let finishing = self.finishing.as_mut();
+        let Some(finishing) = finishing.filter(|it| it.generation == generation) else {
+            return;
+        };
+        finishing.has_all = true;
+        if let Some(words) = words {
+            self.captions.follow(generation, Some(words), now);
+        }
+        self.translate();
+        self.finish_if_done(now);
+    }
+
+    fn finish_if_done(&mut self, now: Instant) {
+        let finishing = self.finishing.as_ref();
+        let is_done = |it: &Finishing| now >= it.until || (it.has_all && !self.captions.waits());
+        if finishing.is_some_and(is_done) {
+            self.stop_finishing();
+            self.release();
+        }
+    }
+
+    /// What is not translated by now stays in English.
+    fn stop_finishing(&mut self) {
+        if let Some(finishing) = self.finishing.take() {
+            if let Some(translator) = self.translator.as_ref().filter(|_| self.prepared) {
+                translator.stop();
+            }
+            let now = Instant::now();
+            self.captions.follow(finishing.generation, None, now);
+        }
+    }
+
+    /// What became whole since the last call, for the note.
+    pub fn take_whole(&mut self) -> Vec<WholeTranslation> {
+        self.captions.take_whole()
     }
 
     /// Loads the model once and gives it back, so that the first meeting does not wait. macOS needs
@@ -110,6 +189,7 @@ impl Captioner {
         if self.prepared {
             self.captions.hear(event, now);
             self.translate();
+            self.finish_if_done(now);
         }
     }
 
@@ -119,6 +199,11 @@ impl Captioner {
         presentation: Presentation,
         now: Instant,
     ) -> (CaptionView, Option<Instant>) {
+        self.finish_if_done(now);
+        if let Some(finishing) = &self.finishing {
+            // Nothing of the meeting is left on the screen after Stop.
+            return (CaptionView::default(), Some(finishing.until));
+        }
         let visible = presentation == Presentation::Visible;
         self.captions.view(visible, now)
     }
@@ -222,8 +307,9 @@ mod tests {
                 Some("Two."),
                 vec!["stop", "translate Two."],
             ),
-            (Phase::Stopping, 2, Some("Late."), vec!["stop"]),
-            (Phase::Idle, 2, None, vec!["release"]),
+            // The last words get their Vietnamese after Stop, for the note.
+            (Phase::Stopping, 2, Some("Late."), vec![]),
+            (Phase::Idle, 2, None, vec![]),
             (Phase::Idle, 2, None, vec![]),
         ] {
             enter(&mut state, phase, generation, line);
@@ -403,6 +489,7 @@ mod tests {
         assert!(view.sentences.iter().all(all));
         rig.enter(Phase::Stopping, None);
         rig.enter(Phase::Idle, None);
+        rig.captioner.finish(Generation(1), None, Instant::now());
         let mut done = Vec::new();
         while done.last().map(String::as_str) != Some("release") {
             done.push(rig.done.recv_timeout(SOON).unwrap());

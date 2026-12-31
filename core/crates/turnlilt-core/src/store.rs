@@ -1,4 +1,6 @@
+mod backups;
 mod ids;
+mod library;
 mod notes;
 mod sessions;
 mod transcripts;
@@ -12,18 +14,21 @@ use crate::media::{Media, sync_dir};
 use crate::{
     CaptionStyle, CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut,
 };
+pub(crate) use library::Waiting;
 pub(crate) use sessions::{
-    CaptureEnd, EndReason, LossCause, Origin, Outcome, Overflow, Progress, Source, UnixMillis,
+    CaptureEnd, EndReason, LossCause, Origin, Outcome, Overflow, Progress, SessionId, Source,
+    UnixMillis,
 };
 use sessions::{Fault, Recovery};
 pub use sessions::{KeepAudio, Opacity, TextSize};
 
 pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
-/// The store as it was before the version 2 migration. Kept for recovery, never read by the app.
+/// The store as it was before the version 2 migration. Kept for recovery until a note is deleted,
+/// never read by the app.
 /// When the name is taken by something else, a number follows it: `.v1-backup-2`.
 /// The backup of a later version has its number in the name instead.
 pub const V1_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup";
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 const CREATE_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -148,8 +153,42 @@ const UPGRADE_TO_V5: &str = "
     ALTER TABLE preferences ADD COLUMN show_vietnamese INTEGER NOT NULL DEFAULT 1
         CHECK (show_vietnamese IN (0, 1));";
 
+/// Folders, and the Vietnamese of stored sentences. A translation begins at a byte of its first
+/// segment and stops before a byte of its last one. The words of a segment never change.
+const UPGRADE_TO_V6: &str = "
+    CREATE TABLE folders (
+        id TEXT PRIMARY KEY NOT NULL,
+        space_id TEXT NOT NULL REFERENCES spaces (id),
+        name TEXT NOT NULL
+    );
+    ALTER TABLE notes ADD COLUMN folder_id TEXT REFERENCES folders (id) ON DELETE SET NULL;
+    CREATE TABLE translations (
+        session_id TEXT NOT NULL,
+        segment INTEGER NOT NULL,
+        start INTEGER NOT NULL CHECK (start >= 0),
+        last_segment INTEGER NOT NULL,
+        stop INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (session_id, segment, start),
+        FOREIGN KEY (session_id, segment) REFERENCES segments ON DELETE CASCADE,
+        CHECK ((segment, start) < (last_segment, stop))
+    ) WITHOUT ROWID;
+    -- Files of deleted notes that may still be there.
+    CREATE TABLE removed_audio (file TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
+    -- Backups of versions before this one have a deleted note and must go.
+    CREATE TABLE removed_backups (before INTEGER PRIMARY KEY NOT NULL);
+    -- Earlier versions left copies of words in unused parts of the file. With a row here, the file
+    -- must be written anew.
+    CREATE TABLE rewrite_due (id INTEGER PRIMARY KEY CHECK (id = 1));
+    INSERT INTO rewrite_due SELECT 1 WHERE EXISTS (SELECT 1 FROM notes);";
+
 /// What each version from 2 on needs to become the next one.
-const UPGRADES: [(i64, &str); 3] = [(2, UPGRADE_TO_V3), (3, UPGRADE_TO_V4), (4, UPGRADE_TO_V5)];
+const UPGRADES: [(i64, &str); 4] = [
+    (2, UPGRADE_TO_V3),
+    (3, UPGRADE_TO_V4),
+    (4, UPGRADE_TO_V5),
+    (5, UPGRADE_TO_V6),
+];
 
 /// Points where the tests interrupt a migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +220,12 @@ impl Store {
             .map_err(open_error)?;
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(open_error)?;
+        // Overwrites what is deleted, so that the words of a deleted note do not stay in the file.
+        conn.pragma_update_and_check(None, "secure_delete", true, |_| Ok(()))
+            .map_err(open_error)?;
+        // Writing the store anew needs a second copy for a moment. It never goes to another folder.
+        conn.pragma_update(None, "temp_store", "MEMORY")
+            .map_err(open_error)?;
         // A held profile is reported at once rather than after rusqlite's 5 s busy wait.
         conn.busy_timeout(std::time::Duration::ZERO)
             .map_err(open_error)?;
@@ -199,7 +244,7 @@ impl Store {
         store.recover().map_err(|fault| {
             CoreError::new(match fault {
                 Fault::Write => ErrorCode::StoreNotWritable,
-                Fault::Refused | Fault::Damaged => ErrorCode::StoreUnavailable,
+                _ => ErrorCode::StoreUnavailable,
             })
         })?;
         Ok(store)

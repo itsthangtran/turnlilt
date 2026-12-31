@@ -40,6 +40,7 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 | D | Shortcut, input and sentence in the same panel | UX-30. Starts after the owner's own try and a rule for thoughts without a subject |
 
 - **State on 2026-12-28:** A, B and C are built. C works in real meetings with the translator of B. The journeys of the panel passed on a signed app in a macOS guest with sample speech. Open: the owner's trial with real calls, and part D.
+- **State on 2026-12-31:** The owner paused part D and chose [part 1 of S10](phase-04-meeting-review.md#s10-part-1) first. Part D is not dropped.
 - **Limits, fixed before measuring:** Vietnamese within 2.0 s after the end of the sentence for 95% of sentences, with speech from both sides and the app's other work running. Speech finals and saving no slower than their M1 limits. If memory pressure turns yellow with nothing else open, stop and decide again.
 - **Reached on 2026-12-28: 85%. The limit of 95% is not met and stays.** The owner decides after using it. 114 sentences of fluent synthetic speech with a second speaker went through the real core, speech engine, translator and captions, without a window: `experiments/s04-captions/make-call.mjs` and the example `caption_times` of the app. Times are from the spoken end of a sentence to its published Vietnamese, one run each.
 

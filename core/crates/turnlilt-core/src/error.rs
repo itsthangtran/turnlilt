@@ -14,6 +14,14 @@ pub enum ErrorCode {
     StoreMigrationFailed,
     StoreWriteFailed,
     RequestInvalid,
+    /// The name is empty, too long or has a line break.
+    NameInvalid,
+    /// Another folder of the Space has this name, perhaps in other case.
+    NameTaken,
+    /// The note or folder is gone.
+    NotFound,
+    /// The note records or saves.
+    NoteInUse,
 }
 
 impl ErrorCode {
@@ -27,6 +35,10 @@ impl ErrorCode {
             Self::StoreMigrationFailed => "store.migration_failed",
             Self::StoreWriteFailed => "store.write_failed",
             Self::RequestInvalid => "request.invalid",
+            Self::NameInvalid => "name.invalid",
+            Self::NameTaken => "name.taken",
+            Self::NotFound => "library.not_found",
+            Self::NoteInUse => "note.in_use",
         }
     }
 }

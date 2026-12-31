@@ -1,3 +1,4 @@
+mod library;
 mod transcripts;
 
 use std::cell::Cell;
@@ -1410,6 +1411,11 @@ impl Store {
             "CREATE TEMP TRIGGER refuse BEFORE {write} BEGIN SELECT raise(ABORT, 'refused'); END"
         );
         self.conn.execute_batch(&trigger).unwrap();
+    }
+
+    /// Takes [`Self::refuse`] back.
+    pub(crate) fn allow(&self) {
+        self.conn.execute_batch("DROP TRIGGER refuse").unwrap();
     }
 
     /// Makes every write fail, as on a full disk.

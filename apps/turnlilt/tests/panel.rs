@@ -1168,7 +1168,7 @@ fn show_ending(item: &StatusItem, revision: u64, outcome: Option<&str>, offers_d
         shortcut: None,
         fix_path: None,
         problem: None,
-        settings_enabled: true,
+        is_open: true,
     });
 }
 
@@ -1247,7 +1247,7 @@ fn show_menu(item: &StatusItem, meeting: &Menu, problem: Option<&str>) {
         shortcut: None,
         fix_path: None,
         problem,
-        settings_enabled: true,
+        is_open: true,
     });
 }
 
@@ -1506,6 +1506,7 @@ fn no_command_moves_while_the_menu_is_open() {
         "No Folder",
         long,
         "",
+        "Open Turnlilt",
         "Settings…",
         "",
         "Quit Turnlilt",

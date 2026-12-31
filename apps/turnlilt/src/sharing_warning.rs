@@ -18,6 +18,7 @@ const WORDS: Words = Words {
     detail: "People watching your screen may see them. This lasts until you stop sharing.",
     confirm: "Show",
     cancel: "Cancel",
+    destructive: false,
 };
 
 fn key(warning: u64) -> String {

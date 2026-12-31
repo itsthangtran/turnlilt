@@ -11,6 +11,7 @@ mod media;
 pub mod notes;
 mod placement;
 mod runtime;
+mod search;
 pub mod session;
 mod shortcut;
 pub mod speech;
@@ -288,14 +289,99 @@ impl Core {
         })
     }
 
-    /// Every note, newest first. Reads the disk, so call it off the main thread.
+    /// Every note, newest first. Reads the disk, so call it off the main thread, like everything
+    /// below up to [`Core::search`]. [`State::library_revision`] says when to read it again.
     pub fn notes(&self) -> Result<Vec<notes::NoteSummary>, CoreError> {
         lock(&self.store).notes()
     }
 
-    /// One note with the words of its sessions. Reads the disk, so call it off the main thread.
+    /// One note with the words of its sessions, and their Vietnamese.
     pub fn note(&self, id: &notes::NoteId) -> Result<notes::Note, CoreError> {
         lock(&self.store).note(id)
+    }
+
+    /// Every folder, in the order they were created.
+    pub fn folders(&self) -> Result<Vec<notes::Folder>, CoreError> {
+        lock(&self.store).folders()
+    }
+
+    /// Adds a folder. White space around the name does not count. Fails with
+    /// [`ErrorCode::NameInvalid`] or [`ErrorCode::NameTaken`].
+    pub fn create_folder(&self, name: &str) -> Result<notes::FolderId, CoreError> {
+        self.arrange(|store| store.create_folder(name))
+    }
+
+    /// As [`Core::create_folder`], and [`ErrorCode::NotFound`].
+    pub fn rename_folder(&self, id: notes::FolderId, name: &str) -> Result<(), CoreError> {
+        self.arrange(|store| store.rename_folder(id, name))
+    }
+
+    /// Deletes a folder. Its notes go to No Folder.
+    pub fn delete_folder(&self, id: notes::FolderId) -> Result<(), CoreError> {
+        self.arrange(|store| store.delete_folder(id))
+    }
+
+    /// Files a note, also while it records. `None` is No Folder.
+    pub fn move_note(
+        &self,
+        note: &notes::NoteId,
+        folder: Option<notes::FolderId>,
+    ) -> Result<(), CoreError> {
+        self.arrange(|store| store.move_note(note, folder))
+    }
+
+    /// Changes the stored title. A meeting that records keeps the one it started with in
+    /// [`State::meeting`]. Fails with [`ErrorCode::NameInvalid`] or [`ErrorCode::NotFound`].
+    pub fn rename_note(&self, note: &notes::NoteId, title: &str) -> Result<(), CoreError> {
+        self.arrange(|store| store.rename_note(note, title))
+    }
+
+    /// Deletes a note for good, with its words, its Vietnamese and its kept audio. Fails with
+    /// [`ErrorCode::NoteInUse`] while it records or saves. Audio that the disk does not give up now
+    /// is tried again every hour and at every launch, and [`State::undeleted_audio`] counts it.
+    /// The backups that earlier updates left go too, because they have its words.
+    pub fn delete_note(&self, note: &notes::NoteId) -> Result<(), CoreError> {
+        self.arrange(|store| store.delete_note(note))?;
+        self.shared().woke();
+        Ok(())
+    }
+
+    /// Finds the notes with all these words, newest first. A word counts from its beginning, so "roll"
+    /// finds "rollout", without regard to case and accents. The words must be together in the title
+    /// or in one sentence. Gives at most `most_lines` lines of each note. Other work can use the store
+    /// in between.
+    pub fn search(&self, words: &str, most_lines: usize) -> Result<Vec<notes::Found>, CoreError> {
+        let Some(query) = search::Query::new(words) else {
+            return Ok(Vec::new());
+        };
+        let titles = lock(&self.store).titles()?;
+        let mut found = Vec::new();
+        for title in titles {
+            let sessions = lock(&self.store).spoken(&title.note)?;
+            // Without a session it was deleted since the titles were read.
+            if !sessions.is_empty() {
+                found.extend(query.look_in(title, &sessions, most_lines));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Stores the Vietnamese that [`captions::Captions::take_whole`] gives, also after Stop. Call it at
+    /// once and on any thread. It never waits, and the meeting is saved first. A translation is
+    /// dropped if its note is gone or its words were corrected.
+    pub fn keep_translations(&self, whole: Vec<captions::WholeTranslation>) {
+        if !whole.is_empty() {
+            self.shared().keep_translations(whole);
+        }
+    }
+
+    fn arrange<T>(
+        &self,
+        change: impl FnOnce(&mut Store) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let changed = change(&mut lock(&self.store))?;
+        self.shared().library_changed();
+        Ok(changed)
     }
 
     fn write(

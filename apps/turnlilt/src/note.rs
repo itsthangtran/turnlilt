@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rune::{HourCycle, LocalTime};
-use turnlilt_core::notes::{NoteSummary, SessionState};
+use turnlilt_core::notes::{NoteSummary, Place, Sentence, SessionState};
 use turnlilt_core::session::{MeetingState, Outcome, Phase, Problem};
 use turnlilt_core::speech::{NEAR_LOSS, SHORT_LOSS};
 use turnlilt_core::transcript::{Gap, GapReason, Segment, Source, TranscriptView};
@@ -59,17 +59,50 @@ impl Clock {
         format!("{}:{minute:02} {half}", (hour + 11) % 12 + 1)
     }
 
+    /// Days since 1970 where the user is.
+    fn day(&self, ms: i64) -> i64 {
+        (ms + i64::from(self.local(ms).offset) * 1000).div_euclid(86_400_000)
+    }
+
+    fn weekday(&self, ms: i64) -> &'static str {
+        DAYS[self.day(ms).rem_euclid(7) as usize]
+    }
+
     /// "Mon, 14 Dec", with the year when it is not the current one.
     fn date(&self, ms: i64, now: i64) -> String {
+        format!("{}, {}", self.weekday(ms), self.short_date(ms, now))
+    }
+
+    /// "14 Dec", with the year when it is not the current one.
+    pub fn short_date(&self, ms: i64, now: i64) -> String {
         let at = self.local(ms);
-        let day = (ms + i64::from(at.offset) * 1000).div_euclid(86_400_000);
-        let weekday = DAYS[day.rem_euclid(7) as usize];
-        let date = format!("{weekday}, {} {}", at.day, MONTHS[at.month as usize - 1]);
+        let date = format!("{} {}", at.day, MONTHS[at.month as usize - 1]);
         if at.year == self.local(now).year {
             date
         } else {
             format!("{date} {}", at.year)
         }
+    }
+
+    /// "Mon, 14 Dec 2026", for what is read outside of Turnlilt.
+    pub fn whole_date(&self, ms: i64) -> String {
+        let at = self.local(ms);
+        let month = MONTHS[at.month as usize - 1];
+        format!("{}, {} {month} {}", self.weekday(ms), at.day, at.year)
+    }
+
+    /// "Today", "Fri" for the six days before it, then "7 Dec".
+    pub fn near_date(&self, ms: i64, now: i64) -> String {
+        match self.day(now) - self.day(ms) {
+            0 => "Today".to_owned(),
+            1..=6 => self.weekday(ms).to_owned(),
+            _ => self.short_date(ms, now),
+        }
+    }
+
+    /// How long until the next day begins, for what says "Today".
+    pub fn until_midnight(&self, now: i64) -> i64 {
+        86_400_000 - (now + i64::from(self.local(now).offset) * 1000).rem_euclid(86_400_000)
     }
 }
 
@@ -92,6 +125,16 @@ pub struct Part<'a> {
     /// Nothing is added or confirmed any more.
     pub ended: bool,
     pub transcript: &'a TranscriptView,
+    /// The words of a stored transcript as sentences. Empty while it records.
+    pub sentences: &'a [Sentence],
+}
+
+/// Where a sentence of the note begins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
+    /// The recording that it is from, counted from 0.
+    pub part: usize,
+    pub place: Place,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +142,41 @@ pub struct Row {
     /// Stays the same while the words of a row change.
     pub key: String,
     pub content: Content,
+    /// The stored sentences that begin in it.
+    pub begins: Vec<Spot>,
+}
+
+impl Row {
+    fn new(key: String, content: Content) -> Self {
+        Self {
+            key,
+            content,
+            begins: Vec::new(),
+        }
+    }
+}
+
+/// The row that has the words at `spot`.
+pub fn row_at<'a>(rows: &'a [Row], spot: &Spot) -> Option<&'a Row> {
+    // Vietnamese that came in between can have joined the sentence to the one before it.
+    let near = |it: &&Spot| {
+        it.part == spot.part
+            && it.place.segment == spot.place.segment
+            && it.place.range.start <= spot.place.range.start
+    };
+    let begins = |row: &'a Row| {
+        let last = row
+            .begins
+            .iter()
+            .filter(near)
+            .map(|it| it.place.range.start);
+        last.max().map(|start| (start, row))
+    };
+    let nearest = rows
+        .iter()
+        .filter_map(begins)
+        .max_by_key(|(start, _)| *start);
+    nearest.map(|(_, row)| row)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +190,8 @@ pub enum Content {
         /// What the speaker said just before, if the words after it are not settled yet.
         settled: Option<UserText>,
         text: UserText,
+        /// Of all of `text`.
+        vietnamese: Option<UserText>,
         state: SpeechState,
     },
     Gap(Missing),
@@ -177,10 +257,7 @@ pub fn rows(parts: &[Part]) -> Vec<Row> {
         }
     }
     if unmarked.warns || (unmarked != Unmarked::default() && !rows.is_empty()) {
-        rows.push(Row {
-            key: "unmarked".to_owned(),
-            content: Content::Unmarked(unmarked),
-        });
+        rows.push(Row::new("unmarked".to_owned(), Content::Unmarked(unmarked)));
     }
     rows
 }
@@ -321,7 +398,8 @@ fn part_rows(index: usize, part: &Part, rows: &mut Vec<Row>) -> Unmarked {
 }
 
 /// What one speaker says without a pause, in one row. The speech engine ends a segment after each
-/// sentence, and the next one then begins on the same frame.
+/// sentence, and the next one then begins on the same frame. A sentence with Vietnamese has a row of
+/// its own, so that its translation is right under it.
 #[derive(Clone, Copy)]
 struct Passage {
     row: usize,
@@ -340,73 +418,153 @@ struct Speeches {
     passages: [Option<Passage>; 2],
 }
 
+/// Words that are shown together: a sentence with its Vietnamese, or everything up to the next one.
+struct Piece {
+    text: UserText,
+    vietnamese: Option<UserText>,
+    begins: Vec<Place>,
+}
+
+/// What begins in this segment. Words that finish a sentence of an earlier one are with that one.
+fn pieces(part: &Part, segment: &Segment) -> Vec<Piece> {
+    let whole = |begins| Piece {
+        text: segment.text.clone(),
+        vietnamese: None,
+        begins,
+    };
+    // They are in the order of the segments, but not every segment has one.
+    let is_here = |it: &&Sentence| it.places[0].segment == segment.id;
+    let first = part
+        .sentences
+        .partition_point(|it| (it.start_ns, it.places[0].segment) < (segment.start_ns, segment.id));
+    let here = part.sentences[first..].iter().take_while(is_here);
+    let begins = |it: &Sentence| it.places[0].clone();
+    if part.sentences.is_empty() {
+        return vec![whole(Vec::new())];
+    }
+    let continues = part.sentences[..first]
+        .iter()
+        .rev()
+        .take(20) // a sentence in more parts would take minutes
+        .any(|it| it.places[1..].iter().any(|it| it.segment == segment.id));
+    if !continues && here.clone().all(|it| it.vietnamese.is_none()) {
+        return vec![whole(here.map(begins).collect())];
+    }
+    let mut pieces: Vec<Piece> = Vec::new();
+    for sentence in here {
+        match pieces.last_mut() {
+            Some(last) if last.vietnamese.is_none() && sentence.vietnamese.is_none() => {
+                let text = format!("{} {}", last.text.as_str(), sentence.english.as_str());
+                last.text = text.into();
+                last.begins.push(begins(sentence));
+            }
+            _ => pieces.push(Piece {
+                text: sentence.english.clone(),
+                vietnamese: sentence.vietnamese.clone(),
+                begins: vec![begins(sentence)],
+            }),
+        }
+    }
+    pieces
+}
+
 impl Speeches {
     fn add(&mut self, index: usize, part: &Part, segment: &Segment, rows: &mut Vec<Row>) {
+        for (number, piece) in pieces(part, segment).into_iter().enumerate() {
+            self.add_piece(index, part, segment, number, piece, rows);
+        }
+    }
+
+    fn add_piece(
+        &mut self,
+        index: usize,
+        part: &Part,
+        segment: &Segment,
+        number: usize,
+        piece: Piece,
+        rows: &mut Vec<Row>,
+    ) {
         let state = match (segment.is_final, part.ended) {
             (true, _) => SpeechState::Settled,
             (false, false) => SpeechState::Open,
             (false, true) => SpeechState::Unconfirmed,
         };
+        let Piece {
+            text: words,
+            vietnamese,
+            begins,
+        } = piece;
+        let begins = begins.into_iter().map(|place| Spot { part: index, place });
         // Also when the other side said something in between, so that no sentence is torn apart.
         let passage = &mut self.passages[segment.source as usize];
         if let Some(passage) = passage
+            && vietnamese.is_none()
             && passage.end_frame == segment.start_frame
             && segment.start_ns - passage.start_ns < LONGEST_PASSAGE_NS
             && let Content::Speech {
                 settled,
                 text,
+                vietnamese: None,
                 state: before @ SpeechState::Settled,
             } = &mut rows[passage.row].content
         {
             passage.end_frame = segment.end_frame;
             if state == SpeechState::Settled {
-                *text = format!("{} {}", text.as_str(), segment.text.as_str()).into();
+                *text = format!("{} {}", text.as_str(), words.as_str()).into();
             } else {
-                *settled = Some(std::mem::replace(text, segment.text.clone()));
+                *settled = Some(std::mem::replace(text, words));
                 *before = state;
             }
+            rows[passage.row].begins.extend(begins);
             return;
         }
         let id = segment.id.0;
         if self.speaker.replace(segment.source) != Some(segment.source) {
-            rows.push(Row {
-                key: format!("speaker-{index}-{id}"),
-                content: Content::Speaker {
+            rows.push(Row::new(
+                format!("speaker-{index}-{id}"),
+                Content::Speaker {
                     source: segment.source,
                     at: from_start(segment.start_ns),
                 },
-            });
+            ));
         }
-        *passage = Some(Passage {
+        *passage = vietnamese.is_none().then_some(Passage {
             row: rows.len(),
             start_ns: segment.start_ns,
             end_frame: segment.end_frame,
         });
+        // The first row of a segment has the same key as while the meeting was live.
+        let key = match number {
+            0 => format!("speech-{index}-{id}"),
+            _ => format!("speech-{index}-{id}-{number}"),
+        };
         rows.push(Row {
-            key: format!("speech-{index}-{id}"),
+            key,
             content: Content::Speech {
                 settled: None,
-                text: segment.text.clone(),
+                text: words,
+                vietnamese,
                 state,
             },
+            begins: begins.collect(),
         });
     }
 }
 
 fn gap_row(index: usize, part: &Part, mark: &Mark) -> Row {
     let gap = mark.gap;
-    Row {
-        key: format!(
+    Row::new(
+        format!(
             "gap-{index}-{:?}-{:?}-{}",
             gap.source, gap.reason, gap.start_ns
         ),
-        content: Content::Gap(Missing {
+        Content::Gap(Missing {
             source: gap.source,
             reason: gap.reason,
             at: part.started_at + gap.start_ns / 1_000_000,
             length: mark.lost_ns.map(from_start),
         }),
-    }
+    )
 }
 
 pub const fn speaker(source: Source) -> &'static str {
@@ -636,6 +794,21 @@ pub fn unfinished() -> Message {
     }
 }
 
+/// When the meeting began, in milliseconds since 1970.
+pub fn started(note: &NoteSummary) -> i64 {
+    let first = note.sessions.first();
+    first.map_or(note.created_at, |it| it.started_at)
+}
+
+/// "10:00–10:42".
+pub fn times(note: &NoteSummary, clock: &Clock) -> String {
+    let from = clock.time(started(note));
+    match note.sessions.last().and_then(|it| it.ended_at) {
+        Some(ended) => format!("{from}–{}", clock.time(ended)),
+        None => from,
+    }
+}
+
 /// A saved note. `outcome` is present only right after its meeting ended.
 pub fn stored_header(
     note: &NoteSummary,
@@ -644,18 +817,8 @@ pub fn stored_header(
     now: SystemTime,
 ) -> Header {
     let last = note.sessions.last();
-    let started = note
-        .sessions
-        .first()
-        .map_or(note.created_at, |it| it.started_at);
-    let mut date = format!(
-        "{} · {}",
-        clock_.date(started, epoch_ms(now)),
-        clock_.time(started)
-    );
-    if let Some(ended) = last.and_then(|it| it.ended_at) {
-        date = format!("{date}–{}", clock_.time(ended));
-    }
+    let date = clock_.date(started(note), epoch_ms(now));
+    let date = format!("{date} · {}", times(note, clock_));
     // Words that are missing always say what became of the audio.
     let more = last.map(|it| {
         let lost = audio_lost(it.audio, &it.missing);

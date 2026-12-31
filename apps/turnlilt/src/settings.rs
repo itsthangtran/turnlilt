@@ -332,7 +332,7 @@ fn caption_settings(ui: &Ui, colors: &Colors) -> [El; 3] {
         setting(
             "Show Vietnamese:",
             vietnamese.w(140.0).self_start(),
-            "Translates each sentence of the call on this Mac. The note doesn’t keep it.",
+            "Translates each sentence of the call on this Mac. The note keeps it too.",
             None,
             colors,
         ),
