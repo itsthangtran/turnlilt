@@ -106,8 +106,8 @@ struct Native {
     timer: Option<Timer>,
     /// Changes or clears the caption.
     captions: Option<Timer>,
-    /// Says that this Mac has been silent for a minute.
-    silence: Option<Timer>,
+    /// Renders when a line of the menu or the panel changes although the state does not.
+    line: Option<Timer>,
     /// Opens the menu again.
     menu_opens: Option<Timer>,
     _keyboard: Observation,
@@ -175,8 +175,8 @@ pub enum Command {
     OpenLibrary,
     /// The user came to the panel or left it.
     Attention,
-    /// This Mac has played nothing for a minute.
-    SilenceLasts,
+    /// Another minute was recorded, or this Mac has played nothing for a minute.
+    LineDue,
     /// The caption changes or leaves by itself.
     CaptionsDue,
     /// The saved meeting showed for long enough.
@@ -250,7 +250,7 @@ impl Native {
             shortcut: hide_shortcut(main, hide),
             timer: None,
             captions: None,
-            silence: None,
+            line: None,
             menu_opens: None,
             _sleep: None,
             _keyboard: platform::observe_keyboard(main, move || keyboard(Command::KeyboardChanged)),
@@ -512,17 +512,22 @@ impl Ui {
             is_open: self.state.is_some(),
         });
         self.count_down();
-        self.wait_for_silence();
+        self.wait_for_line();
     }
 
-    /// The core publishes silence at once. It is worth a word only when it lasts.
-    fn wait_for_silence(&mut self) {
-        let meeting = self.state.as_ref().map(|state| &state.meeting);
-        let left = meeting.and_then(|it| meeting_text::until_silence(it, SystemTime::now()));
+    /// The menu says how many minutes a meeting records, also while nobody speaks. The core publishes
+    /// silence at once, and it is worth a word only when it lasts.
+    fn wait_for_line(&mut self) {
+        let left = self.state.as_ref().and_then(|state| {
+            let now = SystemTime::now();
+            let minute = meeting_text::until_next_minute(&state.meeting, now);
+            let silence = meeting_text::until_silence(&state.meeting, now);
+            minute.into_iter().chain(silence).min()
+        });
         if let Some(native) = &mut self.native {
-            native.silence = left.map(|left| {
+            native.line = left.map(|left| {
                 let run = sender(&native.app);
-                Timer::after(native.main, left, move || run(Command::SilenceLasts))
+                Timer::after(native.main, left, move || run(Command::LineDue))
             });
         }
     }
@@ -667,7 +672,7 @@ impl Ui {
             }
             Command::OpenLibrary => windows::open(self, tx, WindowId::Library),
             Command::Attention => self.count_down(),
-            Command::SilenceLasts | Command::CaptionsDue => self.render(),
+            Command::LineDue | Command::CaptionsDue => self.render(),
             Command::CountdownOver => match self.countdown.ended(Instant::now()) {
                 Some(revision) => self.meeting(tx, |core| core.acknowledge(revision)),
                 None => self.count_down(),

@@ -485,6 +485,8 @@ pub fn records_nothing(state: &MeetingState) -> bool {
     state.phase == Phase::Recording && !state.inputs.iter().any(|it| may_record(it.state))
 }
 
+const MINUTE: Duration = Duration::from_secs(60);
+
 /// "Recording · 12 min".
 pub fn recording(state: &MeetingState, now: SystemTime) -> String {
     if records_nothing(state) {
@@ -493,6 +495,17 @@ pub fn recording(state: &MeetingState, now: SystemTime) -> String {
     let started = state.meeting.as_ref().and_then(|it| it.started_at);
     let elapsed = started.and_then(|started| now.duration_since(started).ok());
     format!("Recording · {}", length(elapsed.unwrap_or_default()))
+}
+
+/// How long until [`recording`] says another minute. `None` when no meeting records.
+pub fn until_next_minute(state: &MeetingState, now: SystemTime) -> Option<Duration> {
+    let started = state
+        .meeting
+        .as_ref()
+        .filter(|_| state.phase == Phase::Recording)?
+        .started_at?;
+    let elapsed = now.duration_since(started).unwrap_or_default();
+    Some(MINUTE - Duration::from_nanos((elapsed.as_nanos() % MINUTE.as_nanos()) as u64))
 }
 
 pub const fn may_be_open(source: Source) -> &'static str {

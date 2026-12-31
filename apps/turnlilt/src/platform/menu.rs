@@ -21,6 +21,7 @@ use objc2_foundation::{NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize, 
 use rune::Color;
 use turnlilt_core::{Presentation, Shortcut};
 
+use super::panel::announce;
 use super::{Observation, Timer, following, symbol};
 use crate::app::Command;
 use crate::meeting_text::{EARLIER, Glyph, Menu};
@@ -342,11 +343,18 @@ impl StatusItem {
         let meeting = state.meeting;
         let target = self.target.ivars();
         let speech = meeting.speech.as_ref();
-        let warns = meeting.offers_start && speech.is_some_and(|speech| speech.is_warning);
+        let warning = speech.filter(|speech| meeting.offers_start && speech.is_warning);
+        let warns = warning.is_some();
         if target.is_open.get() {
             // Nobody starts a meeting without this warning. It is there when the menu opens again.
-            if warns && !target.warns.get() {
+            if let Some(warning) = warning
+                && !target.warns.get()
+            {
                 self.menu.cancelTracking();
+                let button = self.item.button(self.main);
+                if let Some(window) = button.and_then(|button| button.window()) {
+                    announce(&window, &warning.words);
+                }
             }
             return;
         }

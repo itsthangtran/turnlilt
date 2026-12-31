@@ -377,7 +377,7 @@ fn window(main: MainThreadMarker, view: &PanelView) -> Retained<PanelWindow> {
 }
 
 /// VoiceOver reads a new message without moving its cursor.
-fn announce(window: &NSWindow, text: &str) {
+pub(super) fn announce(window: &NSWindow, text: &str) {
     let text = NSString::from_str(text);
     let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::Medium.0);
     // SAFETY: the keys and values that AppKit documents for an announcement.
