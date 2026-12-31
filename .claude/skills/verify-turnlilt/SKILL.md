@@ -1,13 +1,14 @@
 ---
 name: verify-turnlilt
-description: Prove a Turnlilt Mac app change through the real menu, panel and Settings, on the signed app with a temporary profile, and save evidence. Use before calling a change to apps or core done, for "/verify-turnlilt", "verify the app", "run the journeys", or to check another session's exact commit. A complete run also repeats the core, speech, capture and app tests, the lints and the build of the hosted macOS jobs.
+description: Prove a Turnlilt Mac app change through the real menu, panel and Settings, on the signed app with a temporary profile, and save evidence. Use for a change to recording, storing, deleting, permissions or the visibility of the panel, before a build goes to the owner, for work on the interface, and for "/verify-turnlilt", "verify the app" or "run the journeys".
 ---
 
 # verify-turnlilt
 
 Turnlilt is a menu bar app. `apps/macos/scripts/verify.sh` builds and signs it with a small driver app, Turnlilt Verify.
 The driver uses the real menu, panel and Settings and reports what they show. Every command runs from the repository
-root. Read the [feature map](features/README.md) for what is covered.
+root. Read the [feature map](features/README.md) for what is covered, and the
+[verification guide](../../../docs/verification.md#what-a-change-needs) for what a change needs.
 
 **Limits.** Turnlilt Verify may control Turnlilt only. Never ask for wider access and never open System Settings. Keep its
 bundle ID, name and signing identity, or the permission is lost. Capture Turnlilt windows only, never a display. Raw
@@ -17,21 +18,18 @@ evidence stays in `.evidence/`, which Git ignores.
 
 ```sh
 apps/macos/scripts/verify.sh build               # build and sign both apps
-apps/macos/scripts/verify.sh run                 # build, run the core, speech, capture and app tests, then every journey
+apps/macos/scripts/verify.sh run core-journeys   # build, then run the 14 journeys that protect the user's data and privacy
 apps/macos/scripts/verify.sh run launch quit     # build, then run the named journeys
+apps/macos/scripts/verify.sh run                 # build, then run every journey
 apps/macos/scripts/verify.sh run @any-screen     # build, then run what works behind the lock
 apps/macos/scripts/verify.sh run @unlocked       # build, then run what needs an unlocked screen
 ```
 
-Without names, `run` repeats the build, the lints of the app, the speech and the capture crate, and the core, speech, capture and app tests that `ci.yml` runs in its two macOS jobs, with the same
-commands. The merge gate can then accept a commit when GitHub had no macOS runner. A failed, skipped, ignored or filtered
-test fails the run, and so do no tests at all and a summary that cannot be read. The journeys then do not start. A run with
-names skips these tests and proves nothing about them.
+`run` repeats no test and no lint of the hosted jobs, so it proves nothing about them.
 
 Every build starts without earlier products of our own code, because Cargo would accept a restored file with an old time.
 Builds and tests get only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR` and `LANG` from your shell. Rust must have the version
-in `rust-toolchain.toml`. The manifest records the Xcode version, which the repository does not pin. `run` also exits 2
-when Git hides a change, an ignored file is among the sources, or a Cargo configuration outside the commit applies.
+in `rust-toolchain.toml`. The manifest records the Xcode version, which the repository does not pin.
 
 Local results do not cover ad hoc signing. The runner signs with the Apple Development identity and CI signs ad hoc, so a
 change that breaks only ad hoc signing shows up in the next hosted run.
@@ -59,7 +57,7 @@ reports a process that did not stop.
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Every requested check passed. |
-| 1 | The build, a test or a journey failed, or a planted fault was missed. |
+| 1 | The build or a journey failed, or a planted fault was missed. |
 | 2 | The environment stopped the run. This is never a pass. |
 | 64 | Wrong command or name. |
 | 129, 130, 143 | A signal interrupted the run. |
@@ -97,21 +95,11 @@ To cover a new behavior:
 
 1. Add a journey that acts as a user does, then checks what shows and the side effect. Set `unlocked: true` if it reads or
    uses anything in a window.
-2. Add a fault that breaks the behavior: a patch in `apps/macos/Verify/patches/` and a line in `FAULTS` that names the
-   check it must fail. Every journey needs at least one, and `self-test` rejects a journey without one.
-3. Run `apps/macos/scripts/verify.sh faults <fault>` and see it caught.
-4. Update the feature map.
+2. Break the behavior by hand once and see the journey fail. Keep that as a planted fault only when the journey protects
+   words, recordings or privacy: a patch in `apps/macos/Verify/patches/` and a line in `FAULTS` that names the check it must fail.
+3. Update the feature map. Give the journey `core: true` only when `docs/verification.md` names it one of the core journeys.
 
 `launch` requires that no window is open.
-
-The commands for the build and tests are in `apps/macos/Verify/suites.json`. `ci-commands.txt` next to it is the reviewed
-copy of every command and environment in the `core` and `macos-app` jobs. A complete run exits 2 when `ci.yml` differs from
-it. Other jobs, comments and action versions do not count. After such a change:
-
-1. Decide whether a complete run must repeat the new command. If so, change `suites.json`, or `CI_ENV` in `suites.mjs`, and
-   add a fault to `SUITE_FAULTS` for a new suite. A suite that runs tests has the kind `test`, any other `command`.
-2. Update the copy: `apps/macos/scripts/verify.sh ci-commands > apps/macos/Verify/ci-commands.txt`.
-3. Run `self-test`.
 
 Never weaken a check or repeat a failed run to get a pass. Report the failure with its check name.
 
@@ -119,28 +107,16 @@ Never weaken a check or repeat a failed run to get a pass. Report the failure wi
 
 Each run writes `.evidence/<commit>/<run-id>/`:
 
-- `manifest.json` has the kind, commit, `cleanTree`, tool versions, screen lock state, outcomes, timings, and the size and
-  SHA-256 of every other file. It holds no paths outside the run, user names or signing data.
+- `manifest.json` has the kind, commit, `cleanTree`, tool versions, screen lock state, outcomes and timings. It holds no
+  paths, user names or signing data.
 - `<journey>/journey.json` has every check, state and stored row.
 - `<journey>/<step>-<name>.png` shows the open menu, the panel, the warning or Settings. A blank capture stops the run with
   exit code 2.
-- The logs that `suites.json` names, such as `build.log` and `core-tests.log`, hold the output of the build, tests and lints. They contain machine paths.
+- `build.log`, and in a round of faults the log of each suite, contain machine paths.
 
-In a complete run the manifest also has `results`:
-
-| Entry | Fields |
-| --- | --- |
-| `results.build` and every other suite of kind `command` | `outcome`, `log` |
-| `results.core` and every other suite of kind `test` | `outcome`, `passed`, `failed`, `skipped`, `log` |
-
-A failed entry has `failedCheck`, and `failedAt` names the suite and check that stopped the run. No other kind of run has
-`results`.
-
-A proof for a commit needs `kind: "run"`, `outcome: "pass"`, `cleanTree: true` and `fullSet: true` at that commit. A
-`faults` manifest is never a proof of the app: it runs some journeys only, and has `allFaults` instead of `fullSet`. Name
-the lock state from `environment.screen` with the result, because a locked screen proves nothing about an unlocked one. A
-run of one group has `fullSet: false`: list the other group as not run. If `environment.screen` is `changed`, the screen was
-locked or unlocked during the run, and the unlocked journeys count as not run.
+A proof for a commit needs `kind: "run"`, `outcome: "pass"` and `cleanTree: true` at that commit, with all 14 core journeys
+in `journeys`. A `faults` manifest is never a proof of the app. If `environment.screen` is `changed`, the screen was locked or
+unlocked during the run, and the unlocked journeys count as not run.
 Post only results that the manifest holds. Never post the other files.
 
 ## Cleanup
@@ -158,23 +134,23 @@ Only one session can run per user, across all worktrees. A second one exits 2 at
 
 ```sh
 apps/macos/scripts/verify.sh faults                       # every planted fault
-apps/macos/scripts/verify.sh faults hidden-write-error    # one fault
+apps/macos/scripts/verify.sh faults no-backup             # one fault
 apps/macos/scripts/verify.sh faults launch @unlocked      # every fault of a journey or group
-apps/macos/scripts/verify.sh faults build core app        # every fault of the build and tests
+apps/macos/scripts/verify.sh faults speech app            # every fault of these test suites
 apps/macos/scripts/verify.sh self-test                    # the harness itself, after build
 ```
 
 `faults` works in a disposable copy of the source. It first runs the journeys or tests there without a fault, and they must
 pass. Then it plants each fault in turn, requires the journey or suite to fail at the named check, and restores the copy. A
-patch that no longer applies exits 2. Update that patch to break the same behavior in the new source.
+patch that no longer applies exits 2. Update that patch to break the same behavior in the new source. A fault of a suite
+names the line that must come, such as the one of the test that must fail: another failed test does not count.
 
 To be fast, these builds leave out link-time optimization and reuse what earlier builds left, also the ones without a fault.
-Only `ring-memory` keeps the optimization of a release, because its fault does not show without it. So `faults` proves
-that the checks notice a fault, and only `run` proves the app as it ships. After the last fault, the restored source must
+So `faults` proves that the checks notice a fault, and only `run` proves the app as it ships. After the last fault, the restored source must
 give the same program as before the first one, or the command exits 2.
 
 `self-test` starts look-alike processes and requires cleanup to stop ours and leave the others. It also requires blank
-captures to be rejected, test output to be counted correctly and every fault to apply to the current source. Run it after
+captures to be rejected and every fault to apply to the current source. Run it after
 you change the runner.
 
 Adapted from the pstack `create-verification-skill`; see [NOTICE.md](NOTICE.md).

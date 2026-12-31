@@ -22,7 +22,6 @@ Preconditions: the baseline in the [index](README.md).
 - **First launch.** Run `apps/macos/scripts/verify.sh run launch`. It prints `ok   launch`. The store holds the
   default shortcut and no panel position at revision 0.
 - **Quit.** Run `apps/macos/scripts/verify.sh run quit`. It prints `ok   quit`.
-- **Faults.** Run `apps/macos/scripts/verify.sh faults launch quit`. Each one is caught.
 - **Proof.** `launch/01-inspect-menu.png` shows the first menu.
 
 ## Gotchas

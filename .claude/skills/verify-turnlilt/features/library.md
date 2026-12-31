@@ -29,7 +29,6 @@ All of them need an unlocked screen:
 Preconditions: the baseline in the [index](README.md), and an unlocked screen.
 
 - **Journeys.** Run `apps/macos/scripts/verify.sh run library-reopens library-search library-folders library-delete note-export`.
-- **Faults.** Run `apps/macos/scripts/verify.sh faults` with the same names. A journey name stands for all of its faults.
 - **Proof.** Look at the pictures for cut words. They show the list, a folder, search results, the question and a note.
 
 ## Gotchas

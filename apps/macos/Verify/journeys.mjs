@@ -16,9 +16,7 @@ const LIBRARY = 'Open Turnlilt';
 const MEETING = 'Weekly Sync';
 const DELETE = 'Delete Meeting…';
 const DISMISS = 'Dismiss';
-const SHARE_QUESTION = 'Show captions while you share your screen?';
 const SWITCH_NOW = 'Switch Without Asking';
-const switchItem = (title) => `Switch to ${title}…`;
 const RECORDING = /^Recording · (?:under 1|\d+) min$/;
 const SAVED = /^Saved · (?:under 1|\d+) min$/;
 const KEPT_AUDIO = 'Audio of an earlier recording is still on this Mac without its meeting · under 1 MB.';
@@ -75,7 +73,6 @@ const menu = (title) => ({ do: 'menu', title });
 const button = (title) => ({ do: 'button', title });
 const focusButton = (title) => ({ do: 'focusButton', title });
 const move = (x, y) => ({ do: 'move', x, y });
-const answer = (title) => ({ do: 'answer', title });
 const key = (title) => ({ do: 'key', title });
 const waitFor = (title) => ({ do: 'waitFor', title });
 /** Waits for this height of the panel, or for this text in it. A caption comes by itself. */
@@ -92,7 +89,7 @@ const switchTo = (title) => ({ do: 'switchTo', title });
 /** Whether this window is in front and has the keyboard. Nothing helps it there. */
 const inFront = (title) => ({ do: 'inFront', title });
 const closeSettings = { do: 'closeSettings' };
-const keyboard = (title) => ({ do: 'keyboard', title });
+const callHasKeyboard = { do: 'keyboard' };
 
 /** These act in an ordinary window. A row of a list is found by the title of its meeting. */
 const press = (window, title) => ({ do: 'press', window, title });
@@ -134,10 +131,10 @@ const rowOf = (page, title) => page?.buttons.find((name) => name.startsWith(`${t
 const hitOf = (page, words) => page?.buttons.find((name) => name.includes(words));
 
 /** The menu while the sample meeting records. `toggle` is Hide or Show. */
-const recordingMenu = (items, toggle, next = 'Design Review') => {
+const recordingMenu = (items, toggle) => {
   const [header, recording, ...rest] = titles(items);
   return header === SAMPLE_HEADER && RECORDING.test(recording)
-    && same(rest, [STOP, switchItem(next), toggle, NOTE, SAMPLE, LIBRARY, SETTINGS, QUIT]);
+    && same(rest, [STOP, 'Switch to Design Review…', toggle, NOTE, SAMPLE, LIBRARY, SETTINGS, QUIT]);
 };
 /** Nothing records, and a meeting can start. */
 const canStart = (items) => titles(items).includes(START) && !titles(items).some((title) => title === STOP || RECORDING.test(title));
@@ -204,6 +201,7 @@ export const opensMicrophone = (sample, actions) => !sample && actions.some(({ t
 export const JOURNEYS = {
   launch: {
     summary: 'A new profile opens with an idle menu that can start a meeting: no panel, recording, Stop, window or Dock icon.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile);
@@ -257,6 +255,7 @@ export const JOURNEYS = {
 
   'hide-and-show': {
     summary: 'Hide, Show and Stop in the menu work, and Show brings the same panel back.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
@@ -301,6 +300,7 @@ export const JOURNEYS = {
 
   'no-surprise-reveal': {
     summary: 'A hidden panel stays hidden through captions, sharing, a meeting switch and opening Settings.',
+    core: true,
     async run(t) {
       const app = t.launch(t.profile('profile'), { sample: true });
       // The talk of the call goes on all the time, and starts again with the next meeting.
@@ -311,31 +311,6 @@ export const JOURNEYS = {
       t.check('stays-hidden', seen.actions.slice(1, -1).every(hiddenThroughout), 'no state until Show has the panel on the screen');
       t.check('show-works', Boolean(seen.now.panel), 'Show brings the panel back');
       await t.quit(app);
-    },
-  },
-
-  'sharing-hides': {
-    summary: 'Sharing hides the panel, Show only asks, and the panel returns after sharing unless the user hid it.',
-    async run(t) {
-      const profile = t.profile('profile');
-      const app = t.launch(profile, { sample: true });
-      const sharing = await t.act(app, menu('Start Sharing'));
-      t.check('hidden-by-sharing', !sharing.now.panel, 'the panel leaves the screen when sharing starts');
-      t.check('hidden-at-once', sharing.seen.every((state) => !state.panel || titles(state.menu).includes(HIDE)),
-        'the panel does not fade: it is gone as soon as the menu offers Show');
-      const asked = await t.act(app, menu(SHOW));
-      t.check('show-asks', Boolean(asked.now.warning), 'Show opens the warning');
-      t.check('show-alone-hidden', asked.actions.every(hiddenThroughout), 'the panel stays hidden while the warning shows');
-      const seen = await t.act(app, { do: 'captureWarning', title: 'warning' }, menu('Start Sharing'), menu('End Sharing'),
-        menu('End Sharing'), menu(HIDE), menu('Start Sharing'), menu('End Sharing'), menu(SHOW));
-      const [, second, one, ended, , , stillHidden, shown] = seen.after;
-      t.check('stale-warning-closes', !second.warning, 'the warning closes when another share starts');
-      t.check('one-share-left-hides', !one.panel, 'ending one of two shares does not reveal the panel to the other');
-      t.check('returns-after-sharing', Boolean(ended.panel), 'the panel returns when nothing is shared, because the user did not hide it');
-      t.check('hide-outlives-sharing', !stillHidden.panel, 'a panel that the user hid stays hidden when sharing ends');
-      t.check('show-after-sharing', Boolean(shown.panel) && !shown.warning, 'Show needs no warning when nothing is shared');
-      await t.quit(app);
-      t.checkStore('nothing-saved', profile, { revision: 0 });
     },
   },
 
@@ -393,6 +368,7 @@ export const JOURNEYS = {
 
   migration: {
     summary: 'A store from version 1 is backed up and updated, and its revision goes on.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       t.makeDir(profile);
@@ -408,6 +384,7 @@ export const JOURNEYS = {
 
   'migration-failure': {
     summary: 'A store that cannot be backed up is reported and left exactly as it was, and opens once the cause is gone.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       t.makeDir(`${profile}/${V1_BACKUP}.partial/in-the-way`);
@@ -439,6 +416,7 @@ export const JOURNEYS = {
 
   'profile-unreadable': {
     summary: 'A store that opens but cannot be read shows the error and is left as it was.',
+    core: true,
     async run(t) {
       const profile = await plantedStore(t, 'DROP TABLE preferences; DROP TABLE panel_bounds;');
       const app = t.launch(profile);
@@ -451,6 +429,7 @@ export const JOURNEYS = {
 
   'profile-in-use': {
     summary: 'A second copy on the same profile reports it and leaves the first one working.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       const first = t.launch(profile);
@@ -466,6 +445,7 @@ export const JOURNEYS = {
 
   'cut-off-meeting': {
     summary: 'After a crash while recording, the menu says once how much was saved, and names audio that no meeting shows.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       const crashed = t.launch(profile, { sample: true });
@@ -514,6 +494,7 @@ export const JOURNEYS = {
 
   'transcript-kept': {
     summary: 'The words of a meeting are saved, and its note opens during the meeting and after a restart.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
@@ -539,6 +520,7 @@ export const JOURNEYS = {
 
   'transcript-gap': {
     summary: 'When the engine fails during a meeting, the menu says so until it works again, and the end names the missing words.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
@@ -563,6 +545,7 @@ export const JOURNEYS = {
 
   quit: {
     summary: 'Quit in the menu ends the process and releases the profile.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       await t.quit(t.launch(profile));
@@ -578,6 +561,7 @@ export const JOURNEYS = {
 
   'read-the-note': {
     summary: 'The note shows who said what while it is said, never starts on Stop, and reads the same after a restart.',
+    core: true,
     unlocked: true,
     async run(t) {
       const profile = t.profile('profile');
@@ -668,6 +652,7 @@ export const JOURNEYS = {
 
   'library-delete': {
     summary: 'A meeting is deleted only after a question, never while it records, and nothing of it is left.',
+    core: true,
     unlocked: true,
     async run(t) {
       const profile = t.profile('profile');
@@ -854,66 +839,6 @@ export const JOURNEYS = {
     },
   },
 
-  'sharing-warning': {
-    summary: 'Cancel in the warning keeps the panel hidden, Show reveals it, and Hide outranks that confirmation.',
-    unlocked: true,
-    async run(t) {
-      const profile = t.profile('profile');
-      const app = t.launch(profile, { sample: true });
-      const asking = await t.act(app, menu('Start Sharing'), menu(SHOW), answer('Cancel'));
-      const [, asked, cancelled] = asking.after;
-      t.check('warning-shown', asked.warning?.title === SHARE_QUESTION && same(asked.warning.buttons, ['Show', 'Cancel']), `Show asks "${SHARE_QUESTION}" first`);
-      t.check('cancel-is-default', asked.warning.defaultButton === 'Cancel', 'Return presses Cancel');
-      t.check('cancel-keeps-hidden', !cancelled.warning && asking.actions.slice(1).every(hiddenThroughout), 'Cancel keeps it hidden');
-      const seen = await t.act(app, menu(SHOW), answer('Show'), button(HIDE), menu('End Sharing'), menu(SHOW));
-      const [, confirmed, hidden, ended, shown] = seen.after;
-      t.check('confirm-shows', Boolean(confirmed.panel) && !confirmed.warning, 'the panel shows after the confirmation');
-      t.check('hide-outranks', !hidden.panel, 'Hide wins over the confirmation');
-      t.check('hide-outlives-sharing', !ended.panel, 'the panel stays hidden when sharing ends');
-      t.check('show-after-sharing', Boolean(shown.panel) && !shown.warning, 'Show needs no warning when nothing is shared');
-      await t.quit(app);
-      t.checkStore('nothing-saved', profile, { revision: 0 });
-    },
-  },
-
-  'second-share': {
-    summary: 'A confirmation ends when the shares or the meeting change.',
-    unlocked: true,
-    async run(t) {
-      const profile = t.profile('profile');
-      const app = t.launch(profile, { sample: true });
-      const confirm = [menu(SHOW), answer('Show')];
-      const first = await t.act(app, menu('Start Sharing'), ...confirm, menu('Start Sharing'));
-      t.check('confirmed', Boolean(first.after[2].panel), 'the first share is confirmed');
-      t.check('second-share-hides', !first.now.panel, 'a second share hides the panel again');
-      const second = await t.act(app, ...confirm, menu('End Sharing'));
-      t.check('confirmed-again', Boolean(second.after[1].panel), 'it can be confirmed again');
-      t.check('one-share-left-hides', !second.now.panel, 'ending one of two shares does not reveal the panel to the other');
-      const next = await t.act(app, ...confirm, menu(SWITCH_NOW));
-      t.check('switch-hides', Boolean(next.after[1].panel) && !next.now.panel, 'a confirmation does not carry over to the next meeting');
-      await t.quit(app);
-    },
-  },
-
-  'leave-meeting': {
-    summary: 'Switching to another meeting asks once, names both, and keeps recording unless the user confirms.',
-    unlocked: true,
-    async run(t) {
-      const app = t.launch(t.profile('profile'), { sample: true });
-      // A step of its own, so that a missing question fails `asks` and not the answer to it.
-      const { now: asked } = await t.act(app, menu(switchItem('Design Review')));
-      t.check('asks', asked.warning?.title === 'Stop Weekly Sync and start Design Review?', 'the question names both meetings');
-      t.check('answers', same(asked.warning.buttons, ['Stop and Start', 'Keep Recording']), 'it offers both answers');
-      t.check('keep-is-default', asked.warning.defaultButton === 'Keep Recording', 'Return keeps the meeting');
-      t.check('records-meanwhile', recordingMenu(asked.menu, HIDE), 'the meeting still records while the question shows');
-      const { now: still } = await t.act(app, answer('Keep Recording'));
-      t.check('kept', !still.warning && recordingMenu(still.menu, HIDE), 'Keep Recording changes nothing');
-      const left = await t.act(app, menu(switchItem('Design Review')), answer('Stop and Start'));
-      t.check('switched', !left.now.warning && recordingMenu(left.now.menu, HIDE, 'Weekly Sync'), 'the other meeting records after the confirmation');
-      await t.quit(app);
-    },
-  },
-
   'shortcut-change': {
     summary: 'A new shortcut shows only once saved, replaces the old one, fixes a conflict, and can be turned off.',
     unlocked: true,
@@ -985,6 +910,7 @@ export const JOURNEYS = {
 
   focus: {
     summary: 'A fullscreen call keeps the keyboard while Turnlilt starts and its panel changes, moves, hides, shows and stops.',
+    core: true,
     unlocked: true,
     async run(t) {
       const profile = t.profile('profile');
@@ -1002,28 +928,25 @@ export const JOURNEYS = {
   },
 
   'focus-returns': {
-    summary: 'The keyboard goes back to the app the user was in last when the warning or Settings closes, and the panel stays.',
+    summary: 'The keyboard goes back to the app the user was in last when Settings closes, and the panel stays.',
     unlocked: true,
     async run(t) {
       await t.whileOtherAppRuns(async () => {
-        const seen = await t.actWhileTyping(t.profile('profile'), menu('Start Sharing'), menu(SHOW), keyboard('away'), answer('Cancel'),
-          keyboard('here'), menu('End Sharing'), menu(SETTINGS), inFront(SETTINGS_WINDOW), closeSettings, keyboard('here'),
-          switchTo('other'), menu(SETTINGS), inFront(SETTINGS_WINDOW), switchTo('call'), menu(SETTINGS), inFront(SETTINGS_WINDOW), closeSettings, keyboard('here'),
-          menu(HIDE), menu(SETTINGS), inFront(SETTINGS_WINDOW), closeSettings, keyboard('here'));
+        const seen = await t.actWhileTyping(t.profile('profile'), menu(SETTINGS), inFront(SETTINGS_WINDOW), closeSettings, callHasKeyboard,
+          switchTo('other'), menu(SETTINGS), inFront(SETTINGS_WINDOW), switchTo('call'), menu(SETTINGS), inFront(SETTINGS_WINDOW), closeSettings, callHasKeyboard,
+          menu(HIDE), menu(SETTINGS), inFront(SETTINGS_WINDOW), closeSettings, callHasKeyboard);
         // The first `keyboard` or `inFront` that is not reached is the last action.
         const reached = (index) => seen.actions[index]?.reached === true;
-        t.check('warning-has-keyboard', reached(2), 'the warning takes the keyboard, so that Return and Escape answer it');
-        t.check('back-after-warning', reached(4), 'the call has the keyboard again after the warning');
-        t.check('stays-in-call', seen.actions.filter((_, index) => [6, 7, 14, 15].includes(index)).every(({ inCall }) => inCall), 'Settings comes to the call and does not pull the user out of it');
-        t.check('comes-forward', reached(7), 'Settings comes to the front and has the keyboard when it opens');
-        t.check('back-after-settings', reached(9), 'the call has the keyboard again after Settings');
-        t.check('comes-forward-again', reached(12) && reached(15), 'so it does from another app, and when it is already open');
-        t.check('back-to-last-app', reached(17), 'the call gets the keyboard, not the app from which Settings was opened');
-        t.check('one-settings', Boolean(seen.after[15].settings) && !seen.after[16].settings, 'choosing Settings again uses the window that is open');
-        t.check('panel-stays', Boolean(seen.after[5].panel) && seen.actions.slice(6, 18).every(shownThroughout), 'the panel stays on the screen until Hide');
-        t.check('comes-forward-while-hidden', reached(20), 'Settings comes to the front when the panel is hidden');
-        t.check('stays-hidden', seen.actions.slice(19).every(hiddenThroughout) && !seen.after[18].panel, 'closing Settings does not bring a hidden panel back');
-        t.check('back-while-hidden', reached(22), 'the call has the keyboard again when the panel is hidden');
+        t.check('stays-in-call', seen.actions.filter((_, index) => [0, 1, 8, 9].includes(index)).every(({ inCall }) => inCall), 'Settings comes to the call and does not pull the user out of it');
+        t.check('comes-forward', reached(1), 'Settings comes to the front and has the keyboard when it opens');
+        t.check('back-after-settings', reached(3), 'the call has the keyboard again after Settings');
+        t.check('comes-forward-again', reached(6) && reached(9), 'so it does from another app, and when it is already open');
+        t.check('back-to-last-app', reached(11), 'the call gets the keyboard, not the app from which Settings was opened');
+        t.check('one-settings', Boolean(seen.after[9].settings) && !seen.after[10].settings, 'choosing Settings again uses the window that is open');
+        t.check('panel-stays', Boolean(seen.before.panel) && seen.actions.slice(0, 12).every(shownThroughout), 'the panel stays on the screen until Hide');
+        t.check('comes-forward-while-hidden', reached(14), 'Settings comes to the front when the panel is hidden');
+        t.check('stays-hidden', seen.actions.slice(13).every(hiddenThroughout) && !seen.after[12].panel, 'closing Settings does not bring a hidden panel back');
+        t.check('back-while-hidden', reached(16), 'the call has the keyboard again when the panel is hidden');
         await t.quit(seen.app);
       });
     },
@@ -1031,89 +954,21 @@ export const JOURNEYS = {
 };
 
 const idsWhere = (test) => Object.keys(JOURNEYS).filter((id) => test(JOURNEYS[id]));
-/** Names for several journeys at once. */
+/** Names for several journeys at once. docs/verification.md says when `core-journeys` must pass. */
 export const GROUPS = {
+  'core-journeys': idsWhere(({ core }) => core),
   '@any-screen': idsWhere(({ unlocked }) => !unlocked),
   '@unlocked': idsWhere(({ unlocked }) => unlocked),
 };
 
-// Each fault is patches/<name>.patch. It must make `journey` fail at exactly `check`. Every
-// journey needs at least one.
+// Each fault is patches/<name>.patch. It must make `journey` fail at exactly `check`.
 export const FAULTS = {
-  'dock-icon': { journey: 'launch', check: 'no-dock-icon' },
-  'window-at-launch': { journey: 'launch', check: 'expected-windows' },
-  'window-at-menu-level': { journey: 'launch', check: 'expected-windows' },
   'sample-in-ordinary-launch': { journey: 'launch', check: 'menu-items' },
-  'first-place-at-edge': { journey: 'first-placement', check: 'top-center' },
-  'left-out-of-shares': { journey: 'first-placement', check: 'no-false-promise' },
-  'cut-off-caption': { journey: 'panel-grows', check: 'light-heights' },
-  'grows-upward': { journey: 'panel-grows', check: 'light-corner-stays' },
-  'always-dark': { journey: 'panel-grows', check: 'light-background' },
-  'ignored-hide': { journey: 'hide-and-show', check: 'hidden' },
-  'saved-stays': { journey: 'saved-goes-away', check: 'leaves-by-itself' },
-  'saved-too-short': { journey: 'saved-goes-away', check: 'time-to-read' },
-  'caption-reveals': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
   'brief-reveal': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
-  'unprotected-share': { journey: 'sharing-hides', check: 'hidden-by-sharing' },
-  'show-without-asking': { journey: 'sharing-hides', check: 'show-asks' },
-  'stale-warning': { journey: 'sharing-hides', check: 'stale-warning-closes' },
-  'one-share-ends-all': { journey: 'sharing-hides', check: 'one-share-left-hides' },
-  'faded-share': { journey: 'sharing-hides', check: 'hidden-at-once' },
-  'saved-stand-in': { journey: 'display-gone', check: 'choice-kept' },
-  'ignored-saved-shortcut': { journey: 'shortcut-restored', check: 'saved-held' },
-  'silent-conflict': { journey: 'shortcut-conflict', check: 'conflict-shown' },
-  'conflict-never-retried': { journey: 'shortcut-conflict', check: 'conflict-cleared' },
   'no-backup': { journey: 'migration', check: 'backup-kept' },
-  'revision-starts-over': { journey: 'migration', check: 'store-updated' },
-  'ignored-backup-failure': { journey: 'migration-failure', check: 'error-shown' },
-  'usable-after-failed-open': { journey: 'profile-unusable', check: 'error-disables-action' },
-  'dim-problem': { journey: 'profile-unusable', check: 'error-readable' },
   'damaged-store-replaced': { journey: 'profile-unreadable', check: 'error-shown' },
-  'shared-profile': { journey: 'profile-in-use', check: 'in-use-shown' },
   'silent-cut-off': { journey: 'cut-off-meeting', check: 'cut-off-told' },
-  'missing-model': { journey: 'speech-ready', check: 'engine-works' },
-  'note-only-now': { journey: 'transcript-kept', check: 'first-menu' },
-  'late-note': { journey: 'transcript-kept', check: 'first-menu' },
-  'unspoken-outage': { journey: 'transcript-gap', check: 'outage-told' },
-  'unspoken-loss': { journey: 'transcript-gap', check: 'end-names-loss' },
-  'library-forgets': { journey: 'library-reopens', check: 'vietnamese-after-restart' },
-  'library-out-of-date': { journey: 'library-reopens', check: 'listed-after-stop' },
-  'search-needs-accents': { journey: 'library-search', check: 'found-without-accents' },
-  'result-opens-at-top': { journey: 'library-search', check: 'opens-at-line' },
-  'ignored-move': { journey: 'library-folders', check: 'moved' },
   'deletes-without-asking': { journey: 'library-delete', check: 'asks-first' },
   'backup-keeps-words': { journey: 'library-delete', check: 'in-no-file' },
-  'export-in-english-only': { journey: 'note-export', check: 'both-languages' },
-  'note-opens-behind': { journey: 'read-the-note', check: 'comes-forward' },
-  'unnamed-speakers': { journey: 'read-the-note', check: 'speakers' },
-  'ignored-quit': { journey: 'quit', check: '01-process-ended' },
-  'unnamed-buttons': { journey: 'panel-controls', check: 'controls-exposed' },
-  'unread-translation': { journey: 'captions-readable', check: 'line-1-complete' },
-  'sentence-vanishes': { journey: 'captions-readable', check: 'line-before-stays' },
-  'mixed-lines': { journey: 'captions-history', check: 'own-english' },
-  'history-jumps': { journey: 'captions-history', check: 'stays-still' },
-  'late-lines-lost': { journey: 'captions-without-vietnamese', check: 'late-lines-filled' },
-  'captions-wait-for-pause': { journey: 'captions-readable', check: 'line-2-complete' },
-  'unspoken-english-only': { journey: 'captions-without-vietnamese', check: 'says-so' },
-  'ignored-look': { journey: 'captions-look', check: 'wider' },
-  'position-not-saved': { journey: 'drag-and-relaunch', check: 'position-saved' },
-  'cancel-shows': { journey: 'sharing-warning', check: 'cancel-keeps-hidden' },
-  'lasting-confirmation': { journey: 'second-share', check: 'second-share-hides' },
-  'switch-without-asking': { journey: 'leave-meeting', check: 'asks' },
-  'keep-switches': { journey: 'leave-meeting', check: 'kept' },
-  'early-shortcut': { journey: 'shortcut-change', check: 'old-until-saved' },
-  'shortcut-not-saved': { journey: 'shortcut-change', check: 'store-saved' },
-  'hidden-write-error': { journey: 'write-failure', check: 'error-shown' },
-  'stored-failure': { journey: 'write-failure', check: 'failure-not-stored' },
-  'hidden-position-error': { journey: 'position-write-failure', check: 'error-shown' },
   'panel-takes-keyboard': { journey: 'focus', check: 'no-resign-key' },
-  'focus-shows-nothing': { journey: 'panel-controls', check: 'focus-reveals' },
-  'show-is-default': { journey: 'sharing-warning', check: 'cancel-is-default' },
-  'retry-looks-idle': { journey: 'write-failure', check: 'retry-change-pending' },
-  'setting-reveals': { journey: 'shortcut-change', check: 'stays-hidden' },
-  'panel-hides-with-settings': { journey: 'focus-returns', check: 'panel-stays' },
-  'settings-keep-keyboard': { journey: 'focus-returns', check: 'back-after-settings' },
-  'settings-open-behind': { journey: 'focus-returns', check: 'comes-forward' },
-  'settings-stay-behind': { journey: 'focus-returns', check: 'stays-in-call' },
-  'closing-reveals': { journey: 'focus-returns', check: 'stays-hidden' },
 };

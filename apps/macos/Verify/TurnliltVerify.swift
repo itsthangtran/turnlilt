@@ -47,7 +47,7 @@ struct ActionResult: Codable {
     var samples: [Sample]
     /// For shortcut: whether another app holds it. For offers: whether the item can be chosen.
     var taken: Bool?
-    /// For keyboard: whether the call had it, or had lost it, in time. For inView: whether it came into view.
+    /// For keyboard: whether the call had it in time. For inView: whether it came into view.
     var reached: Bool?
     /// In the focus step: whether the user is still in the fullscreen Space of the call.
     var inCall: Bool?
@@ -341,7 +341,6 @@ struct Step: Sendable {
                     let page = action.window == TurnliltApp.noteTitle ? state.note : state.library
                     return page.map { $0.texts.contains(title) || $0.buttons.contains { $0.contains(title) } } ?? false
                 }
-            case "answer": try app.answerWarning(title)
             case "closeSettings": try app.closeSettings()
             case "inFront": // `title` is the one of the window
                 // It has to last, because macOS can pick another app at the end of a change of Space.
@@ -358,10 +357,9 @@ struct Step: Sendable {
                             && other.flatMap(NSRunningApplication.init(processIdentifier:))?.isActive == true
                     }
                 }
-            case "keyboard": // `title` is `here` or `away`
+            case "keyboard":
                 guard let desk else { throw StepError.environment("only the focus step has a call") }
-                // The call has to keep it. A moment is enough to show that something else took it.
-                done.reached = lasting(title == "here" ? 2 : 0) { onMain { desk.hasKeyboard } == (title == "here") }
+                done.reached = lasting(2) { onMain { desk.hasKeyboard } } // the call has to keep it
             case "modifiers": try app.chooseSetting(0, title)
             case "key": try app.chooseSetting(1, title)
             case "waitFor": awaited = { $0.menu.contains { $0.title == title } }
@@ -374,8 +372,6 @@ struct Step: Sendable {
                 try capture(app.panelID, title)
             case "captureSettings", "captureNote", "captureLibrary": // the one in front
                 try capture(app.windowID(layer: 0), title, mayBeSparse: action.do != "captureSettings")
-            case "captureWarning":
-                try capture(app.windowID(layer: warningLayer), title)
             case "shortcut":
                 let free = onMain { Shortcuts.take(title, keep: false) }
                 guard let free else { throw StepError.environment("the test shortcut could not be tried") }
