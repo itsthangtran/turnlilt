@@ -1,30 +1,23 @@
----
-phase: 2
-title: "First contextual suggestion"
-status: pending
-priority: P2
-effort: ""
-dependencies: [1]
----
-
 # M2: First contextual suggestion
 
-**Entry:** M1 accepted. Apply the [session lifecycle](../../docs/architecture/session-lifecycle.md) and [admission rules](../../docs/conversation-intelligence.md#timing-and-publication). No remote requests without destination, purpose and text-field approval.
+**Record, not a current rule.** This is milestone M2 with S04, the captions, and their measurements. The current rules are in the [contracts](../../docs/lld.md#showing-captions).
+
+**Entry:** M1 accepted. Apply the [session lifecycle](../../docs/architecture/session-lifecycle.md) and [admission rules](261231-1932-draft-live-replies.md#timing-and-publication). No remote requests without destination, purpose and text-field approval.
 
 - [ ] **S04 · Follow the call and say my own words.** Approved by the owner on 2026-12-28 with a new scope, [ADR-013](../../docs/decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies). See the [S04 plan](#s04-plan).
 - [ ] **S05 · Use the right vocabulary.** Pin Space and optional Folder at Start. Separate [recognition hints from corrections](../../docs/references.md#yogurt-capture-and-vocabulary). Run two EN/VI meetings with conflicting labels, case duplicates and an ordinary word resembling a hotword. Mid-call edits affect only the next session. Compare the same question with and without approved excerpts. Conflicting dates require clarification or silence. Show a corrected identifier without disclosing adjacent or out-of-scope text (UX-03, UX-06, UX-12).
 
-**S05 demo:** Edit one Folder’s description, hotwords and optional style. Show a merged list only if shared Space terms get an editing surface. A missing Folder shows No Folder. A missing Space blocks Start. Check an ambiguous alias. Preview all [speaking styles](../../docs/product-design.md#speaking-preferences) on the same statement. Change one Folder’s style and return it to Settings without changing another. Instructions cannot override privacy, facts or uncertainty. Keep partial matches local. Only finalized text can leave under a grant (UX-13, UX-14).
+**S05 demo:** Edit one Folder’s description, hotwords and optional style. Show a merged list only if shared Space terms get an editing surface. A missing Folder shows No Folder. A missing Space blocks Start. Check an ambiguous alias. Preview all [speaking styles](261231-1932-history-product-design.md#speaking-preferences) on the same statement. Change one Folder’s style and return it to Settings without changing another. Instructions cannot override privacy, facts or uncertainty. Keep partial matches local. Only finalized text can leave under a grant (UX-13, UX-14).
 
 Switch the active Folder in one Space using the [session lifecycle](../../docs/architecture/session-lifecycle.md#session-lifecycle). Verify a fresh session in the same note, cancellation of old work and no inherited grant. Switching Space requires a new note. A Library move must not affect live context.
 
-- [ ] **CAL · Start from an optional calendar.** After S05, test the one-minute prompt, event title, recurring series, first occurrence and removed mappings against the [entry rules](../../docs/product-design.md#before-the-meeting). A valid click starts once with the visible scope. Ignoring the prompt never records or joins. Denying calendar access preserves menu Start. Verify no cross-Space fallback or automatic remote grant.
+- [ ] **CAL · Start from an optional calendar.** After S05, test the one-minute prompt, event title, recurring series, first occurrence and removed mappings against the [entry rules](261231-1932-history-product-design.md#before-the-meeting). A valid click starts once with the visible scope. Ignoring the prompt never records or joins. Denying calendar access preserves menu Start. Verify no cross-Space fallback or automatic remote grant.
 
 - [ ] **S06 · Recover an interrupted meeting.** Exercise setup failure, interrupted writes, drain timeout and restart with retention on and off. Use [Meetily's recovery cases](../../docs/references.md#meetily-finalization-and-review) to test the last committed prefix. Show gaps, no automatic restart, no raw file without retention and no cross-session reads. Fix the session and card read contracts for History.
 
 **CAL and S06:** In CAL, compare notification and menu setup for the same occurrence (UX-19). Show Open Note for the active occurrence and Switch Meeting for another, including a later occurrence of the same series. Test Keep Recording, dismissal and an unavailable destination. In S06, inject partial saves, Stop during finalization and permission loss after save using the S02 transition. Require explicit recovery and no automatic restart. Combine CAL and recovery evidence for UX-20 at milestone exit.
 
-- [ ] **K01 · Attach local sources.** After S05, implement [offline preparation](../../docs/architecture/project-sources.md#add-source) for multiple files, folders and repositories. Demonstrate automatic exclusions, usable partial results, incremental updates, permission loss and removal. Start must not wait. Record UX-21 evidence including zero network traffic and no writes to the selected source. Compare existing local parsers with optional Graphify code-only extraction using the [offline gate](../../docs/verification.md#retrieval-candidate-checks). Compare references on the same inputs, not graph size.
+- [ ] **K01 · Attach local sources.** After S05, implement [offline preparation](261231-1932-draft-project-sources.md#add-source) for multiple files, folders and repositories. Demonstrate automatic exclusions, usable partial results, incremental updates, permission loss and removal. Start must not wait. Record UX-21 evidence including zero network traffic and no writes to the selected source. Compare existing local parsers with optional Graphify code-only extraction using the [offline gate](261231-1932-draft-reply-evaluation.md#retrieval-candidate-checks). Compare references on the same inputs, not graph size.
 
 **Exit:** Review K01 evidence. Demo a speakable response, deliberate silence and safe recovery in distinct contexts. Block further evaluation if an input remains open, a gap disappears or session isolation fails.
 
@@ -40,7 +33,7 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 | D | Shortcut, input and sentence in the same panel | UX-30. Starts after the owner's own try and a rule for thoughts without a subject |
 
 - **State on 2026-12-28:** A, B and C are built. C works in real meetings with the translator of B. The journeys of the panel passed on a signed app in a macOS guest with sample speech. Open: the owner's trial with real calls, and part D.
-- **State on 2026-12-31:** The owner paused part D and chose [part 1 of S10](phase-04-meeting-review.md#s10-part-1) first. Part D is not dropped.
+- **State on 2026-12-31:** The owner paused part D and chose [part 1 of S10](261231-1932-history-backlog-m3-to-m5.md#s10-part-1) first. Part D is not dropped.
 - **Limits, fixed before measuring:** Vietnamese within 2.0 s after the end of the sentence for 95% of sentences, with speech from both sides and the app's other work running. Speech finals and saving no slower than their M1 limits. If memory pressure turns yellow with nothing else open, stop and decide again.
 - **Reached on 2026-12-28: 85%. The limit of 95% is not met and stays.** The owner decides after using it. 114 sentences of fluent synthetic speech with a second speaker went through the real core, speech engine, translator and captions, without a window: `experiments/s04-captions/make-call.mjs` and the example `caption_times` of the app. Times are from the spoken end of a sentence to its published Vietnamese, one run each.
 
@@ -99,3 +92,21 @@ Switch the active Folder in one Space using the [session lifecycle](../../docs/a
 - **Order:** A, B and C run in parallel, C against sample captions. D follows. A and B are high risk under the [verification guide](../../docs/verification.md).
 - **Not in S04:** Folder terms, stored translations, translating the participant, spoken output, remote models.
 - **Unverified until the owner tries it:** real voices, real calls, and whether reading helps him while he listens.
+
+## Choice and memory of the translator
+
+Moved out of [ADR-013](../../docs/decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies) on 2026-12-31.
+
+**Translator: Gemma 4 E4B through llama.cpp, on this Mac.** Named before one run on 40 held-out lines, half with recognition mistakes, and scored by two blind judges:
+
+| Engine | Meaning right | Terms right | Number, negation or name lost | Time, median / p95 | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| **Gemma 4 E4B** | 39 of 40 | 40 of 40 | 0 | 0.37 / 0.90 s | 5.8 GB |
+| Gemma 4 12B, reference | 38 of 40 | 40 of 40 | 1 | 0.95 / 2.00 s | 8.6 GB |
+| Apple Translation, reference | 15 of 40 | 12 of 40 | 3 | 0.08 / 0.13 s | not measured |
+
+- The lines are synthetic and the judges are models. Real calls stay unverified.
+- The peak memory in the table is the `footprint` of the trial's server, which copied the whole model into memory.
+- **Memory in a meeting: 4.2 GB for the whole Mac**, since 2026-12-30. Before, it was 7.4 GB. The resident size of the helper went from 6.5 to 3.6 GB. Now it maps the model file, and macOS reads a table of 2.3 GB only where a word needs it. The number for the whole Mac is the growth of wired, anonymous and compressed memory in `vm_stat` from before the load to while captions run, on an M1 Max. It counts buffers of the GPU that the resident size leaves out, and 4.0 GB of it is wired, 0.3 GB less than before. The resident size is `ps -o rss` after 40 lines. `footprint` shows 0.7 GB, because it leaves out the pages of the file, which macOS can drop and read again. All 40 held-out lines and the longest requests gave the same bytes as before.
+- The context stays at 8,192 tokens. Four lines of 4,000 bytes need 4,285 tokens with the instructions and room for the answer. At 4,096 that request is refused. A shorter cache for the sliding window (`swa_full = false`) would save another 0.27 GB, but some requests above 1,536 tokens got other words.
+- A mapped file must not change under a running helper. A new file in its place is safe. A file that is cut off in place ends the helper, and one that is overwritten in place can spoil the translations until the next meeting. The recording is not touched.

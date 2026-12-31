@@ -34,9 +34,9 @@ A useful comparison separates the model's content from the coordinator's timing.
 
 ## Next steps
 
-1. Review the [proposed policy](../../docs/conversation-intelligence.md) using paired examples where the same opening leads to a reply, a correction or silence.
+1. Review the [proposed policy](261231-1932-draft-live-replies.md) using paired examples where the same opening leads to a reply, a correction or silence.
 2. Before scoring, agree on acceptable timing windows, interruption tolerance, language and disclosure with participants. Keep calibration meetings out of the test set.
-3. After separate sprint approval, collect the [evaluation evidence](../../docs/agent-evaluation.md) and change one variable at a time. Do not select a provider from these studies.
+3. After separate sprint approval, collect the [evaluation evidence](261231-1932-draft-reply-evaluation.md) and change one variable at a time. Do not select a provider from these studies.
 
 ## Open questions
 
