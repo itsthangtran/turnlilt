@@ -798,6 +798,7 @@ impl Ui {
             core.quit();
         }
         self.captioner.release();
+        self.captioner = Captioner::default();
         if let Some(opening) = self.opening.take() {
             opening.finish();
         }
