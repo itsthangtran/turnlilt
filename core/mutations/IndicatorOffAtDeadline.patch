@@ -3,14 +3,12 @@ The indicator goes out when a close is not confirmed in time.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -1127,9 +1127,7 @@
-             phase: Phase::Idle,
-             meeting: None,
+@@ -1097,7 +1097,7 @@ impl Coordinator {
              inputs: Vec::new(),
--            indicator: self
--                .inputs()
+             indicator: self
+                 .inputs_oldest_first()
 -                .any(|input| input.handle.in_use() || input.handle.may_be_open()),
-+            indicator: self.inputs().any(|input| input.handle.in_use()),
++                .any(|input| input.handle.in_use()),
              can_start: self.can_start(),
              silent_since: None,
              problem: self.visible_problem(),

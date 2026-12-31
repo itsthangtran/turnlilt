@@ -3,17 +3,22 @@ A waiting session opens its inputs although an earlier close was never confirmed
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -899,10 +899,13 @@
+@@ -979,13 +979,15 @@ impl Coordinator {
          };
          let requested = session.inputs.iter().any(|i| i.handle != Handle::None);
          if !requested {
 -            if let Some(source) = possibly_open {
 +            let unanswered = |i: &Input| matches!(i.handle, Handle::Unanswered(_));
-+            if let Some(source) = possibly_open.filter(|_| self.earlier.iter().any(unanswered)) {
++            if let Some(source) =
++                possibly_open.filter(|_| self.earlier_inputs.iter().any(unanswered))
++            {
                  self.not_started(Blocker::InputMayBeOpen { source });
              } else if matches!(session.setup, Setup::Saved(_))
--                && self.earlier.iter().all(|input| input.handle.resolved())
-+                && self.earlier.iter().all(|input| {
+-                && self
+-                    .earlier_inputs
+-                    .iter()
+-                    .all(|input| input.handle.resolved())
++                && self.earlier_inputs.iter().all(|input| {
 +                    input.handle.resolved() || matches!(input.handle, Handle::Unconfirmed(_))
 +                })
              {

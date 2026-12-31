@@ -3,15 +3,15 @@ A commit that landed after the drain deadline does not count in the outcome.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -518,6 +518,7 @@
+@@ -500,6 +500,7 @@ impl Coordinator {
                  through,
              } => {
                  if let Some(session) = self.current(generation)
-+                    && session.commits()
++                    && session.may_commit()
                      && let Some(input) = session.inputs.iter_mut().find(|i| i.source == source)
                  {
                      input.committed = input.committed.max(through);
-@@ -833,6 +834,9 @@
+@@ -809,6 +810,9 @@ impl Coordinator {
                  SaveResult::Complete => OutcomeKind::Saved,
                  SaveResult::WordsMissing => OutcomeKind::WordsMissing,
                  SaveResult::NothingTranscribed => OutcomeKind::NothingTranscribed,

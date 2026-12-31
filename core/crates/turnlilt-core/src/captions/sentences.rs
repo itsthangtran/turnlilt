@@ -1,14 +1,9 @@
-//! Cuts what someone says into caption lines: a sentence each, or a few very short ones.
-
 use std::ops::Range;
 
-/// A shorter sentence joins the next one, because nobody can read it before it is gone.
-const FEWEST_WORDS: usize = 4;
+pub(super) const FEWEST_WORDS: usize = 4;
 
-/// How many words more or fewer the finished lines can have in a newer text.
-const DRIFT: usize = 3;
+const MOST_WORDS_MORE_OR_FEWER: usize = 3;
 
-/// Written with a full stop at the end, and usually not the end of a sentence.
 const ABBREVIATIONS: [&str; 16] = [
     "e.g", "i.e", "mr", "mrs", "ms", "dr", "prof", "st", "vs", "approx", "inc", "ltd", "jr", "sr",
     "fig", "dept",
@@ -34,12 +29,14 @@ pub fn split(text: &str) -> Vec<&str> {
     pieces
 }
 
-/// Where the first sentence after `from` ends.
+fn place_of_part(text: &str, from: usize, part: &str) -> Option<usize> {
+    Some(from + text[from..].find(part)?)
+}
+
 fn sentence_end(text: &str, from: usize) -> Option<usize> {
     let mut words = from;
     for word in text[from..].split_whitespace() {
-        // Both are parts of the same text.
-        let start = words + text[words..].find(word)?;
+        let start = place_of_part(text, words, word)?;
         words = start + word.len();
         let bare = word.trim_end_matches(['"', '”', '’', '\'', ')']);
         let ends = match bare.chars().next_back() {
@@ -57,7 +54,6 @@ fn sentence_end(text: &str, from: usize) -> Option<usize> {
     None
 }
 
-/// Also an initial, as in "J. Smith". A single digit can end a sentence.
 fn is_abbreviation(word: &str) -> bool {
     let word = word.trim_end_matches('.');
     let word = word.trim_start_matches(['"', '“', '‘', '\'', '(']);
@@ -74,12 +70,10 @@ pub fn words(text: &str) -> Vec<String> {
     places(text).map(|(_, word)| word).collect()
 }
 
-/// The same with the byte where each one begins.
 fn places(text: &str) -> impl Iterator<Item = (usize, String)> {
     let mut from = 0;
     let words = text.split_whitespace().filter_map(move |word| {
-        // Both are parts of the same text.
-        let start = from + text[from..].find(word)?;
+        let start = place_of_part(text, from, word)?;
         from = start + word.len();
         Some((start, bare(word).replace('’', "'").to_lowercase()))
     });
@@ -108,11 +102,9 @@ pub fn find(text: &str, line: &str, before: usize) -> Option<Range<usize>> {
     }
     let mut from = 0;
     let mut spoken = Vec::new();
-    // The bytes of each sentence, and how many words come before its end.
     let mut ends = Vec::new();
     for piece in split(text) {
-        // Both are parts of the same text.
-        let start = from + text[from..].find(piece)?;
+        let start = place_of_part(text, from, piece)?;
         from = start + piece.len();
         spoken.extend(words(piece));
         ends.push((start..from, spoken.len()));
@@ -126,7 +118,9 @@ pub fn find(text: &str, line: &str, before: usize) -> Option<Range<usize>> {
             .find(|(_, end)| *end >= first + line.len());
         let same = last.filter(|(_, end)| spoken[first..*end] == line);
         let is_last = index + 1 == ends.len();
-        let is_cut = is_last && distance <= DRIFT && is_same(&line, &spoken[first..], true);
+        let is_cut = is_last
+            && distance <= MOST_WORDS_MORE_OR_FEWER
+            && is_same(&line, &spoken[first..], true);
         if let Some((last, _)) = same.or(is_cut.then_some(&ends[index]))
             && best.as_ref().is_none_or(|(least, _)| distance < *least)
         {
@@ -146,13 +140,17 @@ pub fn after<'a>(text: &'a str, known: &[String]) -> &'a str {
     let last = &known[known.len().saturating_sub(2)..];
     loop {
         let distance = read.len().abs_diff(known.len());
-        // The same words can be said twice. Those near the count are meant.
-        let is_place = distance <= DRIFT && read.ends_with(last);
-        let cost = distance + if is_place { 0 } else { DRIFT + 1 };
+        let is_place = distance <= MOST_WORDS_MORE_OR_FEWER && read.ends_with(last);
+        let cost = distance
+            + if is_place {
+                0
+            } else {
+                MOST_WORDS_MORE_OR_FEWER + 1
+            };
         if cost < best.0 {
             best = (cost, rest);
         }
-        if rest.is_empty() || read.len() > known.len() + DRIFT {
+        if rest.is_empty() || read.len() > known.len() + MOST_WORDS_MORE_OR_FEWER {
             return best.1;
         }
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
@@ -230,7 +228,6 @@ mod tests {
 
     #[test]
     fn a_line_is_found_in_the_final_text_by_its_words() {
-        // Signs and case can differ, and words can be said twice.
         let text =
             "We shipped it now. QA starts right after. Please say it now. Please say it now – ok.";
         for (line, before, start, found) in [
@@ -250,19 +247,17 @@ mod tests {
         let twice = "Please say it now. Please say it now.";
         assert_eq!(find(twice, "please say it now", 0), Some(0..18));
         assert_eq!(find(twice, "please say it now", 4), Some(19..37));
-        // A short sentence that is whole needs no more words.
         let short = "I agree with all of it. Yes, okay.";
-        assert_eq!(find(short, "Yes okay.", 6), Some(24..short.len()));
-        // Inside of a longer sentence they can mean the opposite.
-        let text = "I don't think that is right for us. We agree on it.";
+        let found = find(short, "Yes okay.", 6);
+        assert_eq!(found, Some(24..short.len()), "short, but whole");
+        let means_the_opposite = "I don't think that is right for us. We agree on it.";
         for line in [
             "That is right for us.",
             "I don't think",
             "right for us. We agree on it.",
         ] {
-            assert_eq!(find(text, line, 3), None, "{line}");
+            assert_eq!(find(means_the_opposite, line, 3), None, "{line}");
         }
-        // The segment ended inside of the last one.
         let cut = "They all agreed on it. We wait for the new";
         let whole = "We wait for the new build.";
         assert_eq!(find(cut, whole, 5), Some(23..cut.len()));
@@ -293,5 +288,8 @@ mod tests {
         assert_eq!(after("One two", &[]), "One two");
         let twice = words("so we go so we go");
         assert_eq!(after("so we go so we go so we go", &twice), "so we go");
+        let known = words("one two three four five six we go");
+        let far_too_early = "one two we go three four five six rest";
+        assert_eq!(after(far_too_early, &known), "rest");
     }
 }

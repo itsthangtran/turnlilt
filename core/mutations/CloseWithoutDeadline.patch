@@ -3,11 +3,11 @@ A close request has no deadline.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -188,7 +188,6 @@
+@@ -179,7 +179,6 @@ impl Input {
              generation: self.generation,
              source: self.source,
          });
 -        out.deadline(operation, CLOSE_DEADLINE);
      }
  
-     /// Closes the gate. A cutoff never moves.
+     fn cut_off(&mut self, gates: &mut dyn Gates) {

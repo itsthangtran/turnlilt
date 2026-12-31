@@ -3,7 +3,7 @@ An old acknowledgement removes a newer outcome.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -576,7 +576,7 @@
+@@ -629,7 +629,7 @@ impl Coordinator {
      }
  
      fn acknowledge(&mut self, revision: u64) {
@@ -11,4 +11,4 @@ An old acknowledgement removes a newer outcome.
 +        if self.outcome_since <= revision || self.outcome.is_some() {
              self.outcome = None;
          }
-         // A message that waits behind an open input has not been seen.
+         if self.problem_since <= revision && self.problem == self.state.problem {

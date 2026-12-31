@@ -3,8 +3,8 @@ Start is admitted while an earlier input may be open.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -471,10 +471,7 @@
-     // User actions
+@@ -529,10 +529,7 @@ impl Coordinator {
+     }
  
      fn can_start(&self) -> bool {
 -        self.quit == Quit::No

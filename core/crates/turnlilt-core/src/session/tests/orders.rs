@@ -1,9 +1,3 @@
-//! Generated event orders. The same seed always gives the same order, on every system.
-//!
-//! `TURNLILT_SEED=n` replays one seed and `TURNLILT_SEEDS=a..b` runs others. A failure prints the
-//! seed and the shortest list of steps that still fails. Keep that list as a test in `tests.rs`,
-//! because a seed changes its meaning with the generator.
-
 use std::collections::BTreeMap;
 use std::env;
 use std::ops::Range;
@@ -36,7 +30,6 @@ const fn stopped(devices: Devices) -> Ending {
     }
 }
 
-/// Quit in the middle of whatever happens.
 const fn quits(devices: Devices, store: Store) -> Ending {
     Ending {
         devices,
@@ -45,10 +38,9 @@ const fn quits(devices: Devices, store: Store) -> Ending {
     }
 }
 
-/// SplitMix64.
-struct Random(u64);
+struct SplitMix64(u64);
 
-impl Random {
+impl SplitMix64 {
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
@@ -73,8 +65,7 @@ impl Random {
     }
 }
 
-/// The steps that would do something now, with their weights.
-fn possible(world: &World, random: &mut Random) -> Vec<(usize, Step)> {
+fn possible_steps(world: &World, random: &mut SplitMix64) -> Vec<(usize, Step)> {
     let state = world.state();
     let host = &world.host;
     let inputs = random.pick(&[
@@ -182,14 +173,12 @@ fn possible(world: &World, random: &mut Random) -> Vec<(usize, Step)> {
     steps
 }
 
-/// A failed order: how everything ended, or `None` if a step itself broke the property.
 struct Failure {
     steps: Vec<Step>,
     ending: Option<Ending>,
     violation: Violation,
 }
 
-/// Replays the steps, then lets everything end in each way that is asked for.
 fn failure(only: Option<&'static str>, steps: &[Step], endings: &[Ending]) -> Option<Failure> {
     let world = World::run(only, steps);
     let failed = |ending, violation| Failure {
@@ -208,17 +197,16 @@ fn failure(only: Option<&'static str>, steps: &[Step], endings: &[Ending]) -> Op
     })
 }
 
-/// Runs one seed and counts the situations that its steps reached.
 fn run(
     seed: u64,
     only: Option<&'static str>,
     reached: &mut BTreeMap<&'static str, u64>,
 ) -> Option<Failure> {
-    let mut random = Random(seed);
+    let mut random = SplitMix64(seed);
     let mut world = World::new(only);
     let mut steps = Vec::with_capacity(STEPS);
     while steps.len() < STEPS && world.violation.is_none() {
-        let choices = possible(&world, &mut random);
+        let choices = possible_steps(&world, &mut random);
         let step = random.pick(&choices);
         if world.step(step) {
             steps.push(step);
@@ -248,7 +236,6 @@ fn run(
     None
 }
 
-/// Deletes steps, in halves and then one by one, while the same property still fails.
 fn shrink(only: Option<&'static str>, mut worst: Failure) -> Failure {
     let property = worst.violation.property;
     let mut size = worst.steps.len().div_ceil(2);
@@ -307,7 +294,7 @@ fn generated_orders_keep_every_property() {
         .map_or(1, |n| n.get() as u64)
         .min(8);
     let mut reached = BTreeMap::new();
-    let mut failed: Option<(u64, Failure)> = None;
+    let mut lowest_failed: Option<(u64, Failure)> = None;
     thread::scope(|scope| {
         let workers: Vec<_> = (0..workers)
             .map(|worker| {
@@ -331,15 +318,16 @@ fn generated_orders_keep_every_property() {
             for (name, count) in counts {
                 *reached.entry(name).or_insert(0) += count;
             }
-            // The lowest seed, whatever the number of workers.
             if let Some(found) = failure
-                && failed.as_ref().is_none_or(|(seed, _)| found.0 < *seed)
+                && lowest_failed
+                    .as_ref()
+                    .is_none_or(|(seed, _)| found.0 < *seed)
             {
-                failed = Some(found);
+                lowest_failed = Some(found);
             }
         }
     });
-    if let Some((seed, failure)) = failed {
+    if let Some((seed, failure)) = lowest_failed {
         panic!("{}", report(seed, &shrink(only, failure)));
     }
     if seeds == SEEDS && only.is_none() {

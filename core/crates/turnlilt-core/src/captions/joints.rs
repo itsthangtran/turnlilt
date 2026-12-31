@@ -1,8 +1,3 @@
-//! Which lines a pause cut out of one sentence, and what the views show for them.
-//!
-//! The lines themselves stay as they were spoken, each with its own number and words. So a later
-//! text of the speech engine still finds them, and no word is lost or there twice.
-
 use std::{mem, ops::Range, sync::Arc};
 
 use super::CaptionId;
@@ -11,10 +6,8 @@ use crate::UserText;
 use crate::session::Source;
 use crate::transcript::Segment;
 
-/// After a longer pause a line stands on its own.
-const PAUSE_NS: i64 = 3_000_000_000;
-/// So many words at most become one sentence or paragraph, for a speaker who goes on and on.
-const MOST_WORDS: usize = 60;
+const LONGEST_JOINED_PAUSE_NS: i64 = 3_000_000_000;
+const MOST_JOINED_WORDS: usize = 60;
 
 /// How a finished line goes with the one before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,13 +39,16 @@ pub struct Entry {
 impl Captions {
     pub(super) fn joint(&self, index: usize) -> Joint {
         let before = index.checked_sub(1).map(|it| self.lines[it].caption.id);
-        match self.lines.get(index).and_then(|line| line.joint) {
+        match self
+            .lines
+            .get(index)
+            .and_then(|line| line.joint_to_line_before)
+        {
             Some((id, joint)) if before == Some(id) => joint,
             _ => Joint::Separate,
         }
     }
 
-    /// The lines that have one translation with this one, up to this one.
     pub(super) fn sentence_until(&self, index: usize) -> Range<usize> {
         let mut start = index;
         while self.joint(start).is_one_sentence() {
@@ -61,19 +57,17 @@ impl Captions {
         start..index + 1
     }
 
-    /// Where a translation for all of the sentence takes the place of one for its first part.
-    fn replaces(&self, lines: Range<usize>) -> Option<usize> {
+    fn replacement_begins_at(&self, lines: Range<usize>) -> Option<usize> {
         let mut later = lines.skip(1);
         later.find(|index| self.joint(*index) == Joint::Replaces)
     }
 
-    /// Whether the translation for `line` is one that shows only when it is whole.
     pub(super) fn is_replacement(&self, line: usize) -> bool {
-        self.replaces(self.sentence_until(line)).is_some()
+        self.replacement_begins_at(self.sentence_until(line))
+            .is_some()
     }
 
-    /// Whether the translation of a later line is also for this one.
-    pub(super) fn is_covered(&self, index: usize) -> bool {
+    pub(super) fn is_covered_by_a_later_line(&self, index: usize) -> bool {
         let mut last = index;
         while self.joint(last + 1).is_one_sentence() {
             last += 1;
@@ -85,38 +79,40 @@ impl Captions {
         }
     }
 
-    /// No translation came for the whole sentence, so its parts go on with their own.
     pub(super) fn split_sentence(&mut self, line: usize) {
-        let first = self.replaces(self.sentence_until(line)).unwrap_or(line);
+        let first = self
+            .replacement_begins_at(self.sentence_until(line))
+            .unwrap_or(line);
         if self.joint(first).is_one_sentence()
-            && let Some((_, joint)) = &mut self.lines[first].joint
+            && let Some((_, joint)) = &mut self.lines[first].joint_to_line_before
         {
             *joint = Joint::Paragraph;
         }
     }
 
-    /// Finds out how each finished line from this one on goes with the line before it.
     pub(super) fn join_lines(&mut self, from: usize, segments: &[Segment]) {
         let mut is_stale = false;
-        for index in from.max(1)..self.finished() {
+        for index in from.max(1)..self.finished_count() {
             let before = self.lines[index - 1].caption.id;
-            let joint = self.lines[index].joint;
+            let joint = self.lines[index].joint_to_line_before;
             let is_known = joint.is_some_and(|(id, _)| id == before);
             let is_part = joint.is_some_and(|(_, joint)| joint.is_one_sentence());
-            // The first part has other words now, so a translation for both is wrong.
             is_stale = is_part && (is_stale || !is_known);
             if is_stale {
                 let line = &mut self.lines[index];
                 line.reopen();
                 let id = line.caption.id;
-                if let Some(asked) = self.asked.as_mut().filter(|it| it.line == Some(id)) {
-                    asked.line = None; // its answer is for the old words
+                if let Some(asked) = self
+                    .asked
+                    .as_mut()
+                    .filter(|it| it.confirmed_line == Some(id))
+                {
+                    asked.confirmed_line = None;
                 }
             }
-            // While the end of the line before is still open, nobody knows yet.
             if !is_known && self.lines[index - 1].is_finished() {
                 let joint = self.judge(index, segments);
-                self.lines[index].joint = Some((before, joint));
+                self.lines[index].joint_to_line_before = Some((before, joint));
             }
         }
     }
@@ -136,9 +132,9 @@ impl Captions {
         let has_words = |it: &Segment| !it.text.as_str().trim().is_empty();
         let is_answer = |it: &Segment| it.source == Source::Microphone && it.is_final;
         let mut between = segments[first + 1..second].iter();
-        if pause > PAUSE_NS
+        if pause > LONGEST_JOINED_PAUSE_NS
             || between.any(|it| is_answer(it) && has_words(it))
-            || self.words_until(index) > MOST_WORDS
+            || self.words_shown_until(index) > MOST_JOINED_WORDS
         {
             return Joint::Separate;
         }
@@ -148,23 +144,23 @@ impl Captions {
         let was_asked =
             |line: &Line| matches!(line.translation, Translation::Asked | Translation::Done);
         if was_asked(next) {
-            return Joint::Paragraph; // that translation is for the second part alone
+            return Joint::Paragraph;
         }
         if !was_asked(line) && !line.has_draft() {
             return Joint::Sentence;
         }
-        // What stands on the screen changes once at most.
         let before = self.sentence_until(index - 1);
-        let has_changed = self.lines[before.clone()].iter().any(|it| it.has_changed);
-        if has_changed || self.replaces(before).is_some() {
+        let has_changed_once = self.lines[before.clone()]
+            .iter()
+            .any(|it| it.has_changed_once);
+        if has_changed_once || self.replacement_begins_at(before).is_some() {
             Joint::Paragraph
         } else {
             Joint::Replaces
         }
     }
 
-    /// The words of this line and of all before it that show together with it.
-    fn words_until(&self, index: usize) -> usize {
+    fn words_shown_until(&self, index: usize) -> usize {
         let count = |index: usize| {
             let english = self.lines[index].caption.english.as_str();
             english.split_whitespace().count()
@@ -172,7 +168,7 @@ impl Captions {
         let mut words = count(index);
         for index in (0..index).rev() {
             words += count(index);
-            if words > MOST_WORDS || self.joint(index) == Joint::Separate {
+            if words > MOST_JOINED_WORDS || self.joint(index) == Joint::Separate {
                 break;
             }
         }
@@ -187,10 +183,9 @@ impl Captions {
         })
     }
 
-    /// Brings what the views show up to date, from the first line that changed.
     pub(super) fn refresh(&mut self) {
         let from = mem::replace(&mut self.stale_from, usize::MAX);
-        let finished = self.finished();
+        let finished = self.finished_count();
         while let Some(last) = self.entries.last() {
             let end = last.lines.end;
             let is_joined = end < finished && self.joint(end) != Joint::Separate;
@@ -206,7 +201,7 @@ impl Captions {
                 end += 1;
             }
             let is_whole = self.lines[end - 1].translation == Translation::Done;
-            match self.replaces(start..end).filter(|_| !is_whole) {
+            match self.replacement_begins_at(start..end).filter(|_| !is_whole) {
                 Some(rest) => {
                     self.show(start..rest);
                     self.show(rest..end);
@@ -217,7 +212,6 @@ impl Captions {
         }
     }
 
-    /// Adds these lines, which have one translation, to the last paragraph or as a new one.
     fn show(&mut self, lines: Range<usize>) {
         let own = &self.lines[lines.end - 1].caption;
         let vietnamese = own.vietnamese.clone();
@@ -249,8 +243,6 @@ impl Captions {
         })
     }
 
-    /// The Vietnamese of two parts that show together, or nothing while the second one has none and
-    /// still can get it.
     fn paragraph(&self, first: &Vietnamese, second: &Vietnamese) -> Option<Vietnamese> {
         let both = |first: &UserText, second: &UserText| {
             joining::vietnamese(first.as_str(), second.as_str()).into()

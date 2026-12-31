@@ -1,6 +1,3 @@
-//! Named cases, in the steps that `orders.rs` generates. The generated orders check the
-//! properties. These check what the store, the panel and the user are told.
-
 mod history;
 mod host;
 mod messages;
@@ -31,7 +28,6 @@ const RECORD: [Step; 8] = [
     Opens(SystemAudio, true),
     DeviceReplies(SystemAudio),
 ];
-/// Everything after a Stop that ends well. The store has already run `RecordingStarted`.
 const SAVE: [Step; 6] = [
     Closes(Microphone),
     DeviceReplies(Microphone),
@@ -41,7 +37,6 @@ const SAVE: [Step; 6] = [
     StoreReplies,
 ];
 
-/// Runs steps that must all be possible and keep every property.
 fn play(world: &mut World, steps: &[Step]) {
     for step in steps {
         assert!(world.step(*step), "{step:?} was not possible");
@@ -49,7 +44,6 @@ fn play(world: &mut World, steps: &[Step]) {
     }
 }
 
-/// Speech has caught up, unless a test says otherwise. So this also shows that it adds no wait.
 fn recording() -> World {
     let mut world = World::new(None);
     world.caught_up = true;
@@ -65,7 +59,6 @@ fn stop(world: &mut World, event: Event) -> Vec<Effect> {
     effects
 }
 
-/// The end reason that the store is given once the inputs have closed.
 fn end_reason(world: &mut World) -> (EndReason, bool) {
     play(world, &SAVE[..3]);
     let Some(Effect::Finalize {
@@ -250,12 +243,11 @@ fn one_deadline_bounds_the_check_and_the_first_save() {
         assert_eq!(problem(&world), Some(Problem::NotStarted { blocker }));
         assert_eq!(world.state().phase, Phase::Idle);
         if answered {
-            // The write lands after all.
             play(
                 &mut world,
                 &[StoreRuns(true), StoreReplies, StoreRuns(true)],
             );
-            assert!(world.host.rows.is_empty(), "the attempt is still stored");
+            assert!(world.host.rows.is_empty(), "a late write is still stored");
         }
     }
 }
@@ -292,31 +284,27 @@ fn a_blocked_switch_is_named_before_a_lost_input_until_it_is_acknowledged() {
 }
 
 #[test]
-fn a_message_behind_an_open_input_survives_the_acknowledgement_of_another() {
-    let microphone_closes = [Closes(Microphone), DeviceReplies(Microphone)];
-    let switch = Step::Switch(SwitchKind::Meeting, Both);
-    let may_be_open = Problem::InputMayBeOpen { source: Microphone };
-
-    // The next meeting did not start.
+fn a_next_meeting_that_failed_is_told_after_an_open_input_closed() {
     let mut world = recording();
-    play(&mut world, &[switch]);
+    play(&mut world, &[Step::Switch(SwitchKind::Meeting, Both)]);
     let title = world.state().switch.clone().expect("a switch").title;
     play(&mut world, &[DestinationChecked(true)]);
     play(&mut world, &[Step::Deadline(Timer::Close(Microphone))]);
     play(&mut world, &SAVE[2..]);
-    assert_eq!(problem(&world), Some(may_be_open.clone()));
+    let source = Microphone;
+    assert_eq!(problem(&world), Some(Problem::InputMayBeOpen { source }));
     play(&mut world, &[Acknowledge]);
     assert_eq!(world.state().outcome, None);
-    play(&mut world, &microphone_closes);
-    let source = Microphone;
+    play(&mut world, &[Closes(Microphone), DeviceReplies(Microphone)]);
     let blocker = Blocker::InputMayBeOpen { source };
     let not_started = Problem::NextNotStarted { title, blocker };
     assert_eq!(problem(&world), Some(not_started));
     play(&mut world, &[Acknowledge]);
     assert_eq!(problem(&world), None);
+}
 
-    // A switch was refused while the meeting recorded. A fault or sleep may end the meeting before
-    // the user knows.
+#[test]
+fn a_refused_switch_is_told_after_an_open_input_closed() {
     let endings: [&[Step]; 3] = [
         &[],
         &[Ends(SystemAudio), DeviceReplies(SystemAudio)],
@@ -326,13 +314,14 @@ fn a_message_behind_an_open_input_survives_the_acknowledgement_of_another() {
         let mut world = recording();
         play(&mut world, &[Ends(Microphone), DeviceReplies(Microphone)]);
         play(&mut world, &[Step::Deadline(Timer::Close(Microphone))]);
-        play(&mut world, &[switch]);
+        play(&mut world, &[Step::Switch(SwitchKind::Meeting, Both)]);
         let title = world.state().switch.clone().expect("a switch").title;
         play(&mut world, &[DestinationChecked(false)]);
-        assert_eq!(problem(&world), Some(may_be_open.clone()));
+        let source = Microphone;
+        assert_eq!(problem(&world), Some(Problem::InputMayBeOpen { source }));
         play(&mut world, &[Acknowledge]);
         play(&mut world, ending);
-        play(&mut world, &microphone_closes);
+        play(&mut world, &[Closes(Microphone), DeviceReplies(Microphone)]);
         let blocker = Blocker::PlaceMissing;
         let refused = if ending.is_empty() {
             Problem::SwitchBlocked { title, blocker }
@@ -349,8 +338,9 @@ fn a_panel_that_closes_by_itself_leaves_a_message_that_came_later() {
     play(&mut world, &[Step::Switch(SwitchKind::Meeting, Both)]);
     play(&mut world, &[DestinationChecked(true)]);
     play(&mut world, &SAVE);
-    let revision = world.state().revision; // The panel shows Saved.
+    let revision_with_saved = world.state().revision;
     play(&mut world, &[DestinationChecked(false)]);
+    let revision = revision_with_saved;
     stop(&mut world, Event::Acknowledge { revision });
     assert_eq!(world.state().outcome, None);
     let message = problem(&world);
@@ -420,12 +410,11 @@ fn nothing_starts_after_the_mac_slept() {
     assert_eq!(world.state().generation, Generation(1));
     assert_eq!(world.state().switch, None);
 
-    // During the first check it is cancelled as by Stop, without a message.
     let mut world = recording();
     play(&mut world, &ready[..1]);
     play(&mut world, &[Sleep]);
     assert_eq!(world.state().switch, None);
-    assert_eq!(problem(&world), None);
+    assert_eq!(problem(&world), None, "cancelled as by Stop");
 
     let mut world = World::new(None);
     play(&mut world, &RECORD[..6]);
@@ -487,7 +476,6 @@ fn a_meeting_stays_incomplete_after_its_last_input_was_lost_although_all_is_save
     assert_eq!(outcome.length, Duration::from_secs(1), "all of it is saved");
 }
 
-/// Records one frame of each input, commits them after the cutoff and closes both inputs.
 fn ends_before_speech(end: &[Step]) -> World {
     let mut world = recording();
     world.caught_up = false;
@@ -555,8 +543,7 @@ fn a_switch_goes_ahead_when_only_words_are_missing() {
     }
 }
 
-/// Applies what the coordinator sends to the panel rules.
-fn show(panel: &mut Visibility, effects: Vec<Effect>) -> PanelState {
+fn send_to_panel(panel: &mut Visibility, effects: Vec<Effect>) -> PanelState {
     for effect in effects {
         if let Effect::Panel(event) = effect {
             panel.apply(event);
@@ -574,7 +561,7 @@ fn a_hidden_panel_stays_hidden_through_the_outcome_and_a_switch() {
         title: "A".into(),
         inputs: Both,
     };
-    let shown = show(&mut panel, world.send(Event::Start { setup }));
+    let shown = send_to_panel(&mut panel, world.send(Event::Start { setup }));
     assert_eq!(shown.presentation, Presentation::Visible);
     panel.apply(PanelEvent::Hide);
     play(&mut world, &RECORD[1..]);
@@ -585,13 +572,11 @@ fn a_hidden_panel_stays_hidden_through_the_outcome_and_a_switch() {
     let operation = *world.host.destination_checks.front().expect("a recheck");
     let result = Ok(());
     let checked = Event::DestinationChecked { operation, result };
-    let shown = show(&mut panel, stop(&mut world, checked));
+    let shown = send_to_panel(&mut panel, stop(&mut world, checked));
     assert_eq!(world.state().generation, Generation(2));
     assert_eq!(shown.presentation, Presentation::HiddenByUser);
 }
 
-/// Found by the generated orders: the outcome was acknowledged during the second check, and Stop
-/// then left a panel without anything to show.
 #[test]
 fn stopping_a_switch_after_its_outcome_was_acknowledged_closes_the_panel() {
     let mut world = recording();

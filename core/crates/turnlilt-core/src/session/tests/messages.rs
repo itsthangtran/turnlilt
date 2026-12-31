@@ -1,5 +1,3 @@
-//! What the user must be told after each event, worked out from the history alone.
-
 use super::history::{History, InputSeen, SessionSeen};
 use crate::session::*;
 
@@ -8,7 +6,6 @@ use crate::session::*;
 pub fn after(before: &History, after: &History, event: &Event) -> Vec<Problem> {
     let new_session = after.sessions.len() > before.sessions.len();
     let requested = before.state.switch.is_none() && after.state.switch.is_some();
-    // Only what the user saw. An input that may be open hides every message.
     let acknowledged = matches!(event, Event::Acknowledge { revision }
         if before.problem_since <= *revision)
         && !before.input_in_doubt();
@@ -68,7 +65,6 @@ pub fn after(before: &History, after: &History, event: &Event) -> Vec<Problem> {
             _ => vec![not_started(Blocker::PreviousNotSaved)],
         };
     }
-    // The meeting that a refused switch said still records ended without the user.
     let ended = (before.state.phase, after.state.phase) == (Phase::Recording, Phase::Stopping)
         && !matches!(event, Event::Stop | Event::Quit);
     let still_true = |message: &Problem| match message {
@@ -81,7 +77,6 @@ pub fn after(before: &History, after: &History, event: &Event) -> Vec<Problem> {
     before.messages.iter().map(still_true).collect()
 }
 
-/// Why this attempt ended without recording.
 fn attempt_blockers(
     was: &SessionSeen,
     session: &SessionSeen,
@@ -140,7 +135,6 @@ pub fn shown(history: &History) -> bool {
     }
     let recording = history.state.phase == Phase::Recording;
     let refused = |message: &Problem| matches!(message, Problem::SwitchBlocked { .. });
-    // A refused switch says that the meeting still records.
     if history.messages.iter().any(|m| recording || !refused(m)) {
         return shown.is_some_and(|shown| history.messages.contains(shown));
     }

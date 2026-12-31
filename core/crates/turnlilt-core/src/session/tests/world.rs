@@ -1,6 +1,3 @@
-//! Drives the real [`Coordinator`] one step at a time against the fake host, and checks every
-//! property after each event.
-
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
@@ -99,8 +96,7 @@ pub struct World {
     /// Speech has always caught up, so it ends in the moment of the cutoff.
     pub caught_up: bool,
     pub reached: BTreeMap<&'static str, u64>,
-    /// Checks only this property. The mutation script uses it.
-    only: Option<&'static str>,
+    only_property: Option<&'static str>,
     pub violation: Option<Violation>,
     /// The `Debug` text of every event, its effects and the state after it, if wanted.
     pub log: Option<String>,
@@ -127,7 +123,7 @@ impl World {
             clock: Duration::ZERO,
             caught_up: false,
             reached: BTreeMap::new(),
-            only,
+            only_property: only,
             violation: None,
             log: None,
         }
@@ -148,9 +144,8 @@ impl World {
         &self.history.state
     }
 
-    /// Keeps the first violation of a property that is being checked.
     fn require(&mut self, property: &'static str, holds: bool, detail: impl FnOnce() -> String) {
-        let checked = self.only.is_none_or(|only| only == property);
+        let checked = self.only_property.is_none_or(|only| only == property);
         if !holds && checked && self.violation.is_none() {
             self.violation = Some(Violation {
                 property,
@@ -188,9 +183,9 @@ impl World {
             effects: &effects,
             host: &self.host,
         };
-        let broken = SAFETY
-            .iter()
-            .find(|(name, holds)| self.only.is_none_or(|only| only == *name) && !holds(&change));
+        let broken = SAFETY.iter().find(|(name, holds)| {
+            self.only_property.is_none_or(|only| only == *name) && !holds(&change)
+        });
         let broken = broken.map(|(name, _)| *name);
         super::reachability::count(&change, &mut self.reached);
         if let Some(property) = broken {
@@ -208,7 +203,6 @@ impl World {
         effects
     }
 
-    /// Delivers a reply and remembers it, so that it can arrive twice.
     fn reply(&mut self, event: Event) -> bool {
         self.replies.push(event.clone());
         self.send(event);
@@ -453,7 +447,6 @@ impl World {
     }
 
     fn deadline(&mut self, index: usize) -> bool {
-        // Keep it listed while the event is checked.
         let (operation, _) = self.host.timers[index];
         self.reply(Event::Deadline { operation });
         self.host.timers.retain(|(id, _)| *id != operation);
@@ -514,8 +507,8 @@ impl World {
                 moved |= self.step(Step::StoreReplies);
             }
             moved |= self.step(Step::DestinationChecked(true));
-            if !moved && store == Store::Stuck {
-                // Everything else has answered, so only time still passes.
+            let only_time_still_passes = !moved && store == Store::Stuck;
+            if only_time_still_passes {
                 moved = self.step(Step::OldestDeadline);
             }
             if !moved {

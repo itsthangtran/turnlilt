@@ -3,10 +3,10 @@ A Start that never records does not say why.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -653,14 +653,12 @@
+@@ -717,14 +717,12 @@ impl Coordinator {
          };
          session.stage = Stage::Ended;
-         session.drop_setup(&mut self.abandoned, &mut self.out);
+         session.drop_setup(&mut self.abandoned_prepares, &mut self.out);
 -        self.problem = Some(if session.switched {
 -            Problem::NextNotStarted {
 +        if session.switched {
@@ -21,4 +21,4 @@ A Start that never records does not say why.
 +        }
      }
  
-     // Recording and saving
+     fn lose_input(

@@ -3,14 +3,19 @@ Inputs open before the setup is saved.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -901,9 +901,7 @@
+@@ -981,11 +981,10 @@ impl Coordinator {
          if !requested {
              if let Some(source) = possibly_open {
                  self.not_started(Blocker::InputMayBeOpen { source });
 -            } else if matches!(session.setup, Setup::Saved(_))
--                && self.earlier.iter().all(|input| input.handle.resolved())
--            {
-+            } else if self.earlier.iter().all(|input| input.handle.resolved()) {
+-                && self
+-                    .earlier_inputs
+-                    .iter()
+-                    .all(|input| input.handle.resolved())
++            } else if self
++                .earlier_inputs
++                .iter()
++                .all(|input| input.handle.resolved())
+             {
                  for input in &mut session.inputs {
                      input.open(&mut self.out);
-                 }

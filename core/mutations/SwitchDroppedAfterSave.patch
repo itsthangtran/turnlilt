@@ -3,7 +3,7 @@ The switch is given up although the meeting was saved.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -817,7 +817,7 @@
+@@ -817,7 +817,7 @@ impl Coordinator {
              missing,
              inputs: session.inputs.iter().map(Input::status).collect(),
          });
@@ -12,8 +12,8 @@ The switch is given up although the meeting was saved.
              return;
          };
          if let Some(source) = self.possibly_open() {
-@@ -826,8 +826,7 @@
-             // Something is wrong with the capture or the store. Late speech is not such a sign.
+@@ -825,8 +825,7 @@ impl Coordinator {
+         } else if matches!(result, SaveResult::Partial | SaveResult::Nothing) {
              self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
          } else {
 -            switch.step = SwitchStep::Rechecking(self.check_destination(&switch.destination));

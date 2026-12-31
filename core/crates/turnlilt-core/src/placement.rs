@@ -1,11 +1,8 @@
-//! Chooses the display and position of the live panel. Pure: displays arrive as data.
-//! Coordinates are global points with the origin at the top left and y growing downward.
-
 use std::collections::BTreeMap;
 
-/// Space above the panel when it is placed automatically.
-const TOP_MARGIN: f64 = 8.0;
+const AUTOMATIC_TOP_MARGIN: f64 = 8.0;
 
+/// In global points. The origin is at the top left, and y grows downward.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f64,
@@ -31,8 +28,7 @@ impl Rect {
             * side(self.y, self.height, other.y, other.height)
     }
 
-    /// Between the centers.
-    fn distance(&self, other: &Self) -> f64 {
+    fn distance_of_centers(&self, other: &Self) -> f64 {
         let dx = (self.x + self.width / 2.0) - (other.x + other.width / 2.0);
         let dy = (self.y + self.height / 2.0) - (other.y + other.height / 2.0);
         dx.hypot(dy)
@@ -69,15 +65,12 @@ pub struct PanelPlacement {
     pub displays: BTreeMap<String, RelativeBounds>,
 }
 
-/// A connected display after mirrors and identical IDs are resolved.
 struct Place<'a> {
     id: String,
     display: &'a Display,
-    /// Where its picture comes from: itself, or the display it mirrors.
-    area: Rect,
+    picture_area: Rect,
 }
 
-/// Gives identical displays distinct IDs by position, so each keeps its own bounds.
 fn places(displays: &[Display]) -> Vec<Place<'_>> {
     let mut order: Vec<&Display> = displays
         .iter()
@@ -105,7 +98,7 @@ fn places(displays: &[Display]) -> Vec<Place<'_>> {
                     n => format!("{}#{n}", display.id),
                 },
                 display,
-                area: source.unwrap_or(display.visible),
+                picture_area: source.unwrap_or(display.visible),
             }
         })
         .collect()
@@ -114,9 +107,7 @@ fn places(displays: &[Display]) -> Vec<Place<'_>> {
 #[derive(Debug, Default)]
 pub(crate) struct Placement {
     pub(crate) saved: PanelPlacement,
-    /// The automatic choice. Kept so the panel does not follow the user between displays.
     automatic: Option<String>,
-    /// The stand-in while the home display is away. Never saved.
     fallback: Option<String>,
 }
 
@@ -128,7 +119,6 @@ impl Placement {
         }
     }
 
-    /// Where a panel of this size belongs now. `None` when no display is usable.
     pub(crate) fn frame(&mut self, displays: &[Display], width: f64, height: f64) -> Option<Rect> {
         let places = places(displays);
         let find = |id: Option<&String>| places.iter().find(|place| Some(&place.id) == id);
@@ -151,10 +141,9 @@ impl Placement {
             place
         };
         let saved = self.saved.displays.get(&place.id);
-        Some(position(&place.area, saved, width, height))
+        Some(position(&place.picture_area, saved, width, height))
     }
 
-    /// Records an explicit move by the user, which makes that display the preferred one.
     pub(crate) fn moved(&mut self, displays: &[Display], frame: Rect) -> bool {
         if !frame.is_usable() {
             return false;
@@ -164,13 +153,15 @@ impl Placement {
             .iter()
             .filter(|place| place.display.mirrors.is_none())
             .max_by(|a, b| {
-                (frame.overlap(&a.area).total_cmp(&frame.overlap(&b.area)))
-                    .then_with(|| frame.distance(&b.area).total_cmp(&frame.distance(&a.area)))
+                let overlap = |place: &Place| frame.overlap(&place.picture_area);
+                let distance = |place: &Place| frame.distance_of_centers(&place.picture_area);
+                (overlap(a).total_cmp(&overlap(b)))
+                    .then_with(|| distance(b).total_cmp(&distance(a)))
             })
         else {
             return false;
         };
-        let area = place.area;
+        let area = place.picture_area;
         let frame = keep_inside(&area, frame);
         self.saved.displays.insert(
             place.id.clone(),
@@ -197,14 +188,15 @@ fn first_choice<'a, 'b>(places: &'b [Place<'a>]) -> Option<&'b Place<'a>> {
 
 fn position(area: &Rect, saved: Option<&RelativeBounds>, width: f64, height: f64) -> Rect {
     let (left, top) = match saved {
-        // The share of the free space to its left. It keeps a panel at an edge or in the middle
-        // there when the display or the panel changes width.
         Some(bounds) => {
             let free = 1.0 - bounds.width;
-            let share = if free > 0.0 { bounds.left / free } else { 0.0 };
-            (share * (area.width - width), bounds.top * area.height)
+            let share_of_free = if free > 0.0 { bounds.left / free } else { 0.0 };
+            (
+                share_of_free * (area.width - width),
+                bounds.top * area.height,
+            )
         }
-        None => ((area.width - width) / 2.0, TOP_MARGIN),
+        None => ((area.width - width) / 2.0, AUTOMATIC_TOP_MARGIN),
     };
     let frame = Rect {
         x: (area.x + left).round(),
@@ -215,7 +207,6 @@ fn position(area: &Rect, saved: Option<&RelativeBounds>, width: f64, height: f64
     keep_inside(area, frame)
 }
 
-/// Moves a frame fully into the area. One that is too large keeps its top left corner visible.
 fn keep_inside(area: &Rect, frame: Rect) -> Rect {
     Rect {
         x: frame.x.min(area.x + area.width - frame.width).max(area.x),
@@ -257,7 +248,6 @@ mod tests {
         }
     }
 
-    /// To the right of the laptop.
     fn desk() -> Display {
         Display {
             is_current: true,
@@ -275,7 +265,7 @@ mod tests {
         let first = |displays: &[Display]| Placement::default().frame(displays, W, H);
         let top_center = |area: Rect| {
             let x = area.x + (area.width - W) / 2.0;
-            Some(rect(x, area.y + TOP_MARGIN, W, H))
+            Some(rect(x, area.y + AUTOMATIC_TOP_MARGIN, W, H))
         };
         let other = display("other", rect(-1920.0, 0.0, 1920.0, 1080.0));
         assert_eq!(first(&[desk(), laptop()]), top_center(laptop().visible));
@@ -346,8 +336,8 @@ mod tests {
         placement.frame(&[laptop()], W, H);
         let moved = drag(&mut placement, &[laptop()], 100.0, 300.0);
         assert_eq!(placement.frame(&both, W, H), Some(moved));
-        // The desk display still remembers its own bounds, for when the laptop goes away.
-        assert_eq!(placement.frame(&[desk()], W, H), Some(on_desk));
+        let without_laptop = placement.frame(&[desk()], W, H);
+        assert_eq!(without_laptop, Some(on_desk), "it keeps its own bounds");
     }
 
     #[test]
@@ -401,16 +391,16 @@ mod tests {
         let saved = placement.saved.clone();
         let mirrored = Display {
             mirrors: Some(0),
-            ..display("desk", laptop().visible)
+            ..display("desk", rect(0.0, 0.0, 1280.0, 690.0))
         };
-        // The same corner of the shared picture.
         let shared = placement.frame(&[laptop(), mirrored.clone()], W, H);
-        assert_eq!(shared, Some(rect(0.0, 40.0, W, H)));
+        let same_corner = rect(0.0, 40.0, W, H);
+        assert_eq!(shared, Some(same_corner));
         assert_eq!(placement.saved, saved);
         assert_eq!(placement.frame(&both, W, H), Some(dropped));
-        // A drag on the shared picture belongs to the display that is its source.
         drag(&mut placement, &[laptop(), mirrored], 10.0, 50.0);
-        assert_eq!(placement.saved.preferred_display.as_deref(), Some("laptop"));
+        let preferred = placement.saved.preferred_display.as_deref();
+        assert_eq!(preferred, Some("laptop"), "the source of the picture");
     }
 
     #[test]
@@ -421,9 +411,8 @@ mod tests {
         let mut placement = Placement::default();
         let on_left = drag(&mut placement, &both, 100.0, 100.0);
         let on_right = drag(&mut placement, &both, 2500.0, 700.0);
-        // The order in which the system lists them does not matter.
-        let swapped = placement.frame(&[right, left.clone()], W, H);
-        assert_eq!(swapped, Some(on_right));
+        let listed_otherwise = placement.frame(&[right, left.clone()], W, H);
+        assert_eq!(listed_otherwise, Some(on_right));
         assert_eq!(placement.frame(&[left], W, H), Some(on_left));
         assert_eq!(placement.frame(&both, W, H), Some(on_right));
     }
@@ -438,6 +427,16 @@ mod tests {
         assert_eq!(outside, rect(0.0, 940.0 - H, W, H));
         assert!(!placement.moved(&both, rect(f64::NAN, 0.0, W, H)));
         assert!(!placement.moved(&[], rect(0.0, 0.0, W, H)));
+    }
+
+    #[test]
+    fn a_panel_larger_than_the_display_keeps_its_top_left_corner_visible() {
+        let small = display("small", rect(100.0, 50.0, W - 40.0, H - 40.0));
+        let mut placement = Placement::default();
+        let first = placement.frame(std::slice::from_ref(&small), W, H);
+        assert_eq!(first, Some(rect(100.0, 50.0, W, H)));
+        let dropped = drag(&mut placement, &[small], 300.0, 90.0);
+        assert_eq!(dropped, rect(100.0, 50.0, W, H));
     }
 
     #[test]
