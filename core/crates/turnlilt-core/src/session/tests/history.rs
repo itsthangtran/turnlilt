@@ -1,6 +1,3 @@
-//! What a run has shown so far, rebuilt from the delivered events, the effects, the gate calls and
-//! the published states only.
-
 use std::time::SystemTime;
 
 use super::host::{GateCall, Timer};

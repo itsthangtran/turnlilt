@@ -3,11 +3,10 @@ An input that opened after its deadline is never closed.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -641,8 +641,7 @@
+@@ -707,7 +707,7 @@ impl Coordinator {
          } else if input.handle == waiting[0] && preparing == Some(input.generation) {
              input.handle = Handle::Open;
          } else {
--            // Late or unwanted. It is only ever closed.
 -            input.close(&mut self.out);
 +            input.handle = Handle::Closed;
          }

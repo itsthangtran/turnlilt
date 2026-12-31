@@ -3,12 +3,12 @@ The microphone stays open after Stop until speech has ended.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -325,7 +325,9 @@
+@@ -298,7 +298,9 @@ impl Session {
          for input in &mut self.inputs {
              input.cut_off(gates);
          }
 -        self.close_open_inputs(out);
-+        if !self.commits() {
++        if !self.may_commit() {
 +            self.close_open_inputs(out);
 +        }
          let cutoffs = self.cutoffs();

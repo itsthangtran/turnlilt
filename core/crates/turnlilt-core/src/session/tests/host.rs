@@ -1,6 +1,3 @@
-//! A fake Mac, store, timer and pump. They answer only when a test says so, in any order that the
-//! real ones could. Nothing here reads the coordinator.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
@@ -72,7 +69,6 @@ pub struct Row {
     /// Sources with a gap, as the final save reports them.
     pub missing: Vec<MissingAudio>,
     commits_ended: bool,
-    /// Whether all words were there when speech ended or the final save was asked for.
     words: Option<Words>,
 }
 
@@ -104,7 +100,6 @@ pub struct Host {
     pub destination_checks: VecDeque<OperationId>,
     pub timers: Vec<(OperationId, Timer)>,
     pub rows: Vec<Row>,
-    /// The store works through these one at a time.
     jobs: VecDeque<Effect>,
     commit: Option<(Generation, Vec<(Source, u64)>)>,
     pub store_replies: VecDeque<Event>,
@@ -470,7 +465,6 @@ impl Host {
     }
 }
 
-/// The request that a deadline belongs to.
 fn timer(operation: OperationId, effects: &[Effect]) -> Timer {
     let kind = effects.iter().find_map(|effect| match effect {
         Effect::CheckInputs { operation: id, .. } if *id == operation => Some(Timer::Setup),
@@ -494,9 +488,8 @@ fn timer(operation: OperationId, effects: &[Effect]) -> Timer {
         Effect::SetDeadline { operation, .. } => Some(*operation),
         _ => None,
     });
-    // The end of a capture sets the drain deadline and then the one for speech.
-    let last = own.next_back() == Some(operation);
-    kind.unwrap_or(if drains && last {
+    let is_set_after_the_drain = own.next_back() == Some(operation);
+    kind.unwrap_or(if drains && is_set_after_the_drain {
         Timer::Speech
     } else {
         Timer::Drain

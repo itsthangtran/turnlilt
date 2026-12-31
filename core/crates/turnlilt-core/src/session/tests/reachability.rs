@@ -1,6 +1,3 @@
-//! Situations that the generated orders must reach. The names are the claims at the end of
-//! `formal/SessionLifecycle.tla`, which say that each never happens.
-
 use std::collections::BTreeMap;
 
 use super::history::{InputSeen, Origin, SessionSeen};
@@ -46,7 +43,6 @@ pub const SITUATIONS: &[&str] = &[
     "NeverIncompleteAndWordsMissing",
     "NeverOnlySpeechIsAwaited",
     "NeverRecordingAfterSwitchWithoutWords",
-    // Situations of the code that the model leaves out.
     "NeverNothingTranscribed",
     "NeverWordsAfterDrainDeadline",
     "NeverSetupSavedAfterStop",

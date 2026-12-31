@@ -1,6 +1,3 @@
-//! Decides whether the live panel may be on screen (docs/lld.md, "Persistence and placement").
-//! Nothing here is stored: manual Hide and a sharing exception both end with the process.
-
 /// What a native client or the session coordinator reports. IDs are opaque.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelEvent {
@@ -50,9 +47,8 @@ pub struct PanelState {
     pub revision: u64,
 }
 
-/// One meeting under one unchanged set of shares.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Scope {
+struct ExceptionScope {
     meeting: String,
     sharing_event: u64,
 }
@@ -61,12 +57,10 @@ struct Scope {
 pub(crate) struct Visibility {
     meeting: Option<String>,
     hidden_by_user: bool,
-    /// Every share in progress. Two can overlap, and ending one must not reveal the panel.
     shares: Vec<String>,
-    /// Identifies the current set of shares.
     sharing_event: u64,
-    exception: Option<Scope>,
-    warning: Option<(u64, Scope)>,
+    exception: Option<ExceptionScope>,
+    warning: Option<(u64, ExceptionScope)>,
     last_warning: u64,
     revision: u64,
 }
@@ -80,7 +74,6 @@ impl Visibility {
         }
     }
 
-    /// The first matching rule wins.
     fn presentation(&self) -> Presentation {
         if self.meeting.is_none() {
             Presentation::NoMeeting
@@ -93,8 +86,8 @@ impl Visibility {
         }
     }
 
-    fn scope(&self) -> Option<Scope> {
-        self.meeting.clone().map(|meeting| Scope {
+    fn scope(&self) -> Option<ExceptionScope> {
+        self.meeting.clone().map(|meeting| ExceptionScope {
             meeting,
             sharing_event: self.sharing_event,
         })
@@ -107,7 +100,6 @@ impl Visibility {
         self.state()
     }
 
-    /// Returns false for repeated, late or meaningless events, which change nothing.
     fn change(&mut self, event: PanelEvent) -> bool {
         match event {
             PanelEvent::MeetingStarted { meeting } => {
@@ -162,7 +154,6 @@ impl Visibility {
                     _ => return false,
                 }
             }
-            // Leaves everything as it was before Show, including a manual Hide.
             PanelEvent::CancelShow { warning } => {
                 return self.warning.take_if(|(id, _)| *id == warning).is_some();
             }
@@ -234,7 +225,6 @@ mod tests {
         }
     }
 
-    /// Applies events in order and returns the last presentation.
     fn run(v: &mut Visibility, events: impl IntoIterator<Item = PanelEvent>) -> Presentation {
         for event in events {
             v.apply(event);
@@ -242,8 +232,7 @@ mod tests {
         v.presentation()
     }
 
-    /// Asks to show, and confirms the warning.
-    fn confirm(v: &mut Visibility) -> Presentation {
+    fn show_and_confirm(v: &mut Visibility) -> Presentation {
         let warning = v.apply(PanelEvent::Show).warning.expect("a warning");
         v.apply(PanelEvent::ConfirmShow { warning }).presentation
     }
@@ -253,8 +242,8 @@ mod tests {
         let mut v = Visibility::default();
         assert_eq!(v.presentation(), NoMeeting);
         assert_eq!(run(&mut v, [PanelEvent::Show]), NoMeeting);
-        // Hide while idle must not leak into the next meeting.
-        assert_eq!(run(&mut v, [PanelEvent::Hide, start("a")]), Visible);
+        let shown = run(&mut v, [PanelEvent::Hide, start("a")]);
+        assert_eq!(shown, Visible, "a Hide while idle is forgotten");
         assert_eq!(run(&mut v, [end("other")]), Visible);
         assert_eq!(run(&mut v, [end("a")]), NoMeeting);
     }
@@ -286,7 +275,7 @@ mod tests {
         let cancelled = v.apply(PanelEvent::CancelShow { warning });
         assert_eq!(cancelled.presentation, HiddenForSharing);
         assert_eq!(cancelled.warning, None);
-        assert_eq!(confirm(&mut v), Visible);
+        assert_eq!(show_and_confirm(&mut v), Visible);
         assert_eq!(run(&mut v, [unshare("s")]), Visible);
     }
 
@@ -301,11 +290,20 @@ mod tests {
     fn manual_hide_outranks_a_confirmed_exception() {
         let mut v = Visibility::default();
         run(&mut v, [start("a"), share("s")]);
-        assert_eq!(confirm(&mut v), Visible);
+        assert_eq!(show_and_confirm(&mut v), Visible);
         assert_eq!(run(&mut v, [PanelEvent::Hide]), HiddenByUser);
         let again = v.apply(PanelEvent::Show);
         assert!(again.warning.is_some(), "the exception is gone");
         assert_eq!(run(&mut v, [unshare("s")]), HiddenByUser);
+    }
+
+    #[test]
+    fn a_hide_during_the_warning_wins_over_its_confirmation() {
+        let mut v = Visibility::default();
+        run(&mut v, [start("a"), PanelEvent::Hide, share("s")]);
+        let warning = v.apply(PanelEvent::Show).warning.unwrap();
+        let events = [PanelEvent::Hide, PanelEvent::ConfirmShow { warning }];
+        assert_eq!(run(&mut v, events), HiddenByUser);
     }
 
     #[test]
@@ -321,20 +319,20 @@ mod tests {
     fn confirming_clears_manual_hide_for_this_share() {
         let mut v = Visibility::default();
         run(&mut v, [start("a"), PanelEvent::Hide, share("s")]);
-        assert_eq!(confirm(&mut v), Visible);
+        assert_eq!(show_and_confirm(&mut v), Visible);
     }
 
     #[test]
     fn an_exception_covers_one_share() {
+        let restarted_with_the_same_id = vec![unshare("s"), share("s")];
         for second in [
             vec![unshare("s"), share("t")],
             vec![share("t")],
-            // A share that restarts with the same ID is a new event.
-            vec![unshare("s"), share("s")],
+            restarted_with_the_same_id,
         ] {
             let mut v = Visibility::default();
             run(&mut v, [start("a"), share("s")]);
-            assert_eq!(confirm(&mut v), Visible);
+            assert_eq!(show_and_confirm(&mut v), Visible);
             assert_eq!(run(&mut v, second.clone()), HiddenForSharing, "{second:?}");
         }
     }
@@ -343,7 +341,7 @@ mod tests {
     fn ending_one_of_two_shares_reveals_nothing() {
         let mut v = Visibility::default();
         run(&mut v, [start("a"), share("s"), share("t")]);
-        assert_eq!(confirm(&mut v), Visible);
+        assert_eq!(show_and_confirm(&mut v), Visible);
         assert_eq!(run(&mut v, [unshare("t")]), HiddenForSharing);
         assert_eq!(run(&mut v, [unshare("t")]), HiddenForSharing);
         assert_eq!(run(&mut v, [unshare("s")]), Visible);
@@ -353,11 +351,11 @@ mod tests {
     fn an_exception_covers_one_meeting() {
         let mut v = Visibility::default();
         run(&mut v, [start("a"), share("s")]);
-        assert_eq!(confirm(&mut v), Visible);
+        assert_eq!(show_and_confirm(&mut v), Visible);
         assert_eq!(run(&mut v, [switch("a", "b")]), HiddenForSharing);
         let back = run(&mut v, [switch("b", "a")]);
         assert_eq!(back, HiddenForSharing, "it never comes back");
-        assert_eq!(confirm(&mut v), Visible);
+        assert_eq!(show_and_confirm(&mut v), Visible);
         assert_eq!(run(&mut v, [end("a"), start("a")]), HiddenForSharing);
     }
 

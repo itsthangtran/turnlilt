@@ -1,7 +1,3 @@
-//! The properties of `formal/SessionLifecycle.tla` under their names there, and a few that only
-//! the code needs. Each compares the history before and after one event with the event, its effects
-//! and the fake host. None asks the coordinator.
-
 use std::time::Duration;
 
 use super::history::{GateSeen, History, InputSeen, Origin, SessionSeen};
@@ -69,7 +65,6 @@ pub const SAFETY: &[Rule] = &[
     ("SwitchDroppedForAReason", switch_dropped_for_a_reason),
     ("DestinationWaitsForSave", destination_waits_for_save),
     ("DestinationRechecked", destination_rechecked),
-    // Rules of the code that the model leaves out.
     ("RequestsHaveDeadlines", requests_have_deadlines),
     ("EveryChangeIsPublished", every_change_is_published),
     ("ProblemIsExplained", problem_is_explained),
@@ -90,13 +85,11 @@ pub const LIVENESS: &[&str] = &[
 ];
 
 impl Change<'_> {
-    /// The session that this event created.
     fn new_session(&self) -> Option<&SessionSeen> {
         let newer = self.after.sessions.len() > self.before.sessions.len();
         self.after.newest().filter(|_| newer)
     }
 
-    /// The newest session with its phases before and after the event, unless it is new.
     fn phases(&self) -> Option<(&SessionSeen, Phase, Phase)> {
         let session = self.after.newest()?;
         let phases = (self.before.state.phase, self.after.state.phase);
@@ -119,12 +112,10 @@ impl Change<'_> {
         sessions.find(|session| session.generation == generation)
     }
 
-    /// Stop, sleep or Quit.
     fn stops(&self) -> bool {
         matches!(self.event, Event::Stop | Event::Sleep | Event::Quit)
     }
 
-    /// The destination passed the check that was asked for last.
     fn destination_passed(&self) -> bool {
         matches!(self.event, Event::DestinationChecked { operation, result: Ok(()) }
             if Some(*operation) == self.before.destination_check)
@@ -134,20 +125,15 @@ impl Change<'_> {
         self.effects.iter().filter(|effect| test(effect)).count()
     }
 
-    /// Whether each session satisfies this.
     fn each(&self, test: impl Fn(&SessionSeen) -> bool) -> bool {
         self.after.sessions.iter().all(test)
     }
 }
 
-/// `a` implies `b`.
 fn implies(a: bool, b: bool) -> bool {
     !a || b
 }
 
-// Which sessions may exist and hold inputs
-
-/// Counts what the system really has open as well as what the coordinator was told.
 fn one_capture(c: &Change) -> bool {
     let holds = |session: &&SessionSeen| {
         let really_open = |((generation, _), device): (&(Generation, Source), &Device)| {
@@ -218,8 +204,7 @@ fn fresh_identity(c: &Change) -> bool {
             .newest()
             .is_some_and(|session| session.saved() == Some(shown))
     });
-    // Every report to the store names the row of its own session.
-    let right_row = c.effects.iter().all(|effect| match effect {
+    let reports_name_their_own_row = c.effects.iter().all(|effect| match effect {
         Effect::RecordingStarted {
             generation,
             session,
@@ -245,10 +230,9 @@ fn fresh_identity(c: &Change) -> bool {
         }
         _ => true,
     });
-    !revived && consecutive && right_note && shown_right && right_row
+    !revived && consecutive && right_note && shown_right && reports_name_their_own_row
 }
 
-/// Nothing about a text grant exists yet. A new field here must get a rule before this compiles.
 fn no_inherited_grant(c: &Change) -> bool {
     c.effects.iter().all(|effect| {
         let Effect::Prepare {
@@ -265,14 +249,11 @@ fn no_inherited_grant(c: &Change) -> bool {
             title: _,
             inputs: _,
         } = setup;
-        // The setup is the one that the user confirmed for this session.
         c.after_of(*generation)
             .is_some_and(|s| s.setup == *setup && s.switched() == *switched)
     })
 }
 
-/// Nothing but the confirmed inputs is checked, nothing but the confirmed destination, and the
-/// user reads the title that they confirmed.
 fn confirmed_setup_is_used(c: &Change) -> bool {
     let used = c.effects.iter().all(|effect| match effect {
         Effect::CheckInputs {
@@ -310,8 +291,6 @@ fn confirmed_setup_is_used(c: &Change) -> bool {
     });
     used && meeting && outcome && switch
 }
-
-// Preparing
 
 fn setup_saved_first(c: &Change) -> bool {
     c.effects.iter().all(|effect| match effect {
@@ -389,7 +368,6 @@ fn late_open_never_records(c: &Change) -> bool {
     let current = c.after.state.generation;
     let phase = c.after.state.phase;
     c.each(|session| {
-        // One input is closed although it neither ended nor came late: the attempt is over.
         let given_up =
             session.any(|input| input.close.is_some() && !input.ended && !input.open_deadline);
         let unclosed = |input: &InputSeen| input.opened == Some(true) && input.close.is_none();
@@ -434,8 +412,6 @@ fn start_uses_remaining_input(c: &Change) -> bool {
     )
 }
 
-// Recording and stopping
-
 fn lifecycle_follows_diagram(c: &Change) -> bool {
     if c.new_session().is_some() {
         return c.after.state.phase == Phase::Preparing;
@@ -459,14 +435,14 @@ fn lifecycle_follows_diagram(c: &Change) -> bool {
         (Phase::Preparing, Phase::Stopping) => session.stopped,
         (Phase::Recording, Phase::Stopping) => true,
         (Phase::Preparing, Phase::Idle) => ends_empty && reason && !session.any(InputSeen::in_use),
-        // A late answer after the final save began can still be closing.
-        (Phase::Stopping, Phase::Idle) => session.recorded || !session.any(InputSeen::in_use),
+        (Phase::Stopping, Phase::Idle) => {
+            let late_open_may_still_close = session.recorded;
+            late_open_may_still_close || !session.any(InputSeen::in_use)
+        }
         _ => false,
     }
 }
 
-/// A gate opens once, for an input that opened in time, when its session begins to record.
-/// `World::step` checks each accepted frame under the same name.
 fn no_frame_after_cutoff(c: &Change) -> bool {
     c.host.gates.calls.iter().all(|call| {
         let GateCall::Open((generation, source)) = call else {
@@ -568,7 +544,6 @@ fn gap_is_not_incomplete(c: &Change) -> bool {
             || c.after_of(*generation)
                 .is_some_and(|session| session.expired() || session.lost_last)
     });
-    // No other event ends the commits either.
     let commits_go_on = c.effects.iter().all(|effect| match effect {
         Effect::EndCommits { generation } => {
             c.after_of(*generation).is_some_and(SessionSeen::expired)
@@ -601,8 +576,6 @@ fn indicator_is_honest(c: &Change) -> bool {
         && state.inputs == expected
         && state.silent_since == silent
 }
-
-// Saving
 
 fn store_reports_truth(c: &Change) -> bool {
     let finalize = c.effects.iter().all(|effect| {
@@ -640,7 +613,6 @@ fn store_reports_truth(c: &Change) -> bool {
         let told = |effect: &Effect| matches!(effect, Effect::EndCommits { generation } if *generation == session.generation);
         implies(session.expired() && !expired_before, c.count(told) == 1)
     });
-    // Once at the end of the capture, unless a failed write has ended the commits already.
     let ending = c.moved(Phase::Recording, Phase::Stopping);
     let drains = c.count(|effect| matches!(effect, Effect::Drain { .. }));
     let drained_once = drains == usize::from(ending.is_some_and(|session| !session.write_failed));
@@ -671,7 +643,6 @@ fn saved_is_complete(c: &Change) -> bool {
     row.state == RowState::Finished(result) && Source::ALL.into_iter().all(every_frame)
 }
 
-/// The meeting before a switch is saved well enough to begin the next one.
 fn audio_is_saved(result: SaveResult) -> bool {
     !matches!(result, SaveResult::Partial | SaveResult::Nothing)
 }
@@ -686,7 +657,6 @@ fn outcome_matches_store(c: &Change) -> bool {
                 && row.length == outcome.length
                 && row.missing == outcome.missing
                 && match outcome.kind {
-                    // SavedIsComplete checks this one.
                     OutcomeKind::Saved
                     | OutcomeKind::WordsMissing
                     | OutcomeKind::NothingTranscribed => true,
@@ -699,13 +669,11 @@ fn outcome_matches_store(c: &Change) -> bool {
         let shown = shown.is_some_and(|outcome| outcome.generation == session.generation);
         shown == session.recorded
     });
-    // A Start clears the outcome before it. A switch shows it until its destination records.
     let started = c.new_session().is_some_and(|session| !session.switched());
     let replaced = implies(
         started || c.after.state.phase == Phase::Recording,
         shown.is_none(),
     );
-    // It goes only when the user has seen it, starts another meeting or records the next one.
     let acknowledged = matches!(c.event, Event::Acknowledge { revision }
         if c.before.outcome_since <= *revision);
     let goes = started || c.after.state.phase == Phase::Recording || acknowledged;
@@ -713,20 +681,16 @@ fn outcome_matches_store(c: &Change) -> bool {
     matches && appears && replaced && stays
 }
 
-// Speech
-
 fn ends_words(c: &Change, session: &SessionSeen) -> usize {
     c.count(|effect| {
         matches!(effect, Effect::EndWords { generation } if *generation == session.generation)
     })
 }
 
-/// The wait for the last words begins at the cutoffs.
 fn speech_runs_while_recording(c: &Change) -> bool {
     c.each(|session| implies(session.capture_ended.is_none(), ends_words(c, session) == 0))
 }
 
-/// Once no commit can begin, no word can be saved and nothing waits for speech.
 fn speech_ends_with_commits(c: &Change) -> bool {
     c.each(|session| {
         let ended = session.capture_ended.is_some() && session.expired();
@@ -747,7 +711,6 @@ fn save_waits_for_speech(c: &Change) -> bool {
     })
 }
 
-/// The runtime is told once, when the deadline passes, to take no more words.
 fn late_words_ignored(c: &Change) -> bool {
     c.each(|session| {
         let before = c.before_of(session.generation);
@@ -757,7 +720,6 @@ fn late_words_ignored(c: &Change) -> bool {
     })
 }
 
-/// No answer after the deadline makes the transcript complete.
 fn missing_words_stay_missing(c: &Change) -> bool {
     c.each(|session| {
         let shown = c.after.state.outcome.as_ref();
@@ -770,7 +732,6 @@ fn missing_words_stay_missing(c: &Change) -> bool {
     })
 }
 
-/// Missing words are never the name for missing audio.
 fn results_stay_apart(c: &Change) -> bool {
     let shown = c.after.state.outcome.as_ref();
     shown.is_none_or(|outcome| {
@@ -790,7 +751,6 @@ fn results_stay_apart(c: &Change) -> bool {
     })
 }
 
-/// The last input was lost, a write failed or the drain took too long. Nothing makes up for it.
 fn incomplete_stays_incomplete(c: &Change) -> bool {
     c.each(|session| {
         let generation = session.generation;
@@ -836,8 +796,6 @@ fn finished_session_is_final(c: &Change) -> bool {
     same_outcome && left_alone
 }
 
-// Switching
-
 fn switch_keeps_its_order(c: &Change) -> bool {
     match (&c.before.state.switch, &c.after.state.switch) {
         (None, Some(after)) => {
@@ -872,7 +830,6 @@ fn check_only_while_recording(c: &Change) -> bool {
 }
 
 fn blocked_switch_keeps_recording(c: &Change) -> bool {
-    // GapIsNotIncomplete checks that it was the last input.
     let faulted = matches!(c.event,
         Event::InputEnded { generation, .. } | Event::WriteFailed { generation }
             if *generation == c.before.state.generation);
@@ -936,7 +893,6 @@ fn destination_waits_for_save(c: &Change) -> bool {
             previous_of(session.generation).is_some_and(saved),
         )
     });
-    // An input of the previous meeting that opened late may still be closing until then.
     let opens_after_close = c.effects.iter().all(|effect| {
         let Effect::OpenInput { generation, .. } = effect else {
             return true;
@@ -963,9 +919,6 @@ fn destination_rechecked(c: &Change) -> bool {
     })
 }
 
-// Rules of the code
-
-/// The limits are written out here, so that changing a constant in the code shows.
 fn requests_have_deadlines(c: &Change) -> bool {
     const SETUP: Duration = Duration::from_secs(120);
     const OPEN: Duration = Duration::from_secs(5);
@@ -997,7 +950,6 @@ fn requests_have_deadlines(c: &Change) -> bool {
         })
     };
     let ended = c.moved(Phase::Recording, Phase::Stopping);
-    // After a failed write, nothing can take the words.
     let speech = ended
         .filter(|session| !session.write_failed)
         .map(|session| match session.capture_ended {
@@ -1025,13 +977,10 @@ fn every_change_is_published(c: &Change) -> bool {
     }
 }
 
-/// Exactly the message that fits: which input, which destination and why. `messages.rs` works it out.
 fn problem_is_explained(c: &Change) -> bool {
     messages::shown(c.after)
 }
 
-/// The store and the user get the times at which the recording began and ended, and the store gets
-/// the reason.
 fn recorded_end_is_true(c: &Change) -> bool {
     let reported = c.effects.iter().all(|effect| match effect {
         Effect::RecordingStarted { at, .. } => *at == c.after.now,
@@ -1082,10 +1031,8 @@ fn panel_follows_meeting(c: &Change) -> bool {
     let state = &c.after.state;
     let current = shown.as_deref() == Some(state.generation.to_string().as_str());
     let switched = c.new_session().is_some_and(SessionSeen::switched);
-    // Only MeetingSwitched keeps a manual Hide.
     let keeps_hide =
         c.count(|e| matches!(e, Effect::Panel(PanelEvent::MeetingSwitched { .. }))) == 1;
-    // Also while an input that may be open hides the message.
     let next_not_started = c
         .after
         .messages
@@ -1110,7 +1057,6 @@ fn empty_attempt_leaves_nothing(c: &Change) -> bool {
     let discards = |wanted: SessionId| {
         c.count(|effect| matches!(effect, Effect::Discard { session } if *session == wanted))
     };
-    // A setup that turns out to be saved after the attempt ended is removed at once.
     let late = match c.event {
         Event::Prepared {
             operation,

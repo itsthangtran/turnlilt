@@ -3,7 +3,7 @@ An input that opened after its deadline is used.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -700,7 +700,7 @@
+@@ -704,7 +704,7 @@ impl Coordinator {
              input.handle = Handle::Failed;
              input.cause = Some(InputCause::NotOpened(problem));
              input.gap = Some(InputState::Missing);
@@ -11,4 +11,4 @@ An input that opened after its deadline is used.
 +        } else if preparing == Some(input.generation) {
              input.handle = Handle::Open;
          } else {
-             // Late or unwanted. It is only ever closed.
+             input.close(&mut self.out);

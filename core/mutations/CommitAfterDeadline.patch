@@ -3,10 +3,10 @@ The store is not told to stop committing after a failed write or the drain deadl
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -322,13 +322,10 @@
+@@ -325,13 +325,10 @@ impl Session {
+         }
      }
  
-     /// Gives up on whatever is not committed yet.
 -    fn end_commits(&mut self, out: &mut Outbox) {
 +    fn end_commits(&mut self, _: &mut Outbox) {
          if let Some(capture) = &mut self.capture {

@@ -3,11 +3,11 @@ A refused switch is not mentioned while an input is missing.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -1079,13 +1079,12 @@
-         let over = |problem: &&Problem| {
+@@ -1155,13 +1155,12 @@ impl Coordinator {
+         let is_outdated = |problem: &&Problem| {
              matches!(problem, Problem::SwitchBlocked { .. }) && recording.is_none()
          };
--        if let Some(problem) = self.problem.as_ref().filter(|p| !over(p)) {
+-        if let Some(problem) = self.problem.as_ref().filter(|p| !is_outdated(p)) {
 -            return Some(problem.clone());
 -        }
          let mut inputs = recording.iter().flat_map(|session| &session.inputs);
@@ -20,6 +20,6 @@ A refused switch is not mentioned while an input is missing.
 +                source: missing.source,
 +            });
 +        }
-+        self.problem.as_ref().filter(|p| !over(p)).cloned()
++        self.problem.as_ref().filter(|p| !is_outdated(p)).cloned()
      }
  }

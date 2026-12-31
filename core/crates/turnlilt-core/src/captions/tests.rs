@@ -4,7 +4,6 @@ mod joined;
 use super::*;
 use crate::caption::Unavailable;
 
-/// Captions with a clock that only moves when told, and a transcript that is written by hand.
 struct Rig {
     captions: Captions,
     now: Instant,
@@ -30,7 +29,6 @@ impl Rig {
         self.now += Duration::from_millis(millis);
     }
 
-    /// Someone says this. The same segment again replaces its words.
     fn say(
         &mut self,
         source: Source,
@@ -63,7 +61,7 @@ impl Rig {
         self.captions
             .follow(self.generation, Some(&self.transcript), self.now);
         let request = self.captions.next_request();
-        self.shows(); // as the client does after each change
+        self.shows();
         request
     }
 
@@ -76,7 +74,6 @@ impl Rig {
         request.expect("a finished line is translated")
     }
 
-    /// The first sentence of a segment.
     fn line(&self, id: u64) -> LineId {
         LineId {
             generation: self.generation,
@@ -91,7 +88,6 @@ impl Rig {
         self.hear(TranslationEvent::Translated { line, text })
     }
 
-    /// Answers with the words themselves, marked.
     fn answer(&mut self, request: &TranslationRequest) -> Option<TranslationRequest> {
         self.answers += 1;
         assert!(self.answers < 50_000, "asks without end");
@@ -112,7 +108,6 @@ impl Rig {
         self.captions.view(true, self.now).0
     }
 
-    /// The live view: the sentence before, the one to read now, and "~" with what is being said.
     fn shows(&mut self) -> String {
         let view = self.view();
         let live = view.sentences[view.live.clone()].iter();
@@ -123,13 +118,11 @@ impl Rig {
         shown.join(" | ")
     }
 
-    /// Every finished sentence.
     fn history(&mut self) -> Vec<String> {
         let view = self.view();
         view.sentences.iter().map(|it| words_of(it)).collect()
     }
 
-    /// Asks again exactly when the last view said so, for this long.
     fn run(&mut self, millis: u64) -> Vec<(u128, String)> {
         let (start, end) = (self.now, self.now + Duration::from_millis(millis));
         let mut changes = vec![(0, self.shows())];
@@ -148,7 +141,6 @@ impl Rig {
     }
 }
 
-/// The Vietnamese, or the English in brackets while there is none.
 fn words_of(caption: &Caption) -> String {
     match &caption.vietnamese {
         Vietnamese::Partial(text) | Vietnamese::Text(text) => text.as_str().to_owned(),
@@ -204,12 +196,15 @@ fn vietnamese_shows_as_soon_as_it_begins() {
     }
     rig.translate(1, "Chào buổi sáng.");
     assert_eq!(rig.shows(), "Chào buổi sáng.");
-    // A line that fails half way goes back to English.
     let line = rig.finish(2, "Two.").line;
     let text = "Ha".into();
     rig.hear(TranslationEvent::Partial { line, text });
     rig.hear(TranslationEvent::Failed { line });
-    assert_eq!(rig.shows(), "Chào buổi sáng. | [Two.!]");
+    assert_eq!(
+        rig.shows(),
+        "Chào buổi sáng. | [Two.!]",
+        "a failure half way goes back to English"
+    );
 }
 
 #[test]
@@ -238,7 +233,6 @@ fn only_the_call_is_captioned_but_both_sides_are_context() {
     );
 }
 
-/// The owner's trial: a burst that is faster than the translator lost most of its sentences.
 #[test]
 fn every_sentence_is_translated_the_newest_first() {
     let mut rig = Rig::new();
@@ -266,9 +260,8 @@ fn every_sentence_is_translated_the_newest_first() {
     );
 }
 
-/// A client that was held up sees several finished segments at once.
 #[test]
-fn segments_that_come_together_are_all_there() {
+fn segments_that_come_together_after_a_hold_up_are_all_there() {
     let mut rig = Rig::new();
     for id in 1..=6 {
         rig.say(Source::SystemAudio, id, &format!("Number {id}."), true);
@@ -323,6 +316,15 @@ fn a_sentence_that_waits_long_takes_its_place_in_english() {
 }
 
 #[test]
+fn no_more_than_three_spoken_lines_are_given() {
+    let mut rig = Rig::new();
+    let text = "Number one is here. Number two is here. Number three is here. And";
+    rig.say(Source::SystemAudio, 1, text, false);
+    let expected = "~Number two is here. / Number three is here. / And";
+    assert_eq!(rig.shows(), expected);
+}
+
+#[test]
 fn english_does_not_wait_for_a_translator_that_loads() {
     let mut rig = Rig::new();
     rig.captions.set_preparing();
@@ -342,14 +344,31 @@ fn a_translation_never_shows_under_other_words() {
     rig.answer(&again);
     assert_eq!(rig.shows(), "vi Do not ship it.");
 
-    // A meeting later, with the same number for its first line.
-    let old = rig.line(1);
+    let of_last_meeting = rig.line(1);
     rig.generation = Generation(2);
     rig.transcript = TranscriptView::default();
     rig.finish(1, "Hello.");
-    let text = "Phát hành đi.".into();
-    rig.hear(TranslationEvent::Translated { line: old, text });
+    rig.hear(TranslationEvent::Translated {
+        line: of_last_meeting,
+        text: "Phát hành đi.".into(),
+    });
     assert_eq!(rig.shows(), "~Hello.");
+}
+
+#[test]
+fn a_late_answer_for_one_line_never_shows_under_another() {
+    let mut rig = Rig::new();
+    let first = rig.finish(1, "One.").line;
+    rig.captions.set_vietnamese(false);
+    rig.say(Source::SystemAudio, 2, "Two.", true);
+    rig.captions.set_vietnamese(true);
+    let second = rig.follow().unwrap();
+    assert_eq!(second.line, rig.line(2));
+    let text = "Một.".into();
+    rig.hear(TranslationEvent::Translated { line: first, text });
+    assert!(!rig.history().contains(&"Một.".to_owned()));
+    rig.answer(&second);
+    assert_eq!(rig.history().last().unwrap(), "vi Two.");
 }
 
 #[test]
@@ -390,10 +409,10 @@ fn an_outage_without_a_try_costs_no_try() {
     let mut rig = Rig::new();
     for id in 1..=5 {
         rig.hear(TranslationEvent::Unavailable(Unavailable::NotWorking));
-        // The newest one is on its way when the translator works for a moment.
-        let mut request = Some(rig.finish(id, &format!("Number {id}.")));
+        let on_its_way = rig.finish(id, &format!("Number {id}."));
         rig.hear(TranslationEvent::Ready);
         rig.hear(TranslationEvent::Unavailable(Unavailable::NotWorking));
+        let mut request = Some(on_its_way);
         let mut refused = 0;
         while let Some(asked) = request {
             request = rig.hear(TranslationEvent::Failed { line: asked.line });
@@ -423,8 +442,7 @@ fn a_failed_line_gets_one_more_try_after_the_others() {
             _ => rig.answer(&asked),
         };
     }
-    // Not two of them in a row, because that would look like an outage.
-    assert_eq!(order, [3, 2, 1, 0, 3]);
+    assert_eq!(order, [3, 2, 1, 0, 3], "never two that failed in a row");
     let request = rig.finish(2, "A new one comes too.");
     let again = rig.answer(&request).unwrap();
     assert_eq!(again.line.sentence, 2);
@@ -467,12 +485,11 @@ fn the_live_view_empties_after_the_last_change() {
         after(&[(0, "Một."), (15_000, "")]),
         "each change starts the time anew"
     );
-    // My own words and the same transcript again are no change.
     rig.say(Source::Microphone, 2, "Mine.", true);
     for wanted in [false, true] {
         rig.captions.set_vietnamese(wanted);
         rig.follow();
-        assert_eq!(rig.shows(), "", "{wanted}");
+        assert_eq!(rig.shows(), "", "nothing changed in the call, {wanted}");
     }
     assert_eq!(rig.history(), ["Một."], "only the live view is empty");
     rig.partial(3, "Three");
@@ -480,12 +497,11 @@ fn the_live_view_empties_after_the_last_change() {
     rig.finish(3, "Three.");
     rig.translate(3, "Ba.");
     assert_eq!(rig.shows(), "Ba.", "what left does not come back");
-    // Words that go on after a long break inside a sentence show again.
     rig.partial(4, "So");
     rig.run(20_000);
     assert_eq!(rig.shows(), "");
     rig.partial(4, "So we go");
-    assert_eq!(rig.shows(), "~So we go");
+    assert_eq!(rig.shows(), "~So we go", "words after a break show again");
 }
 
 #[test]
@@ -503,8 +519,8 @@ fn a_segment_that_had_no_words_after_all_leaves_the_line_before() {
 #[test]
 fn a_sentence_is_finished_once_more_words_follow() {
     let mut rig = Rig::new();
-    // The engine ends every text with a full stop.
-    rig.partial(1, "We ship version 1.2.");
+    let with_the_full_stop_of_the_engine = "We ship version 1.2.";
+    rig.partial(1, with_the_full_stop_of_the_engine);
     rig.partial(1, "We ship version 1.2 on Monday.");
     let text = "We ship version 1.2 on Monday. Then.";
     let request = rig.say(Source::SystemAudio, 1, text, false).unwrap();
@@ -512,9 +528,8 @@ fn a_sentence_is_finished_once_more_words_follow() {
     assert_eq!(request.text.as_str(), "We ship version 1.2 on Monday.");
     rig.answer(&request);
     assert_eq!(rig.shows(), "vi We ship version 1.2 on Monday. | ~Then.");
-    // Another sign and a corrected word before it do not move the next line.
-    let text = "We shipped it, version 1.2 on Monday, then we can test it. So.";
-    let request = rig.say(Source::SystemAudio, 1, text, false).unwrap();
+    let corrected = "We shipped it, version 1.2 on Monday, then we can test it. So.";
+    let request = rig.say(Source::SystemAudio, 1, corrected, false).unwrap();
     assert_eq!(request.text.as_str(), "then we can test it.");
 }
 
@@ -578,11 +593,10 @@ fn without_vietnamese_english_moves_up_at_once() {
     let view = rig.view();
     assert!(!view.says_unavailable && !view.translates);
 
-    // Turned on again, the sentence on the screen and the later ones are translated.
     rig.captions.set_vietnamese(true);
     rig.captions.set_preparing();
     let request = rig.follow().unwrap();
-    assert_eq!(request.text.as_str(), "Two.");
+    assert_eq!(request.text.as_str(), "Two.", "the one on the screen");
     assert_eq!(rig.answer(&request), None, "nobody wanted the older one");
     rig.captions.set_unavailable();
     assert_eq!(rig.hear(TranslationEvent::Ready), None, "also not later");
@@ -590,16 +604,14 @@ fn without_vietnamese_english_moves_up_at_once() {
     rig.finish(3, "Three.");
     rig.translate(3, "Ba.");
 
-    // After a pause no sentence is on the screen.
     rig.captions.set_vietnamese(false);
     rig.say(Source::SystemAudio, 4, "Four.", true);
     rig.run(20_000);
     rig.captions.set_vietnamese(true);
-    assert_eq!(rig.follow(), None);
+    assert_eq!(rig.follow(), None, "the screen is empty after a pause");
     assert_eq!(rig.finish(5, "Five.").text.as_str(), "Five.");
 }
 
-/// Someone is often in the middle of a segment when the client is held up.
 #[test]
 fn the_end_of_an_open_segment_is_not_lost_in_a_burst() {
     let mut rig = Rig::new();
@@ -625,7 +637,6 @@ fn the_end_of_an_open_segment_is_not_lost_in_a_burst() {
     assert_eq!(rig.history(), expected);
 }
 
-/// Hours of a call. The first sentences go, and nothing else changes.
 #[test]
 fn a_very_long_meeting_keeps_the_newest_sentences() {
     let mut rig = Rig::new();
@@ -703,7 +714,6 @@ fn a_translator_that_loads_again_is_not_called_unavailable() {
     assert!(rig.view().says_unavailable);
 
     rig.generation = Generation(2);
-    // The app asks before it passes the new meeting on.
     rig.captions.set_preparing();
     rig.partial(1, "One");
     let view = rig.view();
@@ -743,10 +753,9 @@ fn every_whole_translation_is_given_once_with_the_words_that_it_stands_under() {
     let own = |place: &str, english: &str, vietnamese: &str| {
         vec![(format!("{place} {english}"), vietnamese.to_owned())]
     };
-    // What is prepared or still written is not for the note.
     let early = rig.pause(1, &format!("Good morning to everyone. But {TEXT}"));
     let first = early.unwrap();
-    assert_eq!(taken(&mut rig), []);
+    assert_eq!(taken(&mut rig), [], "nothing is whole");
     let draft = rig.answer(&first).unwrap();
     assert_eq!(
         taken(&mut rig),
@@ -756,23 +765,21 @@ fn every_whole_translation_is_given_once_with_the_words_that_it_stands_under() {
             "vi Good morning to everyone."
         )
     );
-    // The draft stands under the final words, and so does the right one after it.
     assert_eq!(rig.answer(&draft), None);
-    assert_eq!(taken(&mut rig), []);
+    assert_eq!(taken(&mut rig), [], "nothing said it yet");
     let text = format!("Good morning to everyone. {TEXT}");
     let right = rig.say(Source::SystemAudio, 1, &text, true).unwrap();
     assert_eq!(taken(&mut rig), own("1+4", TEXT, &format!("vi But {TEXT}")));
     let (line, text) = (right.line, "Mình".into());
     rig.hear(TranslationEvent::Partial { line, text });
-    assert_eq!(taken(&mut rig), []);
+    assert_eq!(taken(&mut rig), [], "it is still written");
     rig.answer(&right);
     assert_eq!(taken(&mut rig), own("1+4", TEXT, &format!("vi {TEXT}")));
     assert!(!rig.captions.waits());
-    // A new meeting does not lose what was not taken yet.
     let last = rig.finish(2, "That is all for today.");
     assert!(rig.captions.waits());
     rig.answer(&last);
     rig.captions.follow(Generation(2), None, rig.now);
     let expected = own("2+0", "That is all for today.", "vi That is all for today.");
-    assert_eq!(taken(&mut rig), expected);
+    assert_eq!(taken(&mut rig), expected, "a new meeting does not lose it");
 }

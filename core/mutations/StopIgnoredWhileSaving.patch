@@ -3,9 +3,9 @@ Stop does not cancel a switch whose first meeting is still saving.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -538,7 +538,8 @@
+@@ -599,7 +599,8 @@ impl Coordinator {
+     }
  
-     /// Also cancels whatever waits to start.
      fn stop(&mut self, reason: EndReason, now: SystemTime, gates: &mut dyn Gates) {
 -        self.switch = None;
 +        self.switch

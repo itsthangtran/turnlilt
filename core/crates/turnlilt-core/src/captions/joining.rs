@@ -1,18 +1,13 @@
-//! Whether a line goes on from the one before a pause, and how both read as one sentence.
+const NEVER_BEGIN_A_SENTENCE: [&str; 4] = ["which", "who", "to", "except"];
 
-/// No sentence of a call began with them.
-const STRONG: [&str; 4] = ["which", "who", "to", "except"];
-
-/// Other words that only a sentence start writes with a capital. Any other word can be a name.
-const COMMON: [&str; 46] = [
+const NOT_NAMES: [&str; 46] = [
     "and", "because", "that", "even", "as", "since", "so", "where", "with", "than", "although",
     "though", "while", "but", "or", "when", "until", "if", "for", "then", "the", "a", "an", "it",
     "its", "we", "our", "he", "she", "they", "you", "this", "these", "there", "in", "on", "at",
     "by", "after", "before", "not", "are", "was", "from", "is", "delay",
 ];
 
-/// The same in Vietnamese, for the words that a second part begins with.
-const COMMON_VIETNAMESE: [&str; 30] = [
+const NOT_NAMES_IN_VIETNAMESE: [&str; 30] = [
     "và", "nhưng", "vì", "nên", "hoặc", "hay", "khi", "nếu", "mặc", "dù", "để", "mà", "cho",
     "trong", "còn", "thì", "rồi", "do", "bởi", "với", "như", "từ", "trừ", "sau", "trước", "ngay",
     "thậm", "đến", "cả", "vậy",
@@ -32,17 +27,16 @@ fn without_quotes(text: &str) -> &str {
 /// Whether `next` is surely the rest of the sentence that `line` began.
 pub fn goes_on(line: &str, next: &str) -> bool {
     let line = without_quotes(line);
-    // The engine also writes a comma where another sentence follows. In recorded meetings most lines
-    // after one were not the rest.
     if line.ends_with(',') {
         return false;
     }
     let first = first_word(next);
-    let is_strong = STRONG.iter().any(|it| it.eq_ignore_ascii_case(first));
+    let is_strong = NEVER_BEGIN_A_SENTENCE
+        .iter()
+        .any(|it| it.eq_ignore_ascii_case(first));
     !has_end(line) || next.starts_with(char::is_lowercase) || is_strong
 }
 
-/// The first word, without what follows it, as in "Because," and "that's".
 fn first_word(text: &str) -> &str {
     let end = text.find(|it: char| !it.is_alphanumeric());
     &text[..end.unwrap_or(text.len())]
@@ -51,7 +45,7 @@ fn first_word(text: &str) -> &str {
 /// Both parts as one English sentence.
 pub fn english(line: &str, next: &str) -> String {
     let first = first_word(next);
-    let mut common = STRONG.iter().chain(&COMMON);
+    let mut common = NEVER_BEGIN_A_SENTENCE.iter().chain(&NOT_NAMES);
     let is_common = common.any(|it| it.eq_ignore_ascii_case(first));
     join(line, next, is_common)
 }
@@ -59,7 +53,11 @@ pub fn english(line: &str, next: &str) -> String {
 /// Both translations as one paragraph, without the full stop between them.
 pub fn vietnamese(line: &str, next: &str) -> String {
     let first = first_word(next).to_lowercase();
-    join(line, next, COMMON_VIETNAMESE.contains(&first.as_str()))
+    join(
+        line,
+        next,
+        NOT_NAMES_IN_VIETNAMESE.contains(&first.as_str()),
+    )
 }
 
 fn join(line: &str, next: &str, lowers: bool) -> String {
@@ -139,6 +137,11 @@ mod tests {
                 "I asked them and",
                 "Minh said yes.",
                 "I asked them and Minh said yes.",
+            ),
+            (
+                "I am not sure",
+                "Because, well, it is late.",
+                "I am not sure because, well, it is late.",
             ),
             ("We wait until", "I have it.", "We wait until I have it."),
             ("We wait until", "It is done.", "We wait until it is done."),

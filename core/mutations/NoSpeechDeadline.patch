@@ -3,14 +3,18 @@ The save waits for speech without a limit.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -964,10 +964,6 @@
+@@ -931,14 +931,6 @@ impl Coordinator {
          if let Some(capture) = &mut session.capture
              && let Some(end) = &mut capture.end
          {
--            if end.speech.take_if(|speech| *speech == operation).is_some() {
+-            if end
+-                .awaited_speech
+-                .take_if(|speech| *speech == operation)
+-                .is_some()
+-            {
 -                let generation = session.generation;
 -                self.out.push(Effect::EndWords { generation });
 -            }
              if end.drain == operation {
                  end.drain_deadline_passed = true;
-                 if late {
+                 if loses_audio {

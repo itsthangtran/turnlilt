@@ -1,5 +1,3 @@
-//! Sentences that a pause cut in two.
-
 use super::*;
 
 const FIRST: &str = "We need one more person.";
@@ -16,10 +14,9 @@ fn the_translation_of_both_parts_takes_the_place_of_the_first_one_once() {
     assert!(request.context.is_empty(), "not the first part again");
     let before = "Cần người. | ~Who knows both systems.";
     assert_eq!(rig.shows(), before);
-    // It is not written over the old one word by word.
     let (line, text) = (request.line, "Cần người biết".into());
     rig.hear(TranslationEvent::Partial { line, text });
-    assert_eq!(rig.shows(), before);
+    assert_eq!(rig.shows(), before, "not word by word");
     rig.translate(2, "Cần người biết cả hai.");
     assert_eq!(rig.shows(), "Cần người biết cả hai.");
     let view = rig.view();
@@ -28,9 +25,9 @@ fn the_translation_of_both_parts_takes_the_place_of_the_first_one_once() {
     assert_eq!(view.sentences[0].id.segment, SegmentId(1), "its place");
     assert_eq!(view.sentences[0].joined.len(), 1);
 
-    // It has changed once, so what goes on from it changes nothing more.
     let request = rig.finish(3, "to help us.");
-    assert_eq!(request.text.as_str(), "to help us.");
+    let alone = "to help us.";
+    assert_eq!(request.text.as_str(), alone, "the line has changed once");
     let (line, text) = (request.line, "Để".into());
     rig.hear(TranslationEvent::Partial { line, text });
     assert_eq!(rig.shows(), "Cần người biết cả hai để");
@@ -56,8 +53,8 @@ fn parts_that_wait_together_are_one_request() {
         format!("vi {BOTH}"),
     ];
     assert_eq!(rig.history(), expected);
-    // The live view still empties.
-    assert_eq!(rig.run(60_000).last().unwrap().1, "");
+    let later = rig.run(60_000);
+    assert_eq!(later.last().unwrap().1, "", "the live view still empties");
 }
 
 #[test]
@@ -74,7 +71,6 @@ fn a_translation_on_its_way_ends_before_the_one_for_both() {
 
 #[test]
 fn only_direct_neighbors_are_joined() {
-    // Nobody stands between, or an answer of the user, or a long silence, or no sign.
     for (answer, silence, rest, count) in [
         ("", 0, REST, 1),
         ("Yes.", 0, REST, 2),
@@ -93,10 +89,110 @@ fn only_direct_neighbors_are_joined() {
             "{answer} {silence} {rest}"
         );
     }
-    // Two sentences that were spoken without a pause.
     let mut rig = Rig::new();
     rig.finish(1, "We need one more person. Who knows both systems?");
-    assert_eq!(rig.view().sentences.len(), 2);
+    assert_eq!(rig.view().sentences.len(), 2, "no pause cut them");
+}
+
+#[test]
+fn a_translation_of_both_parts_is_kept_with_the_words_of_both() {
+    let mut rig = Rig::new();
+    rig.finish(1, FIRST);
+    rig.translate(1, "Cần người.");
+    rig.captions.take_whole();
+    rig.finish(2, REST);
+    rig.translate(2, "Cần người biết cả hai.");
+    let whole = rig.captions.take_whole();
+    assert_eq!(whole.len(), 1);
+    let parts = whole[0].parts.iter().map(|it| it.english.as_str());
+    assert_eq!(parts.collect::<Vec<_>>(), [FIRST, REST]);
+}
+
+#[test]
+fn a_changed_first_part_drops_the_translation_of_both() {
+    for is_answered in [true, false] {
+        let mut rig = Rig::new();
+        rig.finish(1, FIRST);
+        rig.translate(1, "Cần người.");
+        let both = rig.finish(2, REST);
+        if is_answered {
+            assert_eq!(rig.answer(&both), None);
+        }
+        let changed = "We need two more persons.";
+        let mut next = rig.say(Source::SystemAudio, 1, changed, true);
+        if !is_answered {
+            assert_eq!(next, None, "one at a time");
+            next = rig.answer(&both);
+        }
+        while let Some(request) = next {
+            next = rig.answer(&request);
+        }
+        let expected = "vi We need two more persons who knows both systems.";
+        assert_eq!(rig.history(), [expected], "answered: {is_answered}");
+    }
+}
+
+#[test]
+fn a_changed_first_part_drops_the_translation_of_all_three() {
+    let mut rig = Rig::new();
+    let busy = rig.finish(1, "The first one takes long.");
+    rig.say(Source::SystemAudio, 2, &format!("{FIRST} And"), false);
+    rig.say(Source::SystemAudio, 2, FIRST, false);
+    rig.say(Source::SystemAudio, 3, REST, true);
+    rig.say(Source::SystemAudio, 4, "to help us.", true);
+    let all = rig.answer(&busy).unwrap();
+    let text = "We need one more person who knows both systems to help us.";
+    assert_eq!(all.text.as_str(), text);
+    assert_eq!(rig.answer(&all), None);
+    let mut next = rig.say(Source::SystemAudio, 2, "We need two more persons.", true);
+    while let Some(request) = next {
+        next = rig.answer(&request);
+    }
+    let expected = [
+        "vi The first one takes long.",
+        "vi We need two more persons who knows both systems to help us.",
+    ];
+    assert_eq!(rig.history(), expected);
+}
+
+#[test]
+fn a_third_part_does_not_join_a_replacement_on_its_way() {
+    let mut rig = Rig::new();
+    rig.finish(1, FIRST);
+    rig.translate(1, "Cần người.");
+    let both = rig.finish(2, REST);
+    assert_eq!(
+        rig.say(Source::SystemAudio, 3, "to help us.", true),
+        None,
+        "one at a time"
+    );
+    let third = rig.answer(&both).unwrap();
+    assert_eq!(third.text.as_str(), "to help us.");
+}
+
+#[test]
+fn a_sentence_shows_whole_once_its_first_part_waited_long() {
+    let mut rig = Rig::new();
+    rig.finish(1, "The first one takes long.");
+    rig.say(Source::SystemAudio, 2, FIRST, true);
+    rig.wait(2000);
+    rig.say(Source::SystemAudio, 3, REST, true);
+    rig.wait(1000);
+    let expected = format!("[The first one takes long.] | [{BOTH}]");
+    assert_eq!(rig.shows(), expected);
+}
+
+#[test]
+fn a_full_history_drops_both_parts_of_a_sentence_together() {
+    let mut rig = Rig::new();
+    rig.captions.set_vietnamese(false);
+    rig.say(Source::SystemAudio, 1, FIRST, true);
+    rig.say(Source::SystemAudio, 2, REST, true);
+    let fills_all_but_one_line = "This is one more sentence. ".repeat(HISTORY - 1);
+    rig.say(Source::SystemAudio, 3, &fills_all_but_one_line, true);
+    let view = rig.view();
+    assert_eq!(view.sentences.len(), HISTORY - 1);
+    assert_eq!(view.sentences[0].id.segment, SegmentId(3));
 }
 
 #[test]
@@ -128,10 +224,9 @@ fn an_answer_for_other_words_of_the_first_part_is_not_shown() {
     let text = "We need one more person. And";
     rig.say(Source::SystemAudio, 2, text, false);
     rig.say(Source::SystemAudio, 3, REST, true);
-    // The second part is translated while the end of the first one is still open.
-    let request = rig.answer(&busy).unwrap();
+    let second_part = rig.answer(&busy).unwrap();
     rig.say(Source::SystemAudio, 2, "We need two more persons.", true);
-    let next = rig.answer(&request);
+    let next = rig.answer(&second_part);
     let mut next = next.or_else(|| rig.captions.next_request());
     while let Some(request) = next {
         next = rig.answer(&request);
@@ -190,8 +285,6 @@ fn someone_who_goes_on_and_on_gets_more_than_one_paragraph() {
     assert_eq!(words, [60, 60, 60, 20]);
 }
 
-/// Many meetings with pauses at random places, corrections and refusals. In the end each word is
-/// there once, in its order, and so is its translation.
 #[test]
 fn no_word_is_lost_or_doubled() {
     let mut state = 7_u64;
@@ -220,19 +313,18 @@ fn no_word_is_lost_or_doubled() {
             let last = [&one, &other][random(2)];
             let mut texts = vec![(source, id, one.clone(), false)];
             texts.push((source, id, format!("{one} {two}"), false));
-            // The final text can come after the next segment has begun.
             texts.extend(late.take());
             let end = (source, id, format!("{last} {two}"), true);
-            if id < 12 && random(3) == 0 {
+            let ends_after_the_next_begins = id < 12 && random(3) == 0;
+            if ends_after_the_next_begins {
                 late = Some(end);
             } else {
                 texts.push(end);
             }
             for (source, id, text, is_final) in texts {
                 let next = if !is_final && source == Source::SystemAudio && random(2) == 0 {
-                    // The engine makes up a first word there, and drops it later.
-                    let made_up = ["", "But "][random(2)];
-                    rig.pause(id, &format!("{made_up}{text}"))
+                    let made_up_first_word = ["", "But "][random(2)];
+                    rig.pause(id, &format!("{made_up_first_word}{text}"))
                 } else {
                     rig.say(source, id, &text, is_final)
                 };
@@ -250,8 +342,8 @@ fn no_word_is_lost_or_doubled() {
                 }
             }
         }
-        // More sentences, so that each one that failed gets its other try.
-        for id in 13..40 {
+        let more_so_that_failed_ones_get_their_other_try = 13..40;
+        for id in more_so_that_failed_ones_get_their_other_try {
             request = rig
                 .say(
                     Source::SystemAudio,
@@ -272,15 +364,15 @@ fn no_word_is_lost_or_doubled() {
         assert_eq!(shown.collect::<Vec<_>>(), said, "meeting {meeting}");
         let shown = sentences.iter().filter_map(|it| it.translation());
         let shown = shown.flat_map(|it| words(it.as_str()));
-        // A refused correction leaves the made-up word.
-        let shown: Vec<_> = shown.filter(|it| it != "vi" && it != "but").collect();
+        let made_up_in_a_draft_that_stayed = "but";
+        let shown = shown.filter(|it| it != "vi" && it != made_up_in_a_draft_that_stayed);
+        let shown: Vec<_> = shown.collect();
         assert_eq!(shown, said, "translations of meeting {meeting}");
     }
 }
 
-/// They began a sentence of their own in most places of recorded calls and meetings.
 #[test]
-fn a_word_that_often_begins_a_sentence_joins_nothing() {
+fn a_word_that_mostly_begins_a_sentence_joins_nothing() {
     for word in [
         "And", "Because", "That", "So", "Where", "While", "But", "For", "If", "Or", "Then",
         "Until", "When",
@@ -294,7 +386,6 @@ fn a_word_that_often_begins_a_sentence_joins_nothing() {
     }
 }
 
-/// Most sentences after one were new ones in recorded meetings.
 #[test]
 fn a_comma_joins_nothing_and_ends_the_line_at_a_pause() {
     for rest in [
@@ -315,10 +406,9 @@ fn a_comma_joins_nothing_and_ends_the_line_at_a_pause() {
         ];
         assert_eq!(rig.history(), expected);
     }
-    // Without any mark the engine had not heard an end.
     let mut rig = Rig::new();
     rig.captions.set_vietnamese(false);
     rig.say(Source::SystemAudio, 1, "We need one more person", true);
     rig.say(Source::SystemAudio, 2, "The first one waits.", true);
-    assert_eq!(rig.view().sentences.len(), 1);
+    assert_eq!(rig.view().sentences.len(), 1, "no mark, so no end");
 }

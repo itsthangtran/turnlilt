@@ -3,9 +3,9 @@ An input that opens late makes the meeting incomplete.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -643,6 +643,12 @@
+@@ -708,6 +708,12 @@ impl Coordinator {
+             input.handle = Handle::Open;
          } else {
-             // Late or unwanted. It is only ever closed.
              input.close(&mut self.out);
 +            if let Some(session) = &mut self.session
 +                && session.stage == Stage::Recording

@@ -9,27 +9,20 @@ use crate::audio::{EndCause, InputProblem};
 #[cfg_attr(test, derive(Clone))]
 pub struct Coordinator {
     out: Outbox,
-    /// The newest session, also after it ended.
     session: Option<Session>,
     last_generation: Generation,
-    /// Inputs of older sessions that the system has not answered or closed yet.
-    earlier: Vec<Input>,
-    /// Setup writes of attempts that ended before the store answered.
-    abandoned: Vec<OperationId>,
+    earlier_inputs: Vec<Input>,
+    abandoned_prepares: Vec<OperationId>,
     switch: Option<Switch>,
     outcome: Option<Outcome>,
-    /// May wait behind an input that may be open.
     problem: Option<Problem>,
-    /// The revisions that first showed the current outcome and the current visible problem.
     outcome_since: u64,
     problem_since: u64,
-    /// The session that the panel belongs to.
     panel: Option<Generation>,
     quit: Quit,
     state: MeetingState,
 }
 
-/// Effects in the order they must be performed.
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Outbox {
@@ -61,21 +54,18 @@ enum SwitchStep {
 #[cfg_attr(test, derive(Clone))]
 struct Session {
     generation: Generation,
-    /// Set for the destination of a switch.
     switched: bool,
     note: NoteChoice,
     details: MeetingSetup,
     stage: Stage,
     setup: Setup,
     inputs: Vec<Input>,
-    /// `None` until it records.
     capture: Option<Capture>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Preparing,
-    /// Preparing, but it will not record. Waits for its open inputs to close.
     GivenUp(Blocker),
     Recording,
     Stopping,
@@ -87,13 +77,11 @@ enum Setup {
     Checking {
         check: OperationId,
     },
-    /// The deadline that began with the check also bounds this write.
     Saving {
-        check: OperationId,
+        deadline: OperationId,
         prepare: OperationId,
     },
     Saved(SavedSetup),
-    /// The attempt ended before it recorded.
     Dropped,
 }
 
@@ -101,9 +89,7 @@ enum Setup {
 struct Capture {
     saved: SavedSetup,
     started_at: SystemTime,
-    /// False once a write failed, the drain deadline passed or the last input ended by itself.
     complete: bool,
-    /// False once no further commit may begin.
     commits: bool,
     end: Option<CaptureEnd>,
 }
@@ -114,8 +100,7 @@ struct CaptureEnd {
     reason: EndReason,
     drain: OperationId,
     drain_deadline_passed: bool,
-    /// The deadline of the last words, while they may still come.
-    speech: Option<OperationId>,
+    awaited_speech: Option<OperationId>,
     finalize: Option<OperationId>,
 }
 
@@ -124,28 +109,23 @@ struct Input {
     generation: Generation,
     source: Source,
     handle: Handle,
-    /// Why the meeting has a gap here.
     gap: Option<InputState>,
     cause: Option<InputCause>,
     access: Option<Access>,
     silent_since: Option<SystemTime>,
     overloads: u32,
-    /// Set when the gate closed, or at the start of recording for an input that is not open.
     cutoff: Option<u64>,
     committed: u64,
 }
 
-/// The native input. Each request is answered once, in time or late.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Handle {
     None,
     Opening(OperationId),
-    /// The open deadline passed without an answer.
     Unanswered(OperationId),
     Failed,
     Open,
     Closing(OperationId),
-    /// The close deadline passed without an answer.
     Unconfirmed(OperationId),
     Closed,
 }
@@ -202,7 +182,6 @@ impl Input {
         out.deadline(operation, CLOSE_DEADLINE);
     }
 
-    /// Closes the gate. A cutoff never moves.
     fn cut_off(&mut self, gates: &mut dyn Gates) {
         if self.cutoff.is_none() {
             self.cutoff = Some(gates.close(self.generation, self.source));
@@ -236,8 +215,6 @@ impl Session {
         matches!(self.stage, Stage::Preparing | Stage::GivenUp(_))
     }
 
-    /// Every input is closed or past its close deadline. An open without an answer does not hold
-    /// up the user.
     fn settled(&self) -> bool {
         !self.inputs.iter().any(|input| input.handle.in_use())
     }
@@ -263,16 +240,14 @@ impl Session {
         self.inputs.iter().all(done)
     }
 
-    /// Speech may still answer, and the store may still take the answer.
     fn awaits_words(&self) -> bool {
         let end = self.capture.as_ref().and_then(|c| c.end.as_ref());
-        self.commits() && end.is_some_and(|end| end.speech.is_some())
+        self.may_commit() && end.is_some_and(|end| end.awaited_speech.is_some())
     }
 
-    /// Leaves nothing in the store of an attempt that never recorded.
-    fn drop_setup(&mut self, abandoned: &mut Vec<OperationId>, out: &mut Outbox) {
+    fn drop_setup(&mut self, abandoned_prepares: &mut Vec<OperationId>, out: &mut Outbox) {
         match mem::replace(&mut self.setup, Setup::Dropped) {
-            Setup::Saving { prepare, .. } => abandoned.push(prepare),
+            Setup::Saving { prepare, .. } => abandoned_prepares.push(prepare),
             Setup::Saved(saved) => out.push(Effect::Discard {
                 session: saved.session,
             }),
@@ -280,7 +255,6 @@ impl Session {
         }
     }
 
-    /// Records with the inputs that opened.
     fn record(
         &mut self,
         saved: SavedSetup,
@@ -313,7 +287,6 @@ impl Session {
         });
     }
 
-    /// The Stop cutoff: closes every gate, then asks every input to close.
     fn end_capture(
         &mut self,
         reason: EndReason,
@@ -336,7 +309,7 @@ impl Session {
             reason,
             drain,
             drain_deadline_passed: false,
-            speech: Some(speech),
+            awaited_speech: Some(speech),
             finalize: None,
         });
         out.deadline(drain, DRAIN_DEADLINE);
@@ -352,7 +325,6 @@ impl Session {
         }
     }
 
-    /// Gives up on whatever is not committed yet.
     fn end_commits(&mut self, out: &mut Outbox) {
         if let Some(capture) = &mut self.capture {
             capture.commits = false;
@@ -365,7 +337,7 @@ impl Session {
 
     fn finalize_when_ready(&mut self, out: &mut Outbox) {
         let saved = self.drained() && !self.awaits_words();
-        let ready = self.settled() && (saved || !self.commits());
+        let ready = self.settled() && (saved || !self.may_commit());
         let cutoffs = ready.then(|| self.cutoffs());
         if let Some(capture) = &mut self.capture
             && let Some(end) = &mut capture.end
@@ -386,8 +358,7 @@ impl Session {
         }
     }
 
-    /// Commits may still begin, and nothing was finalized.
-    fn commits(&self) -> bool {
+    fn may_commit(&self) -> bool {
         self.capture.as_ref().is_some_and(|capture| {
             let finalizing = |end: &CaptureEnd| end.finalize.is_some();
             capture.commits && !capture.end.as_ref().is_some_and(finalizing)
@@ -407,8 +378,8 @@ impl Coordinator {
             out: Outbox::default(),
             session: None,
             last_generation: Generation(0),
-            earlier: Vec::new(),
-            abandoned: Vec::new(),
+            earlier_inputs: Vec::new(),
+            abandoned_prepares: Vec::new(),
             switch: None,
             outcome: None,
             problem: None,
@@ -453,7 +424,6 @@ impl Coordinator {
             }
             Event::Acknowledge { revision } => self.acknowledge(revision),
             Event::Sleep => {
-                // Cancelled as by Stop, not dropped because the meeting ended by a fault.
                 self.switch = None;
                 for source in Source::ALL {
                     self.lose_input(
@@ -537,7 +507,7 @@ impl Coordinator {
             }
             Event::SpeechEnded { generation } => {
                 if let Some(end) = self.capture_end(generation) {
-                    end.speech = None;
+                    end.awaited_speech = None;
                 }
             }
             Event::WriteFailed { generation } => self.write_failed(generation, now, gates),
@@ -558,8 +528,6 @@ impl Coordinator {
         mem::take(&mut self.out.effects)
     }
 
-    // User actions
-
     fn can_start(&self) -> bool {
         self.quit == Quit::No
             && self.switch.is_none()
@@ -579,9 +547,9 @@ impl Coordinator {
         let generation = self.last_generation;
         self.problem = None;
         if let Some(ended) = self.session.take() {
-            self.earlier.extend(ended.inputs);
+            self.earlier_inputs.extend(ended.inputs);
         }
-        self.earlier.retain(|input| !input.handle.resolved());
+        self.earlier_inputs.retain(|input| !input.handle.resolved());
 
         let meeting = generation.to_string();
         let panel = match self.panel.take() {
@@ -630,7 +598,6 @@ impl Coordinator {
         });
     }
 
-    /// Also cancels whatever waits to start.
     fn stop(&mut self, reason: EndReason, now: SystemTime, gates: &mut dyn Gates) {
         self.switch = None;
         let Some(session) = &mut self.session else {
@@ -641,7 +608,7 @@ impl Coordinator {
         } else if session.preparing() {
             session.stage = Stage::Stopping;
             session.close_open_inputs(&mut self.out);
-            session.drop_setup(&mut self.abandoned, &mut self.out);
+            session.drop_setup(&mut self.abandoned_prepares, &mut self.out);
         }
     }
 
@@ -665,13 +632,10 @@ impl Coordinator {
         if self.outcome_since <= revision {
             self.outcome = None;
         }
-        // A message that waits behind an open input has not been seen.
         if self.problem_since <= revision && self.problem == self.state.problem {
             self.problem = None;
         }
     }
-
-    // Preparing
 
     fn inputs_checked(&mut self, operation: OperationId, result: Result<(), Blocker>) {
         let Some(session) = &mut self.session else {
@@ -685,7 +649,7 @@ impl Coordinator {
         }
         let prepare = self.out.operation();
         session.setup = Setup::Saving {
-            check: operation,
+            deadline: operation,
             prepare,
         };
         self.out.push(Effect::Prepare {
@@ -698,8 +662,12 @@ impl Coordinator {
     }
 
     fn prepared(&mut self, operation: OperationId, result: Result<SavedSetup, Blocker>) {
-        if let Some(index) = self.abandoned.iter().position(|id| *id == operation) {
-            self.abandoned.swap_remove(index);
+        if let Some(index) = self
+            .abandoned_prepares
+            .iter()
+            .position(|id| *id == operation)
+        {
+            self.abandoned_prepares.swap_remove(index);
             if let Ok(saved) = result {
                 self.out.push(Effect::Discard {
                     session: saved.session,
@@ -728,7 +696,7 @@ impl Coordinator {
             .map(|session| session.generation);
         let waiting = [Handle::Opening(operation), Handle::Unanswered(operation)];
         let inputs = self.session.iter_mut().flat_map(|s| &mut s.inputs);
-        let mut inputs = inputs.chain(&mut self.earlier);
+        let mut inputs = inputs.chain(&mut self.earlier_inputs);
         let Some(input) = inputs.find(|input| waiting.contains(&input.handle)) else {
             return;
         };
@@ -739,18 +707,16 @@ impl Coordinator {
         } else if input.handle == waiting[0] && preparing == Some(input.generation) {
             input.handle = Handle::Open;
         } else {
-            // Late or unwanted. It is only ever closed.
             input.close(&mut self.out);
         }
     }
 
-    /// Ends an attempt that never recorded. Its inputs are settled.
     fn not_started(&mut self, blocker: Blocker) {
         let Some(session) = &mut self.session else {
             return;
         };
         session.stage = Stage::Ended;
-        session.drop_setup(&mut self.abandoned, &mut self.out);
+        session.drop_setup(&mut self.abandoned_prepares, &mut self.out);
         self.problem = Some(if session.switched {
             Problem::NextNotStarted {
                 title: session.details.title.clone(),
@@ -760,8 +726,6 @@ impl Coordinator {
             Problem::NotStarted { blocker }
         });
     }
-
-    // Recording and saving
 
     fn lose_input(
         &mut self,
@@ -808,7 +772,7 @@ impl Coordinator {
         let Some(session) = self.session.as_mut().filter(|s| s.generation == generation) else {
             return;
         };
-        if !session.commits() {
+        if !session.may_commit() {
             return;
         }
         session.end_commits(&mut self.out);
@@ -859,15 +823,12 @@ impl Coordinator {
         if let Some(source) = self.possibly_open() {
             self.next_not_started(switch.destination, Blocker::InputMayBeOpen { source });
         } else if matches!(result, SaveResult::Partial | SaveResult::Nothing) {
-            // Something is wrong with the capture or the store. Late speech is not such a sign.
             self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
         } else {
             switch.step = SwitchStep::Rechecking(self.check_destination(&switch.destination));
             self.switch = Some(switch);
         }
     }
-
-    // Switching
 
     fn check_destination(&mut self, destination: &Destination) -> OperationId {
         let operation = self.out.operation();
@@ -928,8 +889,6 @@ impl Coordinator {
         capture.map_or(NoteChoice::New, |c| NoteChoice::Existing(c.saved.note))
     }
 
-    /// The meeting ended without the user while the destination was still being checked, or before
-    /// the user acknowledged that it was refused.
     fn drop_unready_switch(&mut self) {
         if let Some(switch) = self.switch.take() {
             self.next_not_started(switch.destination, Blocker::PreviousNotSaved);
@@ -945,8 +904,6 @@ impl Coordinator {
         });
     }
 
-    // Steps that follow by themselves
-
     fn deadline(&mut self, operation: OperationId, now: SystemTime, gates: &mut dyn Gates) {
         if let Some(input) = self.input([Handle::Opening(operation), Handle::Closing(operation)]) {
             if input.handle == Handle::Opening(operation) {
@@ -957,7 +914,6 @@ impl Coordinator {
             }
             return;
         }
-        // Does nothing unless this was a check.
         self.destination_checked(operation, Err(Blocker::CheckTimedOut), now, gates);
         let Some(session) = &mut self.session else {
             return;
@@ -966,30 +922,32 @@ impl Coordinator {
             Setup::Checking { check } if check == operation => {
                 return self.not_started(Blocker::CheckTimedOut);
             }
-            Setup::Saving { check, .. } if check == operation => {
+            Setup::Saving { deadline, .. } if deadline == operation => {
                 return self.not_started(Blocker::SetupNotSaved);
             }
             _ => {}
         }
-        // What is committed already stays complete, while the last words are still to come.
-        let late = session.commits() && !session.drained();
+        let loses_audio = session.may_commit() && !session.drained();
         if let Some(capture) = &mut session.capture
             && let Some(end) = &mut capture.end
         {
-            if end.speech.take_if(|speech| *speech == operation).is_some() {
+            if end
+                .awaited_speech
+                .take_if(|speech| *speech == operation)
+                .is_some()
+            {
                 let generation = session.generation;
                 self.out.push(Effect::EndWords { generation });
             }
             if end.drain == operation {
                 end.drain_deadline_passed = true;
-                if late {
+                if loses_audio {
                     session.end_commits(&mut self.out);
                 }
             }
         }
     }
 
-    /// Takes the next step once nothing holds it up.
     fn advance(&mut self, now: SystemTime, gates: &mut dyn Gates) {
         match self.session.as_ref().map(|session| session.stage) {
             Some(Stage::Preparing | Stage::GivenUp(_)) => self.advance_preparation(now, gates),
@@ -1024,7 +982,10 @@ impl Coordinator {
             if let Some(source) = possibly_open {
                 self.not_started(Blocker::InputMayBeOpen { source });
             } else if matches!(session.setup, Setup::Saved(_))
-                && self.earlier.iter().all(|input| input.handle.resolved())
+                && self
+                    .earlier_inputs
+                    .iter()
+                    .all(|input| input.handle.resolved())
             {
                 for input in &mut session.inputs {
                     input.open(&mut self.out);
@@ -1060,7 +1021,6 @@ impl Coordinator {
         }
     }
 
-    /// The close, drain and speech limits are met or have passed.
     fn may_exit(&self) -> bool {
         let Some(session) = &self.session else {
             return true;
@@ -1068,12 +1028,12 @@ impl Coordinator {
         let end = session.capture.as_ref().and_then(|c| c.end.as_ref());
         let overdue = end.is_some_and(|e| e.drain_deadline_passed) && !session.awaits_words();
         let saved = session.stage == Stage::Ended || overdue;
-        saved && !self.inputs().any(|input| input.handle.in_use())
+        saved
+            && !self
+                .inputs_oldest_first()
+                .any(|input| input.handle.in_use())
     }
 
-    // Lookups
-
-    /// Something prepares, records or stops.
     fn active(&self) -> bool {
         self.session
             .as_ref()
@@ -1096,28 +1056,23 @@ impl Coordinator {
         session.capture.as_mut()?.end.as_mut()
     }
 
-    /// The inputs of every session, older ones first.
-    fn inputs(&self) -> impl Iterator<Item = &Input> {
+    fn inputs_oldest_first(&self) -> impl Iterator<Item = &Input> {
         let newest = self.session.iter().flat_map(|session| &session.inputs);
-        self.earlier.iter().chain(newest)
+        self.earlier_inputs.iter().chain(newest)
     }
 
     fn input(&mut self, handles: [Handle; 2]) -> Option<&mut Input> {
         let newest = self.session.iter_mut().flat_map(|s| &mut s.inputs);
-        let mut inputs = newest.chain(&mut self.earlier);
+        let mut inputs = newest.chain(&mut self.earlier_inputs);
         inputs.find(|input| handles.contains(&input.handle))
     }
 
     fn possibly_open(&self) -> Option<Source> {
-        self.inputs()
+        self.inputs_oldest_first()
             .find(|input| input.handle.may_be_open())
             .map(|input| input.source)
     }
 
-    // What clients see
-
-    /// The panel stays with its meeting until the outcome is acknowledged. A Start that never
-    /// recorded leaves it at once. A switch leaves it to say that the next meeting did not start.
     fn panel_is_needed(&self) -> bool {
         self.active()
             || self.switch.is_some()
@@ -1141,7 +1096,7 @@ impl Coordinator {
             meeting: None,
             inputs: Vec::new(),
             indicator: self
-                .inputs()
+                .inputs_oldest_first()
                 .any(|input| input.handle.in_use() || input.handle.may_be_open()),
             can_start: self.can_start(),
             silent_since: None,
@@ -1197,11 +1152,10 @@ impl Coordinator {
             .session
             .as_ref()
             .filter(|session| session.stage == Stage::Recording);
-        // A refused switch says that the meeting still records.
-        let over = |problem: &&Problem| {
+        let is_outdated = |problem: &&Problem| {
             matches!(problem, Problem::SwitchBlocked { .. }) && recording.is_none()
         };
-        if let Some(problem) = self.problem.as_ref().filter(|p| !over(p)) {
+        if let Some(problem) = self.problem.as_ref().filter(|p| !is_outdated(p)) {
             return Some(problem.clone());
         }
         let mut inputs = recording.iter().flat_map(|session| &session.inputs);

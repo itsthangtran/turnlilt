@@ -3,11 +3,11 @@ The drain deadline does not end the save.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -970,9 +970,6 @@
+@@ -941,9 +941,6 @@ impl Coordinator {
              }
              if end.drain == operation {
                  end.drain_deadline_passed = true;
--                if late {
+-                if loses_audio {
 -                    session.end_commits(&mut self.out);
 -                }
              }

@@ -3,8 +3,8 @@ Missing words mark the audio as incomplete.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -967,6 +967,7 @@
-             if end.speech.take_if(|speech| *speech == operation).is_some() {
+@@ -938,6 +938,7 @@ impl Coordinator {
+             {
                  let generation = session.generation;
                  self.out.push(Effect::EndWords { generation });
 +                capture.complete = false;

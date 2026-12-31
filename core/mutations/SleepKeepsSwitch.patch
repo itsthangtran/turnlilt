@@ -3,16 +3,15 @@ The next meeting starts after the Mac slept.
 
 --- a/core/crates/turnlilt-core/src/session/coordinator.rs
 +++ b/core/crates/turnlilt-core/src/session/coordinator.rs
-@@ -453,8 +453,6 @@
+@@ -424,7 +424,6 @@ impl Coordinator {
              }
              Event::Acknowledge { revision } => self.acknowledge(revision),
              Event::Sleep => {
--                // Cancelled as by Stop, not dropped because the meeting ended by a fault.
 -                self.switch = None;
                  for source in Source::ALL {
                      self.lose_input(
                          self.last_generation,
-@@ -465,7 +463,9 @@
+@@ -435,7 +434,9 @@ impl Coordinator {
                          gates,
                      );
                  }
