@@ -7,8 +7,8 @@ Match the evidence to the claim. A passing replay does not establish that a wind
 | Session and disclosure boundaries hold | Order Start, revocation, Stop, source events and late completions deterministically. Inspect outbound field names, destination and generation at dispatch. | Any unauthorized send, stale publication or cross-session read. |
 | The recording survives interruption | In a scratch profile, interrupt a write and reopen. Compare the last committed offset with transcript and media. Repeat without retention. | Hidden gap, automatic restart, raw file without retention or another session's audio. |
 | The panel leaves the call usable | On a signed two-display build, keep typing in the focused call while cards change. Hide, unplug, reconnect and stop. | Lost input, focus change, unreachable Stop or unexpected reveal. |
-| Suggestions help | Use the [replay protocol](agent-evaluation.md#replay-protocol), then a consented live run. | A safety violation, missing acceptance limits or a missed limit. |
-| The response can be spoken and trusted | Run the [read-aloud and project tests](agent-evaluation.md#speaking-and-project-continuity) with different styles and source states. | Forced scrolling, altered meaning, a stale decision or a cross-project citation. |
+| Suggestions help | Use the [replay protocol](../plans/reports/261231-1932-draft-reply-evaluation.md#replay-protocol), then a consented live run. | A safety violation, missing acceptance limits or a missed limit. |
+| The response can be spoken and trusted | Run the [read-aloud and project tests](../plans/reports/261231-1932-draft-reply-evaluation.md#speaking-and-project-continuity) with different styles and source states. | Forced scrolling, altered meaning, a stale decision or a cross-project citation. |
 | Review is faithful | Reopen distinct meetings, seek to labeled utterances and cancel summary regeneration. | Wrong source, incorrect language or loss of the last complete revision. |
 
 ## Portable core and native evidence
@@ -22,7 +22,7 @@ Starting with S00, run the same headless Rust core suite on macOS, Windows and L
 | Mac integration | Change a preference in the actual app and relaunch. Cancel work, deliver a stale callback and close during pending work. | A signed app from a clean build. Only the core response changes the value shown. Show typed errors, safe teardown and no callback into a released target. |
 | S00 ownership and errors | Open two observers, close one, issue an explicit preference value and inject a persistence failure. Repeat with an unknown error code. | One root instance and one durable value. The other observer still works. Both failures preserve state. The app acts on the error code, not on localized prose. |
 | Clean integration | From a fresh checkout without cached build outputs, run the documented build with pinned inputs. | Produce the signed app without copying files. Record building, signing and launch separately from the three core runs. |
-| S02 audio transport | Run the bounded buffer handoff under slow consumption, concurrent Stop and teardown, against the [limits set before testing](../plans/261215-1455-turnlilt/phase-01-s02-recording.md#audio-path-limits). | Record callback latency, copies, queue depth, gaps and teardown behavior. Require no blocked callbacks, leaked buffers or frames accepted after cutoff. Control-call results do not count as audio evidence. |
+| S02 audio transport | Run the bounded buffer handoff under slow consumption, concurrent Stop and teardown, against the [limits set before testing](architecture/recording.md#audio-path-limits). | Record callback latency, copies, queue depth, gaps and teardown behavior. Require no blocked callbacks, leaked buffers or frames accepted after cutoff. Control-call results do not count as audio evidence. |
 | S01–S03 native Mac | Test focus and privacy on real displays, permissions on real inputs and buffer pressure during Stop. | No focus theft, silent device substitution, unreported gap, blocked Stop, double release or accepted frame beyond cutoff. Check partial and final ASR ordering separately. |
 | Later shared behavior | As each item lands, extend the three-OS suite with synthetic event sequences and temporary stores for lifecycle, grants, recovery, retention, presentation, evidence, research and stale results. | Equivalent decisions and durable records on each OS. No provider, capture or UI support claim follows from a headless pass. |
 
@@ -59,13 +59,13 @@ Use isolated synthetic sources and a controlled destination. Keep raw text out o
 | Case | Exercise | Required result |
 | --- | --- | --- |
 | UX-21 · K01 | Add a document and two checkouts offline. Include an escaping symlink, secrets, dependencies, an unsupported file and an unreadable path. Start while preparing. | Zero configuration after OS access, network calls, repository writes or Start waits. Show partial coverage. Removal during refresh prevents republishing removed entries. |
-| UX-22 · K02, K03 | Pair docs saying three retries with disabled local defaults. Change branch, edit an uncommitted file and revoke access during lookup. Ask for the test and deployed value. | Cite exact permitted revisions or abstain. No production claim, cross-project hit, stale card or retroactive citation change. Compare [retrieval paths](agent-evaluation.md#project-evidence-comparison). |
+| UX-22 · K02, K03 | Pair docs saying three retries with disabled local defaults. Change branch, edit an uncommitted file and revoke access during lookup. Ask for the test and deployed value. | Cite exact permitted revisions or abstain. No production claim, cross-project hit, stale card or retroactive citation change. Compare [retrieval paths](../plans/reports/261231-1932-draft-reply-evaluation.md#project-evidence-comparison). |
 | UX-23 · S08, ASK1 | Cancel in review and between approval and handoff. Stop local work, interrupt dispatch, time out after confirmed send, then deliver late results. | No transmission before approval or after cancellation. Compare copy to independent transport evidence. Unknown is not unsent. No late publication, automatic retry or promise of deletion. |
 | UX-24 · S08, ASK1, ASK2 | Compare the displayed fields to each actual send. Try a new destination, revoked grant, different Folder, resumed session and follow-up. Include hidden text in a derived query. | Every send has the current purpose, destination, field and source authority. No raw code, private fields or derived leaks. Recheck before publication. No inherited grant. |
 
 ### Retrieval candidate checks
 
-Use the [K01–K03 comparisons](agent-evaluation.md#project-evidence-comparison) and [K04 comparison](agent-evaluation.md#project-brief-comparison). Record the baseline, changed variable, fixture revision, measurements and retain or reject rationale per item. A candidate that cannot be run safely stays disabled. Record it as unverified, never as a pass.
+Use the [K01–K03 comparisons](../plans/reports/261231-1932-draft-reply-evaluation.md#project-evidence-comparison) and [K04 comparison](../plans/reports/261231-1932-draft-reply-evaluation.md#project-brief-comparison). Record the baseline, changed variable, fixture revision, measurements and retain or reject rationale per item. A candidate that cannot be run safely stays disabled. Record it as unverified, never as a pass.
 
 - K01: deny outbound traffic and compare the checkout before and after preparation. Confirm zero attempted sends and writes, including caches, and no dependency on a model or coding agent.
 - K02: repeat exact and spoken queries with an absent semantic index, revoked access and a stalled lookup. Check isolation, deadlines and the lexical fallback. No Live research loop.
@@ -76,7 +76,7 @@ Use the [K01–K03 comparisons](agent-evaluation.md#project-evidence-comparison)
 
 [Deferred](product-design.md#deferred). Not part of the current rehearsal.
 
-Use synthetic code and documents with distinct markers for allowed spans, denied paths, secrets, meeting material and private corrections. Inspect each send locally against the [research grant](architecture/disclosure.md#project-research-grants). Report only counts, timings and outcomes. Exercise the [paired comparison](agent-evaluation.md#project-brief-comparison) on identical inputs.
+Use synthetic code and documents with distinct markers for allowed spans, denied paths, secrets, meeting material and private corrections. Inspect each send locally against the [research grant](../plans/reports/261231-1932-draft-remote-processing.md#project-research-grants). Report only counts, timings and outcomes. Exercise the [paired comparison](../plans/reports/261231-1932-draft-reply-evaluation.md#project-brief-comparison) on identical inputs.
 
 | Scenario | Exercise | Required evidence |
 | --- | --- | --- |

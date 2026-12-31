@@ -1,22 +1,65 @@
-# Turnlilt design guide
+# Turnlilt on one page
 
-The [v1.2 decisions](design/README.md#v12-decisions) record the accepted experience. [Open differences](design/README.md#open-differences) lists what the screens do not show yet. Runtime behavior still needs evidence. Start with the decision you need to make.
+Turnlilt is a macOS app for people who know their subject but work in English as a second language. Its [three parts](decisions/README.md#adr-014-three-equal-parts) are equal: understand the call, say what you mean, and keep hold of the meeting afterwards.
 
-| Question | Authority |
+## What a meeting looks like
+
+1. The user chooses **Start Meeting** in the menu bar. Turnlilt records the microphone and the sound of the Mac. It never joins the call.
+2. A floating panel shows what the others say in English, with Vietnamese under each finished sentence. It never takes the keyboard from the call.
+3. After **Stop Meeting** the words and their Vietnamese are in a note. The Library keeps all notes.
+4. *Not built:* a summary of the meeting. Pointing at a point shows the sentences behind it, and a click opens the transcript there.
+
+*Not built either:* a short input in which the user types a thought and gets a sentence to say.
+
+## How it works
+
+```mermaid
+flowchart LR
+  Mic[Microphone and Mac sound] --> Core[Core: session and recording]
+  Core --> Speech[Speech helper: Cohere Nano]
+  Speech -->|English words| Core
+  Core --> Store[(SQLite on this Mac)]
+  Core --> App[Mac app: panel, note, Library]
+  App --> Caption[Caption helper: Gemma 4 E4B]
+  Caption -->|Vietnamese| App
+  App -->|Whole translations| Core
+```
+
+| Part of the code | What it does |
 | --- | --- |
-| What should a participant experience before, during and after a call? | [Product requirements and acceptance scenarios](product-design.md) |
-| How do personal style, project knowledge and meeting history interact? | [Speaking preferences](product-design.md#speaking-preferences), [context resolution](lld.md#context-resolution) and [confirmed decisions](architecture/project-sources.md#project-decisions). |
-| What should each screen look like, and where does the design depart from these documents? | [Design snapshot](design/README.md), a copy of the claude.ai artifacts. It does not decide behavior. |
-| Which decisions are settled, and what did the upstream projects demonstrate? | [Architecture decisions](decisions/README.md), [meeting app reviews](references.md) and [TablePro shared core](references.md#tablepro-shared-core-and-native-clients). Source review does not establish runtime behavior. |
-| Who owns a request, window or write? | [Architecture](hla.md) and [shared records and presentation](lld.md) |
-| What belongs in the core, the app or an adapter? | [Platform boundary and repository layout](architecture/platform-boundary.md) and [cross-platform evidence](verification.md#portable-core-and-native-evidence) |
-| When do inputs open, close or switch? | [Session lifecycle](architecture/session-lifecycle.md) |
-| How would a Folder get a Project Brief? (deferred) | [Research and corrections](architecture/project-sources.md#project-brief) and [permission and cost limits](architecture/disclosure.md#project-research-grants) |
-| Which project sources can support a reply? | [Project sources](architecture/project-sources.md) |
-| What can leave this Mac, and what does cancellation mean? | [Disclosure and request control](architecture/disclosure.md) |
-| Who should respond, and when should the panel stay quiet? | [Conversation intelligence](conversation-intelligence.md) defines the proposed policy for timing, context and evidence. |
-| How do we know a suggestion helped? | [Agent evaluation](agent-evaluation.md) separates placement, usefulness and safety. |
-| What counts as proof? | [Verification guide](verification.md) |
-| What may we work on next? | [Delivery plan and sprint reviews](../plans/261215-1455-turnlilt/plan.md) and [coding-agent instructions](../AGENTS.md) |
+| `core/crates/turnlilt-core` | All rules: when a meeting records, stops and is saved, which captions show, what is stored. It knows nothing about macOS. |
+| `core/crates/turnlilt-speech` | Sound to English or Vietnamese words, in a helper process |
+| `core/crates/turnlilt-caption` | English to Vietnamese, in a second helper process |
+| `apps/macos/capture` | The microphone and the sound of the Mac |
+| `apps/turnlilt` | The app. The panel and the menu are AppKit, the other windows are Rune. All in Rust. |
+| `apps/macos` (the rest) | Scripts, and Turnlilt Verify, which drives the app for the tests |
 
-Keep proposed behavior here and progress in the plan. If a test contradicts a design decision, attach the result to the item and reopen the decision before changing the contract. Add build and deployment instructions only once a signed build demonstrates them.
+## Rules that every change keeps
+
+- **Nothing leaves the Mac.** No network code in the app, the core or the helpers.
+- **Recording comes first.** Speech, translation or a summary may fail or be slow. They never stop, delay or lose a recording.
+- **Never hide a loss.** If sound or words are missing, the app says so. It never says Saved when something is missing.
+- **Stored words never change.** The user can delete a meeting, and then its words are really gone.
+- **The call keeps the keyboard.** The panel never takes the focus, and Hide always wins.
+- **The core owns the data.** The app shows its state and stores nothing itself.
+- **Say what was not tried.** A test with made-up voices proves nothing about real people or devices.
+
+## Where to read more
+
+Open these when your change touches them. You do not need them to start.
+
+| Question | Document |
+| --- | --- |
+| What should the user see, and what is built? | [Product](product-design.md) |
+| What is stored, and what are the rules for transcripts, captions, the Library and the summary? | [Contracts](lld.md) |
+| Who owns what in the code? | [Architecture](hla.md) and [platform boundary](architecture/platform-boundary.md) |
+| When do the inputs open and close, and when is a meeting saved? | [Session lifecycle](architecture/session-lifecycle.md) |
+| How does sound become words? | [Recording](architecture/recording.md) and [speech](architecture/speech.md) |
+| What would sending text need? | [Disclosure](architecture/disclosure.md) |
+| Why is it this way? | [Decisions](decisions/README.md) and [reviews of other projects](references.md) |
+| What does a screen look like? | [Design snapshot](design/README.md). It does not decide behavior. |
+| How is a change checked? | [Verification](verification.md) |
+| What comes next, and what later? | [Plan](../plans/261215-1455-turnlilt/plan.md) and [deferred](deferred.md) |
+| How did we get here? | `plans/reports/`. Files with `history` in their name are records, and `draft` marks designs of deferred work. Neither is a current rule. |
+
+The product document says for each section whether it is built, partly built or not built. If a test contradicts a document, attach the result and reopen the decision before you change the contract.
