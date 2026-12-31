@@ -331,6 +331,7 @@ export const JOURNEYS = {
 
   'shortcut-restored': {
     summary: 'Turnlilt holds the default or saved shortcut in the system from the start, or none when it is off.',
+    core: true,
     async run(t) {
       const profile = t.profile('profile');
       for (const [state, sql, held] of [
@@ -359,7 +360,8 @@ export const JOURNEYS = {
         t.check('conflict-shown', titles(seen.before.menu).includes(conflict('H')), `the menu shows "${conflict('H')}"`);
         t.check('menu-still-hides', !hidden.panel && Boolean(shown.panel), 'Hide and Show in the menu still work');
       });
-      const { menu: open } = await t.step(app, 'inspect'); // opening the menu tries again
+      await t.step(app, 'inspect'); // opening the menu tries again, and an open menu does not change
+      const { menu: open } = await t.step(app, 'inspect');
       t.check('conflict-cleared', !titles(open).includes(conflict('H')), 'the message is gone once the shortcut is free');
       t.check('held-later', (await t.act(app, shortcut('H'))).actions[0].taken === true, 'Turnlilt holds the shortcut now');
       await t.quit(app);

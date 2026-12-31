@@ -18,7 +18,7 @@ evidence stays in `.evidence/`, which Git ignores.
 
 ```sh
 apps/macos/scripts/verify.sh build               # build and sign both apps
-apps/macos/scripts/verify.sh run core-journeys   # build, then run the 14 journeys that protect the user's data and privacy
+apps/macos/scripts/verify.sh run core-journeys   # build, then run the 15 journeys that protect the user's data and privacy
 apps/macos/scripts/verify.sh run launch quit     # build, then run the named journeys
 apps/macos/scripts/verify.sh run                 # build, then run every journey
 apps/macos/scripts/verify.sh run @any-screen     # build, then run what works behind the lock
@@ -114,7 +114,7 @@ Each run writes `.evidence/<commit>/<run-id>/`:
   exit code 2.
 - `build.log`, and in a round of faults the log of each suite, contain machine paths.
 
-A proof for a commit needs `kind: "run"`, `outcome: "pass"` and `cleanTree: true` at that commit, with all 14 core journeys
+A proof for a commit needs `kind: "run"`, `outcome: "pass"` and `cleanTree: true` at that commit, with all 15 core journeys
 in `journeys`. A `faults` manifest is never a proof of the app. If `environment.screen` is `changed`, the screen was locked or
 unlocked during the run, and the unlocked journeys count as not run.
 Post only results that the manifest holds. Never post the other files.
