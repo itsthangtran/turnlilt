@@ -50,7 +50,7 @@ What comes after these steps is in [deferred](../../docs/deferred.md), without a
 ## How work runs
 
 1. **Ready.** Each issue says why, when it is done, what it leaves out and how to check it. Fix limits before the first measurement. The owner approves the milestone.
-2. **Build.** One pull request for one issue. Back up before a change of the store's schema, and restore the backup if it fails.
+2. **Build.** One commit on `main` for one issue. Issues that were reviewed apart may share a pull request, to save hosted runs. Back up before a change of the store's schema, and restore the backup if it fails.
 3. **Check and review.** Follow the [verification guide](../../docs/verification.md). The documents change in the same pull request. Merge, and take the next issue.
 4. **Close.** When the milestone is done, show the owner the result, its failure case and what was not checked. A trial that fails is still a result. Then stop.
 
