@@ -9,7 +9,7 @@ dependencies: [2]
 
 # M4: Meeting review
 
-**Entry:** M2 accepted. S10 and S11 do not require a live provider. S12 also requires accepted S07 with persisted cards.
+**Entry:** M2 accepted, except for [part 1 of S10](#s10-part-1). S10 and S11 do not require a live provider. S12 also requires accepted S07 with persisted cards.
 
 - [ ] **S10 · Find and replay a meeting.** Complete Library navigation and setup. Move a meeting across Folders, reopen two meetings and seek to labeled utterances on the real Mac. Confirm the original context and correct track. Disabled, deleted or missing audio must explain why seeking is unavailable without hiding the transcript (UX-03, UX-05).
 - [ ] **S11 · Regenerate without losing a summary.** Apply [ADR-004](../../docs/decisions/README.md#adr-004-select-local-summary-independently-of-live-inference) and [Meetily's job identity pattern](../../docs/references.md#meetily-finalization-and-review). Agree memory and cancellation limits, expected decisions, names and technical terms before evaluating a local runtime on short and long EN/VI meetings. Record peak memory, cancellation time and packaging constraints. Present decisions and summary first. Change language, cancel, fail a write and finish an older job after a newer one. Only the active successful revision may replace the prior summary. Record the runtime decision or the blocking result.
@@ -26,5 +26,11 @@ dependencies: [2]
 - [ ] **K03 · Investigate a project question. Deferred.** After K02 and ASK1, use [explicit research](../../docs/architecture/project-sources.md#live-and-ask) to trace a document, related symbol and test in one authorized project. Demonstrate attributable evidence, unavailable versions, conflicts and no write back into Live or project decisions. Run UX-22 through UX-24 with ASK1 and repeat scope checks with ASK2. Compare direct answers with [bounded investigation](../../docs/agent-evaluation.md#project-evidence-comparison) under the same Ask permissions. Reject any tool that cannot enforce the scope independently of the model.
 
 **K03 independence:** Test map-only investigation first. When K04 evidence is available, repeat with valid, excluded and stale Brief claims. Require original citations and separate Ask authorization in both runs. Combine the paths in S13 if K04 is not yet available.
+
+## S10 part 1
+
+Approved by the owner on 2026-12-31, before M2 is accepted, against the Library and MeetingNote artboards. [Issue 61](https://github.com/itsthangtran/turnlilt/issues/61) has the scope and the pass criteria: reopen every meeting with its [stored Vietnamese](../../docs/lld.md#keeping-the-vietnamese), folders, rename and delete, search, Copy and Export.
+
+The rest of S10 stays open: Start Meeting and events on Library Home, setup, playback and seeking.
 
 **Exit:** Review Ask cancellation evidence. Review UX-05, UX-15 and UX-16 with saved transcript, suggestions, summary, playback, Resume, both Ask scopes and an optional confirmed decision. Missing S07 evidence blocks completion even if the player and summary pass.

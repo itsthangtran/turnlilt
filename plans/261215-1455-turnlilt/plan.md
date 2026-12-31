@@ -39,6 +39,7 @@ Use the [candidate checks](../../docs/verification.md#retrieval-candidate-checks
 
 ## Validation log
 
+**2026-12-31:** The owner chose [part 1 of S10](phase-04-meeting-review.md#s10-part-1), the library with stored Vietnamese, before M2 is accepted, instead of more trials. He paused part D of [S04](phase-02-session-core.md#s04-plan), the thought box. It is not dropped. This does not accept M2 and authorizes no other sprint or a release.
 **2026-12-28:** The owner approved S04 with a new scope: [translated captions and his own words](../../docs/decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies) instead of unrequested replies. Evidence: the [suggestion trial](../reports/261227-2355-research-suggestion-trial-decision.md) and the [research](../reports/261227-2348-research-live-help-directions.md) after it. He also raised the minimum to macOS 26. This does not authorize S05 or a release.
 
 **2026-12-25:** The owner decided to replace the Swift interface with Rune within M1, in [ADR-012](../../docs/decisions/README.md#adr-012-replace-the-swift-interface-with-rune). S01 is repeated for the Rune app and M1 ends later. S01's evidence for the Swift app stays valid for that app only. The audio transport comparison is cancelled and its limits stay as [acceptance limits](phase-01-s02-recording.md#audio-path-limits).

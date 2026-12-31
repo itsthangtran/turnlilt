@@ -90,7 +90,7 @@ The core decides which sentences the live view shows and what is translated next
 | Early request | `turnlilt_core::captions` | When the speaker pauses, the speech engine marks the text that it reads then. If its last sentence ends with an end mark, has at least four words, and no finished sentence waits or is translated, it is asked for at once, and only once for the same words. The answer, also in parts, stays inside the core. A finished sentence with the same words takes it over, also while it is still written. If only a leading “but”, “and” or “so” is gone, or a number up to twenty is written in another form, the answer is a draft: it shows, and the sentence is asked for again after those that have nothing yet. If that fails, the draft stays. With other words it is dropped and asked as usual. A request that runs for words that changed ends first, unseen. |
 | Translation | `turnlilt-caption` | On its own thread, in a helper process. It sends the text as it grows, and then exactly one end for each request, unless the meeting stops. |
 | What shows live | `turnlilt_core::captions` | The [caption rules](product-design.md#captions-and-your-own-words). The clock is given by the app, so tests use made-up times. |
-| History | `turnlilt_core::captions` | Every finished sentence of the meeting with its Vietnamese, in memory only, at most 5,000. Views share the sentences and do not copy them. |
+| History | `turnlilt_core::captions` | Every finished sentence of the meeting with its Vietnamese, in memory, at most 5,000. Views share the sentences and do not copy them. |
 | Reading back | `caption_scroll` in `apps/turnlilt` | The position hangs on the topmost visible sentence, so it stays where it is when others come or grow. Only sentences near the screen are measured. |
 | Model in memory | `Captioner` in `apps/turnlilt` | Loaded from Start to the end of Stop while Show Vietnamese is on. Also loaded once after the launch and given back at once, because macOS needs most of a minute for the first load of a new build. A meeting that starts meanwhile takes that load over. The helper maps the model file and copies no weight. In a meeting it takes [4.2 GB of the Mac's memory](decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies): wired, anonymous and compressed. `scripts/check-app-dependencies.mjs --bundle` fails on a copy. |
 
@@ -100,7 +100,31 @@ The core decides which sentences the live view shows and what is translated next
 | Ready | English and Vietnamese |
 | Not working | “Vietnamese isn’t available. Captions go on in English.” for 10 seconds, once for each meeting, counted from when the panel is on the screen. Each start of a meeting tries again. |
 
-Translations and the history are never stored. Texts of the call never appear in debug output or logs.
+Texts of the call never appear in debug output or logs.
+
+### Keeping the Vietnamese
+
+`turnlilt_core::captions` hands over a translation as soon as it is whole on the screen. A prepared or half-written one stays inside.
+
+| Moment | Rule |
+| --- | --- |
+| During the meeting | The app passes it on with `Core::keep_translations`, which never waits. It holds the English and the segment of each part, two or more for a joined sentence. |
+| In the store | It waits in memory until all of its segments are stored with their final text. The store thread writes it when it has nothing else to do, so it never goes before audio, words or the end of a meeting. |
+| Finding its place | The same words are looked for in the final text, without regard to case and signs, also if the sentences now end elsewhere. The place is stored in bytes of the segment, whose words never change. |
+| Corrected words | With other words it is dropped, as on the screen, and the one for the right words takes the place. |
+| A newer translation | It replaces all that it overlaps: the first part of a joined sentence, or a draft. |
+| Stop and Quit | What was whole on the screen is with the core already, and is stored before the core closes. The app goes on with what still waits, for 30 seconds at most or until the next meeting. It is stored if the note still exists. |
+| A failed write | It changes nothing about the meeting. The next words or translations try again. |
+
+### The library
+
+`Core::note` gives every sentence of both sides, with its places and its Vietnamese. The app cuts no text itself.
+
+- **Notice.** `State::library_revision` grows with every change of the list, also at the start and end of a meeting. `State::translations_revision` grows when Vietnamese was stored.
+- **Folders.** A name has 1 to 60 characters and no line break, and no two folders of a Space share one in any case. Deleting a folder moves its notes to No Folder.
+- **Deleting a note.** Refused while it records or saves. One transaction removes the note with its words and Vietnamese and lists its audio files. Then the files go. After a crash the next launch goes on with the list, and a file that stays is tried again every hour. SQLite overwrites the removed words, and the finished journal is emptied.
+- **Backups keep deleted notes.** The copy of the store from before an update is never changed, so it still has the words of a note that is deleted later.
+- **Search.** Every word must begin a word of the title or of one sentence, in English and Vietnamese together. Case and accents do not count, also đ and d. There is no index: the core reads the words of one note after another and frees the store in between. With 200 made-up meetings of 60 minutes (19.6 MB of words) a search took at most 150 ms, and opening the list or a note at most 2 ms, in a release build on an M1 Max. `cargo run --release -p turnlilt-core --example library_speed` measures it.
 
 ### Ordering live decisions
 
