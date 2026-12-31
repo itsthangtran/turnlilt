@@ -61,12 +61,12 @@ Issues, reports, code and the design index use the item IDs of the earlier plan 
 
 | Old ID | Now |
 | --- | --- |
-| S00 to S03 | Built. Records: [native meeting](../reports/261231-1932-history-native-meeting.md), [recording](../reports/261231-1932-history-recording.md), [speech engine](../reports/261231-1932-history-speech-engine-comparison.md) |
-| S04 | Captions are built ([record](../reports/261231-1932-history-captions.md)). Part D is step 5. |
+| S00 to S03 | Built. Records: [native meeting](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-native-meeting.md), [recording](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-recording.md), [speech engine](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-speech-engine-comparison.md) |
+| S04 | Captions are built ([record](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-captions.md)). Part D is step 5. |
 | S10 | Part 1, the Library, is built ([#61](https://github.com/itsthangtran/turnlilt/issues/61)). Start in the Library and playback are deferred. |
 | S11, S12 | Step 3. Confirming decisions and using them in the next call is deferred. |
 | S05 to S09, CAL, K01, K02, RES, ASK1, ASK2 | [Deferred](../../docs/deferred.md) |
 | S13, S14 | Dropped as items. Each step ends with its own checks, and step 6 begins with a real call. |
 | K03, K04 | [Dropped](../../docs/deferred.md#dropped) |
 
-The full text of the old items is in the [old plan](../reports/261231-1932-history-plan-and-log.md), the [record of the captions](../reports/261231-1932-history-captions.md) and the [old backlog](../reports/261231-1932-history-backlog-m3-to-m5.md).
+The full text of the old items is in the [old plan](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-plan-and-log.md), the [record of the captions](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-captions.md) and the [old backlog](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-backlog-m3-to-m5.md).

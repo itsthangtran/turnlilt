@@ -22,7 +22,7 @@ The design system covers the interface. The system architecture is in [hla.md](.
 
 ## v1.2 decisions
 
-Accepted 2026-12-24, for the product documents and the design, not as sprint approval or a claim about shipped behavior. The [proposal](../../plans/reports/261224-1246-proposal-docs-design-v1-2.md) records what each change costs. None of it has been tested with participants or on macOS.
+Accepted 2026-12-24, for the product documents and the design, not as sprint approval or a claim about shipped behavior. The [proposal](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261224-1246-proposal-docs-design-v1-2.md) records what each change costs. None of it has been tested with participants or on macOS.
 
 **Principle:** show only what is unusual. No text means on-device processing, no kept audio and both inputs available. The core still checks everything before Start.
 
@@ -93,7 +93,7 @@ These are the dispositions of nine questions raised by the v1.1 canvas. A valida
 
 The v1.1 checks below were applied in v1.1.1. They are history. Where they mention docking, a retention choice per meeting, a start summary or an objective, the [v1.2 decisions](#v12-decisions) replace them. Component names refer to artboards and specs that v1.2 merged or removed.
 
-Use the [Design System prompt](../../plans/reports/261217-1914-prompt-design-system-v1-1-1.md) first, then the [UI Design prompt](../../plans/reports/261217-1914-prompt-ui-design-v1-1-1.md). Both target v1.1.1. These are historical instructions for v1.1, not the active issue list. The C numbers record the original checks. Use the D tables for current coverage and [open differences](#open-differences) for exceptions.
+Use the [Design System prompt](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261217-1914-prompt-design-system-v1-1-1.md) first, then the [UI Design prompt](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261217-1914-prompt-ui-design-v1-1-1.md). Both target v1.1.1. These are historical instructions for v1.1, not the active issue list. The C numbers record the original checks. Use the D tables for current coverage and [open differences](#open-differences) for exceptions.
 
 Record evidence or remaining drift against the same ID. Check visual and native behavior separately using the [verification guide](../verification.md).
 

@@ -1,6 +1,6 @@
 # Speech
 
-**Built.** How sound becomes text on this Mac. The engine is Cohere Transcribe 2.0 Nano, chosen in a [comparison](../../plans/reports/261231-1932-history-speech-engine-comparison.md) with made-up voices. It detects the language of each piece and does not say which one it found. It takes no list of names. Real voices, accents and mixed speech, a slower Mac and meetings over 85 seconds were not tested there.
+**Built.** How sound becomes text on this Mac. The engine is Cohere Transcribe 2.0 Nano, chosen in a [comparison](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-speech-engine-comparison.md) with made-up voices. It detects the language of each piece and does not say which one it found. It takes no list of names. Real voices, accents and mixed speech, a slower Mac and meetings over 85 seconds were not tested there.
 
 ```text
 audio callback ─> ring ─> pump thread ─┬─> media writer (Keep Audio only)

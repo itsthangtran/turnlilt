@@ -149,7 +149,7 @@ Suggested replies, the calendar, project sources, playback, questions about meet
 
 ## Acceptance scenarios
 
-The numbers stay the same, because tests, reports and the design use them. The missing ones belong to deferred work: UX-01, UX-03, UX-06, UX-09 to UX-15 and UX-21 to UX-27. Their text is in the [old product design](../plans/reports/261231-1932-history-product-design.md#acceptance-scenarios).
+The numbers stay the same, because tests, reports and the design use them. The missing ones belong to deferred work: UX-01, UX-03, UX-06, UX-09 to UX-15 and UX-21 to UX-27. Their text is in the [old product design](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-product-design.md#acceptance-scenarios).
 
 | ID | State | What can be observed |
 | --- | --- | --- |

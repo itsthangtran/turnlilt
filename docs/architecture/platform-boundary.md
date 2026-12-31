@@ -4,7 +4,7 @@
 
 The Mac app is written in Rust and calls the core's public API directly. [ADR-012](../decisions/README.md#adr-012-replace-the-swift-interface-with-rune) says what [Rune](https://github.com/anomalyco/rune) draws and what is AppKit. Start Meeting records the microphone and system audio of this Mac. Only the sample meeting uses made-up sound.
 
-Speech needs no Swift layer: the [comparison](../../plans/reports/261231-1932-history-speech-engine-comparison.md#decision) chose an engine that runs in a helper process. Not decided: whether Rune stays if VoiceOver cannot learn the focus in an ordinary Rune window.
+Speech needs no Swift layer: the [comparison](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-speech-engine-comparison.md#decision) chose an engine that runs in a helper process. Not decided: whether Rune stays if VoiceOver cannot learn the focus in an ordinary Rune window.
 
 Below, “native app” means that app and its adapters. The core depends on no interface, device or platform code.
 
@@ -84,12 +84,12 @@ Report actual availability, OS permission and later loss separately. Unknown is 
 | Mic, system audio and local acceleration | Block invalid selected inputs before Start. During capture follow the [loss rules](session-lifecycle.md#ordering-and-failure-rules). Never silently change device or use remote inference. |
 | Overlay, display and sharing signals | Use [presentation precedence](../lld.md#persistence-and-placement). Report unavailable surfaces. Preserve manual Hide and Stop. The app detects no share yet. Never promise that it finds every one. |
 | Global shortcut. Calendar and notifications are not built. | Expose conflicts or unavailable automation. Keep menu controls and manual entry. |
-| Chosen files (not built) | Keep platform handles native. Enforce [source scope](../../plans/reports/261231-1932-draft-project-sources.md#source-scope) on every read. Report lost access and reconcile missed changes. |
+| Chosen files (not built) | Keep platform handles native. Enforce [source scope](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-project-sources.md#source-scope) on every read. Report lost access and reconcile missed changes. |
 | Private app directory and key store (keys are not built) | Supply approved storage locations and scoped credential access. A missing key disables affected remote work, not local review. Do not fall back to plaintext. |
 
 ## Binding decision and delivery
 
-**UniFFI was chosen for the Swift app of 2026-12-18. Both are gone since [ADR-012](../decisions/README.md#adr-012-replace-the-swift-interface-with-rune).** The [comparison](https://github.com/itsthangtran/turnlilt/tree/c250db2/apps/macos/Comparison) with a C interface and its [measured run](../../plans/reports/261231-1932-history-native-meeting.md#s00-review) stay as evidence for a later client in another language.
+**UniFFI was chosen for the Swift app of 2026-12-18. Both are gone since [ADR-012](../decisions/README.md#adr-012-replace-the-swift-interface-with-rune).** The [comparison](https://github.com/itsthangtran/turnlilt/tree/c250db2/apps/macos/Comparison) with a C interface and its [measured run](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-native-meeting.md#s00-review) stay as evidence for a later client in another language.
 
 The [build script](../../apps/turnlilt/scripts/build.sh) makes the app from one locked build and signs it as one unit. The app runs saves on a thread of its own, one after the other. At Quit it accepts no new requests and waits up to five seconds for the ones it already accepted, so a panel moved just before Quit is saved unless the disk hangs. Panel events and positions are answered from memory on the main thread and never wait for the disk. A notification from the core only wakes the app, which then reads the newest state, so a stale one cannot overwrite a newer one.
 

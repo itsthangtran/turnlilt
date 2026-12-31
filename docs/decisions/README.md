@@ -12,7 +12,7 @@ ADR-010 assigns application logic to Rust. This decision still governs native UI
 
 ## ADR-002: Separate lifecycle ownership from model choice
 
-**Accepted.** The session coordinator owns Stop, freshness, deduplication, data grants and card publication. A model may suggest what to do but cannot reveal its own permissions, publish a card directly, or start a new request after Stop. Keep a single-model baseline. Treat Clef as a classifier candidate and OMP as a research runtime candidate, not dependencies of the session core. The criteria are in the [draft](../../plans/reports/261231-1932-draft-reply-evaluation.md).
+**Accepted.** The session coordinator owns Stop, freshness, deduplication, data grants and card publication. A model may suggest what to do but cannot reveal its own permissions, publish a card directly, or start a new request after Stop. Keep a single-model baseline. Treat Clef as a classifier candidate and OMP as a research runtime candidate, not dependencies of the session core. The criteria are in the [draft](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-reply-evaluation.md).
 
 ## ADR-003: Local media and isolated storage
 
@@ -53,15 +53,15 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 
 ## ADR-007: Prepare selected sources locally
 
-**Accepted.** A Folder can reference multiple local files, directories or checkouts. Choosing a source grants read access for [offline preparation](../../plans/reports/261231-1932-draft-project-sources.md#add-source), not transmission. Avoid a mandatory account, external indexer, model download or setup wizard. Partial coverage must be visible. This trades automatic access to upstream changes for user control and leaves the original files untouched.
+**Accepted.** A Folder can reference multiple local files, directories or checkouts. Choosing a source grants read access for [offline preparation](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-project-sources.md#add-source), not transmission. Avoid a mandatory account, external indexer, model download or setup wizard. Partial coverage must be visible. This trades automatic access to upstream changes for user control and leaves the original files untouched.
 
 ## ADR-008: Retrieve evidence by scope and revision
 
-**Accepted.** Use a [local project map](../../plans/reports/261231-1932-draft-project-sources.md#local-project-map) instead of passing a checkout to the model. Live gets a bounded lookup against pinned revisions. Explicit Ask can investigate further within its own scope. A missing revision costs an answer rather than silently substituting newer content. Evaluate more complex retrieval only against measured misses.
+**Accepted.** Use a [local project map](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-project-sources.md#local-project-map) instead of passing a checkout to the model. Live gets a bounded lookup against pinned revisions. Explicit Ask can investigate further within its own scope. A missing revision costs an answer rather than silently substituting newer content. Evaluate more complex retrieval only against measured misses.
 
 ## ADR-009: Separate offline preparation from optional remote research
 
-**Withdrawn on 2026-12-31 by [ADR-014](#adr-014-three-equal-parts).** It allowed a background job to research a project with a remote model. The text is in the [draft](../../plans/reports/261231-1932-draft-project-sources.md#project-brief).
+**Withdrawn on 2026-12-31 by [ADR-014](#adr-014-three-equal-parts).** It allowed a background job to research a project with a remote model. The text is in the [draft](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-project-sources.md#project-brief).
 
 ## ADR-010: Shared Rust core with native applications
 
@@ -95,7 +95,7 @@ The reasons are that agents can build and check the interface headlessly, that t
 
 **The live panel and the menu bar item with its menu are AppKit written in Rust. The global shortcut is our own Carbon code, also in Rust.** Rune draws Settings, the sharing warning and the main window.
 
-The reasons, from a [probe and the source of the pinned commit](../../plans/reports/261231-1932-history-native-meeting.md#probe-of-the-rune-panel-and-menu): in a window that is never key, Rune tells VoiceOver no focus and does not report a move by assistive technology. Its menu cannot show a readable line that is no action. Its shortcut can sit on another key than Settings shows. A part may move to Rune once Rune can do what it needs.
+The reasons, from a [probe and the source of the pinned commit](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-native-meeting.md#probe-of-the-rune-panel-and-menu): in a window that is never key, Rune tells VoiceOver no focus and does not report a move by assistive technology. Its menu cannot show a readable line that is no action. Its shortcut can sit on another key than Settings shows. A part may move to Rune once Rune can do what it needs.
 
 **Open.** Focus of controls in an ordinary Rune window is not measured yet. If VoiceOver cannot learn it there, reconsider this decision for Rune. Nothing beside a fullscreen call is proven yet either.
 
@@ -112,7 +112,7 @@ Known limits at the pinned commit:
 
 The reasons are measured. On synthetic calls, the best on-device model wrote 3 of 14 replies that could be said as they were, and kept silent in 3 of 6 cases that needed it.
 
-**Translator: Gemma 4 E4B through llama.cpp, on this Mac.** On 40 held-back lines it kept the meaning of 39, in 0.37 seconds at the median. The lines were made up and the judges were models. [Comparison and memory](../../plans/reports/261231-1932-history-captions.md#choice-and-memory-of-the-translator).
+**Translator: Gemma 4 E4B through llama.cpp, on this Mac.** On 40 held-back lines it kept the meaning of 39, in 0.37 seconds at the median. The lines were made up and the judges were models. [Comparison and memory](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-captions.md#choice-and-memory-of-the-translator).
 
 - **It takes 4.2 GB of the memory of the whole Mac in a meeting,** because the helper maps the model file instead of copying it. Never write into that file while a helper runs. A new file in its place is safe.
 - The context is 8,192 tokens. With 4,096 the longest allowed request is refused.
