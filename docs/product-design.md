@@ -41,7 +41,7 @@ The panel is the only window that opens by itself. It floats above the call, als
 **Built.** The panel shows, from top to bottom, the sentence before in dimmed Vietnamese, the sentence to read now in large Vietnamese, and the English that is being said, small. Technical terms and names stay in English.
 
 - It shows the call, not the user's own microphone. The note keeps both.
-- English follows the speaker. Vietnamese comes when a sentence is finished, and only grows while it is written. The last words of the speech engine can correct it once.
+- English follows the speaker. Vietnamese comes when a sentence is finished, or a clause before “but”, “so” or “and we”, and only grows while it is written. The last words of the speech engine can correct it once.
 - A finished sentence shows whole. A new one pushes it up when its Vietnamese begins. If the newest sentence waits for more than 3 seconds, it takes its place in English, and the Vietnamese replaces it there.
 - Every finished sentence is translated, the newest first. If a short pause cut a sentence and the parts surely belong together, they become one. The [caption contract](lld.md#showing-captions) has the exact rules.
 - The panel grows to at most 14 rows of Vietnamese or 60% of the display. It empties 15 seconds after its last change, but not while a sentence still waits. The sign that it records stays.

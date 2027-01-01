@@ -537,12 +537,50 @@ fn a_sentence_is_finished_once_more_words_follow() {
 #[test]
 fn a_segment_that_ends_inside_a_sentence_keeps_the_whole_one() {
     let mut rig = Rig::new();
-    let text = "It was a good week, but one came late. The";
+    let text = "It was a good week until one came late. The";
     let request = rig.say(Source::SystemAudio, 1, text, false).unwrap();
     rig.answer(&request);
     let end = rig.say(Source::SystemAudio, 1, "It was a good week.", true);
     assert_eq!(end, None);
-    assert_eq!(rig.shows(), "vi It was a good week, but one came late.");
+    assert_eq!(rig.shows(), "vi It was a good week until one came late.");
+}
+
+#[test]
+fn a_clause_that_moves_to_the_next_segment_is_shown_once() {
+    let mut rig = Rig::new();
+    let text = "It was a good week, but one came late. The";
+    let second = rig.say(Source::SystemAudio, 1, text, false).unwrap();
+    let first = rig.answer(&second).unwrap();
+    rig.answer(&first);
+    let end = rig.say(Source::SystemAudio, 1, "It was a good week.", true);
+    assert_eq!(end, None);
+    let again = rig.finish(2, "But one came late.");
+    rig.answer(&again);
+    assert_eq!(
+        rig.shows(),
+        "vi It was a good week, | vi But one came late."
+    );
+}
+
+#[test]
+fn a_clause_does_not_wait_for_the_end_of_a_long_sentence() {
+    let mut rig = Rig::new();
+    rig.partial(1, "We start with something very basic.");
+    let text = "We start with something very basic, so you know";
+    let request = rig.say(Source::SystemAudio, 1, text, false).unwrap();
+    assert_eq!(request.text.as_str(), "We start with something very basic,");
+    rig.answer(&request);
+    let clause = "vi We start with something very basic,";
+    assert_eq!(rig.shows(), format!("{clause} | ~so you know"));
+    let whole = "We start with something very basic. So you know what comes.";
+    let end = rig.finish(1, whole);
+    assert_eq!(end.text.as_str(), "So you know what comes.");
+    assert_eq!(rig.shows(), format!("{clause} | ~So you know what comes."));
+    rig.answer(&end);
+    assert_eq!(
+        rig.shows(),
+        format!("{clause} | vi So you know what comes.")
+    );
 }
 
 #[test]
