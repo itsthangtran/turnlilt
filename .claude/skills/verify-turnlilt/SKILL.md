@@ -48,8 +48,10 @@ who made it, so make it in the guest and never copy the owner's certificate ther
 it. The manifest says `environment.machine`: `guest` or `mac`, as macOS answers it. Name it with the result: a guest has no
 built-in display, camera, microphone or Apple signature, so its run proves nothing about them.
 
-**macOS must be in Dark**, on a Mac and in a guest: choose it in System Settings, Appearance. In Light, `panel-grows` fails
-at `dark-background`, and a run can stop because "the capture of a window is blank".
+**macOS must be in Dark**, on a Mac and in a guest. The runner checks this: in Light, or when it cannot tell, `doctor`, `run`
+and `try` exit 2 with "macOS must be in Dark", and so does `faults` when a fault needs a journey. `run`, `try` and `faults`
+stop before they build anything. Ask the owner to choose Dark in System Settings, Appearance. `build`, `self-test` and the
+faults of test suites work in Light too.
 
 **The lock matters.** Behind the lock macOS shows the driver the menu and the size of each window, but not what is in a
 window, and no app can have the keyboard. Journeys that need either are in the group `@unlocked`. If one of them is
@@ -152,6 +154,7 @@ Its builds are light like those of `try`, so it proves that the checks notice a 
 it ships. After the last fault, the restored source must
 give the same program as before the first one, or the command exits 2.
 
-`self-test` checks cleanup, blank captures, action files and that every fault applies. Run it after you change the runner.
+`self-test` checks cleanup, blank captures, the check for Dark, action files and that every fault applies. Run it
+after you change the runner.
 
 Adapted from the pstack `create-verification-skill`; see [NOTICE.md](NOTICE.md).

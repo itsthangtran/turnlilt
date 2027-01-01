@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { needsUnlocked, parseActions } from './actions.mjs';
+import { checkDark } from './appearance.mjs';
 import { linkTools, restoreCopy } from './checkout.mjs';
 import { FAULTS, GROUPS, JOURNEYS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNER } from './machine.mjs';
@@ -583,8 +584,9 @@ async function doctor() {
   await report('tools', () => Object.entries(toolVersions()).map(([tool, version]) => `${tool} ${version}`).join(', '));
   await report('identity', () => signingIdentity() && 'a signing identity is available');
   await report('copies', checkOtherCopies);
-  // Without a usable build there is no app to ask about the permission.
-  if (await report('build', checkBuild)) {
+  const inDark = await report('appearance', () => checkDark());
+  // Without a usable build there is no app to ask about the permission. In Light nothing is launched.
+  if (await report('build', checkBuild) && inDark) {
     await report('permission', checkPermission);
     // Both states can be verified, but evidence from one says nothing about the other.
     console.log(`info screen: ${screen()}`);
@@ -679,6 +681,7 @@ async function runJourneys(ids, app, manifest, evidence, checkApps) {
 
 const run = (ids) => recorded('run', async (manifest, evidence) => {
   checkOtherCopies();
+  checkDark();
   return await buildApps(signingIdentity(), evidence) && runJourneys(ids, TURNLILT, manifest, evidence);
 });
 
@@ -709,6 +712,7 @@ async function runActions(steps, app, manifest, evidence, checkApps) {
 /** A quick look at a change: a light build that keeps its products. Its manifest is never a proof. */
 const tryOut = (ids, steps) => recorded('try', async (manifest, evidence) => {
   checkOtherCopies();
+  checkDark();
   const identity = signingIdentity();
   const log = suiteLog(evidence, 'build');
   const startedAt = Date.now();
@@ -755,6 +759,7 @@ const faults = (ids) => recorded('faults', async (manifest, evidence) => {
   // What fails without a fault proves nothing, so the unpatched source goes first, built as the faults are.
   const targets = (kind, all) => Object.keys(all).filter((id) => ids.some((fault) => ALL_FAULTS[fault][kind] === id));
   const journeys = targets('journey', JOURNEYS);
+  if (journeys.length) checkDark();
   const buildLog = suiteLog(evidence, 'build');
   if (!await buildApps(identity, evidence)) return false;
   const buildEnv = prepareCopy(identity);
