@@ -11,7 +11,7 @@
 
 - The two inputs stay on separate devices. Rust places each batch on the session clock by its host time.
 - Do not set `kAudioAggregateDeviceTapAutoStartKey`. With it, start waits for the first sound, so a quiet Mac would look like a failed open.
-- Mono: the mean of one or two channels, otherwise channel 0. There is no echo cancellation.
+- Mono: the mean of one or two channels, otherwise channel 0. Kept audio has no echo cancellation. [Speech](speech.md#the-others-over-loudspeakers) removes the echo only for the words.
 - macOS has no known public call that tells whether system audio is allowed. Before a recording, a check taps only Turnlilt, muted, plays a signal far below hearing and looks for it. Zeros count only while the output and that tap both call back. If they do not within 5 s, the check answers that it could not test, and Start proceeds. **Drop the check if it misjudges once in 20 allowed or 20 denied runs.**
 - A recording tests nothing, because a test could wake or take over a wireless output and could end a good recording. Silence never ends it. After 60 s of exact zeros the app says “No sound from this Mac since 14:05”, with the time at which they began and without naming a cause, until the next sound. So permission withdrawn during a recording shows only as this hint, and what the other people say after that is missing from the recording.
 - *Unproven on a real Mac:* whether a device with only a tap keeps a running clock in silence and survives a change of output. A rebuild shows as a gap and is given up after 3 s.

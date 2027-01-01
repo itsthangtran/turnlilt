@@ -11,6 +11,7 @@ use turnlilt_core::session::{Cutoff, Generation, Source};
 use turnlilt_core::speech::{SHORT_LOSS, Speech, SpeechAnswer, SpeechEvent, SpeechGap, SpeechSink};
 use turnlilt_helper::WorkerThread;
 
+use crate::echo::{Cleaned, EchoCanceller};
 use crate::{DETECTOR_FRAME, Deadline, Engine, Failure, Limit, RATE, Words};
 
 const QUEUE_SECONDS: usize = 10;
@@ -41,6 +42,7 @@ const FRAMES_TO_START: usize = 96 / FRAME_MS;
 const FRAMES_TO_END: usize = 608 / FRAME_MS;
 const FRAMES_TO_READ: usize = 192 / FRAME_MS;
 const PREROLL: usize = RATE as usize * 3 / 10;
+const PREROLL_OF_A_VOICE_THAT_ECHO_CAN_HIDE: usize = RATE as usize * 45 / 100;
 const LONGEST_SEGMENT: usize = RATE as usize * 15;
 const CUT_WITHIN: usize = RATE as usize * 7;
 const CUT_QUIET: usize = RATE as usize / 5;
@@ -97,6 +99,7 @@ struct Audio {
 
 struct Batch {
     frame: u64,
+    start_ns: i64,
     frames: usize,
     lost_before: Duration,
     left_out_from: Option<u64>,
@@ -150,6 +153,56 @@ impl SpeechWorker {
     }
 }
 
+impl SpeechWorker {
+    fn begin_with(
+        &self,
+        generation: Generation,
+        inputs: &[(Source, u32)],
+        language: Option<&str>,
+        sink: SpeechSink,
+        echo: Option<EchoCanceller>,
+    ) {
+        let deadline = Deadline::default();
+        let session = Session {
+            generation,
+            link: Link {
+                sink,
+                language: language.map(str::to_owned),
+                deadline: deadline.clone(),
+                said_works: Cell::new(None),
+                failures_in_a_row: Cell::default(),
+            },
+            inputs: inputs
+                .iter()
+                .map(|&(source, rate)| {
+                    let cleans = echo.is_some() && source == Source::Microphone;
+                    Input::new(generation, source, rate, cleans)
+                })
+                .collect(),
+            echo,
+        };
+        let mut queues = self.shared.lock();
+        (queues.prepared_for_a_session, queues.release) = (false, false);
+        queues.sessions.push(SessionQueue {
+            generation,
+            deadline,
+            not_taken_over: Some(session),
+            inputs: inputs
+                .iter()
+                .map(|&(source, rate)| InputQueue {
+                    source,
+                    rate,
+                    audio: Audio::default(),
+                    offered_to: 0,
+                    left_out_from: None,
+                    cutoff: None,
+                })
+                .collect(),
+        });
+        self.shared.wake.notify_one();
+    }
+}
+
 impl Speech for SpeechWorker {
     fn prepare(&self, answer: SpeechAnswer) {
         let mut queues = self.shared.lock();
@@ -176,40 +229,12 @@ impl Speech for SpeechWorker {
         language: Option<&str>,
         sink: SpeechSink,
     ) {
-        let deadline = Deadline::default();
-        let session = Session {
-            generation,
-            link: Link {
-                sink,
-                language: language.map(str::to_owned),
-                deadline: deadline.clone(),
-                said_works: Cell::new(None),
-                failures_in_a_row: Cell::default(),
-            },
-            inputs: inputs
-                .iter()
-                .map(|&(source, rate)| Input::new(generation, source, rate))
-                .collect(),
-        };
-        let mut queues = self.shared.lock();
-        (queues.prepared_for_a_session, queues.release) = (false, false);
-        queues.sessions.push(SessionQueue {
-            generation,
-            deadline,
-            not_taken_over: Some(session),
-            inputs: inputs
-                .iter()
-                .map(|&(source, rate)| InputQueue {
-                    source,
-                    rate,
-                    audio: Audio::default(),
-                    offered_to: 0,
-                    left_out_from: None,
-                    cutoff: None,
-                })
-                .collect(),
-        });
-        self.shared.wake.notify_one();
+        let sources = inputs.iter().map(|&(source, _)| source);
+        let hears_the_mac = Source::ALL
+            .iter()
+            .all(|source| sources.clone().any(|it| it == *source));
+        let echo = hears_the_mac.then(EchoCanceller::new);
+        self.begin_with(generation, inputs, language, sink, echo);
     }
 
     fn feed(
@@ -217,6 +242,7 @@ impl Speech for SpeechWorker {
         generation: Generation,
         source: Source,
         frame: u64,
+        start_ns: i64,
         lost: Duration,
         samples: &[f32],
     ) {
@@ -226,7 +252,7 @@ impl Speech for SpeechWorker {
                 None => QUEUE_SECONDS,
             };
             if let Some(input) = session.input(source) {
-                input.offer(frame, lost, samples, seconds);
+                input.offer(frame, start_ns, lost, samples, seconds);
             }
         });
     }
@@ -283,7 +309,14 @@ impl SessionQueue {
 }
 
 impl InputQueue {
-    fn offer(&mut self, frame: u64, lost: Duration, samples: &[f32], seconds: usize) {
+    fn offer(
+        &mut self,
+        frame: u64,
+        start_ns: i64,
+        lost: Duration,
+        samples: &[f32],
+        seconds: usize,
+    ) {
         self.offered_to = frame + samples.len() as u64;
         if self.audio.samples.len() + samples.len() > self.rate as usize * seconds {
             self.left_out_from.get_or_insert(frame);
@@ -292,6 +325,7 @@ impl InputQueue {
         self.audio.samples.extend_from_slice(samples);
         self.audio.batches.push(Batch {
             frame,
+            start_ns,
             frames: samples.len(),
             lost_before: lost,
             left_out_from: self.left_out_from.take(),
@@ -303,6 +337,7 @@ struct Session {
     generation: Generation,
     link: Link,
     inputs: Vec<Input>,
+    echo: Option<EchoCanceller>,
 }
 
 struct Link {
@@ -460,14 +495,18 @@ struct Input {
     left_out_before_cutoff: Option<(u64, u64)>,
     ended: bool,
 
+    cleans: bool,
     resampler: Resampler,
+    resampled: Vec<f32>,
     run_start: u64,
+    run_position: i64,
     run_end: Option<u64>,
     run_frames: u64,
     fills: VecDeque<Fill>,
     forgotten_silence: u64,
     samples: Vec<f32>,
     samples_from: usize,
+    cleaned: Cleaned,
     judged: usize,
     settled_to: usize,
     detector_is_fresh: bool,
@@ -638,6 +677,19 @@ impl Session {
             || self.next_partial().is_some()
     }
 
+    fn next_input(&self) -> Option<usize> {
+        let longest = self.input_that_waits_longest()?;
+        let input = &self.inputs[longest];
+        let lacks_sound_of_the_mac =
+            |echo: &EchoCanceller| input.cleans && !echo.has_played_until(input.end_position(echo));
+        if self.echo.as_ref().is_some_and(lacks_sound_of_the_mac) {
+            let other = (self.inputs.iter())
+                .position(|other| !other.cleans && !other.audio.batches.is_empty());
+            return other.or(Some(longest));
+        }
+        Some(longest)
+    }
+
     fn input_that_waits_longest(&self) -> Option<usize> {
         (0..self.inputs.len())
             .filter(|&i| {
@@ -672,11 +724,11 @@ impl Session {
             let works = engine.load();
             self.link.check()?;
             self.link.say_works(works);
-        } else if let Some(i) = self.input_that_waits_longest() {
-            let input = &mut self.inputs[i];
-            input.hear(engine, &self.link)?;
+        } else if let Some(i) = self.next_input() {
+            let (input, echo) = (&mut self.inputs[i], &mut self.echo);
+            input.hear(engine, &self.link, echo)?;
             if input.ending {
-                input.finish_at_cutoff(engine, &self.link)?;
+                input.finish_at_cutoff(engine, &self.link, echo)?;
             }
         } else if let Some(i) = self.next_partial() {
             self.inputs[i].partial(engine, &self.link)?;
@@ -690,7 +742,7 @@ fn detector_of_its_own(generation: Generation, source: Source) -> u32 {
 }
 
 impl Input {
-    fn new(generation: Generation, source: Source, rate: u32) -> Self {
+    fn new(generation: Generation, source: Source, rate: u32, cleans: bool) -> Self {
         Self {
             source,
             detector: detector_of_its_own(generation, source),
@@ -699,14 +751,18 @@ impl Input {
             ending: false,
             left_out_before_cutoff: None,
             ended: false,
+            cleans,
             resampler: Resampler::new(rate, RATE),
+            resampled: Vec::new(),
             run_start: 0,
+            run_position: 0,
             run_end: None,
             run_frames: 0,
             fills: VecDeque::new(),
             forgotten_silence: 0,
             samples: Vec::new(),
             samples_from: 0,
+            cleaned: Cleaned::default(),
             judged: 0,
             settled_to: 0,
             detector_is_fresh: true,
@@ -746,7 +802,7 @@ impl Input {
         let mut left = lost as usize;
         while left > 0 {
             let count = left.min(silence.len());
-            self.resampler.push(&silence[..count], &mut self.samples);
+            (self.resampler).push(&silence[..count], &mut self.resampled);
             left -= count;
         }
         self.fills.push_back(Fill {
@@ -772,22 +828,57 @@ impl Input {
         self.samples_from + self.samples.len()
     }
 
-    fn hear(&mut self, engine: &mut Supervisor<impl Engine>, link: &Link) -> Result<(), Expired> {
+    fn end_position(&self, echo: &EchoCanceller) -> i64 {
+        match self.audio.batches.last() {
+            Some(batch) => {
+                let length = batch.frames as u64 * u64::from(RATE) / u64::from(self.rate);
+                position_of(batch.start_ns) + length as i64
+            }
+            None => self.run_position + (self.arrived() + echo.waiting()) as i64,
+        }
+    }
+
+    fn take_resampled(&mut self, echo: &mut Option<EchoCanceller>) {
+        let position = self.run_position + self.arrived() as i64;
+        match echo {
+            Some(echo) if self.cleans => {
+                let position = position + echo.waiting() as i64;
+                echo.clean(position, &self.resampled, &mut self.cleaned);
+                self.samples.append(&mut self.cleaned.for_words);
+            }
+            Some(echo) => echo.play(position, &self.resampled),
+            None => {}
+        }
+        if !self.cleans {
+            self.samples.extend_from_slice(&self.resampled);
+        }
+        self.resampled.clear();
+    }
+
+    fn hear(
+        &mut self,
+        engine: &mut Supervisor<impl Engine>,
+        link: &Link,
+        echo: &mut Option<EchoCanceller>,
+    ) -> Result<(), Expired> {
         let mut audio = mem::take(&mut self.audio);
         let mut waiting = audio.samples.as_slice();
         for batch in audio.batches.drain(..) {
             let (samples, rest) = waiting.split_at(batch.frames);
             waiting = rest;
             if self.run_end != Some(batch.frame) || !self.fill_short_loss(batch.lost_before) {
-                self.end_run(engine, link)?;
+                self.end_run(engine, link, echo)?;
                 if let Some(from) = batch.left_out_from {
                     self.report(link, from, batch.frame, SpeechGap::QueueFull);
                 }
                 self.run_start = batch.frame;
             }
             self.run_end = Some(batch.frame + batch.frames as u64);
+            let run_length = self.run_frames * u64::from(RATE) / u64::from(self.rate);
+            self.run_position = position_of(batch.start_ns) - run_length as i64;
             self.run_frames += batch.frames as u64;
-            self.resampler.push(samples, &mut self.samples);
+            self.resampler.push(samples, &mut self.resampled);
+            self.take_resampled(echo);
         }
         audio.samples.clear();
         let buffers_for_the_next_swap = audio;
@@ -799,8 +890,9 @@ impl Input {
         &mut self,
         engine: &mut Supervisor<impl Engine>,
         link: &Link,
+        echo: &mut Option<EchoCanceller>,
     ) -> Result<(), Expired> {
-        self.end_run(engine, link)?;
+        self.end_run(engine, link, echo)?;
         if let Some((from, to)) = self.left_out_before_cutoff.take() {
             self.report(link, from, to, SpeechGap::QueueFull);
         }
@@ -812,11 +904,19 @@ impl Input {
         &mut self,
         engine: &mut Supervisor<impl Engine>,
         link: &Link,
+        echo: &mut Option<EchoCanceller>,
     ) -> Result<(), Expired> {
         let Some(end) = self.run_end else {
             return Ok(());
         };
-        self.resampler.finish(&mut self.samples);
+        self.resampler.finish(&mut self.resampled);
+        self.take_resampled(echo);
+        if let Some(echo) = echo
+            && self.cleans
+        {
+            echo.finish(&mut self.cleaned);
+            self.samples.append(&mut self.cleaned.for_words);
+        }
         self.judge(engine, link)?;
         if self.open.is_some() {
             self.close_with_final(self.arrived(), engine, link)?;
@@ -828,6 +928,7 @@ impl Input {
         });
         self.resampler.reset();
         self.samples.clear();
+        self.cleaned.for_detector.clear();
         self.fills.clear();
         (self.run_frames, self.forgotten_silence) = (0, 0);
         (self.samples_from, self.judged, self.settled_to) = (0, 0, 0);
@@ -840,7 +941,12 @@ impl Input {
         if frames == 0 {
             return Ok(());
         }
-        let audio = &self.samples[self.judged - self.samples_from..][..frames * DETECTOR_FRAME];
+        let audio = if self.cleans {
+            &self.cleaned.for_detector[..]
+        } else {
+            &self.samples[self.judged - self.samples_from..]
+        };
+        let audio = &audio[..frames * DETECTOR_FRAME];
         let (first, detector, detector_is_fresh) =
             (self.judged, self.detector, self.detector_is_fresh);
         match engine.call(link, Task::Detect, |engine, limit| {
@@ -868,6 +974,9 @@ impl Input {
                 self.extend_not_judged(link, from, to, reason);
             }
         }
+        if self.cleans {
+            (self.cleaned.for_detector).drain(..frames * DETECTOR_FRAME);
+        }
         let needed = match &self.open {
             Some(open) => open.start,
             None => self.earliest_start_of_a_segment(),
@@ -885,8 +994,13 @@ impl Input {
     }
 
     fn earliest_start_of_a_segment(&self) -> usize {
+        let preroll = if self.cleans {
+            PREROLL_OF_A_VOICE_THAT_ECHO_CAN_HIDE
+        } else {
+            PREROLL
+        };
         self.judged
-            .saturating_sub(PREROLL + FRAMES_TO_START * DETECTOR_FRAME)
+            .saturating_sub(preroll + FRAMES_TO_START * DETECTOR_FRAME)
             .max(self.settled_to)
     }
 
@@ -1167,6 +1281,10 @@ impl Input {
             self.report(link, from, to, reason);
         }
     }
+}
+
+fn position_of(ns: i64) -> i64 {
+    (i128::from(ns) * i128::from(RATE) / 1_000_000_000) as i64
 }
 
 fn end_of_finished_sentences(words: &Words) -> Option<(usize, usize)> {

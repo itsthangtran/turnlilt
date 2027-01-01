@@ -38,7 +38,8 @@ pub trait Speech: Send + Sync {
         sink: SpeechSink,
     );
     /// Offers the next accepted frames. `frame` is the number of accepted frames before them, so
-    /// dropped audio does not show in it. `lost` is how much was dropped right before. A segment
+    /// dropped audio does not show in it. The first of them was heard at `start_ns` on the clock of
+    /// the session, which all sources share. `lost` is how much was dropped right before. A segment
     /// can go on across less than [`SHORT_LOSS`], but not across more. When speech is too far
     /// behind, these frames are left out and reported as a gap.
     fn feed(
@@ -46,6 +47,7 @@ pub trait Speech: Send + Sync {
         generation: Generation,
         source: Source,
         frame: u64,
+        start_ns: i64,
         lost: Duration,
         samples: &[f32],
     );

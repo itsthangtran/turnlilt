@@ -178,6 +178,10 @@ fn hear_words(audio: &[f32], said: &[String]) -> (UserText, Vec<(u32, u32)>) {
     (text.join(" ").into(), times)
 }
 
+fn start_of(frame: u64) -> i64 {
+    (frame * 1_000_000_000 / u64::from(RATE)) as i64
+}
+
 struct Meeting {
     worker: SpeechWorker,
     script: Arc<Script>,
@@ -240,7 +244,14 @@ impl Meeting {
     fn begin((worker, script): (SpeechWorker, Arc<Script>), sources: &[Source]) -> Self {
         let (sink, events) = sink();
         let inputs: Vec<_> = sources.iter().map(|&source| (source, RATE)).collect();
-        worker.begin(FIRST, &inputs, Some("vi"), sink);
+        let constant_levels_are_no_echo = None;
+        worker.begin_with(
+            FIRST,
+            &inputs,
+            Some("vi"),
+            sink,
+            constant_levels_are_no_echo,
+        );
         Self {
             worker,
             script,
@@ -276,7 +287,7 @@ impl Meeting {
             })
             .collect();
         let at = &mut self.at[0];
-        (self.worker).feed(FIRST, MIC, *at, Duration::ZERO, &samples);
+        (self.worker).feed(FIRST, MIC, *at, start_of(*at), Duration::ZERO, &samples);
         *at += samples.len() as u64;
         loop {
             let event = self.events.recv_timeout(5 * SOON).expect("no text");
@@ -294,8 +305,14 @@ impl Meeting {
             let (level, tenths) = sound.level();
             for _ in 0..tenths {
                 let at = &mut self.at[source as usize];
-                self.worker
-                    .feed(FIRST, source, *at, Duration::ZERO, &[level; TENTH]);
+                self.worker.feed(
+                    FIRST,
+                    source,
+                    *at,
+                    start_of(*at),
+                    Duration::ZERO,
+                    &[level; TENTH],
+                );
                 *at += TENTH as u64;
             }
         }
@@ -309,7 +326,14 @@ impl Meeting {
                 said.len() - 1
             };
             let samples = [level_of_word(index); 3 * TENTH];
-            (self.worker).feed(FIRST, MIC, self.at[0], Duration::ZERO, &samples);
+            (self.worker).feed(
+                FIRST,
+                MIC,
+                self.at[0],
+                start_of(self.at[0]),
+                Duration::ZERO,
+                &samples,
+            );
             self.at[0] += samples.len() as u64;
             thread::sleep(20 * MS);
         }
@@ -329,7 +353,14 @@ impl Meeting {
             }
         }
         drop(said);
-        (self.worker).feed(FIRST, MIC, self.at[0], Duration::ZERO, &samples);
+        (self.worker).feed(
+            FIRST,
+            MIC,
+            self.at[0],
+            start_of(self.at[0]),
+            Duration::ZERO,
+            &samples,
+        );
         self.at[0] += samples.len() as u64;
         settle();
     }
@@ -682,7 +713,14 @@ fn the_last_words_before_stop_are_recognized_up_to_the_cutoff() {
     meeting.worker.stop(FIRST, &[cutoff], SPEECH_DEADLINE);
     settle();
     meeting.hear(MIC, &[Talk(5)]);
-    (meeting.worker).feed(FIRST, MIC, meeting.at[0], Duration::ZERO, &[0.5; 100]);
+    (meeting.worker).feed(
+        FIRST,
+        MIC,
+        meeting.at[0],
+        start_of(meeting.at[0]),
+        Duration::ZERO,
+        &[0.5; 100],
+    );
     let events = meeting.rest();
     assert_eq!(finals(&events, MIC), ["18"]);
     let end = events.iter().find_map(|event| match event {
@@ -1618,6 +1656,7 @@ fn audio_that_comes_right_after_a_load_still_fits() {
             FIRST,
             MIC,
             (tenth * TENTH) as u64,
+            start_of((tenth * TENTH) as u64),
             Duration::ZERO,
             &[0.0; TENTH],
         );
@@ -1822,7 +1861,7 @@ fn a_newer_meeting_cannot_hold_up_the_end_of_the_one_before() {
     set(&meeting.script.hangs, true);
     meeting
         .worker
-        .feed(next, MIC, 0, Duration::ZERO, &[0.5; 5 * TENTH]);
+        .feed(next, MIC, 0, 0, Duration::ZERO, &[0.5; 5 * TENTH]);
     assert!(!completed(&meeting.rest()));
     assert!(stop.elapsed() < within, "{:?}", stop.elapsed());
     set(&meeting.script.hangs, false);
@@ -1999,7 +2038,7 @@ fn a_jump_in_the_audio_ends_the_segment_and_keeps_the_time() {
 fn after_loss(meeting: &mut Meeting, source: Source, lost: Duration, level: f32, samples: usize) {
     let at = &mut meeting.at[source as usize];
     let samples = vec![level; samples];
-    (meeting.worker).feed(FIRST, source, *at, lost, &samples);
+    (meeting.worker).feed(FIRST, source, *at, start_of(*at), lost, &samples);
     *at += samples.len() as u64;
 }
 
@@ -2252,7 +2291,14 @@ fn frames_count_at_the_rate_of_the_source() {
     let not_zero = 7_000;
     let mut frame = not_zero;
     for level in [0.0, 0.5, 0.5, 0.0] {
-        worker.feed(FIRST, MIC, frame, Duration::ZERO, &[level; 48_000]);
+        worker.feed(
+            FIRST,
+            MIC,
+            frame,
+            start_of(frame),
+            Duration::ZERO,
+            &[level; 48_000],
+        );
         frame += 48_000;
     }
     worker.stop(
@@ -2290,7 +2336,7 @@ fn the_next_meeting_does_not_mix_with_the_one_before() {
     meeting.worker.begin(next, &[(MIC, RATE)], None, sink);
     meeting
         .worker
-        .feed(next, MIC, 0, Duration::ZERO, &[0.5; 5 * TENTH]);
+        .feed(next, MIC, 0, 0, Duration::ZERO, &[0.5; 5 * TENTH]);
     assert_eq!(finals(&meeting.rest(), MIC), ["10"]);
     let late_for_the_first_meeting = [Talk(10)];
     meeting.hear(MIC, &late_for_the_first_meeting);
@@ -2304,4 +2350,67 @@ fn the_next_meeting_does_not_mix_with_the_one_before() {
     assert_eq!(finals(&events, MIC), ["5"]);
     settle();
     assert!(meeting.script.released.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn what_the_others_say_over_loudspeakers_is_not_said_by_the_user() {
+    for loads_slowly in [false, true] {
+        let (events, learned) = play_over_loudspeakers(loads_slowly);
+        assert!(!starts(&events, SYSTEM).is_empty());
+        let said_last = (events.iter())
+            .filter_map(|event| match event {
+                SpeechEvent::Revised {
+                    source: MIC,
+                    end_frame,
+                    ..
+                } => Some(*end_frame),
+                _ => None,
+            })
+            .max();
+        assert!(said_last.is_none_or(|end| end < learned), "{said_last:?}");
+    }
+}
+
+fn play_over_loudspeakers(loads_slowly: bool) -> (Vec<SpeechEvent>, u64) {
+    const LEARNED: usize = 50;
+    let (worker, script) = worker();
+    set(&script.loads_slowly, loads_slowly);
+    let (sink, events) = sink();
+    worker.begin(FIRST, &[(MIC, RATE), (SYSTEM, RATE)], None, sink);
+    let mut meeting = Meeting {
+        worker,
+        script,
+        events,
+        at: [0; 2],
+    };
+    let mut state = 1_u32;
+    let played: Vec<f32> = (0..120 * TENTH)
+        .map(|i| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let syllable = (i as f32 * std::f32::consts::TAU * 4.0 / RATE as f32).sin();
+            ((state >> 16) as f32 / 65_536.0 - 0.5) * syllable.max(0.0)
+        })
+        .collect();
+    let late = TENTH / 2;
+    let mic: Vec<f32> = iter::repeat_n(0.0, late)
+        .chain(played.iter().copied())
+        .collect();
+    let the_microphone_opens_first = 1;
+    for (tenth, batch) in played.chunks(TENTH).enumerate() {
+        let heard_at = start_of((tenth * TENTH) as u64);
+        let mic = &mic[tenth * TENTH..][..TENTH];
+        for (source, samples) in [(MIC, mic), (SYSTEM, batch)] {
+            if source == SYSTEM && tenth < the_microphone_opens_first {
+                continue;
+            }
+            let at = &mut meeting.at[source as usize];
+            (meeting.worker).feed(FIRST, source, *at, heard_at, Duration::ZERO, samples);
+            *at += TENTH as u64;
+        }
+        thread::sleep(2 * MS);
+    }
+    set(&meeting.script.loads_slowly, false);
+    settle();
+    meeting.stop(&[MIC, SYSTEM]);
+    (meeting.rest(), (LEARNED * TENTH) as u64)
 }
