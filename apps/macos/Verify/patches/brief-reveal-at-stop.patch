@@ -1,0 +1,27 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -596,7 +596,23 @@ impl Ui {
+             Command::Settings => windows::open(self, tx, WindowId::Settings),
+             Command::Hide => self.panel_event(PanelEvent::Hide, tx),
+             Command::Show => self.panel_event(PanelEvent::Show, tx),
+-            Command::Stop => self.meeting(tx, Core::stop_meeting),
++            Command::Stop => {
++                let hidden = self.panel.presentation == Presentation::HiddenByUser;
++                self.meeting(tx, Core::stop_meeting);
++                if let (true, Some(app)) = (hidden, self.app.clone()) {
++                    std::thread::spawn(move || {
++                        for _ in 0..4 {
++                            std::thread::sleep(std::time::Duration::from_millis(100));
++                            app.update(|ui, _| {
++                                if let Some(panel) = ui.native.as_ref().and_then(|native| native.panel.as_ref()) {
++                                    panel.window().orderFrontRegardless();
++                                }
++                            });
++                        }
++                        app.update(Self::refresh);
++                    });
++                }
++            }
+             Command::ChangeStyle(change) => {
+                 let saved = self.preferences().map(|saved| saved.captions);
+                 if let Some(style) = self.settings.saving_captions.or(saved) {

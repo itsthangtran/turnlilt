@@ -155,6 +155,11 @@ function checkInactive(t, { before, seen }) {
 }
 
 const hiddenThroughout = ({ samples }) => samples.every(({ state }) => !state.panel);
+/** For Hide itself, whose first samples can still have the panel: once it is gone, it stays away. */
+const hiddenOnceGone = ({ samples }) => {
+  const gone = samples.findIndex(({ state }) => !state.panel);
+  return gone >= 0 && hiddenThroughout({ samples: samples.slice(gone) });
+};
 const shownThroughout = ({ samples }) => samples.every(({ state }) => state.panel);
 
 /** Lets the app create a store, then plants SQL in it while the app is closed. */
@@ -268,8 +273,9 @@ export const JOURNEYS = {
       t.check('same-panel-back', Boolean(shown.panel) && same(spot(shown.panel.box), spot(hiding.before.panel.box)), 'Show brings the panel back in the same place');
       t.check('stopped', Boolean(stopped.panel) && canStart(stopped.menu), 'Stop ends the meeting, and the panel stays to say how it ended');
       t.check('new-meeting-shows', Boolean(restarted.panel), 'a separate new meeting starts visible');
-      t.check('stopped-while-hidden', !stoppedHidden.panel && canStart(stoppedHidden.menu) && titles(stoppedHidden.menu).some((title) => SAVED.test(title)),
-        'Stop works while the panel is hidden, and the menu says that the meeting is saved');
+      t.check('stopped-while-hidden', hiddenOnceGone(seen.actions[3]) && hiddenThroughout(seen.actions[4])
+        && canStart(stoppedHidden.menu) && titles(stoppedHidden.menu).some((title) => SAVED.test(title)),
+        'Stop works while the panel is hidden, the panel never shows, and the menu says that the meeting is saved');
       t.check('hide-ends-with-meeting', Boolean(last.panel), 'Hide does not carry over to a separate new meeting');
       checkInactive(t, hiding);
       checkInactive(t, seen);
@@ -1001,6 +1007,7 @@ export const GROUPS = {
 export const FAULTS = {
   'sample-in-ordinary-launch': { journey: 'launch', check: 'menu-items' },
   'brief-reveal': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
+  'brief-reveal-at-stop': { journey: 'hide-and-show', check: 'stopped-while-hidden' },
   'no-backup': { journey: 'migration', check: 'backup-kept' },
   'damaged-store-replaced': { journey: 'profile-unreadable', check: 'error-shown' },
   'silent-cut-off': { journey: 'cut-off-meeting', check: 'cut-off-told' },

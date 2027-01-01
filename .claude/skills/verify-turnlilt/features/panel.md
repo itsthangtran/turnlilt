@@ -13,7 +13,8 @@ Any screen:
   claim to be hidden from screen shares.
 - `panel-grows` proves the designed height without a caption, with a short one and with two long ones, that the top
   left corner stays and that the panel is light and dark when it should be.
-- `hide-and-show` proves Hide, Show and Stop in the menu, and that Hide ends with the meeting.
+- `hide-and-show` proves Hide, Show and Stop in the menu, that a hidden panel stays off the screen when the meeting stops,
+  and that Hide ends with the meeting.
 - `saved-goes-away` proves that the panel says that the meeting was saved for 10 seconds, and then leaves by itself.
 - `no-surprise-reveal` proves that a panel the user hid stays off the screen through captions, sharing, a meeting switch and
   opening Settings.
