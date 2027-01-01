@@ -1,7 +1,7 @@
 //! Typing the name of a folder or of a meeting, in the place where the name stands. Return and
 //! leaving the field save it, Escape keeps the old one. The store checks the name.
 
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el};
+use rune::{El, Key, KeyEvent, LiveRegion, TextEdit, Tx, col, el};
 use turnlilt_core::CoreError;
 use turnlilt_core::notes::{FolderId, NoteId};
 
@@ -93,11 +93,11 @@ pub fn field(naming: &Naming, style: rune::tok::TextStyle, colors: &Colors) -> E
             }
         })
         .w_full();
-    col()
-        .grow(1.0)
-        .gap(4.0)
-        .child(field)
-        .children(naming.problem.map(|it| field_problem(it, colors)))
+    col().grow(1.0).gap(4.0).child(field).children(
+        naming
+            .problem
+            .map(|it| field_problem(it, LiveRegion::Off, colors)),
+    )
 }
 
 /// Gives the keyboard to what should have it next. An answer of the store comes without a window, and
@@ -165,7 +165,7 @@ impl Ui {
             return;
         };
         let name = naming.edit.text.trim().to_owned();
-        let what = naming.what;
+        let (window, what) = (naming.window, naming.what);
         if name == naming.before && !name.is_empty() {
             if !naming.user_left {
                 tx.focus_when_shown(what.focus_after(None), true);
@@ -194,16 +194,18 @@ impl Ui {
                         }
                         if let Some(folder) = created {
                             ui.library.add_folder(folder, label);
-                            ui.library.go(Place::Folder(folder));
+                            ui.go(Place::Folder(folder));
                         }
                     }
                     Err(error) => match shown {
                         Some(naming) => {
                             naming.saving = false;
                             naming.user_left = false;
-                            naming.problem = Some(problem(&error, what));
+                            let problem = problem(&error, what);
+                            naming.problem = Some(problem);
+                            ui.say(window, problem);
                         }
-                        None => ui.library.problem = Some(NOT_SAVED),
+                        None => ui.show_problem(window, Some(NOT_SAVED)),
                     },
                 }
             },

@@ -177,23 +177,25 @@ impl LivePanel {
     }
 
     /// Shows or hides the panel, as the core decided. `revision` is the state of the meeting that
-    /// `content` is about.
-    pub fn render(&self, presentation: Presentation, content: Content, revision: u64) {
+    /// `content` is about. Returns whether VoiceOver got its message.
+    pub fn render(&self, presentation: Presentation, content: Content, revision: u64) -> bool {
         if presentation == Presentation::NoMeeting {
-            return self.present(presentation);
+            self.present(presentation);
+            return false;
         }
         self.inner.view.set_revision(revision);
         if self.inner.window.isVisible() {
             self.present(presentation);
-            self.show(content);
+            self.show(content)
         } else {
-            self.appear_with(content, presentation);
+            self.appear_with(content, presentation)
         }
     }
 
-    fn appear_with(&self, content: Content, presentation: Presentation) {
-        self.show(content);
+    fn appear_with(&self, content: Content, presentation: Presentation) -> bool {
+        let is_said = self.show(content);
         self.present(presentation);
+        is_said
     }
 
     fn present(&self, presentation: Presentation) {
@@ -201,16 +203,18 @@ impl LivePanel {
         self.inner.place();
     }
 
-    /// Never reveals a hidden panel.
-    pub fn show(&self, content: Content) {
+    /// Never reveals a hidden panel. Returns whether VoiceOver got the message.
+    pub fn show(&self, content: Content) -> bool {
         let (window, view) = (&self.inner.window, &self.inner.view);
         if view.shows(&content) {
-            return;
+            return false;
         }
         let old = view.show(content.clone());
-        if let Some(news) = content.news(&old, window.isVisible()) {
+        let news = content.news(&old, window.isVisible());
+        if let Some(news) = news {
             announce(window, news);
         }
+        news.is_some()
     }
 }
 

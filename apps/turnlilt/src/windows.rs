@@ -95,6 +95,7 @@ impl WindowId {
 fn closed(ui: &mut Ui, id: WindowId) {
     *id.window(ui) = None;
     ui.naming.take_if(|it| it.window == id);
+    ui.unsaid.take_if(|it| it.window == id);
     ui.deleting.take_if(|it| it.window == id);
     // Forced by AppKit: giving the keyboard back hides every window, also one that is in use.
     let windows = [&ui.library_window, &ui.note_window, &ui.settings_window];
@@ -113,6 +114,7 @@ pub fn open(ui: &mut Ui, tx: &mut Tx, id: WindowId) {
     // Forced by Rune: a window that could not open is closed without `on_close`.
     if window.as_ref().is_none_or(WindowHandle::is_closed) {
         *window = Some(tx.open_shared_window(id.spec()));
+        ui.unsaid.take_if(|it| it.window == id);
     }
     // Forced by Rune: it does not activate the app for a new window.
     tx.focus_window(id.key());

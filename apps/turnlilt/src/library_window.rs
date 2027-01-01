@@ -9,10 +9,11 @@ use rune::{
 };
 use turnlilt_core::notes::{Found, NoteSummary, SessionState};
 
+use crate::announce;
 use crate::app::Ui;
 use crate::controls::{
-    Colors, DATE, HELP, Icon, LABEL, NOTE_TITLE, ROW_TITLE, SECTION, SMALL, SMALL_STRONG, SPEECH,
-    Symbol, TIME, TRANSLATION, focus_first, message, symbol, symbol_button, with_menu,
+    Colors, DATE, HELP, LABEL, NOTE_TITLE, ROW_TITLE, SECTION, SMALL, SMALL_STRONG, SPEECH, Symbol,
+    TIME, TRANSLATION, focus_first, quiet_message, symbol, symbol_button, with_menu,
 };
 use crate::library::{Doomed, Hit, Library, Place, hex, note_menu, pick_for_note};
 use crate::meeting_text;
@@ -69,12 +70,13 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     } else {
         place_page(library, clock, now, colors)
     };
-    let problem = library.problem.map(|problem| {
-        row().w_full().justify_center().px(24.0).pb(12.0).child(
-            message(Icon::Warning, problem, None, &colors)
-                .max_w(COLUMN)
-                .grow(1.0),
-        )
+    let problem = library.problem().map(|problem| {
+        row()
+            .w_full()
+            .justify_center()
+            .px(24.0)
+            .pb(12.0)
+            .child(quiet_message(problem, &colors).max_w(COLUMN).grow(1.0))
     });
     let main = col()
         .key("main")
@@ -103,6 +105,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         )
         .child(main)
         .children(naming::next_focus(ui, WindowId::Library))
+        .children(announce::next(ui, WindowId::Library))
         .children(question(ui, WindowId::Library, &colors))
 }
 
@@ -316,7 +319,9 @@ fn note_row(ui: &Ui, note: &NoteSummary, clock: &Clock, now: i64, colors: &Color
                 .focusable(true)
                 .hover(colors.hover)
                 .focus_ring(3.0, 0.0, colors.base.accent)
-                .on_press(move |ui: &mut Ui, tx: &mut Tx| ui.open_stored(id, None, tx))
+                .on_press(move |ui: &mut Ui, tx: &mut Tx| {
+                    ui.open_stored(WindowId::Library, id, None, tx)
+                })
         }
     }
     .mb(4.0);

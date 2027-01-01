@@ -14,6 +14,7 @@ use turnlilt_core::{
     Shortcut, State, Subscription, UserText,
 };
 
+use crate::announce::Unsaid;
 use crate::captioner::Captioner;
 use crate::capture::{OpenCore, open_core};
 use crate::countdown::Countdown;
@@ -59,6 +60,8 @@ pub struct Ui {
     pub naming: Option<Naming>,
     /// What gets the keyboard in this window, by its key.
     pub next_focus: Option<(WindowId, String)>,
+    /// What VoiceOver says next.
+    pub unsaid: Option<Unsaid>,
     /// The question before something is deleted.
     pub deleting: Option<Deleting>,
     keeps: (Generation, bool),
@@ -271,6 +274,7 @@ impl Ui {
             library_window: None,
             naming: None,
             next_focus: None,
+            unsaid: None,
             deleting: None,
             keeps: (Generation(0), false),
             warning: None,
@@ -478,7 +482,10 @@ impl Ui {
                 Timer::after(native.main, left, move || run(Command::CaptionsDue))
             });
             let content = Content::new(captions, state.preferences.captions, panel);
-            view.render(presentation, content, revision);
+            let message = content.spoken().to_owned();
+            if view.render(presentation, content, revision) {
+                self.note.panel_said(message);
+            }
         }
         let earlier = self.state.as_deref().map(meeting_text::earlier);
         let refused = self.refused.filter(|page| menu.fix == Some(*page));

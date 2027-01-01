@@ -2,6 +2,7 @@ use std::iter;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
+use rune::rune_a11y::{Live as Urgency, Role};
 use rune::{Ime, Key, KeyEvent, Runtime};
 use turnlilt_core::notes::{
     Folder, FolderId, FoundLine, NoteId, Sentence, SessionId, SessionSummary, Source,
@@ -12,8 +13,8 @@ use super::*;
 use crate::library::Deleting;
 use crate::note_samples::START;
 use crate::testing::{
-    LIGHT, LOOKS, Look, assert_nothing_is_cut, element, focused, picture, recording_core, settle,
-    ui, until, window, words,
+    LIGHT, LOOKS, Look, View, VoiceOver, assert_message_is_said_once, assert_nothing_is_cut,
+    element, focused, picture, recording_core, settle, ui, until, window, words,
 };
 
 const DAY: i64 = 86_400_000;
@@ -66,13 +67,13 @@ fn library() -> Ui {
         folder(EMPTY, "Hiring"),
     ];
     ui.library.is_read = true;
-    ui.library.go(Place::Home);
+    ui.go(Place::Home);
     ui
 }
 
 fn at_place(place: Place) -> Ui {
     let mut ui = library();
-    ui.library.go(place);
+    ui.go(place);
     ui
 }
 
@@ -310,7 +311,7 @@ fn escape_keeps_the_name_and_the_keyboard_stays_on_its_row() {
             window.key(KeyEvent::from(key.clone()));
             settle(&mut window);
             assert_eq!(focused(&window), Some(row.clone()), "{key:?}");
-            assert!(window.state.naming.is_none() && window.state.library.problem.is_none());
+            assert!(window.state.naming.is_none() && window.state.library.problem().is_none());
         }
     }
 }
@@ -326,6 +327,10 @@ fn escape_clears_the_search_and_stays_in_its_field() {
 }
 
 fn real_library(profile: &Path, title: &str) -> Runtime<Ui> {
+    real_window(profile, title, view)
+}
+
+fn real_window(profile: &Path, title: &str, view: View) -> Runtime<Ui> {
     let mut ui = ui(profile);
     let core = recording_core(profile);
     core.stop_meeting();
@@ -333,7 +338,7 @@ fn real_library(profile: &Path, title: &str) -> Runtime<Ui> {
     let id = core.notes().unwrap()[0].id;
     core.rename_note(&id, title).unwrap();
     ui.core = Some(core);
-    let mut window = shown(ui, LIGHT);
+    let mut window = window(ui, view, SIZE, LIGHT);
     window.update(Ui::refresh);
     settle(&mut window);
     window
@@ -367,4 +372,68 @@ fn a_new_folder_gets_the_keyboard() {
     settle(&mut window);
     let folder = window.state.library.folders[0].id;
     assert_eq!(focused(&window), Some(format!("folder-{}", hex(&folder.0))));
+}
+
+#[test]
+fn voiceover_says_a_message_of_the_library_once() {
+    let message = crate::library::UNREADABLE;
+    let mut window = shown(library(), LIGHT);
+    assert_message_is_said_once(&mut window, &[message], |ui, shows| {
+        ui.show_problem(WindowId::Library, shows.then_some(message));
+    });
+}
+
+fn assert_wrong_name_is_said_once(window: &mut Runtime<Ui>, at: WindowId, what: Named) {
+    let problem = match what {
+        Named::NewFolder | Named::Folder(_) => "Use a name with 1 to 60 characters.",
+        Named::Row(_) | Named::Title(_) => "Use a title with 1 to 200 characters.",
+    };
+    let once = [(Role::Status, Urgency::Polite, problem.to_owned())];
+    let mut voiceover = VoiceOver::listen(window);
+    for _ in 0..2 {
+        window.update(|ui, tx| ui.start_naming(at, what, tx));
+        settle(window);
+        assert_eq!(voiceover.news(window), [], "{what:?}");
+        window.update(|ui, tx| {
+            ui.type_name(&"x".repeat(201));
+            ui.save_name(tx);
+        });
+        settle(window);
+        assert_eq!(voiceover.news(window), once, "{what:?}");
+        window.update(Ui::refresh);
+        settle(window);
+        assert_eq!(voiceover.news(window), [], "{what:?} is said once");
+        window.update(|ui, _| ui.naming = None);
+        settle(window);
+        assert_eq!(voiceover.news(window), [], "{what:?} is gone");
+    }
+}
+
+#[test]
+fn voiceover_says_once_that_a_name_in_the_library_cannot_be_saved() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut window = real_library(profile.path(), "Weekly Sync");
+    window.update(|ui, tx| {
+        let core = ui.core.as_ref().unwrap();
+        core.create_folder("Hiring").unwrap();
+        ui.refresh(tx);
+    });
+    let folder = window.state.library.folders[0].id;
+    let note = window.state.library.notes[0].id;
+    for what in [Named::NewFolder, Named::Folder(folder), Named::Row(note)] {
+        assert_wrong_name_is_said_once(&mut window, WindowId::Library, what);
+    }
+}
+
+#[test]
+fn voiceover_says_once_that_the_title_of_a_note_cannot_be_saved() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut window = real_window(profile.path(), "Weekly Sync", crate::note_window::view);
+    let id = window.state.library.notes[0].id;
+    window.update(|ui, _| {
+        let note = ui.core.as_ref().unwrap().note(&id);
+        ui.note.opened(note.map(Some));
+    });
+    settle(&mut window);
+    assert_wrong_name_is_said_once(&mut window, WindowId::Note, Named::Title(id));
 }

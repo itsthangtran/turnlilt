@@ -454,35 +454,25 @@ pub fn default_button(key: &'static str, title: &'static str, colors: &Colors) -
         .child(text(title).font(LABEL).color(colors.on_accent))
 }
 
-/// A sentence about a problem under the control it belongs to.
-pub fn field_problem(problem: &str, colors: &Colors) -> El {
-    beside_warning(problem_text(problem, colors), colors)
-}
-
-/// The same, and VoiceOver says it when it appears. The text itself is live, because Rune leaves a
-/// plain container out of the accessibility tree, and its live region with it.
-pub fn announced_field_problem(problem: &str, colors: &Colors) -> El {
-    let text = problem_text(problem, colors).live_region(LiveRegion::Polite);
-    beside_warning(text, colors)
-}
-
-fn problem_text(problem: &str, colors: &Colors) -> El {
-    text(problem)
-        .font(HELP)
-        .color(colors.base.text_primary)
-        .wrap()
-        .grow(1.0)
-}
-
-fn beside_warning(text: El, colors: &Colors) -> El {
+/// A sentence about a problem under the control it belongs to. `live` is for the text itself, because
+/// Rune leaves a plain container out of the accessibility tree, and its live region with it.
+pub fn field_problem(problem: &str, live: LiveRegion, colors: &Colors) -> El {
     row()
         .w_full()
         .gap(6.0)
         .child(icon(Icon::Warning, colors))
-        .child(text)
+        .child(
+            text(problem)
+                .live_region(live)
+                .font(HELP)
+                .color(colors.base.text_primary)
+                .wrap()
+                .grow(1.0),
+        )
 }
 
-/// Says in a window what happened, and what still works.
+/// Says in a window what happened, and what still works. VoiceOver says all of it once when it appears:
+/// the row is live, and its texts are not, because they would inherit that and be said again.
 pub fn message(sign: Icon, title: &str, detail: Option<&str>, colors: &Colors) -> El {
     row()
         .key("message")
@@ -499,17 +489,24 @@ pub fn message(sign: Icon, title: &str, detail: Option<&str>, colors: &Colors) -
                 .grow(1.0)
                 .child(
                     text(title)
+                        .live_region(LiveRegion::Off)
                         .font(STRONG)
                         .color(colors.base.text_primary)
                         .wrap(),
                 )
                 .children(detail.map(|detail| {
                     text(detail)
+                        .live_region(LiveRegion::Off)
                         .font(LABEL)
                         .color(colors.base.text_secondary)
                         .wrap()
                 })),
         )
+}
+
+/// A problem that [`crate::announce`] says, because the keyboard may move when it appears.
+pub fn quiet_message(problem: &str, colors: &Colors) -> El {
+    message(Icon::Warning, problem, None, colors).live_region(LiveRegion::Off)
 }
 
 #[cfg(test)]
