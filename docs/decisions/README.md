@@ -104,6 +104,28 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 - **If it fails,** make one change, to the instructions or to one check, with the tuning meetings only, and run once more. If it fails again, stop and ask the owner.
 - Made-up and public text may leave this Mac for writing and judging this trial. An M2 with 16 GB stays unverified.
 
+#### Result of the second trial
+
+**Failed on 2027-01-02.** The app gets no summary by topic with this model. The trial took 29 minutes.
+
+| Mark | Limit | First run | Small windows, does not count |
+| --- | --- | --- | --- |
+| Wrong lines, seen by both judges | 5% | 12 of 99 (12.1%) | 12 of 106 (11.3%) |
+| Wrong lines, seen by either judge | | 14 of 99 (14.1%) | 16 of 106 (15.1%) |
+| Missing main topics, by both judges | 20% | 13 of 18 (72%) | 13 of 18 (72%) |
+| Missing main topics, by either judge | | 13 of 18 (72%) | 14 of 18 (78%) |
+| 60 minutes of talk | 5 minutes | 70 seconds | 86 seconds |
+| Memory of the whole Mac | 4.5 GB | 4.04 GB | 4.09 GB |
+
+- **The fixed start of a line did its work.** Of the lines that both judges called wrong, one in each run made something look more certain than it was. Invented decisions were the main failure of the first trial.
+- **The model misreads short talk.** Most wrong lines keep the words and change what they mean: a loss became earnings, three practices became three people. Plain code cannot see this.
+- **It does not know what matters.** In the first run its lines named 46% of the main sentences in the keys, and the lines it picked for the note named 22%. With small windows these were 53% and 26%.
+- **The one allowed change did not help.** In long windows the model wrote about the beginning and left out the rest. Better instructions did not cure that on the tuning meetings, so they were not run on the held-back ones.
+- **Departure from the rules:** the second run on the held-back meetings used smaller windows of 1,200 tokens instead. The rules did not allow that change, and by then the author had seen the keys. So it could not count as a pass. It shows that the size of the window is not the cause.
+- Not measured: real calls, real speech recognition of these meetings, a larger model and an M2 with 16 GB.
+
+The product design and the contract still describe a summary with decisions. They change when a design passes. Trying a larger model needs a new approval, because it is a new download.
+
 ## ADR-005: Separate note identity from capture authority
 
 **Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../architecture/disclosure.md#ask-and-note-review) on every read.
