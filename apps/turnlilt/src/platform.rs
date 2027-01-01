@@ -6,6 +6,7 @@ mod menu;
 mod observe;
 mod panel;
 mod save_panel;
+mod screen;
 mod settings_page;
 mod shortcut;
 
@@ -32,6 +33,7 @@ pub use menu::{MenuState, StatusItem};
 pub use observe::Observation;
 pub use panel::LivePanel;
 pub use save_panel::ask_where_to_save;
+pub use screen::is_screen_captured;
 pub use settings_page::open_settings_page;
 pub use shortcut::{HideShortcut, Status as ShortcutStatus};
 

@@ -26,6 +26,7 @@ pub mod sample;
 pub mod sample_speech;
 pub mod sample_translation;
 pub mod saver;
+pub mod screen_share;
 pub mod settings;
 pub mod sharing_warning;
 pub mod sidebar;

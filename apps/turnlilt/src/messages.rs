@@ -9,6 +9,10 @@ pub const PLACEMENT_NOT_SAVED: &str =
 
 pub const CAPTIONS_NOT_SAVED: &str = "Couldn’t save how the captions look. Try again.";
 
+pub const HIDDEN_FOR_SHARING: &str = "Captions are hidden while your screen is shared or recorded.";
+pub const SHARING_UNKNOWN: &str =
+    "This version of macOS doesn’t say when the screen is shared. Hide the captions yourself.";
+
 /// Why the profile could not be opened or read.
 pub fn profile_problem(error: &CoreError) -> &'static str {
     match error.code().as_str() {

@@ -20,6 +20,7 @@ const SWITCH_NOW = 'Switch Without Asking';
 const RECORDING = /^Recording · (?:under 1|\d+) min$/;
 const SAVED = /^Saved · (?:under 1|\d+) min$/;
 const KEPT_AUDIO = 'Audio of an earlier recording is still on this Mac without its meeting · under 1 MB.';
+const HIDDEN_FOR_SHARING = 'Captions are hidden while your screen is shared or recorded.';
 const FOLDER = 'No Folder';
 const LOADING = 'Getting the transcript ready…';
 const IDLE_MENU = [START, FOLDER, LIBRARY, SETTINGS, QUIT];
@@ -316,6 +317,26 @@ export const JOURNEYS = {
       t.check('hidden', !seen.after[0].panel, 'the panel is hidden');
       t.check('stays-hidden', seen.actions.slice(1, -1).every(hiddenThroughout), 'no state until Show has the panel on the screen');
       t.check('show-works', Boolean(seen.now.panel), 'Show brings the panel back');
+      await t.quit(app);
+    },
+  },
+
+  'hidden-while-shared': {
+    summary: 'The panel leaves when the screen is recorded, stays away, says why in the menu, and comes back afterwards.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(t.profile('profile'), { sample: true });
+      const shown = await t.act(app, waitForHeight(SHORT), watchFor(5));
+      t.check('shown-before', shown.actions[1].samples.every(({ state }) => state.panel), 'the panel stays while nothing captures the screen');
+      await t.whileScreenIsRecorded(async () => {
+        const seen = await t.act(app, { do: 'waitForNoPanel' }, watchFor(5));
+        t.check('leaves', seen.actions[0].settled && !seen.after[0].panel, 'the panel leaves by itself');
+        t.check('stays-away', hiddenOnceGone({ samples: seen.actions.flatMap(({ samples }) => samples) }), 'once gone, no state during the recording has the panel on the screen');
+        t.check('says-why', titles(seen.now.menu).includes(HIDDEN_FOR_SHARING), `the menu shows "${HIDDEN_FOR_SHARING}"`);
+        t.check('can-be-shown', titles(seen.now.menu).includes(SHOW), 'the menu offers Show Captions');
+      });
+      const after = await t.act(app, watchFor(5));
+      t.check('comes-back', Boolean(after.now.panel) && !titles(after.now.menu).includes(HIDDEN_FOR_SHARING), 'the panel comes back after the recording');
       await t.quit(app);
     },
   },
@@ -1007,6 +1028,7 @@ export const GROUPS = {
 export const FAULTS = {
   'sample-in-ordinary-launch': { journey: 'launch', check: 'menu-items' },
   'brief-reveal': { journey: 'no-surprise-reveal', check: 'stays-hidden' },
+  'brief-reveal-while-shared': { journey: 'hidden-while-shared', check: 'stays-away' },
   'brief-reveal-at-stop': { journey: 'hide-and-show', check: 'stopped-while-hidden' },
   'no-backup': { journey: 'migration', check: 'backup-kept' },
   'damaged-store-replaced': { journey: 'profile-unreadable', check: 'error-shown' },

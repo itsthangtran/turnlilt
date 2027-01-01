@@ -19,7 +19,7 @@ Not built: Start from the Library, from a calendar or from a notification, and c
 
 ## Speaking preferences
 
-**Not built.** Personal, Folder and Space styles belonged to suggested replies and are [deferred](deferred.md). Settings today has the Hide shortcut, Keep Audio, the text size, the opacity of the panel and Show Vietnamese.
+**Not built.** Personal, Folder and Space styles belonged to suggested replies and are [deferred](deferred.md). Settings today has the Hide shortcut, Keep Audio, the text size, the opacity of the panel, Show Vietnamese and Hide while sharing.
 
 ### Language
 
@@ -67,14 +67,14 @@ The panel is the only window that opens by itself. It floats above the call, als
 
 ### Sharing a screen
 
-**Partly built. The app does not notice screen sharing.** The user must hide the captions before sharing, with Control-Shift-Command-H. Otherwise everybody who sees the screen can read them.
+**Built.** Everybody who sees a shared screen can read the captions, and macOS has no public way to keep a window out of it. So the panel leaves by itself while any app captures the screen, for a share or a recording:
 
-The rules for a detected share exist in the core, and only the sample meeting uses them:
-
-- When a share starts, the panel closes and leaves nothing on the screen. Recording goes on.
+- When a capture starts, the panel closes and leaves nothing on the screen. Recording goes on, and the menu says why the captions are hidden. Two seconds after the capture ends, they come back.
+- **Hide while sharing** in Settings turns this off. It is On by default.
+- The app does not know which display or window is shared, or by whom on this Mac. Sharing one window hides the captions with some apps and not with others. Sharing a tab of Chrome does not. What others share in the call, and a picture of the screen, never do.
 - Show Captions then warns that others may read them. Cancel is the default. A yes counts for this share in this meeting only.
 - Hide always wins. The end of a share does not undo it.
-- Detection can miss a share. So Hide stays the way to be sure, and the app never promises that captions are private.
+- Others can see the panel for a moment when a share starts, and detection can miss a share. So Hide, before sharing, stays the way to be sure, and the app never promises that captions are private. If macOS can no longer tell, Settings says so.
 
 ### Switching meetings
 

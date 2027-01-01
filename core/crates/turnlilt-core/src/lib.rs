@@ -57,6 +57,8 @@ pub struct CaptionStyle {
     pub opacity: Opacity,
     /// Whether finished lines get a Vietnamese translation.
     pub vietnamese: bool,
+    /// Whether the panel hides while the screen is shared or recorded.
+    pub hides_while_shared: bool,
 }
 
 impl Default for CaptionStyle {
@@ -65,6 +67,7 @@ impl Default for CaptionStyle {
             size: TextSize::default(),
             opacity: Opacity::default(),
             vietnamese: true,
+            hides_while_shared: true,
         }
     }
 }

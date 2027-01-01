@@ -605,3 +605,69 @@ fn quit_right_after_stop_keeps_what_is_translated_and_waits_for_nothing_else() {
     ];
     assert_eq!(vietnamese(&core, &note), expected);
 }
+
+#[test]
+fn a_shared_screen_hides_the_panel_from_the_first_moment_until_the_user_says_yes() {
+    static CAPTURED: AtomicBool = AtomicBool::new(true);
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = app(Core::open(profile.path()).unwrap().into());
+    app.state.is_screen_captured = || Some(CAPTURED.load(Ordering::Relaxed));
+    let shown = |app: &mut Runtime<Ui>, event: Option<PanelEvent>| {
+        app.update(|ui, tx| match event {
+            Some(event) => ui.panel_event(event, tx),
+            None => ui.run(Command::ShareDue, tx),
+        });
+        app.state.panel.presentation
+    };
+    let meeting = |name: &str| name.to_owned();
+    app.update(Ui::refresh);
+    let start = PanelEvent::MeetingStarted {
+        meeting: meeting("a"),
+    };
+    assert_eq!(shown(&mut app, Some(start)), Presentation::HiddenForSharing);
+    shown(&mut app, Some(PanelEvent::Show));
+    let warning = app.state.panel.warning.expect("Show asks first");
+    let yes = PanelEvent::ConfirmShow { warning };
+    assert_eq!(shown(&mut app, Some(yes)), Presentation::Visible);
+    assert_eq!(
+        shown(&mut app, None),
+        Presentation::Visible,
+        "for this share"
+    );
+    CAPTURED.store(false, Ordering::Relaxed);
+    assert_eq!(shown(&mut app, None), Presentation::Visible);
+    CAPTURED.store(true, Ordering::Relaxed);
+    assert_eq!(
+        shown(&mut app, None),
+        Presentation::HiddenForSharing,
+        "the next share needs its own yes"
+    );
+    let core = app.state.core.as_ref().unwrap().share();
+    core.set_captions(CaptionStyle {
+        hides_while_shared: false,
+        ..CaptionStyle::default()
+    })
+    .unwrap();
+    app.update(Ui::refresh);
+    shown(&mut app, None);
+    std::thread::sleep(ENDS_AFTER);
+    assert_eq!(shown(&mut app, None), Presentation::Visible, "turned off");
+
+    let end = PanelEvent::MeetingEnded {
+        meeting: meeting("a"),
+    };
+    assert_eq!(shown(&mut app, Some(end)), Presentation::NoMeeting);
+    core.set_captions(CaptionStyle::default()).unwrap();
+    app.update(Ui::refresh);
+    app.update(Ui::refresh);
+    CAPTURED.store(false, Ordering::Relaxed);
+    app.update(Ui::refresh);
+    let start = PanelEvent::MeetingStarted {
+        meeting: meeting("b"),
+    };
+    assert_eq!(
+        shown(&mut app, Some(start)),
+        Presentation::Visible,
+        "an old share does not hide the next meeting"
+    );
+}

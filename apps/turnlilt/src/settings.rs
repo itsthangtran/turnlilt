@@ -9,7 +9,7 @@ use crate::controls::{Colors, HELP, LABEL, field_problem, focus_first, pop_up_bu
 use crate::messages;
 use crate::panel_content::{OPACITIES, SIZES, percent};
 
-pub const SIZE: (f32, f32) = (560.0, 404.0);
+pub const SIZE: (f32, f32) = (560.0, 476.0);
 const LABELS: f32 = 176.0;
 
 /// What Settings knows beyond the saved preferences.
@@ -80,7 +80,7 @@ const fn size_title(size: TextSize) -> &'static str {
     }
 }
 
-const fn vietnamese_title(wanted: bool) -> &'static str {
+const fn on_or_off(wanted: bool) -> &'static str {
     if wanted { ON } else { OFF }
 }
 
@@ -203,6 +203,13 @@ impl Ui {
             ..self.captions()
         });
     }
+
+    fn choose_sharing(&mut self, picked: &str) {
+        self.set_captions(CaptionStyle {
+            hides_while_shared: picked == ON,
+            ..self.captions()
+        });
+    }
 }
 
 fn menu(
@@ -273,11 +280,16 @@ fn opacity_menu(ui: &Ui) -> PopupMenu {
 }
 
 fn vietnamese_menu(ui: &Ui) -> PopupMenu {
-    let title = vietnamese_title(ui.captions().vietnamese);
+    let title = on_or_off(ui.captions().vietnamese);
     PopupMenu::picker([(ON, ON), (OFF, OFF)], title)
 }
 
-fn caption_settings(ui: &Ui, colors: &Colors) -> [El; 3] {
+fn sharing_menu(ui: &Ui) -> PopupMenu {
+    let title = on_or_off(ui.captions().hides_while_shared);
+    PopupMenu::picker([(ON, ON), (OFF, OFF)], title)
+}
+
+fn caption_settings(ui: &Ui, colors: &Colors) -> [El; 4] {
     let ready = ui.preferences().is_some() && ui.settings.saving_captions.is_none();
     let captions = ui.captions();
     let failed = ui.problems.captions_not_saved;
@@ -299,12 +311,23 @@ fn caption_settings(ui: &Ui, colors: &Colors) -> [El; 3] {
         button(
             "vietnamese",
             "Show Vietnamese",
-            vietnamese_title(captions.vietnamese),
+            on_or_off(captions.vietnamese),
         ),
         "vietnamese",
         vietnamese_menu,
         Ui::choose_vietnamese,
     );
+    let sharing = menu(
+        button(
+            "sharing",
+            "Hide while sharing",
+            on_or_off(captions.hides_while_shared),
+        ),
+        "sharing",
+        sharing_menu,
+        Ui::choose_sharing,
+    );
+    let unknown = (ui.is_screen_captured)().is_none();
     [
         setting(
             "Text size:",
@@ -325,6 +348,13 @@ fn caption_settings(ui: &Ui, colors: &Colors) -> [El; 3] {
             vietnamese.w(140.0).self_start(),
             "Translates each sentence of the call on this Mac. The note keeps it too.",
             None,
+            colors,
+        ),
+        setting(
+            "Hide while sharing:",
+            sharing.w(140.0).self_start(),
+            "Hides the captions when your screen is shared or recorded. Others may still see them for a moment.",
+            unknown.then_some(messages::SHARING_UNKNOWN),
             colors,
         ),
     ]

@@ -53,7 +53,7 @@ Unlocked screen:
 Preconditions: the baseline in the [index](README.md).
 
 - **Panel.** Run `apps/macos/scripts/verify.sh run first-placement panel-grows hide-and-show`.
-- **Hiding.** Run `apps/macos/scripts/verify.sh run no-surprise-reveal display-gone`.
+- **Hiding.** Run `apps/macos/scripts/verify.sh run no-surprise-reveal hidden-while-shared display-gone`.
 - **Unlocked screen.** Run `apps/macos/scripts/verify.sh run @unlocked` and leave the Mac alone until it ends. The `focus`
   journeys fill the screen for a few seconds.
 - **Proof.** No check reads the drawn text, so look at the pictures for cut or overlapping words. `panel-controls` has
@@ -75,8 +75,8 @@ Preconditions: the baseline in the [index](README.md).
   macOS lists no menu item while the bar is hidden. Usually it is hidden, and that case is a device check.
 - `focus` sends letters to whichever window of the call has the keyboard. They are not real key presses, which need a
   permission that Turnlilt Verify does not have.
-- Turnlilt does not notice a screen share yet, and only the sample meeting can switch to another one. So no journey covers the
-  warning before sharing and the question before leaving a meeting. App tests do.
+- Only the sample meeting can switch to another one. No journey covers the question before the captions show during a share, and
+  the one before leaving a meeting. App tests do.
 - An app test proves that Hide and Stop stay away with **Keyboard navigation** on. A journey cannot turn that on for one app.
 - `captions-history`, `captions-without-vietnamese` and `focus` move the pointer over the panel for a moment to scroll there.
 - A move is made through the Accessibility API, not with a mouse. A press is not a mouse click.

@@ -15,7 +15,7 @@ use crate::testing::{
     window, words,
 };
 
-const TALL: (f32, f32) = (SIZE.0, 520.0);
+const TALL: (f32, f32) = (SIZE.0, 600.0);
 
 struct Live {
     // Forced by Rust: fields drop in this order, and the window waits for the saver.
@@ -214,6 +214,7 @@ fn every_menu_checks_the_saved_value_and_every_choice_is_valid() {
         ("Text size", "Medium", 4),
         ("Panel opacity", "100%", 3),
         ("Show Vietnamese", ON, 2),
+        ("Hide while sharing", ON, 2),
     ] {
         live.window.click_by_role("combobox", control);
         let menu = live.window.popup_menu().unwrap();
@@ -254,6 +255,16 @@ fn keep_audio_saves_every_value_and_says_how_long_audio_stays() {
 }
 
 #[test]
+fn settings_say_when_macos_cannot_tell_that_the_screen_is_shared() {
+    let mut live = Live::open();
+    assert!(!live.says(messages::SHARING_UNKNOWN));
+    live.window.state.is_screen_captured = || None;
+    live.window.update(|ui, tx| ui.refresh(tx));
+    live.draw();
+    assert!(live.says(messages::SHARING_UNKNOWN));
+}
+
+#[test]
 fn each_caption_setting_is_saved_without_changing_the_others() {
     let mut live = Live::open();
     let mut expected = CaptionStyle::default();
@@ -263,12 +274,15 @@ fn each_caption_setting_is_saved_without_changing_the_others() {
         ("Show Vietnamese", OFF),
         ("Text size", "Small"),
         ("Show Vietnamese", ON),
+        ("Hide while sharing", OFF),
+        ("Hide while sharing", ON),
     ] {
         match title {
             "Extra Large" => expected.size = TextSize::XL,
             "Small" => expected.size = TextSize::S,
             "80%" => expected.opacity = turnlilt_core::Opacity::Percent80,
-            wanted => expected.vietnamese = wanted == ON,
+            wanted if control == "Show Vietnamese" => expected.vietnamese = wanted == ON,
+            wanted => expected.hides_while_shared = wanted == ON,
         }
         live.pick(control, Some(title));
         assert!(!live.control("Panel opacity").1, "one change at a time");
@@ -325,7 +339,7 @@ fn the_controls_wait_for_the_profile() {
     let window = window(ui(profile.path()), view, TALL, LIGHT);
     let controls = window.elements().into_iter();
     let controls: Vec<_> = controls.filter(|it| it.role == "combobox").collect();
-    assert_eq!(controls.len(), 6);
+    assert_eq!(controls.len(), 7);
     assert!(controls.iter().all(|it| it.disabled));
 }
 
