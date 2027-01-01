@@ -1,5 +1,6 @@
 mod early;
 mod joined;
+mod open;
 
 use super::*;
 use crate::caption::Unavailable;

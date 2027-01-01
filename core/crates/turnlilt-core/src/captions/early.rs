@@ -113,9 +113,9 @@ impl Captions {
         let of_call = |it: &Segment| it.source == Source::SystemAudio;
         let place = segments.iter().rposition(of_call)?;
         let segment = &segments[place];
-        let index = self.finished_count();
-        let line = self.lines.get(index)?;
-        let is_open = line.caption.id.segment == segment.id && !segment.is_final;
+        let index = self.lines.len().checked_sub(1)?;
+        let line = &self.lines[index];
+        let is_open = line.caption.id.segment == segment.id && !line.is_finished();
         let english = line.caption.english.as_str();
         if !segment.at_pause
             || !is_open
@@ -185,7 +185,7 @@ impl Captions {
     }
 
     pub(super) fn confirm(&mut self, from: usize, now: Instant) {
-        for index in from..self.finished_count() {
+        for index in from..self.lines.len() {
             let Some(early) = &self.early else { return };
             let line = &self.lines[index];
             let is_new = line.is_finished()

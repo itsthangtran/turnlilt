@@ -99,6 +99,7 @@ pub(crate) struct Part {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CaptionView {
     /// Every finished sentence of the meeting, oldest first. Its parts are one if a pause cut it.
+    /// Those after a sentence that is still open come with it, so that the order never changes.
     pub sentences: Vec<Arc<Caption>>,
     /// Those of the live view: the one to read now, and the one before it. Empty after a pause.
     pub live: Range<usize>,
@@ -313,8 +314,11 @@ impl Captions {
         let current: Vec<_> = current.map(|(_, segment)| segment).collect();
         let is_left = |id| current.iter().any(|it| it.1.id == id);
         self.readings.retain(|it| is_left(it.segment));
-        self.lines
-            .pop_if(|line| !line.is_finished() && !is_left(line.caption.id.segment));
+        let is_gone = |line: &Line| !line.is_finished() && !is_left(line.caption.id.segment);
+        if let Some(first) = self.lines.iter().position(is_gone) {
+            self.lines.retain(|line| !is_gone(line));
+            self.stale_from = self.stale_from.min(first);
+        }
         for (index, segment) in current.into_iter().rev() {
             self.read(segment, &segments[..index], now);
             self.highest_segment_read = self.highest_segment_read.max(Some(segment.id.0));
@@ -655,9 +659,9 @@ impl Captions {
         (view, change.into_iter().chain(notice_ends).min())
     }
 
-    fn finished_count(&self) -> usize {
-        let is_open = self.lines.last().is_some_and(|line| !line.is_finished());
-        self.lines.len() - usize::from(is_open)
+    fn count_before_first_open(&self) -> usize {
+        let first_open = self.lines.iter().position(|line| !line.is_finished());
+        first_open.unwrap_or(self.lines.len())
     }
 
     const fn translates(&self) -> bool {
@@ -666,7 +670,7 @@ impl Captions {
 
     fn live(&mut self, now: Instant) -> (Range<usize>, UserText, Option<Instant>) {
         self.refresh();
-        let (finished, translates) = (self.finished_count(), self.translates());
+        let (finished, translates) = (self.count_before_first_open(), self.translates());
         self.lines_cleared = self.lines_cleared.min(finished);
         let waits = translates && {
             let mut left = self.lines_cleared..self.lines.len();
@@ -692,9 +696,10 @@ impl Captions {
             last.checked_sub(1).filter(is_left).unwrap_or(last)..last + 1
         });
         let shown = last.map_or(0, |last| self.entries[last].lines.end);
-        let spoken = &self.lines[shown.max(self.lines_reached).max(self.lines_cleared)..];
-        let next = spoken.iter().find_map(patience);
+        let from = shown.max(self.lines_reached).max(self.lines_cleared);
+        let next = self.lines[from..finished].iter().find_map(patience);
         let clears = clears.filter(|_| !waits);
+        let spoken = &self.lines[from..];
         let spoken = &spoken[spoken.len().saturating_sub(MOST_SPOKEN_LINES)..];
         let spoken = spoken.iter().map(|line| line.caption.english.as_str());
         let spoken = spoken.collect::<Vec<_>>().join("\n");
