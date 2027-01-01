@@ -82,6 +82,28 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 
 **Where each part comes from,** as an idea and never as code: numbered sources from Graphiti and LlamaIndex, short windows with an overlap from GraphRAG and LightRAG, finding the quote in the text from LangExtract, text written from facts from GraphRAG and PaperQA, and the fixed form of the answer from llama.cpp ([links](../references.md#summaries-with-evidence)). No established project was found that limits a point to 3 sentences, checks names, numbers and dates by code, asks for the sentences in a second request, or does all of this together for meetings. None of these parts checks whether somebody agreed. The instructions asked the models for that, and it is what failed here.
 
+### Second trial: notes by topic
+
+**Approved by the owner on 2027-01-02, for the trial only** ([#120](https://github.com/itsthangtran/turnlilt/issues/120)). He chose a simpler summary: topics, each with a few lines that report what was said, and the sentences behind each line. It does not say what was agreed.
+
+**How it works.** Gemma 4 E4B reads windows of about 3,500 tokens. A grammar fixes how each line begins: You or Others, then said, asked, proposed, explained, mentioned, offered to, worried that, or disagreed that. So a line cannot open with a decision. Plain code checks who spoke, and that numbers, dates and names were said there. A second request sorts the lines into topics. It writes only the titles and cannot change a line.
+
+**Limits, fixed before the first run.** New held-back meetings: three made-up ones (60 minutes in English, 30 minutes mixed, 20 minutes in which nothing is settled) and one AMI meeting that no trial has used. The meetings of the first trial are known now and serve for tuning.
+
+| Held-back meetings | Pass |
+| --- | --- |
+| Wrong lines, of all that the note shows | At most 5% |
+| Missing main topics, made-up meetings | At most 20% |
+| 60 minutes of talk, on an M1 Max | At most 5 minutes |
+| Growth of the memory of the whole Mac | At most 4.5 GB |
+
+- **A line is wrong** if its sentences or those next to them do not say it, if a number, date, name, “not” or the speaker differs, or if it makes something look agreed that was not. A title that says something false counts as one more wrong line.
+- **A main topic** is something the group spends at least a minute and a half on. The keys have 9, 5 and 4 of them. It is covered if the note tells its substance. The note shows at most one topic for each 5 minutes of talk, but up to 4 in a short meeting, with at most 4 lines each.
+- **Judges:** two separate AI sessions that have not seen the program. An error counts if both see it. Each mark is also computed with the disputed points for and against. If they can turn the result, the owner decides them.
+- **Time:** one hour at most, from the first model run to the last score sheet.
+- **If it fails,** make one change, to the instructions or to one check, with the tuning meetings only, and run once more. If it fails again, stop and ask the owner.
+- Made-up and public text may leave this Mac for writing and judging this trial. An M2 with 16 GB stays unverified.
+
 ## ADR-005: Separate note identity from capture authority
 
 **Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../architecture/disclosure.md#ask-and-note-review) on every read.
@@ -169,7 +191,7 @@ The reasons are measured. On synthetic calls, the best on-device model wrote 3 o
 **Accepted by owner decision of 2026-12-31.** Turnlilt has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. Before, it was a prompter with a transcript at its side.
 
 - **English first in the note, the quotes and the summary.** Vietnamese supports it there. The caption panel does not change: during a meeting Vietnamese stays the large line, with the English smaller below it.
-- **After a meeting the summary comes first,** with the decisions. It is written on this Mac only.
+- **After a meeting the summary comes first.** It is written on this Mac only. Since 2027-01-02 it has topics and what was said about them, without decisions: the owner changed this after the [first trial](#result-of-the-trial).
 - **Each point has evidence.** Pointing at it shows its sentences. A click opens the transcript at that line, marked.
 - **No replay of sound for now.** Kept audio stays possible, without a player.
 - **Two choices of language in Settings.** Meeting: Auto, English or Vietnamese. Summary: English by default, Vietnamese, or the same as the meeting.
