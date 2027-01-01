@@ -6,10 +6,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { deflateSync } from 'node:zlib';
 
 import { needsUnlocked, parseActions } from './actions.mjs';
+import { checkDark } from './appearance.mjs';
 import { FAULTS, opensMicrophone } from './journeys.mjs';
 import { MACHINE, SIGNERS, machineFrom } from './machine.mjs';
 import { pointerInTheWay } from './pointer.mjs';
-import { SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
+import { EnvironmentProblem, SESSION, capture, must, processes, removeSession, start, terminate } from './processes.mjs';
 import { linkTools, restoreCopy } from './checkout.mjs';
 import { hasContent, topLineShare } from './screenshot.mjs';
 import { SUITE_FAULTS, cleanEnv } from './suites.mjs';
@@ -154,6 +155,17 @@ function testPointer(report) {
   ]) report(`a pointer ${name} ${expected ? 'stops' : 'allows'} an unlocked run`, pointerInTheWay(pointer, display) === expected);
 }
 
+function testAppearance(report) {
+  const stops = (style) => {
+    try { checkDark(style); return false; } catch (error) { return error instanceof EnvironmentProblem && error.message === 'macOS must be in Dark'; }
+  };
+  report('macOS in Dark allows a run', !stops('Dark\n'));
+  // `defaults` fails in Light, because there is no value.
+  for (const [name, style] of [['in Light', null], ['that says Light', 'Light\n'], ['with an answer that cannot be read', '']]) {
+    report(`macOS ${name} stops a run`, stops(style));
+  }
+}
+
 function testCaptures(report) {
   const [dark, light, border, clear] = [[30, 30, 30, 255], [230, 230, 230, 255], [120, 120, 120, 255], [0, 0, 0, 0]];
   const inWindow = (x, y) => x >= 40 && x < 260 && y >= 30 && y < 100;
@@ -262,6 +274,7 @@ export async function selfTest(turnlilt) {
   testChangedKinds(report);
   testActions(report);
   testPointer(report);
+  testAppearance(report);
   testCaptures(report);
   await testInterrupt(report);
   fs.mkdirSync(SESSION, { mode: 0o700 });
