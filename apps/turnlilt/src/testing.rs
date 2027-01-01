@@ -51,10 +51,12 @@ pub const LOOKS: [Look; 4] = [
 ];
 
 pub fn ui(profile: &Path) -> Ui {
-    Ui::new(LaunchOptions {
+    let mut ui = Ui::new(LaunchOptions {
         profile: profile.to_owned(),
         sound: Sound::None,
-    })
+    });
+    ui.is_screen_captured = || Some(false);
+    ui
 }
 
 /// The state of the core that the app shows, to change it.

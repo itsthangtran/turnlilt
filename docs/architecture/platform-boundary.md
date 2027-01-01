@@ -83,7 +83,7 @@ Report actual availability, OS permission and later loss separately. Unknown is 
 | Native responsibility | Core response to absence or failure |
 | --- | --- |
 | Mic, system audio and local acceleration | Block invalid selected inputs before Start. During capture follow the [loss rules](session-lifecycle.md#ordering-and-failure-rules). Never silently change device or use remote inference. |
-| Overlay, display and sharing signals | Use [presentation precedence](../lld.md#persistence-and-placement). Report unavailable surfaces. Preserve manual Hide and Stop. The app detects no share yet. Never promise that it finds every one. |
+| Overlay, display and sharing signals | Use [presentation precedence](../lld.md#persistence-and-placement). Report unavailable surfaces. Preserve manual Hide and Stop. A share is any capture of the screen on this Mac. Settings says when macOS cannot tell. Never promise that the app finds every one. |
 | Global shortcut. Calendar and notifications are not built. | Expose conflicts or unavailable automation. Keep menu controls and manual entry. |
 | Chosen files (not built) | Keep platform handles native. Enforce [source scope](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-project-sources.md#source-scope) on every read. Report lost access and reconcile missed changes. |
 | Private app directory and key store (keys are not built) | Supply approved storage locations and scoped credential access. A missing key disables affected remote work, not local review. Do not fall back to plaintext. |

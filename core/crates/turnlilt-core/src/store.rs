@@ -28,7 +28,7 @@ pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// When the name is taken by something else, a number follows it: `.v1-backup-2`.
 /// The backup of a later version has its number in the name instead.
 pub const V1_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup";
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 const CREATE_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -174,11 +174,16 @@ const UPGRADE_TO_V6: &str = "
     CREATE TABLE rewrite_due (id INTEGER PRIMARY KEY CHECK (id = 1));
     INSERT INTO rewrite_due SELECT 1 WHERE EXISTS (SELECT 1 FROM notes);";
 
-const UPGRADES_FROM: [(i64, &str); 4] = [
+const UPGRADE_TO_V7: &str = "
+    ALTER TABLE preferences ADD COLUMN hide_while_shared INTEGER NOT NULL DEFAULT 1
+        CHECK (hide_while_shared IN (0, 1));";
+
+const UPGRADES_FROM: [(i64, &str); 5] = [
     (2, UPGRADE_TO_V3),
     (3, UPGRADE_TO_V4),
     (4, UPGRADE_TO_V5),
     (5, UPGRADE_TO_V6),
+    (6, UPGRADE_TO_V7),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,8 +402,14 @@ impl Store {
             |tx| {
                 tx.execute(
                     "UPDATE preferences SET caption_size = ?1, caption_opacity = ?2,
-                     show_vietnamese = ?3, revision = revision + 1 WHERE id = 1",
-                    params![captions.size, captions.opacity, captions.vietnamese],
+                     show_vietnamese = ?3, hide_while_shared = ?4, revision = revision + 1
+                     WHERE id = 1",
+                    params![
+                        captions.size,
+                        captions.opacity,
+                        captions.vietnamese,
+                        captions.hides_while_shared
+                    ],
                 )
             },
         )
@@ -464,7 +475,7 @@ fn read_preferences(conn: &Connection) -> rusqlite::Result<Preferences> {
         _,
     ) = conn.query_row(
         "SELECT preferred_display, hide_shortcut, keep_audio, revision,
-             caption_size, caption_opacity, show_vietnamese
+             caption_size, caption_opacity, show_vietnamese, hide_while_shared
          FROM preferences WHERE id = 1",
         [],
         |row| {
@@ -472,6 +483,7 @@ fn read_preferences(conn: &Connection) -> rusqlite::Result<Preferences> {
                 size: row.get(4)?,
                 opacity: row.get(5)?,
                 vietnamese: row.get(6)?,
+                hides_while_shared: row.get(7)?,
             };
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, captions))
         },

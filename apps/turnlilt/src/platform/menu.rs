@@ -19,6 +19,7 @@ use super::panel::announce;
 use super::{Observation, Timer, following_appearance, symbol};
 use crate::app::Command;
 use crate::meeting_text::{EARLIER, Glyph, Menu};
+use crate::messages;
 use crate::sample::SampleAction;
 use crate::theme::Palette;
 
@@ -138,6 +139,7 @@ struct Lines {
     lost: Retained<NSMenuItem>,
     silence: Retained<NSMenuItem>,
     notice: Retained<NSMenuItem>,
+    hidden: Retained<NSMenuItem>,
     earlier: [Retained<NSMenuItem>; EARLIER],
     speech: Retained<NSMenuItem>,
     keeps: Retained<NSMenuItem>,
@@ -203,6 +205,7 @@ impl StatusItem {
                 lost: words(""),
                 silence: words(""),
                 notice: words(""),
+                hidden: words(""),
                 earlier: std::array::from_fn(|_| words("")),
                 speech: words(""),
                 keeps: words(""),
@@ -224,6 +227,7 @@ impl StatusItem {
             &lines.lost,
             &lines.silence,
             &lines.notice,
+            &lines.hidden,
         ];
         let told = || {
             told.into_iter()
@@ -408,6 +412,9 @@ impl StatusItem {
         self.say(&lines.lost, meeting.lost, warning);
         self.say(&lines.silence, meeting.silence.as_deref(), None);
         self.say(&lines.notice, notice, warning);
+        let for_sharing = state.presentation == Presentation::HiddenForSharing;
+        let hidden = for_sharing.then_some(messages::HIDDEN_FOR_SHARING);
+        self.say(&lines.hidden, hidden, None);
         for (line, words) in lines.earlier.iter().zip(state.earlier) {
             self.say(line, words.as_deref(), warning);
         }

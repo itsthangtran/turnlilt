@@ -411,6 +411,23 @@ class Journey {
   /** Another app holds Control-Shift-Command with this letter until `body` ends. */
   whileHolding(letter, body) { return this.#during('hold', [{ do: 'hold', title: letter }], body); }
 
+  /** macOS records a corner of 16 by 16 points, without any window, until `body` ends. */
+  async whileScreenIsRecorded(body) {
+    const file = path.join(this.dir, 'corner.mov');
+    const recorder = start('/usr/sbin/screencapture', ['-v', '-x', '-R0,0,16,16', file]);
+    let ended = false;
+    const done = recorder.done.then(() => { ended = true; });
+    try {
+      await this.wait(2);
+      if (ended) throw new EnvironmentProblem('the screen could not be recorded; check Screen Recording for this terminal');
+      await body();
+    } finally {
+      recorder.kill('SIGINT');
+      await done;
+      fs.rmSync(file, { force: true });
+    }
+  }
+
   /** Another app with a window runs until `body` ends. */
   whileOtherAppRuns(body) { return this.#during('other', [], body); }
 

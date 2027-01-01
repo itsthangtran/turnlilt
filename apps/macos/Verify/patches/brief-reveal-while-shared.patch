@@ -1,0 +1,23 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -547,6 +547,20 @@ impl Ui {
+         let core = core.share();
+         let events = self.share.follow(captured, ends_after, Instant::now());
+         let is_new = !events.is_empty();
++        if let (true, Some(app)) = (is_new && captured, self.app.clone()) {
++            std::thread::spawn(move || {
++                for _ in 0..8 {
++                    std::thread::sleep(Duration::from_secs(1));
++                    app.update(|ui, _| {
++                        if let Some(panel) = ui.native.as_ref().and_then(|native| native.panel.as_ref()) {
++                            panel.window().orderFrontRegardless();
++                        }
++                    });
++                    std::thread::sleep(Duration::from_millis(200));
++                    app.update(Self::refresh);
++                }
++            });
++        }
+         for event in events {
+             core.panel_event(event);
+         }

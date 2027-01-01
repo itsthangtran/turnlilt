@@ -317,6 +317,7 @@ fn the_look_of_the_captions_survives_a_reopen() {
         size: TextSize::M,
         opacity: Opacity::Full,
         vietnamese: true,
+        hides_while_shared: true,
     };
     assert_eq!(CaptionStyle::default(), default);
     let sizes = [TextSize::S, TextSize::L, TextSize::XL, TextSize::M];
@@ -326,6 +327,7 @@ fn the_look_of_the_captions_survives_a_reopen() {
             size,
             opacity: opacities[index % 3],
             vietnamese: index % 2 == 1,
+            hides_while_shared: index % 2 == 0,
         };
         let core = Core::open(profile.path()).unwrap();
         core.set_captions(captions).unwrap();

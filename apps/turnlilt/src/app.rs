@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use objc2::MainThreadMarker;
 use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, WindowHandle, el};
@@ -31,6 +31,7 @@ use crate::platform::{
 };
 use crate::sample::{self, SampleAction, SampleMeeting};
 use crate::saver::Saver;
+use crate::screen_share::{ASK_EVERY, ENDS_AFTER, ScreenShare};
 use crate::settings::Settings;
 use crate::sharing_warning::{self, show_warning};
 use crate::switch_question::{self, Leaving};
@@ -88,6 +89,9 @@ pub struct Ui {
     pub keyboard_navigation: fn() -> bool,
     /// Returns whether macOS opened the page. Tests answer for macOS.
     pub open_settings_page: fn(Fix) -> bool,
+    /// Whether the screen is shared or recorded now, if macOS can say. Tests answer for macOS.
+    pub is_screen_captured: fn() -> Option<bool>,
+    share: ScreenShare,
     native: Option<Native>,
 }
 
@@ -102,6 +106,7 @@ struct Native {
     countdown_timer: Option<Timer>,
     caption_timer: Option<Timer>,
     line_timer: Option<Timer>,
+    share_timer: Option<Timer>,
     menu_timer: Option<Timer>,
     _keyboard: Observation,
     _sleep: Option<[Observation; 2]>,
@@ -169,6 +174,8 @@ pub enum Command {
     Attention,
     /// Another minute was recorded, or this Mac has played nothing for a minute.
     LineDue,
+    /// Time to ask whether the screen is shared.
+    ShareDue,
     /// The caption changes or leaves by itself.
     CaptionsDue,
     /// The saved meeting showed for long enough.
@@ -243,6 +250,7 @@ impl Native {
             countdown_timer: None,
             caption_timer: None,
             line_timer: None,
+            share_timer: None,
             menu_timer: None,
             _sleep: None,
             _keyboard: platform::observe_keyboard(main, move || keyboard(Command::KeyboardChanged)),
@@ -294,6 +302,8 @@ impl Ui {
             app: None,
             keyboard_navigation: platform::keyboard_navigation,
             open_settings_page: platform::open_settings_page,
+            is_screen_captured: platform::is_screen_captured,
+            share: ScreenShare::default(),
             native: None,
         }
     }
@@ -378,6 +388,7 @@ impl Ui {
 
     /// Shows the newest state of the core.
     pub fn refresh(&mut self, tx: &mut Tx) {
+        self.follow_share();
         let Some(core) = &self.core else { return };
         let state = core.state();
         self.panel = state.panel;
@@ -400,6 +411,7 @@ impl Ui {
         show_warning(self, self.panel.warning, tx);
         self.register_shortcut();
         self.render();
+        self.wait_for_share();
     }
 
     fn translations_to_main_thread(app: Option<AppHandle<Self>>) -> TranslateSink {
@@ -519,6 +531,39 @@ impl Ui {
                 let run = sender(&native.app);
                 Timer::after(native.main, left, move || run(Command::LineDue))
             });
+        }
+    }
+
+    fn follow_share(&mut self) -> bool {
+        let Some(core) = &self.core else { return false };
+        let hides = self
+            .preferences()
+            .is_none_or(|it| it.captions.hides_while_shared);
+        let captured = hides && (self.is_screen_captured)() == Some(true);
+        let ends_after = match self.panel.presentation {
+            Presentation::NoMeeting => Duration::ZERO,
+            _ => ENDS_AFTER,
+        };
+        let core = core.share();
+        let events = self.share.follow(captured, ends_after, Instant::now());
+        let is_new = !events.is_empty();
+        for event in events {
+            core.panel_event(event);
+        }
+        is_new
+    }
+
+    fn wait_for_share(&mut self) {
+        let in_meeting = self.panel.presentation != Presentation::NoMeeting;
+        let Some(native) = &mut self.native else {
+            return;
+        };
+        if !in_meeting {
+            native.share_timer = None;
+        } else if native.share_timer.is_none() {
+            let run = sender(&native.app);
+            let ask = move || run(Command::ShareDue);
+            native.share_timer = Some(Timer::after(native.main, ASK_EVERY, ask));
         }
     }
 
@@ -659,6 +704,15 @@ impl Ui {
             Command::OpenLibrary => windows::open(self, tx, WindowId::Library),
             Command::Attention => self.count_down(),
             Command::LineDue | Command::CaptionsDue => self.render(),
+            Command::ShareDue => {
+                if let Some(native) = &mut self.native {
+                    native.share_timer = None;
+                }
+                if self.follow_share() {
+                    self.refresh(tx);
+                }
+                self.wait_for_share();
+            }
             Command::CountdownOver => match self.countdown.ended(Instant::now()) {
                 Some(revision) => self.meeting(tx, |core| core.acknowledge(revision)),
                 None => self.count_down(),

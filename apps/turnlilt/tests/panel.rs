@@ -29,6 +29,7 @@ use turnlilt_app::app::{self, Command, Ui};
 use turnlilt_app::controls::Icon;
 use turnlilt_app::launch::LaunchOptions;
 use turnlilt_app::meeting_text::{Controls, Glyph, Menu, Panel, Speech};
+use turnlilt_app::messages::HIDDEN_FOR_SHARING;
 use turnlilt_app::panel_content::{
     Content, LISTENING, NO_VIETNAMESE, PREPARES, SIZES, StyleChange, WAITS,
 };
@@ -40,7 +41,7 @@ use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 24] = [
+const TESTS: [(&str, fn()); 25] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -109,6 +110,10 @@ const TESTS: [(&str, fn()); 24] = [
     (
         "a_new_keyboard_layout_is_heard_in_the_background",
         a_new_keyboard_layout_is_heard_in_the_background,
+    ),
+    (
+        "the_menu_says_why_the_captions_are_hidden",
+        the_menu_says_why_the_captions_are_hidden,
     ),
     (
         "reading_the_closed_menu_does_nothing",
@@ -961,6 +966,7 @@ fn the_buttons_for_the_captions_say_what_they_do() {
         size: TextSize::S,
         opacity: Opacity::Percent80,
         vietnamese: false,
+        hides_while_shared: true,
     };
     panel.show(Content {
         style: narrowest,
@@ -1248,6 +1254,37 @@ fn dismissed(commands: &Reported) -> Vec<Command> {
     commands
         .filter(|command| matches!(command, Command::Dismiss(_)))
         .collect()
+}
+
+fn the_menu_says_why_the_captions_are_hidden() {
+    let (item, _) = status_item();
+    let meeting = Menu {
+        offers_stop: true,
+        ..Menu::default()
+    };
+    for (presentation, said) in [
+        (Presentation::Visible, false),
+        (Presentation::HiddenForSharing, true),
+        (Presentation::HiddenByUser, false),
+    ] {
+        item.render(&MenuState {
+            meeting: &meeting,
+            revision: 1,
+            glyph: &Glyph::default(),
+            next: None,
+            has_note: false,
+            earlier: &Default::default(),
+            presentation,
+            shortcut: None,
+            fix_path: None,
+            problem: None,
+            is_open: true,
+        });
+        let rows = menu_rows(&item);
+        let why = rows.iter().find(|(title, ..)| title == HIDDEN_FOR_SHARING);
+        assert_eq!(why.is_some(), said, "{presentation:?}");
+        assert!(why.is_none_or(|(_, _, enabled)| !enabled));
+    }
 }
 
 // Forced by AppKit: when VoiceOver or another app reads the menu, it acts as if the menu had opened

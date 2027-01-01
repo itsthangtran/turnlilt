@@ -150,7 +150,7 @@ For an active meeting, evaluate the first matching rule on every change, before 
 | Condition | Presentation |
 | --- | --- |
 | Manual Hide | Hidden. Only Show or the end of the meeting clears this. |
-| Detected sharing without a confirmed exception for this share and meeting | Hidden. Show alone cannot bypass the warning. **The app detects no share yet**, only the sample meeting reports one. |
+| Detected sharing without a confirmed exception for this share and meeting | Hidden. Show alone cannot bypass the warning. The app asks Core Graphics whether anything captures the screen: before anything shows, and ten times a second during a meeting. The function is private (`CGSIsScreenWatcherPresent`) and looked up at run time, because macOS has no public one. A capture that stops for less than two seconds has not ended, and if it starts again it needs a new answer. |
 | Otherwise | The panel shows. |
 
 Keep manual Hide in memory across direct switches. Never persist a sharing exception. Bind its confirmation to the current meeting and sharing event. Invalidate it on manual Hide, share end or replacement, meeting end or switch. Ignore stale confirmations. Verify focus and fullscreen on a signed build, including clicks on controls.

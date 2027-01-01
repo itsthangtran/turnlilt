@@ -8,7 +8,7 @@ use super::*;
 
 const CHILD_PROFILE: &str = "TURNLILT_TEST_INTERRUPTED_PROFILE";
 const CHILD_STAGE: &str = "TURNLILT_TEST_INTERRUPTED_STAGE";
-const OLD: [i64; 5] = [1, 2, 3, 4, 5];
+const OLD: [i64; 6] = [1, 2, 3, 4, 5, 6];
 
 const RELEASED_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -150,6 +150,34 @@ const RELEASED_V5: &str = "
         CHECK (show_vietnamese IN (0, 1));
     UPDATE preferences SET caption_size = 'l', caption_opacity = '80', show_vietnamese = 0;
     PRAGMA user_version = 5;";
+const RELEASED_V6: &str = "
+    CREATE TABLE folders (
+        id TEXT PRIMARY KEY NOT NULL,
+        space_id TEXT NOT NULL REFERENCES spaces (id),
+        name TEXT NOT NULL
+    );
+    ALTER TABLE notes ADD COLUMN folder_id TEXT REFERENCES folders (id) ON DELETE SET NULL;
+    CREATE TABLE translations (
+        session_id TEXT NOT NULL,
+        segment INTEGER NOT NULL,
+        start INTEGER NOT NULL CHECK (start >= 0),
+        last_segment INTEGER NOT NULL,
+        stop INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (session_id, segment, start),
+        FOREIGN KEY (session_id, segment) REFERENCES segments ON DELETE CASCADE,
+        CHECK ((segment, start) < (last_segment, stop))
+    ) WITHOUT ROWID;
+    -- Files of deleted notes that may still be there.
+    CREATE TABLE removed_audio (file TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
+    -- Backups of versions before this one have a deleted note and must go.
+    CREATE TABLE removed_backups (before INTEGER PRIMARY KEY NOT NULL);
+    -- Earlier versions left copies of words in unused parts of the file. With a row here, the file
+    -- must be written anew.
+    CREATE TABLE rewrite_due (id INTEGER PRIMARY KEY CHECK (id = 1));
+    INSERT INTO rewrite_due SELECT 1 WHERE EXISTS (SELECT 1 FROM notes);
+    DELETE FROM rewrite_due;
+    PRAGMA user_version = 6;";
 const HEADER_AND_TEN_FRAMES: usize = 68 + 10 * 2;
 const AUDIO: (&str, [u8; HEADER_AND_TEN_FRAMES]) = (
     "0123456789abcdef0123456789abcdef-mic.caf",
@@ -169,7 +197,7 @@ pub(super) fn old_store(version: i64) -> TempDir {
                 INSERT INTO preferences VALUES (1, 1, 7);
                 PRAGMA user_version = 1;"
             }
-            2..=5 => RELEASED_V2,
+            2..=6 => RELEASED_V2,
             _ => unreachable!(),
         })
         .unwrap();
@@ -178,8 +206,11 @@ pub(super) fn old_store(version: i64) -> TempDir {
         if version >= 4 {
             raw(&profile).execute_batch(RELEASED_V4).unwrap();
         }
-        if version == 5 {
+        if version >= 5 {
             raw(&profile).execute_batch(RELEASED_V5).unwrap();
+        }
+        if version == 6 {
+            raw(&profile).execute_batch(RELEASED_V6).unwrap();
         }
         let media = profile.path().join(crate::media::MEDIA_DIR);
         fs::create_dir(&media).unwrap();
@@ -275,14 +306,15 @@ fn assert_migrates(profile: &TempDir, version: i64) {
         placement,
         hide_shortcut: shortcut,
         keep_audio: match version {
-            3..=5 => KeepAudio::Days30,
+            3..=6 => KeepAudio::Days30,
             _ => KeepAudio::Off,
         },
         captions: match version {
-            5 => CaptionStyle {
+            5..=6 => CaptionStyle {
                 size: TextSize::L,
                 opacity: Opacity::Percent80,
                 vietnamese: false,
+                hides_while_shared: true,
             },
             _ => CaptionStyle::default(),
         },
@@ -426,8 +458,8 @@ fn interrupted_migration_leaves_a_usable_old_store() {
 
 #[test]
 fn full_disk_during_migration_changes_nothing() {
-    const NEEDS_NO_ROOM: i64 = 4;
-    for version in OLD.into_iter().filter(|it| *it != NEEDS_NO_ROOM) {
+    const NEED_NO_ROOM: [i64; 2] = [4, 6];
+    for version in OLD.into_iter().filter(|it| !NEED_NO_ROOM.contains(it)) {
         let profile = old_store(version);
         assert_migration_fails(&profile, version, &|stage, conn| {
             if stage == Stage::BackupReady {
