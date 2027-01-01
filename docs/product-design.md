@@ -49,7 +49,7 @@ The panel is the only window that opens by itself. It floats above the call, als
 - Text size, opacity and Show Vietnamese are on the panel and in Settings. Controls appear on hover and with keyboard focus. VoiceOver always finds them.
 - Without a translator, English goes on and the panel says so once.
 
-**Partly met:** the speed on a MacBook Air, and sentences that a pause cuts in two ([plan](../plans/261215-1455-turnlilt/plan.md#where-we-are)).
+**Partly met:** the speed, above all when the speaker goes straight on, and sentences that a pause cuts in two ([plan](../plans/261215-1455-turnlilt/plan.md#where-we-are)).
 
 **Decided:** the panel keeps Vietnamese as the large line with the English smaller below it. English comes first only in the note, the quotes and the summary.
 
