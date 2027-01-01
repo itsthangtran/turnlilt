@@ -27,7 +27,7 @@ With loudspeakers the microphone hears the others again, and their words would s
 - **Two outputs.** One removes all echo but also takes parts of the user's voice while both speak. Only the voice detector hears it, and it decides when the user speaks. The other keeps the whole voice with a little of the echo, and the engine reads that one.
 - **Timing.** Both sources share the clock of the session, so each batch comes with its start. The canceller follows clocks that drift apart and finds the delay of the room, up to about 400 ms. The microphone waits for the sound of the Mac, but at most 250 ms, because a quiet Mac may report nothing.
 - **Headphones.** After 2 s of sound from the Mac without any sign of an echo, the microphone passes unchanged, until an echo appears. After headphones are put on during a meeting it may stay on, which costs a few words when both speak.
-- **What is left.** In the first seconds of a call the canceller does not know the room yet, so the first sentence of the others can still show under You.
+- **What is left.** In the first seconds of a call the canceller does not know the room yet, so the first sentence of the others can still show under You. An echo that comes more than about 450 ms after its sound stays too, as some wireless loudspeakers may cause.
 
 Measured with made-up voices in simulated rooms, on rooms that were not used to choose the settings: 0.7% of the words of the others were left under You, where 99.6% were before. While both speak, 2.0 points more of the user's words are wrong than without any echo, and with headphones 0.3. **Real loudspeakers and a real microphone are not tested.**
 

@@ -684,7 +684,7 @@ impl Session {
             |echo: &EchoCanceller| input.cleans && !echo.has_played_until(input.end_position(echo));
         if self.echo.as_ref().is_some_and(lacks_sound_of_the_mac) {
             let other = (self.inputs.iter())
-                .position(|other| !other.cleans && !other.audio.batches.is_empty());
+                .position(|other| !other.cleans && !other.ended && !other.audio.batches.is_empty());
             return other.or(Some(longest));
         }
         Some(longest)

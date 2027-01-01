@@ -18,7 +18,8 @@ const PLAYED_BEFORE_THE_FIRST_SIGN: usize = RATE as usize * 2 / BLOCK_SIZE;
 const PLAYED_AFTER_THE_LAST_SIGN: usize = RATE as usize * 10 / BLOCK_SIZE;
 const LOSS_BEFORE_ANY_ECHO_IS_LEARNED: f64 = -25.0;
 
-/// Takes the sound of the Mac out of the microphone, which hears it again from loudspeakers.
+/// Takes the sound of the Mac out of the microphone, which hears it again from loudspeakers. In
+/// headphones it would only harm the voice, so there the microphone passes as it is.
 /// Positions count samples at [`RATE`] on the clock of the session.
 pub struct EchoCanceller {
     canceller: BlockProcessor,
@@ -130,7 +131,8 @@ impl EchoCanceller {
                 if hears_no_echo {
                     output.extend(block.iter().map(|x| scaled(*x) / FULL_SCALE));
                 } else {
-                    output.extend(cleaned.view(0, 0).iter().map(|x| x / FULL_SCALE));
+                    let in_range = |x: &f32| (x / FULL_SCALE).clamp(-1.0, 1.0);
+                    output.extend(cleaned.view(0, 0).iter().map(in_range));
                 }
             }
             self.mic.next += BLOCK_SIZE as i64;
@@ -141,8 +143,6 @@ impl EchoCanceller {
     }
 }
 
-/// Whoever wears headphones has no echo, and then the canceller only takes parts of the voice or
-/// adds the sound of the Mac.
 #[derive(Default)]
 struct SignsOfEcho {
     delay_ms: Option<i32>,
@@ -208,8 +208,6 @@ impl Played {
     }
 }
 
-/// Counts the samples of one device, and moves by one at a time where its clock runs faster or
-/// slower than that of the session. A single late report moves nothing.
 #[derive(Default)]
 struct Follower {
     next: i64,

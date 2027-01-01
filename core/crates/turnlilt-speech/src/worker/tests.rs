@@ -2414,3 +2414,81 @@ fn play_over_loudspeakers(loads_slowly: bool) -> (Vec<SpeechEvent>, u64) {
     meeting.stop(&[MIC, SYSTEM]);
     (meeting.rest(), (LEARNED * TENTH) as u64)
 }
+
+#[test]
+fn a_microphone_that_waits_for_the_sound_of_the_mac_keeps_every_position() {
+    let sentences = |echo: Option<EchoCanceller>| {
+        let mut meeting = with_echo(echo);
+        meeting.feed_both(&[(0.0, 12), (0.5, 13), (0.0, 12), (0.5, 7), (0.0, 1)], 0.0);
+        meeting.stop(&[MIC, SYSTEM]);
+        let events = meeting.rest();
+        let heard = events.iter().rev().find_map(|event| match *event {
+            SpeechEvent::Heard {
+                source: MIC,
+                through_frame,
+            } => Some(through_frame),
+            _ => None,
+        });
+        let ends: Vec<_> = (events.iter())
+            .filter_map(|event| match *event {
+                SpeechEvent::Revised {
+                    source: MIC,
+                    end_frame,
+                    is_final: true,
+                    ..
+                } => Some(end_frame),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heard, Some(meeting.at[0]));
+        ends
+    };
+    let without = sentences(None);
+    assert_eq!(without.len(), 2);
+    assert_eq!(sentences(Some(EchoCanceller::new())), without);
+}
+
+#[test]
+fn sound_of_the_mac_after_its_cutoff_is_not_heard() {
+    let mut meeting = with_echo(Some(EchoCanceller::new()));
+    meeting.feed_both(&[(0.0, 10)], 0.0);
+    settle();
+    let microphone_ends_later = Cutoff {
+        source: MIC,
+        frames: meeting.at[0] + 30 * TENTH as u64,
+    };
+    let cutoffs = [meeting.cutoff(SYSTEM), microphone_ends_later];
+    meeting.worker.stop(FIRST, &cutoffs, SPEECH_DEADLINE);
+    settle();
+    meeting.feed_both(&[(0.0, 30)], 0.5);
+    assert!(starts(&meeting.rest(), SYSTEM).is_empty());
+}
+
+fn with_echo(echo: Option<EchoCanceller>) -> Meeting {
+    let (worker, script) = worker();
+    let (sink, events) = sink();
+    worker.begin_with(FIRST, &[(MIC, RATE), (SYSTEM, RATE)], None, sink, echo);
+    Meeting {
+        worker,
+        script,
+        events,
+        at: [0; 2],
+    }
+}
+
+impl Meeting {
+    fn feed_both(&mut self, mic: &[(f32, usize)], system: f32) {
+        let levels = mic
+            .iter()
+            .flat_map(|&(level, tenths)| iter::repeat_n(level, tenths));
+        for mic in levels {
+            for (source, level) in [(SYSTEM, system), (MIC, mic)] {
+                let at = &mut self.at[source as usize];
+                let samples = [level; TENTH];
+                (self.worker).feed(FIRST, source, *at, start_of(*at), Duration::ZERO, &samples);
+                *at += TENTH as u64;
+            }
+            thread::sleep(2 * MS);
+        }
+    }
+}
