@@ -9,6 +9,7 @@
 //! `recognition_times` prints the seconds of audio, the seconds it took and the letters it found.
 //! Both use no audio device.
 
+mod echo;
 mod process;
 mod worker;
 

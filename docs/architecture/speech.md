@@ -5,7 +5,7 @@
 ```text
 audio callback ─> ring ─> pump thread ─┬─> media writer (Keep Audio only)
                                        └─> speech queue, one per source
-                                                 └─> speech thread: segments ─> events ─> core ─> store and window
+                                                 └─> speech thread: echo ─> segments ─> events ─> core ─> store and window
                                                           └─ pipes ─ helper process: voice detector and model
 ```
 
@@ -18,6 +18,18 @@ audio callback ─> ring ─> pump thread ─┬─> media writer (Keep Audio on
 - **Runtime:** [`transcribe-cpp` 0.6.0](https://crates.io/crates/transcribe-cpp), pinned exactly, with checksums in `Cargo.lock`. The published crate was made from the commit that the comparison used. It is compiled from source with CMake, for macOS only.
 - **Models are a build input.** [`models.json`](../../core/crates/turnlilt-speech/models.json) pins Cohere Nano and the voice detector by revision and SHA-256. `node scripts/fetch-models.mjs` puts them into `.tools/speech/`. The program finds two fixed file names, so another engine is a change of this file, of the licence texts and of nothing else. Nothing is stored in Git or downloaded by the app.
 - **Packaging:** [`build.sh`](../../apps/turnlilt/scripts/build.sh) puts the helper into `Contents/Helpers`, and both model files and the [licence texts](../../core/crates/turnlilt-speech/licenses) of the runtime, the detector and the model into `Contents/Resources/speech`. It checks the SHA-256 of each copy, signs the helper first and then the app. Only the app gets the microphone entitlement. The hosted Mac job builds the same bundle and caches the models by the hash of `models.json`.
+
+## The others over loudspeakers
+
+With loudspeakers the microphone hears the others again, and their words would show a second time under **You**. So the speech thread takes the sound of the Mac out of the microphone before it looks for words. This runs only while a meeting has both inputs. Kept audio stays as it was recorded, and system audio, from which the captions come, is not changed and waits for nothing.
+
+- **Library:** [`sonora-aec3` 0.3.0](https://crates.io/crates/sonora-aec3), a port of the echo canceller of WebRTC to Rust, pinned exactly. It has no model and needs less than 1% of one core of an M1 Max.
+- **Two outputs.** One removes all echo but also takes parts of the user's voice while both speak. Only the voice detector hears it, and it decides when the user speaks. The other keeps the whole voice with a little of the echo, and the engine reads that one.
+- **Timing.** Both sources share the clock of the session, so each batch comes with its start. The canceller follows clocks that drift apart and finds the delay of the room, up to about 400 ms. The microphone waits for the sound of the Mac, but at most 250 ms, because a quiet Mac may report nothing.
+- **Headphones.** After 2 s of sound from the Mac without any sign of an echo, the microphone passes unchanged, until an echo appears. After headphones are put on during a meeting it may stay on, which costs a few words when both speak.
+- **What is left.** In the first seconds of a call the canceller does not know the room yet, so the first sentence of the others can still show under You. An echo that comes more than about 450 ms after its sound stays too, as some wireless loudspeakers may cause.
+
+Measured with made-up voices in simulated rooms, on rooms that were not used to choose the settings: 0.7% of the words of the others were left under You, where 99.6% were before. While both speak, 2.0 points more of the user's words are wrong than without any echo, and with headphones 0.3. **Real loudspeakers and a real microphone are not tested.**
 
 ## Events
 

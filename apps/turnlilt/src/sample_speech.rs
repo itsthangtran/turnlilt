@@ -129,6 +129,7 @@ impl Speech for SampleSpeech {
         generation: Generation,
         source: Source,
         frame: u64,
+        _: i64,
         _: Duration,
         samples: &[f32],
     ) {
@@ -321,6 +322,7 @@ mod tests {
                     Generation(1),
                     source,
                     second * 1000,
+                    second as i64 * 1_000_000_000,
                     Duration::ZERO,
                     &[0.0; 1000],
                 );

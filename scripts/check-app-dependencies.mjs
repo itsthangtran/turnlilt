@@ -45,6 +45,9 @@ const REVIEWED = new Set([
   // our own speech crate, and the engine with what builds it. Only the helper program links the engine.
   'turnlilt-speech', 'transcribe-cpp', 'transcribe-cpp-sys', 'transcribe-cpp-types', 'cmake', 'log', 'thiserror',
   'thiserror-impl', 'proc-macro2', 'quote', 'syn', 'unicode-ident', 'serde_json', 'serde_core', 'itoa', 'memchr', 'zmij',
+  // the echo canceller of the speech crate, a port of the one in WebRTC without C++, and what builds it
+  'sonora-aec3', 'sonora-common-audio', 'sonora-fft', 'sonora-simd', 'derive_more', 'derive_more-impl', 'unicode-xid',
+  'rustc_version', 'semver',
 ]);
 
 const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-helper', 'turnlilt-speech', 'turnlilt-caption']);
@@ -54,6 +57,7 @@ const LICENSES = new Set([
   'BSD-2-Clause OR MIT OR Apache-2.0', // mach2
   'MIT AND OFL-1.1', // rune-text-fonts. OFL covers only the fonts of the `embedded-fonts` feature, which is off.
   'MIT AND BSD-3-Clause', // rune-svg
+  'BSD-3-Clause', // sonora, its text is in core/crates/turnlilt-speech/licenses
   '(MIT OR Apache-2.0) AND Unicode-3.0', 'Unlicense OR MIT', // unicode-ident and memchr, used while building
 ]);
 

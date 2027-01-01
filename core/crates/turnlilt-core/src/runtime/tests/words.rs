@@ -183,6 +183,7 @@ impl Speech for Engine {
         generation: Generation,
         source: Source,
         frame: u64,
+        _: i64,
         lost: Duration,
         audio: &[f32],
     ) {

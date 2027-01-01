@@ -943,7 +943,7 @@ impl Track {
             self.part.frame += samples.len() as u64;
             self.part.end_ns = start + self.length(samples.len() as u64);
             let (source, end) = (self.part.source, self.part.end_ns);
-            words.feed(source, lost, samples, end);
+            words.feed(source, lost, samples, (start, end));
             if keeps_audio {
                 self.part.samples.extend_from_slice(samples);
             }

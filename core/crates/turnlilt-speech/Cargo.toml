@@ -12,6 +12,8 @@ unsafe_code = "forbid"
 [dependencies]
 turnlilt-core.workspace = true
 turnlilt-helper.workspace = true
+# A port of the echo canceller of WebRTC, without C++.
+sonora-aec3 = "=0.3.0"
 
 # Only the helper program links it. Compiles C++ with CMake.
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -54,6 +54,7 @@ impl Speech for Recorded {
         generation: Generation,
         source: Source,
         frame: u64,
+        start_ns: i64,
         waited: Duration,
         samples: &[f32],
     ) {
@@ -71,7 +72,7 @@ impl Speech for Recorded {
             .to_vec();
         recorded.resize(samples.len(), 0.0);
         self.engine
-            .feed(generation, source, frame, waited, &recorded);
+            .feed(generation, source, frame, start_ns, waited, &recorded);
     }
 
     fn end_input(&self, generation: Generation, cutoff: Cutoff) {

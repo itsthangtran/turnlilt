@@ -68,14 +68,20 @@ impl Words {
         words
     }
 
-    pub(super) fn feed(&mut self, source: Source, lost: Duration, samples: &[f32], end_ns: i64) {
+    pub(super) fn feed(
+        &mut self,
+        source: Source,
+        lost: Duration,
+        samples: &[f32],
+        (start_ns, end_ns): (i64, i64),
+    ) {
         let generation = self.generation;
         if let Some(input) = self.inputs.iter_mut().find(|input| input.source == source) {
             let frame = input.fed;
             input.fed += samples.len() as u64;
             input.clock.mark(input.fed, end_ns);
             if let Some(speech) = &self.speech {
-                speech.feed(generation, source, frame, lost, samples);
+                speech.feed(generation, source, frame, start_ns, lost, samples);
             }
         }
     }
@@ -89,7 +95,7 @@ impl Words {
 
     pub(super) fn input_away(&mut self, source: Source, start: (u64, i64)) {
         if let Some(speech) = &self.speech {
-            speech.feed(self.generation, source, start.0, SHORT_LOSS, &[]);
+            speech.feed(self.generation, source, start.0, start.1, SHORT_LOSS, &[]);
         }
         self.gap(source, start, None, GapReason::InputLost);
     }

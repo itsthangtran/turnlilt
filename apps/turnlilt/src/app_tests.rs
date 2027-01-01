@@ -257,7 +257,7 @@ impl Speech for Resting {
     }
 
     fn begin(&self, _: Generation, _: &[(Source, u32)], _: Option<&str>, _: SpeechSink) {}
-    fn feed(&self, _: Generation, _: Source, _: u64, _: Duration, _: &[f32]) {}
+    fn feed(&self, _: Generation, _: Source, _: u64, _: i64, _: Duration, _: &[f32]) {}
     fn end_input(&self, _: Generation, _: Cutoff) {}
     fn stop(&self, _: Generation, _: &[Cutoff], _: Duration) {}
 }
@@ -465,7 +465,15 @@ impl Speech for TwoSentences {
         self.say(SpeechEvent::Engine { works: true });
     }
 
-    fn feed(&self, _: Generation, source: Source, frame: u64, _: Duration, samples: &[f32]) {
+    fn feed(
+        &self,
+        _: Generation,
+        source: Source,
+        frame: u64,
+        _: i64,
+        _: Duration,
+        samples: &[f32],
+    ) {
         if source == Source::SystemAudio && !self.opened.swap(true, Ordering::Relaxed) {
             self.say(SpeechEvent::Opened {
                 source,
