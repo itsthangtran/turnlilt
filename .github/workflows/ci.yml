@@ -53,13 +53,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      # Anything unclear, such as a push of several commits, a night or a run by hand, is a full run.
+      # The commit before a push of several commits is not in the clone, so it is fetched. Anything
+      # unclear, such as a night, a run by hand or a fetch that fails, is a full run.
       - name: What changed
         id: scope
         env:
           BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: |
           build=true model=true faults=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BEFORE" || true
+          fi
           if files=$(git -c core.quotePath=false diff --name-only --no-renames "$BEFORE" HEAD); then
             if [ "$GITHUB_EVENT_NAME" = push ]; then
               model=false faults=false
