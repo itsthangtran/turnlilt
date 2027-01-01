@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -26,14 +27,16 @@ use objc2_foundation::{
 use objc2_quartz_core::CATransaction;
 use turnlilt_core::{Core, Display, Presentation, Rect};
 
-use super::displays;
 use super::observe::Observation;
+use super::{Timer, displays};
 use crate::app::Command;
 use crate::panel_content::Content;
 use content::PanelView;
 
 // Forced by AppKit: it reports no end of a window drag, so a timer looks for it.
 const DRAG_CHECK_SECONDS: f64 = 0.02;
+// Forced by macOS: Full Keyboard Access gives the focus to a button of a window soon after it appears.
+const MACOS_MOVES_THE_FOCUS: Duration = Duration::from_secs(1);
 
 struct WindowState {
     moved_by_assistant: RefCell<Option<Box<dyn Fn()>>>,
@@ -84,6 +87,7 @@ struct Inner {
     moves_itself: Cell<bool>,
     is_mouse_down: Cell<fn() -> bool>,
     drag: RefCell<Option<Retained<NSTimer>>>,
+    refuses_focus: RefCell<Option<Timer>>,
     main: MainThreadMarker,
 }
 
@@ -106,6 +110,7 @@ impl LivePanel {
             moves_itself: Cell::new(false),
             is_mouse_down: Cell::new(is_mouse_down),
             drag: RefCell::new(None),
+            refuses_focus: RefCell::new(None),
             main,
         });
         let on = |then: fn(&Rc<Inner>)| {
@@ -268,12 +273,15 @@ impl Inner {
             NSWindowAnimationBehavior::UtilityWindow
         });
         if !window.isVisible() {
-            // Forced by AppKit: it moves the focus by itself.
-            // With "Keyboard navigation" on, AppKit focuses the first button of a window that
-            // appears, also when it cannot have the keyboard. Only the user may do that here.
+            // Forced by macOS: it focuses a button of a window that appears. With "Keyboard navigation"
+            // AppKit does it at once, and Full Keyboard Access a little later from its own process.
+            // Only the user may do that here.
             self.view.set_focusable(false);
             window.orderFrontRegardless();
-            self.view.set_focusable(true);
+            let view = Retained::clone(&self.view);
+            let ended = move || view.set_focusable(true);
+            *self.refuses_focus.borrow_mut() =
+                Some(Timer::after(self.main, MACOS_MOVES_THE_FOCUS, ended));
         }
     }
 
