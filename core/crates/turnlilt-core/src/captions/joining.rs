@@ -1,3 +1,5 @@
+use super::sentences::is_written_small;
+
 const NEVER_BEGIN_A_SENTENCE: [&str; 4] = ["which", "who", "to", "except"];
 
 const NOT_NAMES: [&str; 46] = [
@@ -34,7 +36,7 @@ pub fn goes_on(line: &str, next: &str) -> bool {
     let is_strong = NEVER_BEGIN_A_SENTENCE
         .iter()
         .any(|it| it.eq_ignore_ascii_case(first));
-    !has_end(line) || next.starts_with(char::is_lowercase) || is_strong
+    !has_end(line) || is_written_small(next) || is_strong
 }
 
 fn first_word(text: &str) -> &str {
@@ -93,6 +95,9 @@ mod tests {
             ("We asked the team,", "which has no time.", false),
             ("He said “ship it,”", "And he left.", false),
             ("I would move part of it", "Into the offsite.", true),
+            ("They are the same.", "um, these are new.", false),
+            ("They are the same.", "Uh, these are new.", false),
+            ("We need something like", "um, a lemon.", true),
             (
                 "The build is green again.",
                 "And the notes are ready.",

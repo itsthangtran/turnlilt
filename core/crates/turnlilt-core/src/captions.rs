@@ -735,7 +735,7 @@ struct SegmentUpdate<'a> {
 impl SegmentUpdate<'_> {
     fn take_unfinished_text(&mut self, text: &str, lines: &mut Vec<Line>) {
         let mut open = lines.pop_if(|line| !line.is_finished());
-        let mut pieces = split(after(text, &self.reading.finished_words));
+        let mut pieces = sentences::lines(after(text, &self.reading.finished_words));
         let unfinished = pieces.pop();
         for piece in pieces {
             self.reading.finished_words.extend(words(piece));
@@ -752,7 +752,7 @@ impl SegmentUpdate<'_> {
     fn take_final_text(&mut self, text: &str, lines: &mut Vec<Line>) {
         let mut open = lines.pop_if(|line| !line.is_finished());
         let mut old = mem::take(lines).into_iter();
-        let mut pieces = split(text).into_iter().peekable();
+        let mut pieces = sentences::lines(text).into_iter().peekable();
         while let Some(piece) = pieces.next() {
             let spoken = words(piece);
             let is_last = pieces.peek().is_none();
@@ -817,7 +817,7 @@ fn last_lines(before: &[(Source, UserText)], lines: &[Line]) -> Vec<(Source, Use
 fn context_before(segments: &[Segment]) -> Vec<(Source, UserText)> {
     let finished = segments.iter().rev().filter(|segment| segment.is_final);
     let lines = finished.flat_map(|segment| {
-        let pieces = split(segment.text.as_str()).into_iter().rev();
+        let pieces = sentences::lines(segment.text.as_str()).into_iter().rev();
         pieces.map(|piece| (segment.source, piece.into()))
     });
     let mut lines: Vec<_> = lines.take(CONTEXT_LINES).collect();

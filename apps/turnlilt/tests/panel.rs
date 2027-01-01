@@ -527,14 +527,15 @@ fn a_translation_is_written_in_its_place_word_by_word() {
         ));
         on_screen(&panel)
     };
+    let one_clause = |index: usize| LINES[index].0.replace(',', "");
     let text = LINES[1].1.into();
-    let line = say(&mut captions, 1, LINES[1].0, true).unwrap();
+    let line = say(&mut captions, 1, &one_clause(1), true).unwrap();
     captions.hear(TranslationEvent::Translated { line, text }, now);
-    let (english, vietnamese) = LINES[2];
+    let (english, vietnamese) = (one_clause(2), LINES[2].1);
     say(&mut captions, 2, &english[..60], false);
     show(&mut captions);
     picture(&panel, "order-1-said");
-    let line = say(&mut captions, 2, english, true).unwrap();
+    let line = say(&mut captions, 2, &english, true).unwrap();
     assert_eq!(
         show(&mut captions)[0].0,
         LINES[1].1,

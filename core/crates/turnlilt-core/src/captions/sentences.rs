@@ -9,12 +9,33 @@ const ABBREVIATIONS: [&str; 16] = [
     "fig", "dept",
 ];
 
-/// The lines of a text, in order. Only the last one can be without its end.
+const HESITATIONS: [&str; 2] = ["um", "uh"];
+
+const BEGIN_A_CLAUSE: [&str; 2] = ["but", "so"];
+
+const BEGIN_A_CLAUSE_WITH_A_SUBJECT: [&str; 2] = ["and", "because"];
+
+const SUBJECTS: [&str; 15] = [
+    "i", "we", "you", "he", "she", "it", "they", "this", "that", "there", "if", "then", "what",
+    "when", "let",
+];
+
+/// The sentences of a text, in order. Only the last one can be without its end.
 pub fn split(text: &str) -> Vec<&str> {
+    pieces(text, sentence_end)
+}
+
+/// The lines of a text: its sentences, and the clauses of those that go on with "but", "so", "and we".
+/// People can talk for a long time without the end of a sentence.
+pub fn lines(text: &str) -> Vec<&str> {
+    pieces(text, line_end)
+}
+
+fn pieces(text: &str, end_of: impl Fn(&str, usize) -> Option<usize>) -> Vec<&str> {
     let mut pieces = Vec::new();
     let mut rest = text.trim();
     let mut from = 0;
-    while let Some(end) = sentence_end(rest, from) {
+    while let Some(end) = end_of(rest, from) {
         from = end;
         if rest[..end].split_whitespace().count() < FEWEST_WORDS && end < rest.len() {
             continue;
@@ -34,6 +55,27 @@ fn place_of_part(text: &str, from: usize, part: &str) -> Option<usize> {
 }
 
 fn sentence_end(text: &str, from: usize) -> Option<usize> {
+    end(text, from, |_, _| false)
+}
+
+fn line_end(text: &str, from: usize) -> Option<usize> {
+    end(text, from, |before, next| {
+        words(before).len() >= FEWEST_WORDS && is_next_clause(next)
+    })
+}
+
+fn is_next_clause(next: &str) -> bool {
+    let spoken = places(next).map(|(_, word)| word);
+    let mut spoken = spoken.filter(|it| !is_hesitation(it));
+    let (Some(first), Some(second)) = (spoken.next(), spoken.next()) else {
+        return false;
+    };
+    let subject = second.split_once('\'').map_or(&*second, |it| it.0);
+    BEGIN_A_CLAUSE.contains(&&*first)
+        || BEGIN_A_CLAUSE_WITH_A_SUBJECT.contains(&&*first) && SUBJECTS.contains(&subject)
+}
+
+fn end(text: &str, from: usize, is_clause: impl Fn(&str, &str) -> bool) -> Option<usize> {
     let mut words = from;
     for word in text[from..].split_whitespace() {
         let start = place_of_part(text, words, word)?;
@@ -41,10 +83,8 @@ fn sentence_end(text: &str, from: usize) -> Option<usize> {
         let bare = word.trim_end_matches(['"', '”', '’', '\'', ')']);
         let ends = match bare.chars().next_back() {
             Some('?' | '!') => true,
-            Some('.' | '…') => {
-                let next = text[words..].trim_start().chars().next();
-                !is_abbreviation(bare) && !next.is_some_and(char::is_lowercase)
-            }
+            Some('.' | '…') => !is_abbreviation(bare) && !is_written_small(&text[words..]),
+            Some(',') => is_clause(&text[..words], &text[words..]),
             _ => false,
         };
         if ends {
@@ -52,6 +92,18 @@ fn sentence_end(text: &str, from: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// Whether the next word has a small first letter that means something. The engine writes "um" small
+/// also at the start of a sentence.
+pub fn is_written_small(next: &str) -> bool {
+    let next = next.trim_start();
+    let first = next.split_whitespace().next().map_or("", bare);
+    next.starts_with(char::is_lowercase) && !is_hesitation(first)
+}
+
+fn is_hesitation(word: &str) -> bool {
+    HESITATIONS.contains(&word)
 }
 
 fn is_abbreviation(word: &str) -> bool {
@@ -92,7 +144,7 @@ pub fn is_same(line: &[String], piece: &[String], is_last: bool) -> bool {
     line == piece || is_last && piece.len() >= FEWEST_WORDS && line.starts_with(piece)
 }
 
-/// Where a line is in the final text of its segment: one or more whole sentences with its words.
+/// Where a line is in the final text of its segment: one or more whole lines with its words.
 /// `before` is how many words came before the line, for words that were said twice. `None` when the
 /// final text has other words, or has them inside of a longer sentence, which can mean the opposite.
 pub fn find(text: &str, line: &str, before: usize) -> Option<Range<usize>> {
@@ -103,7 +155,7 @@ pub fn find(text: &str, line: &str, before: usize) -> Option<Range<usize>> {
     let mut from = 0;
     let mut spoken = Vec::new();
     let mut ends = Vec::new();
-    for piece in split(text) {
+    for piece in lines(text) {
         let start = place_of_part(text, from, piece)?;
         from = start + piece.len();
         spoken.extend(words(piece));
@@ -204,6 +256,64 @@ mod tests {
                 "Done with that now.",
             ]
         );
+    }
+
+    #[test]
+    fn a_hesitation_in_small_letters_can_begin_a_sentence() {
+        assert_eq!(
+            split("That is the power option. um, the first one is a battery. uh we have two"),
+            [
+                "That is the power option.",
+                "um, the first one is a battery.",
+                "uh we have two",
+            ]
+        );
+        for text in [
+            "That is the power option, um, the first one",
+            "That is the power option. umbrellas are another",
+        ] {
+            assert_eq!(split(text), [text]);
+        }
+    }
+
+    #[test]
+    fn a_long_sentence_has_a_line_for_each_clause() {
+        for (text, expected) in [
+            (
+                "I started with something very basic, so just so you know it",
+                &[
+                    "I started with something very basic,",
+                    "so just so you know it",
+                ][..],
+            ),
+            (
+                "They look quite nice, um, but, uh, we never used them. And then",
+                &[
+                    "They look quite nice,",
+                    "um, but, uh, we never used them.",
+                    "And then",
+                ],
+            ),
+            (
+                "You shake it a bit, and it's on again",
+                &["You shake it a bit,", "and it's on again"],
+            ),
+            (
+                "We have plastic and rubber, and wood for the case",
+                &["We have plastic and rubber, and wood for the case"],
+            ),
+            ("Okay, so we start", &["Okay, so we start"]),
+            (
+                "We could use both of them, but",
+                &["We could use both of them, but"],
+            ),
+        ] {
+            assert_eq!(lines(text), expected);
+            assert_eq!(
+                split("It is one, but it is long. Yes")[0],
+                "It is one, but it is long."
+            );
+        }
     }
 
     #[test]
