@@ -48,7 +48,7 @@ Read on 2026-12-31 and 2027-01-01 for the [summary](lld.md#summary). No larger m
 | [Graphiti `d0c0d4e5`](https://github.com/getzep/graphiti/blob/d0c0d4e5ada02b6f92416a10738d11be066f27f4/graphiti_core/prompts/extract_nodes_and_edges.py#L120-L146) | Apache-2.0 | Numbers the messages, and each fact names its messages |
 | [LlamaIndex `84453fa8`](https://github.com/run-llama/llama_index/blob/84453fa82764fb8053e4ab9e32d68be486f1230d/llama-index-core/llama_index/core/query_engine/citation_query_engine.py#L37-L155) | MIT | Numbers the sources of an answer |
 | [GraphRAG `9f837908`](https://github.com/microsoft/graphrag/blob/9f837908c0cac04e3673f52db5f64800ac1cadb9/packages/graphrag/graphrag/config/defaults.py#L55-L152) | MIT | Windows of 1,200 tokens with an overlap of 100, and reports written from extracted facts |
-| [LightRAG `df498b73`](https://github.com/HKUDS/LightRAG/blob/df498b73c5f8717f5ec8dcc4adbc1c680a918d17/lightrag/constants.py#L27) | MIT | The same windows |
+| [LightRAG `df498b73`](https://github.com/HKUDS/LightRAG/blob/df498b73c5f8717f5ec8dcc4adbc1c680a918d17/lightrag/lightrag.py#L1808-L1815) | MIT | The same windows |
 | [PaperQA `c692d0df`](https://github.com/Future-House/paper-qa/blob/c692d0dfeac4a0296599f7fe21a253a58b7ac12a/src/paperqa/settings.py#L95-L130) | Apache-2.0 | Answers only from notes that passed a score |
 
 Small projects and single tests, as warnings and not as proof:

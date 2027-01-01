@@ -53,7 +53,7 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 
 ### Result of the trial
 
-**Both models failed, with both ways of asking.** They find most of what was agreed, but they also show proposals, news and jokes as decisions. The check of the quote cannot see that: the words were said, only nobody agreed to them. The trial took 1 hour 48 minutes, from 22:41 on 2027-01-01, on an M1 Max with 32 GB. The program, the meetings, the keys and the limits were hashed before the runs.
+**Both models failed, with both ways of asking.** They find 55% to 70% of what was agreed in the made-up meetings, but they also show proposals, news and jokes as decisions. The check of the quote cannot see that: the words were said, only nobody agreed to them. The trial took 1 hour 48 minutes, from 22:41 on 2027-01-01, on an M1 Max with 32 GB. The program, the meetings, the keys and the limits were hashed before the runs.
 
 “One” names the sentences while listing the points, “two” asks for them in a second request. Each number is what both judges saw. Every variant also fails if all disputed points are decided in its favor.
 
@@ -63,20 +63,23 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 | Of these, in the meeting without decisions | 0 | 2 | 3 | 0 | 0 | 3 | 3 |
 | Wrong number, date, “not” or owner | 0 | 4 | 6 | 7 | 6 | 10 | 8 |
 | Missed decisions, of 20 | 20% | 55% | 35% | 30% | 30% | 35% | 30% |
+| Most decisions missed in a third of a meeting | A third | 100% | 100% | 67% | 67% | 75% | 50% |
 | Missed actions, of 20 | 30% | 35% | 40% | 35% | 30% | 25% | 40% |
 | Points without support | 5% | 3.1% | 4.1% | 3.2% | 3.6% | 0.2% | 3.0% |
 | Of these, decisions | 0 | 3 | 3 | 7 | 5 | 0 | 1 |
 | Vietnamese with the right meaning | 90% | 94% | 92% | 92% | 91% | 93% | 93% |
-| 60 minutes of talk, on the M1 Max | No limit | 67 s | 61 s | 97 s | 102 s | 311 s | 309 s |
-| Growth of the memory, on the M1 Max | No limit | 4.0 GB | 4.1 GB | 4.0 GB | 4.2 GB | 6.7 GB | 6.8 GB |
+| 60 minutes of talk, on the M1 Max, without the Vietnamese | No limit | 67 s | 61 s | 97 s | 102 s | 311 s | 309 s |
+| Growth of the memory, on the M1 Max | 4.5 GB | 4.0 GB | 4.1 GB | 4.0 GB | 4.2 GB | 6.7 GB | 6.8 GB |
 
 - **The AMI meetings are not the reason.** In the made-up meetings alone, each variant invented 10 to 20.
 - **Half the window** found more and invented more.
+- **The summaries** repeat the fault: with each variant, 1 to 4 of the 5 state something that nobody agreed to. The first row does not count them.
+- **The Vietnamese** of all points took another 12 to 28 seconds for Gemma and about 110 for Qwen.
 - **The misses look worse than the models are.** The check of names, numbers and dates was too strict: it refused a month or a name that stood a few sentences away, misread some spoken numbers, and took sentence numbers that the model wrote into its text for facts. Of the 12 to 18 decisions and actions that a variant missed, 10 to 12 had a dropped point on the same sentences. The check removes points, so it did not cause the invented ones.
 - **The AMI meetings,** where the keys are incomplete: 0 to 4 of 13 decisions and 2 to 4 of 7 actions were missed.
 - **Unverified:** time and memory on an M2 with 16 GB, real calls, and the mistakes of the real speech engine. The judges, the made-up meetings and their keys all come from AI models of one provider.
 
-**Where each part comes from,** as an idea and never as code: numbered sources from Graphiti and LlamaIndex, short windows with an overlap from GraphRAG and LightRAG, finding the quote in the text from LangExtract, text written from facts from GraphRAG and PaperQA, and the fixed form of the answer from llama.cpp ([links](../references.md#summaries-with-evidence)). No established project was found that limits a point to 3 sentences, checks names, numbers and dates by code, asks for the sentences in a second request, or does any of this for meetings. None of these parts asks whether somebody agreed, which is what failed here.
+**Where each part comes from,** as an idea and never as code: numbered sources from Graphiti and LlamaIndex, short windows with an overlap from GraphRAG and LightRAG, finding the quote in the text from LangExtract, text written from facts from GraphRAG and PaperQA, and the fixed form of the answer from llama.cpp ([links](../references.md#summaries-with-evidence)). No established project was found that limits a point to 3 sentences, checks names, numbers and dates by code, asks for the sentences in a second request, or does all of this together for meetings. None of these parts checks whether somebody agreed. The instructions asked the models for that, and it is what failed here.
 
 ## ADR-005: Separate note identity from capture authority
 
