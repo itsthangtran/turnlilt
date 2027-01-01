@@ -1,6 +1,7 @@
 //! The Turnlilt Mac app. It opens the core directly, shows its state with Rune, and reports what
 //! the user and macOS do. The core decides what is stored and what may be on the screen.
 
+pub mod announce;
 pub mod app;
 pub mod caption_scroll;
 pub mod captioner;

@@ -3,6 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use rune::rune_a11y::{
+    A11yTree, BridgeChangeHandler, ChangeFlags, FilterResult, Live as Urgency, NodeRef, Role,
+    common_filter,
+};
 use rune::tooling::HeadlessStepperConfig;
 use rune::{App, AppSpec, Cx, El, ElementInfo, Env, HourCycle, Runtime};
 use turnlilt_capture_macos::{Report, Script};
@@ -193,6 +197,123 @@ pub fn focused(window: &Runtime<Ui>) -> Option<String> {
 pub fn words(window: &Runtime<Ui>) -> Vec<String> {
     let elements = window.elements();
     elements.into_iter().filter_map(|it| it.text).collect()
+}
+
+/// Hears what Rune announces in a window, by the rule of Rune itself.
+pub struct VoiceOver {
+    tree: A11yTree,
+}
+
+impl VoiceOver {
+    pub fn listen(window: &Runtime<Ui>) -> Self {
+        let tree = A11yTree::new(window.accessibility_tree(), true);
+        Self { tree }
+    }
+
+    pub fn news(&mut self, window: &Runtime<Ui>) -> Vec<LiveNode> {
+        self.hears(window).1
+    }
+
+    /// Whether the keyboard moved since the last time, and the news. VoiceOver loses news that come
+    /// together with a move.
+    pub fn hears(&mut self, window: &Runtime<Ui>) -> (bool, Vec<LiveNode>) {
+        let mut heard = AnnouncedByRune::default();
+        let update = window.accessibility_tree();
+        self.tree.apply_update(update, &mut heard);
+        let plain = |words: String| words.trim_end_matches(MAKES_THE_SAME_WORDS_NEW).to_owned();
+        let news = heard.news.into_iter();
+        let news = news.map(|(role, urgency, words)| (role, urgency, plain(words)));
+        (heard.focus_moved, news.collect())
+    }
+
+    pub fn live_nodes(&self) -> Vec<LiveNode> {
+        self.every(live_node)
+    }
+
+    /// What VoiceOver and Turnlilt Verify can read as text.
+    pub fn static_texts(&self) -> Vec<String> {
+        self.every(|node| {
+            let is_text =
+                node.role() == Role::Label && common_filter(node) == FilterResult::Include;
+            node.value().filter(|_| is_text)
+        })
+    }
+
+    fn every<T>(&self, pick: fn(&NodeRef<'_>) -> Option<T>) -> Vec<T> {
+        fn within<T>(node: NodeRef<'_>, pick: fn(&NodeRef<'_>) -> Option<T>) -> Vec<T> {
+            let inside = node.children().flat_map(|it| within(it, pick));
+            pick(&node).into_iter().chain(inside).collect()
+        }
+        within(self.tree.root(), pick)
+    }
+}
+
+const MAKES_THE_SAME_WORDS_NEW: char = '\u{200b}';
+
+pub type LiveNode = (Role, Urgency, String);
+
+fn live_node(node: &NodeRef<'_>) -> Option<LiveNode> {
+    let words = if node.label_comes_from_value() {
+        node.value()
+    } else {
+        node.label()
+    };
+    let is_live = common_filter(node) == FilterResult::Include && node.live() != Urgency::Off;
+    words
+        .filter(|_| is_live)
+        .map(|words| (node.role(), node.live(), words))
+}
+
+#[derive(Default)]
+struct AnnouncedByRune {
+    news: Vec<LiveNode>,
+    focus_moved: bool,
+}
+
+impl BridgeChangeHandler for AnnouncedByRune {
+    fn node_added(&mut self, node: &NodeRef<'_>) {
+        self.news.extend(live_node(node));
+    }
+
+    fn node_updated(&mut self, old: &NodeRef<'_>, new: &NodeRef<'_>, _: ChangeFlags) {
+        let now = live_node(new);
+        if now != live_node(old) {
+            self.news.extend(now);
+        }
+    }
+
+    fn focus_moved(&mut self, _: Option<&NodeRef<'_>>, _: Option<&NodeRef<'_>>) {
+        self.focus_moved = true;
+    }
+
+    fn node_removed(&mut self, _: &NodeRef<'_>) {}
+}
+
+/// VoiceOver says the message once each time it appears, and can read each of its texts.
+pub fn assert_message_is_said_once(
+    window: &mut Runtime<Ui>,
+    texts: &[&str],
+    show: impl Fn(&mut Ui, bool),
+) {
+    let once = [(Role::Status, Urgency::Polite, texts.join(" "))];
+    let mut voiceover = VoiceOver::listen(window);
+    for _ in 0..2 {
+        window.update(|ui, _| show(ui, true));
+        settle(window);
+        assert_eq!(voiceover.news(window), once);
+        let readable = voiceover.static_texts();
+        assert!(
+            texts
+                .iter()
+                .all(|it| readable.iter().any(|text| text == it))
+        );
+        window.update(Ui::refresh);
+        settle(window);
+        assert_eq!(voiceover.news(window), [], "{texts:?} is said once");
+        window.update(|ui, _| show(ui, false));
+        settle(window);
+        assert_eq!(voiceover.news(window), [], "{texts:?} is gone");
+    }
 }
 
 /// No text is shortened, or drawn outside its own box or the width of the window.

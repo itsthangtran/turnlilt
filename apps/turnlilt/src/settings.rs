@@ -1,11 +1,11 @@
 //! Settings: the shortcut for Hide Captions, how long new recordings keep their audio, and how the
 //! captions look. The controls show what the core has saved, never what the user just asked for.
 
-use rune::{Cx, El, PopupMenu, Tx, col, row, text};
+use rune::{Cx, El, LiveRegion, PopupMenu, Tx, col, row, text};
 use turnlilt_core::{CaptionStyle, KeepAudio, Shortcut, TextSize};
 
 use crate::app::Ui;
-use crate::controls::{Colors, HELP, LABEL, announced_field_problem, focus_first, pop_up_button};
+use crate::controls::{Colors, HELP, LABEL, field_problem, focus_first, pop_up_button};
 use crate::messages;
 use crate::panel_content::{OPACITIES, SIZES, percent};
 
@@ -430,7 +430,9 @@ fn setting(
                         .wrap()
                         .w_full(),
                 )
-                .children(problem.map(|problem| announced_field_problem(problem, colors))),
+                .children(
+                    problem.map(|problem| field_problem(problem, LiveRegion::Polite, colors)),
+                ),
         )
 }
 

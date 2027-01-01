@@ -162,7 +162,7 @@ fn place_row(
         .hover(colors.hover)
         .focus_ring(3.0, 0.0, colors.base.accent)
         .on_press(move |ui: &mut Ui, tx: &mut Tx| {
-            ui.library.go(place);
+            ui.go(place);
             if window != WindowId::Library {
                 windows::open(ui, tx, WindowId::Library);
             }

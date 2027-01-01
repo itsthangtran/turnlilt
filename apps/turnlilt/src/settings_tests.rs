@@ -2,10 +2,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
-use rune::rune_a11y::{
-    A11yTree, BridgeChangeHandler, ChangeFlags, FilterResult, Live as Urgency, NodeRef, Role,
-    common_filter,
-};
+use rune::rune_a11y::{Live as Urgency, Role};
 use rune::{App, AppSpec, Env, Runtime};
 use turnlilt_core::Core;
 
@@ -14,8 +11,8 @@ use crate::app::{Command, Request};
 use crate::capture::OpenCore;
 use crate::panel_content::StyleChange;
 use crate::testing::{
-    LIGHT, LOOKS, assert_nothing_is_cut, element, focused, picture, saved_ui, state, ui, window,
-    words,
+    LIGHT, LOOKS, VoiceOver, assert_nothing_is_cut, element, focused, picture, saved_ui, state, ui,
+    window, words,
 };
 
 const TALL: (f32, f32) = (SIZE.0, 520.0);
@@ -108,66 +105,6 @@ impl Live {
     }
 }
 
-struct VoiceOver {
-    tree: A11yTree,
-}
-
-impl VoiceOver {
-    fn listen(live: &Live) -> Self {
-        let tree = A11yTree::new(live.window.accessibility_tree(), true);
-        Self { tree }
-    }
-
-    fn news(&mut self, live: &Live) -> Vec<LiveNode> {
-        let mut heard = AnnouncedByRune::default();
-        let update = live.window.accessibility_tree();
-        self.tree.apply_update(update, &mut heard);
-        heard.0
-    }
-
-    fn live_nodes(&self) -> Vec<LiveNode> {
-        fn within(node: NodeRef<'_>) -> Vec<LiveNode> {
-            let inside = node.children().flat_map(within);
-            live_node(&node).into_iter().chain(inside).collect()
-        }
-        within(self.tree.root())
-    }
-}
-
-type LiveNode = (Role, Urgency, String);
-
-fn live_node(node: &NodeRef<'_>) -> Option<LiveNode> {
-    let words = if node.label_comes_from_value() {
-        node.value()
-    } else {
-        node.label()
-    };
-    let is_live = common_filter(node) == FilterResult::Include && node.live() != Urgency::Off;
-    words
-        .filter(|_| is_live)
-        .map(|words| (node.role(), node.live(), words))
-}
-
-#[derive(Default)]
-struct AnnouncedByRune(Vec<LiveNode>);
-
-impl BridgeChangeHandler for AnnouncedByRune {
-    fn node_added(&mut self, node: &NodeRef<'_>) {
-        self.0.extend(live_node(node));
-    }
-
-    fn node_updated(&mut self, old: &NodeRef<'_>, new: &NodeRef<'_>, _: ChangeFlags) {
-        let now = live_node(new);
-        if now != live_node(old) {
-            self.0.extend(now);
-        }
-    }
-
-    fn focus_moved(&mut self, _: Option<&NodeRef<'_>>, _: Option<&NodeRef<'_>>) {}
-
-    fn node_removed(&mut self, _: &NodeRef<'_>) {}
-}
-
 const FAILED: &str = "Couldn’t save the shortcut. Try again.";
 const NOT_KEPT: &str = "Couldn’t save this setting. Try again.";
 
@@ -221,18 +158,18 @@ fn voiceover_says_a_failed_save_once_and_again_after_a_save_that_worked() {
         (Request::Captions, messages::CAPTIONS_NOT_SAVED),
     ] {
         let mut live = Live::open();
-        let mut voiceover = VoiceOver::listen(&live);
+        let mut voiceover = VoiceOver::listen(&live.window);
         assert_eq!(voiceover.live_nodes(), [], "{request:?}");
         let text = (Role::Label, Urgency::Polite, message.to_owned());
         for _ in 0..2 {
             live.fail(request);
-            assert_eq!(voiceover.news(&live), std::slice::from_ref(&text));
+            assert_eq!(voiceover.news(&live.window), std::slice::from_ref(&text));
             assert_eq!(voiceover.live_nodes(), std::slice::from_ref(&text));
             live.window.update(Ui::refresh);
             live.draw();
-            assert_eq!(voiceover.news(&live), [], "{request:?} is said once");
+            assert_eq!(voiceover.news(&live.window), [], "{request:?} is said once");
             live.saved(request, false);
-            assert_eq!(voiceover.news(&live), [], "{request:?} worked");
+            assert_eq!(voiceover.news(&live.window), [], "{request:?} worked");
             assert_eq!(voiceover.live_nodes(), [], "{request:?} worked");
         }
     }

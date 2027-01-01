@@ -1,17 +1,22 @@
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use rune::rune_a11y::Live as Urgency;
 use rune::{Key, KeyEvent, Runtime};
 use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::audio::CaptureInput;
+use turnlilt_core::notes::NoteId;
 use turnlilt_core::session::{Cutoff, Generation, Phase, Source};
 use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechSink};
 use turnlilt_core::{Core, PanelEvent, Platform, Presentation};
 
 use super::*;
 use crate::capture::OpenCore;
+use crate::library::Doomed;
 use crate::note::{Content, SpeechState};
-use crate::testing::{app, focused, recording_app, until};
+use crate::testing::{
+    VoiceOver, app, app_with_workers, focused, recording_app, settle, until, words,
+};
 use crate::{sample, switch_question};
 
 #[derive(Default)]
@@ -232,4 +237,89 @@ fn a_closed_question_keeps_the_meeting() {
     assert!(app.shared_window_keys().is_empty() && app.state.leaving.is_none());
     assert_eq!(recorded(&app), before);
     assert_eq!(before.0, Phase::Recording);
+}
+
+fn failed_delete(app: &mut Runtime<Ui>, window: WindowId) -> Vec<(WindowId, bool, usize)> {
+    const SHOWN: [WindowId; 2] = [WindowId::Library, WindowId::Note];
+    let message = "Couldn’t delete it. Try again.";
+    let frame = |app: &mut Runtime<Ui>, id: WindowId| {
+        app.frame(0.0);
+        app.with_window(id.key(), |window| window.frame(0.0));
+    };
+    let unknown = Doomed::Note(NoteId([9; 16]));
+    app.update(|ui, _| ui.ask_to_delete(window, unknown));
+    for id in SHOWN {
+        frame(app, id);
+        app.with_window(id.key(), settle);
+    }
+    let mut listeners = SHOWN.map(|id| {
+        (
+            id,
+            app.with_window(id.key(), |it| VoiceOver::listen(it))
+                .unwrap(),
+        )
+    });
+    app.state.show_problem(window, None);
+    app.with_window(window.key(), |window| window.click("confirm"));
+    let mut seen = Vec::new();
+    let late = Instant::now() + Duration::from_secs(20);
+    let mut frames_left = 10;
+    while frames_left > 0 {
+        assert!(Instant::now() < late, "no answer");
+        frames_left -= usize::from(app.state.library.problem().is_some());
+        for (id, voiceover) in &mut listeners {
+            frame(app, *id);
+            let (moved, news) = app
+                .with_window(id.key(), |window| voiceover.hears(window))
+                .unwrap();
+            let said = news
+                .iter()
+                .filter(|(_, urgency, words)| words == message && *urgency == Urgency::Polite);
+            seen.push((*id, moved, said.count()));
+        }
+    }
+    for id in SHOWN {
+        let words = app.with_window(id.key(), |window| words(window)).unwrap();
+        assert!(words.iter().any(|it| it == message), "{id:?} shows it");
+    }
+    seen
+}
+
+#[test]
+fn a_failure_is_said_once_where_the_user_acted_and_after_the_keyboard_moved() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = app_with_workers(profile.path());
+    for id in [WindowId::Library, WindowId::Note] {
+        app.update(|ui, tx| open(ui, tx, id));
+        app.frame(0.0);
+    }
+    for acted in [WindowId::Library, WindowId::Library, WindowId::Note] {
+        let seen = failed_delete(&mut app, acted);
+        let said: Vec<_> = seen.iter().filter(|it| it.2 > 0).collect();
+        assert_eq!(said, [&(acted, false, 1)]);
+        let moved = seen.iter().position(|it| it.0 == acted && it.1);
+        let said = seen.iter().position(|it| it.2 > 0);
+        assert!(moved.is_some() && moved < said, "{moved:?} {said:?}");
+    }
+}
+
+#[test]
+fn what_a_closed_window_did_not_say_is_never_said_when_it_opens_again() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = app_with_workers(profile.path());
+    let unsaid = |app: &Runtime<Ui>| app.state.unsaid.map(|it| it.window);
+    app.update(|ui, tx| open(ui, tx, WindowId::Library));
+    app.frame(0.0);
+    app.update(|ui, _| ui.say(WindowId::Note, "Lost."));
+    assert_eq!(
+        unsaid(&app),
+        Some(WindowId::Library),
+        "the one that is open"
+    );
+    app.request_close_window(WindowId::Library.key());
+    app.frame(0.0);
+    assert_eq!(unsaid(&app), None);
+    app.update(|ui, _| ui.say(WindowId::Library, "Lost."));
+    app.update(|ui, tx| open(ui, tx, WindowId::Library));
+    assert_eq!(unsaid(&app), None);
 }

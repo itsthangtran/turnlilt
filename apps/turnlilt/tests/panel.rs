@@ -1052,10 +1052,14 @@ fn only_the_user_focuses_a_button_of_the_panel() {
         assert!(!window.isVisible() && !panel.has_attention());
     }
     let saved = message("Saved", Icon::Done, Controls::Outcome);
-    panel.render(Presentation::Visible, saved, 3);
+    let speaks = |content: &Content| panel.render(Presentation::Visible, content.clone(), 3);
+    assert!(!speaks(&saved), "silent while it appears");
     assert!(!panel.has_attention(), "Saved leaves by itself");
     window.selectNextKeyView(None);
     assert!(panel.has_attention(), "and waits for a user on Dismiss");
+    let lost = message("Lost.", Icon::Warning, Controls::Outcome);
+    assert!(speaks(&lost), "VoiceOver got it");
+    assert!(!speaks(&lost), "once");
     IS_ON.store(false, Ordering::Relaxed);
 }
 

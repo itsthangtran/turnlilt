@@ -35,10 +35,11 @@ use turnlilt_core::notes::{Note, NoteSummary, Place, SessionId};
 use turnlilt_core::session::{Generation, MeetingState, NoteId, Outcome, OutcomeKind, Phase};
 use turnlilt_core::transcript::TranscriptView;
 
+use crate::announce;
 use crate::app::Ui;
 use crate::controls::{
     CAPSULE, Colors, HELP, Icon, LABEL, NOTE_TITLE, SMALL, SPEAKER, SPEECH, Symbol, TIME,
-    TRANSLATION, button, capsule, focus_first, icon, message, symbol,
+    TRANSLATION, button, capsule, focus_first, icon, message, quiet_message, symbol,
 };
 use crate::library::{folder_menu, hex, pick_for_note};
 use crate::library_window::{clock, question};
@@ -116,6 +117,7 @@ pub struct NotePane {
     ended: Option<Outcome>,
     unfinished: bool,
     broken: Option<String>,
+    said_by_panel: Vec<String>,
     pub(crate) offset: Option<i32>,
 }
 
@@ -134,12 +136,16 @@ impl NotePane {
         }
         let ended = |state: &MeetingState| state.outcome.as_ref().map(|it| it.generation);
         let has_ended = ended(new).is_some() && old.and_then(ended) != ended(new);
+        let is_next = old.is_some_and(|old| old.generation != new.generation);
         if state.broken
             && let Some(meeting) = old.and_then(|old| old.meeting.as_ref())
         {
             self.broken = Some(meeting.title.as_str().to_owned());
             self.newest.stored = None;
             note::settle(&mut self.newest.rows);
+        }
+        if is_next {
+            self.said_by_panel.clear();
         }
         let shown = self.live.as_ref().map(|live| live.generation);
         self.state = Some(Arc::clone(state));
@@ -161,6 +167,11 @@ impl NotePane {
         self.ended = None;
         self.unfinished = false;
         self.broken = None;
+    }
+
+    /// VoiceOver heard this from the live panel, so the note does not say it again.
+    pub fn panel_said(&mut self, message: String) {
+        self.said_by_panel.push(message);
     }
 
     fn meeting(&self) -> Option<&MeetingState> {
@@ -396,6 +407,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         )
         .child(page)
         .children(naming::next_focus(ui, WindowId::Note))
+        .children(announce::next(ui, WindowId::Note))
         .children(question(ui, WindowId::Note, &colors))
 }
 
@@ -413,10 +425,10 @@ fn page(ui: &Ui, clock: &Clock, now: SystemTime, margin: f32, colors: Colors) ->
         (None, false, false) => "Your meeting notes appear here.".to_owned(),
     };
     let has_rows = header.is_some() && (is_chosen || !pane.starts()) && !pane.rows().is_empty();
-    let problem = ui.library.problem;
+    let problem = ui.library.problem();
     let said = [
         kept.map(|it| message(it.sign, &it.title, it.detail.as_deref(), &colors).key("kept-audio")),
-        problem.map(|it| message(Icon::Warning, it, None, &colors).key("problem")),
+        problem.map(|it| quiet_message(it, &colors).key("problem")),
     ];
     let page = col()
         .key("page")
@@ -586,6 +598,9 @@ fn aligned_with_words(content: El, margin: f32) -> El {
 }
 
 fn top(ui: &Ui, header: &Header, colors: &Colors) -> El {
+    let said = &ui.note.said_by_panel;
+    let is_said = said.iter().any(|it| it.starts_with(&header.line));
+    let is_quiet = header.counts || header.line.is_empty() || is_said;
     let line = row()
         .w_full()
         .gap(6.0)
@@ -595,7 +610,7 @@ fn top(ui: &Ui, header: &Header, colors: &Colors) -> El {
             text(&header.line)
                 .key("status")
                 .role("status")
-                .live_region(if header.counts {
+                .live_region(if is_quiet {
                     LiveRegion::Off
                 } else {
                     LiveRegion::Polite
@@ -847,14 +862,16 @@ impl Ui {
             }
         };
         let opened = platform::ask_where_to_save(window, &name, format.extension(), answer);
-        self.library.problem = (!opened).then_some(NO_DIALOG);
+        self.show_problem(WindowId::Note, (!opened).then_some(NO_DIALOG));
     }
 
     pub(crate) fn write_export(&mut self, path: PathBuf, text: String, tx: &mut Tx) {
         self.change(
             tx,
             move |_| std::fs::write(path, text),
-            |ui, written, _| ui.library.problem = written.err().map(|_| NOT_EXPORTED),
+            |ui, written, _| {
+                ui.show_problem(WindowId::Note, written.err().map(|_| NOT_EXPORTED));
+            },
         );
     }
 }

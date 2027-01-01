@@ -69,8 +69,7 @@ pub struct Library {
     pub place: Place,
     /// The notes of `place`, as numbers in `notes`.
     pub shown: Vec<usize>,
-    /// What went wrong last. It leaves with the next thing that works.
-    pub problem: Option<&'static str>,
+    problem: Option<&'static str>,
     pub sidebar: bool,
     pub query: TextEdit,
     newest_search: Arc<AtomicU64>,
@@ -99,6 +98,11 @@ impl Default for Library {
 }
 
 impl Library {
+    /// What went wrong last. It leaves with the next thing that works.
+    pub fn problem(&self) -> Option<&'static str> {
+        self.problem
+    }
+
     pub fn note(&self, id: NoteId) -> Option<&NoteSummary> {
         self.notes.iter().find(|it| it.id == id)
     }
@@ -126,21 +130,8 @@ impl Library {
         }
     }
 
-    /// Opens a page and leaves the search.
-    pub fn go(&mut self, place: Place) {
-        self.place = place;
-        self.query = TextEdit::default();
-        self.forget_gone_problem();
-        self.forget_hits();
-        self.arrange();
-    }
-
     fn read_again_with_the_next_change(&mut self) {
         self.revision = None;
-    }
-
-    fn forget_gone_problem(&mut self) {
-        self.problem.take_if(|it| *it == GONE);
     }
 
     fn forget_hits(&mut self) {
@@ -173,23 +164,12 @@ impl Library {
         }
     }
 
-    fn list(&mut self, answer: Result<(Vec<NoteSummary>, Vec<Folder>), CoreError>) {
-        match answer {
-            Ok((notes, folders)) => {
-                (self.notes, self.folders, self.is_read) = (notes, folders, true);
-                if let Place::Folder(id) = self.place
-                    && self.folder_name(id).is_none()
-                {
-                    self.place = Place::Home;
-                }
-                if self.problem == Some(UNREADABLE) {
-                    self.problem = None;
-                }
-            }
-            Err(_) => {
-                self.problem = Some(UNREADABLE);
-                self.read_again_with_the_next_change();
-            }
+    fn list(&mut self, notes: Vec<NoteSummary>, folders: Vec<Folder>) {
+        (self.notes, self.folders, self.is_read) = (notes, folders, true);
+        if let Place::Folder(id) = self.place
+            && self.folder_name(id).is_none()
+        {
+            self.place = Place::Home;
         }
         self.arrange();
     }
@@ -228,14 +208,34 @@ impl Ui {
         self.read(
             tx,
             |core| Ok((core.notes()?, core.folders()?)),
-            |ui, answer, tx| {
-                ui.library.list(answer);
+            |ui, answer: Result<_, CoreError>, tx| {
+                match answer {
+                    Ok((notes, folders)) => {
+                        ui.library.list(notes, folders);
+                        ui.solved(UNREADABLE);
+                    }
+                    Err(_) => {
+                        ui.library.read_again_with_the_next_change();
+                        if ui.library.problem != Some(UNREADABLE) {
+                            ui.show_problem(WindowId::Library, Some(UNREADABLE));
+                        }
+                    }
+                }
                 ui.note.name(&ui.library.notes);
                 if ui.library.is_searching() {
                     ui.search(tx);
                 }
             },
         );
+    }
+
+    /// Opens a page and leaves the search.
+    pub fn go(&mut self, place: Place) {
+        self.library.place = place;
+        self.library.query = TextEdit::default();
+        self.solved(GONE);
+        self.library.forget_hits();
+        self.library.arrange();
     }
 
     /// Looks for the words in the search field.
@@ -260,13 +260,11 @@ impl Ui {
                 match found {
                     Some(Ok(found)) => {
                         library.take_found(found);
-                        if library.problem == Some(NOT_FOUND) {
-                            library.problem = None;
-                        }
+                        ui.solved(NOT_FOUND);
                     }
                     Some(Err(_)) => {
                         library.take_found(Vec::new());
-                        library.problem = Some(NOT_FOUND);
+                        ui.show_problem(WindowId::Library, Some(NOT_FOUND));
                     }
                     None => {}
                 }
@@ -297,11 +295,11 @@ impl Ui {
             session: line.session,
             place: line.sentence.places[0].clone(),
         });
-        self.open_stored(note.note, goal, tx);
+        self.open_stored(WindowId::Library, note.note, goal, tx);
     }
 
     /// Shows this meeting in the note window. The one that records shows as Open Note shows it.
-    pub fn open_stored(&mut self, id: NoteId, goal: Option<Goal>, tx: &mut Tx) {
+    pub fn open_stored(&mut self, window: WindowId, id: NoteId, goal: Option<Goal>, tx: &mut Tx) {
         let is_live = self.library.note(id).is_some_and(NoteSummary::is_in_use);
         if is_live && self.recording_note() {
             self.note.choose(None, None);
@@ -315,12 +313,18 @@ impl Ui {
             move |ui, note, tx| {
                 let is_gone = |error: &CoreError| error.code().as_str() == "request.invalid";
                 if note.as_ref().is_err_and(is_gone) {
-                    ui.library.problem = Some(GONE);
+                    let note_closes = ui.note.shows(id);
+                    let stays = if note_closes {
+                        WindowId::Library
+                    } else {
+                        window
+                    };
+                    ui.show_problem(stays, Some(GONE));
                     ui.forget_note(id);
                     ui.library.revision = None;
                     return ui.follow_library(tx);
                 }
-                ui.library.forget_gone_problem();
+                ui.solved(GONE);
                 ui.note.chosen_opened(id, note);
                 windows::open(ui, tx, WindowId::Note);
             },
@@ -341,15 +345,36 @@ impl Ui {
         );
     }
 
-    pub fn move_note(&mut self, id: NoteId, folder: Option<FolderId>, tx: &mut Tx) {
+    pub fn move_note(
+        &mut self,
+        window: WindowId,
+        id: NoteId,
+        folder: Option<FolderId>,
+        tx: &mut Tx,
+    ) {
         if self.library.note(id).is_some_and(|it| it.folder == folder) {
             return;
         }
         self.change(
             tx,
             move |core| core.move_note(&id, folder),
-            |ui, moved, _| ui.library.problem = moved.err().map(|_| NOT_MOVED),
+            move |ui, moved, _| ui.show_problem(window, moved.err().map(|_| NOT_MOVED)),
         );
+    }
+
+    pub(crate) fn show_problem(&mut self, window: WindowId, problem: Option<&'static str>) {
+        let gone = std::mem::replace(&mut self.library.problem, problem);
+        if let Some(problem) = problem {
+            self.say(window, problem);
+        } else {
+            self.unsaid.take_if(|it| Some(it.words) == gone);
+        }
+    }
+
+    fn solved(&mut self, problem: &'static str) {
+        if self.library.problem == Some(problem) {
+            self.show_problem(WindowId::Library, None);
+        }
     }
 
     /// Asks first. Nothing brings a deleted meeting back.
@@ -358,7 +383,7 @@ impl Ui {
     }
 
     pub fn answer_delete(&mut self, confirmed: bool, tx: &mut Tx) {
-        let Some(Deleting { what, .. }) = self.deleting.take().filter(|_| confirmed) else {
+        let Some(Deleting { window, what }) = self.deleting.take().filter(|_| confirmed) else {
             return;
         };
         self.change(
@@ -368,13 +393,14 @@ impl Ui {
                 Doomed::Note(id) => core.delete_note(&id),
             },
             move |ui, deleted, _| {
-                ui.library.problem = deleted.as_ref().err().map(|error| {
+                let problem = deleted.as_ref().err().map(|error| {
                     if error.code().as_str() == "note.in_use" {
                         IN_USE
                     } else {
                         NOT_DELETED
                     }
                 });
+                ui.show_problem(window, problem);
                 if let (Doomed::Note(id), Ok(())) = (what, deleted) {
                     ui.forget_note(id);
                 }
@@ -467,7 +493,7 @@ pub fn note_menu(library: &Library, id: NoteId) -> PopupMenu {
 
 pub fn pick_for_note(ui: &mut Ui, window: WindowId, id: NoteId, picked: Option<&str>, tx: &mut Tx) {
     match picked {
-        Some(OPEN) => ui.open_stored(id, None, tx),
+        Some(OPEN) => ui.open_stored(window, id, None, tx),
         Some(RENAME) => {
             let what = if window == WindowId::Note {
                 Named::Title(id)
@@ -481,7 +507,7 @@ pub fn pick_for_note(ui: &mut Ui, window: WindowId, id: NoteId, picked: Option<&
             let folder = other.strip_prefix(MOVE);
             let mut folders = ui.library.folders.iter().map(|it| it.id);
             let chosen = folders.find(|it| folder == Some(hex(&it.0).as_str()));
-            ui.move_note(id, chosen, tx);
+            ui.move_note(window, id, chosen, tx);
         }
         None => {}
     }

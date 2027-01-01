@@ -2,6 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use rune::ElementInfo;
+use rune::rune_a11y::{Live as Urgency, Role};
 use rune::{Key, KeyEvent, Runtime};
 use turnlilt_core::notes::{NoteSummary, Sentence, SessionState, SessionSummary};
 use turnlilt_core::session::{
@@ -15,8 +16,8 @@ use turnlilt_core::{Core, KeptAudio};
 use super::*;
 use crate::note_samples::{MIC, OTHERS, START, gap, said, saying, talk, view as transcript};
 use crate::testing::{
-    LIGHT, LOOKS, Look, assert_nothing_is_cut, element, focused, picture, recording_core, settle,
-    ui, until, window, words,
+    LIGHT, LOOKS, Look, VoiceOver, assert_message_is_said_once, assert_nothing_is_cut, element,
+    focused, picture, recording_core, settle, ui, until, window, words,
 };
 
 const LONG: &str =
@@ -914,6 +915,99 @@ fn voiceover_does_not_count_the_minutes_but_hears_the_end() {
     assert_eq!(recording, announcements_of_rune);
     let stopping = live(during(Phase::Stopping, None));
     assert_eq!(stopping, announcements_of_rune + 1);
+}
+
+#[test]
+fn voiceover_says_each_message_of_the_note_once() {
+    let (broken, advice) = meeting_text::BROKEN;
+    let unfinished = note::unfinished();
+    let kept = KeptAudio {
+        last_written: None,
+        bytes: 48_000_000,
+    };
+    type Case<'a> = (fn() -> Ui, &'a [&'a str], &'a dyn Fn(&mut Ui, bool));
+    let cases: [Case<'_>; 4] = [
+        (
+            || stored(SessionState::Saved, talk(), None),
+            &[NOT_EXPORTED],
+            &|ui, shows| ui.show_problem(WindowId::Note, shows.then_some(NOT_EXPORTED)),
+        ),
+        (
+            || stored(SessionState::Saved, talk(), None),
+            &[
+                "Audio of an earlier recording is still on this Mac without its meeting.",
+                "Its date is unknown · 48 MB.",
+            ],
+            &|ui, shows| {
+                newest(ui).kept_audio = shows.then_some(kept).into_iter().collect();
+            },
+        ),
+        (
+            || during(Phase::Idle, None),
+            &[broken, advice],
+            &|ui, shows| ui.note.broken = shows.then(|| "Weekly Sync".to_owned()),
+        ),
+        (
+            || stopped(OutcomeKind::Incomplete),
+            &[&unfinished.title, unfinished.detail.as_deref().unwrap()],
+            &|ui, shows| ui.note.unfinished = shows,
+        ),
+    ];
+    for (make, texts, show) in cases {
+        assert_message_is_said_once(&mut shown(make(), LIGHT), texts, show);
+    }
+}
+
+#[test]
+fn the_note_says_how_a_meeting_ends_unless_the_panel_did() {
+    let says = |window: &mut Runtime<Ui>, voiceover: &mut VoiceOver, state: State| {
+        window.state.note.follow(&Arc::new(state));
+        window.update(|_, _| {});
+        settle(window);
+        voiceover.news(window)
+    };
+    let (saving, saved) = ("Saving…", "Saved · 42 min");
+    for (panel_speaks, has_words) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut window = shown(live(Phase::Recording, None, talk()), LIGHT);
+        let mut voiceover = VoiceOver::listen(&window);
+        let mut state = State::clone(window.state.note.state.as_ref().unwrap());
+        if !has_words {
+            window.state.note.live = None;
+            state.transcript = None;
+        }
+        for meeting in 1..=2 {
+            for line in [saving, saved] {
+                state.meeting.revision += 1;
+                if line == saving {
+                    state.meeting.phase = Phase::Stopping;
+                } else {
+                    state.meeting.phase = Phase::Idle;
+                    state.meeting.meeting = None;
+                    state.meeting.outcome = Some(outcome(NoteId([1; 16])));
+                }
+                if panel_speaks && meeting == 1 {
+                    window
+                        .state
+                        .note
+                        .panel_said(format!("{line} Others were lost."));
+                }
+                let said = says(&mut window, &mut voiceover, state.clone());
+                let expected = (Role::Status, Urgency::Polite, line.to_owned());
+                let by_note = !panel_speaks || meeting == 2;
+                assert_eq!(said, Vec::from_iter(by_note.then_some(expected)));
+                let same = says(&mut window, &mut voiceover, state.clone());
+                assert_eq!(same, [], "the next update says nothing");
+            }
+            window.state.note.opened(Ok(Some(saved_note())));
+            assert!(window.state.note.saved().is_some());
+            window.state.note.panel_said("Something else.".to_owned());
+            settle(&mut window);
+            assert_eq!(voiceover.news(&window), [], "an old line stays said");
+            state = State::clone(during(Phase::Recording, None).note.state.as_ref().unwrap());
+            (state.meeting.revision, state.meeting.generation) = (100, Generation(2));
+            says(&mut window, &mut voiceover, state.clone());
+        }
+    }
 }
 
 #[test]
