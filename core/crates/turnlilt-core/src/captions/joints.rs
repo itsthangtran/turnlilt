@@ -92,7 +92,7 @@ impl Captions {
 
     pub(super) fn join_lines(&mut self, from: usize, segments: &[Segment]) {
         let mut is_stale = false;
-        for index in from.max(1)..self.finished_count() {
+        for index in from.max(1)..self.lines.len() {
             let before = self.lines[index - 1].caption.id;
             let joint = self.lines[index].joint_to_line_before;
             let is_known = joint.is_some_and(|(id, _)| id == before);
@@ -110,7 +110,8 @@ impl Captions {
                     asked.confirmed_line = None;
                 }
             }
-            if !is_known && self.lines[index - 1].is_finished() {
+            let are_finished = self.lines[index - 1..=index].iter().all(Line::is_finished);
+            if !is_known && are_finished {
                 let joint = self.judge(index, segments);
                 self.lines[index].joint_to_line_before = Some((before, joint));
             }
@@ -185,7 +186,7 @@ impl Captions {
 
     pub(super) fn refresh(&mut self) {
         let from = mem::replace(&mut self.stale_from, usize::MAX);
-        let finished = self.finished_count();
+        let finished = self.count_before_first_open();
         while let Some(last) = self.entries.last() {
             let end = last.lines.end;
             let is_joined = end < finished && self.joint(end) != Joint::Separate;

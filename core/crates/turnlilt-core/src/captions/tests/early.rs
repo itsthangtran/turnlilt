@@ -219,6 +219,14 @@ fn only_a_whole_sentence_is_asked_early_and_after_all_others() {
 }
 
 #[test]
+fn a_finished_line_is_not_asked_early_when_a_pause_takes_back_the_word_after_it() {
+    let mut rig = Rig::new();
+    let request = rig.say(Source::SystemAudio, 1, &format!("{TEXT} And"), false);
+    assert_eq!(rig.answer(&request.unwrap()), None);
+    assert_eq!(rig.pause(1, TEXT), None);
+}
+
+#[test]
 fn an_early_line_joins_the_one_before_it_once() {
     let mut rig = Rig::new();
     let first = rig.finish(1, "We need one more person.");
