@@ -6,8 +6,8 @@ use std::sync::Once;
 
 use rune::tok::{Family, TextStyle};
 use rune::{
-    Color, Cx, El, HasPopup, Key, KeyEvent, LineCap, PopupAnchor, Shape, TextEdit, Tx, col, el,
-    row, text, text_input,
+    Color, Cx, El, HasPopup, Key, KeyEvent, LineCap, LiveRegion, PopupAnchor, Shape, TextEdit, Tx,
+    col, el, row, text, text_input,
 };
 
 use crate::app::Ui;
@@ -456,17 +456,30 @@ pub fn default_button(key: &'static str, title: &'static str, colors: &Colors) -
 
 /// A sentence about a problem under the control it belongs to.
 pub fn field_problem(problem: &str, colors: &Colors) -> El {
+    beside_warning(problem_text(problem, colors), colors)
+}
+
+/// The same, and VoiceOver says it when it appears. The text itself is live, because Rune leaves a
+/// plain container out of the accessibility tree, and its live region with it.
+pub fn announced_field_problem(problem: &str, colors: &Colors) -> El {
+    let text = problem_text(problem, colors).live_region(LiveRegion::Polite);
+    beside_warning(text, colors)
+}
+
+fn problem_text(problem: &str, colors: &Colors) -> El {
+    text(problem)
+        .font(HELP)
+        .color(colors.base.text_primary)
+        .wrap()
+        .grow(1.0)
+}
+
+fn beside_warning(text: El, colors: &Colors) -> El {
     row()
         .w_full()
         .gap(6.0)
         .child(icon(Icon::Warning, colors))
-        .child(
-            text(problem)
-                .font(HELP)
-                .color(colors.base.text_primary)
-                .wrap()
-                .grow(1.0),
-        )
+        .child(text)
 }
 
 /// Says in a window what happened, and what still works.
