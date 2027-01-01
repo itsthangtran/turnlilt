@@ -131,7 +131,7 @@ Saved appears only when everything is stored. It leaves on Open Note or after 10
 
 **Open question:** whether actions get a place of their own. The design has only the summary and decisions.
 
-The [contract](lld.md#summary) says how it is stored. The model needs a [trial](decisions/README.md#adr-004-try-the-bundled-model-first-for-the-summary) first.
+The [contract](lld.md#summary) says how it is stored. No model has passed the [trial](decisions/README.md#result-of-the-trial), so the summary waits for the owner.
 
 ## Where the design differs
 

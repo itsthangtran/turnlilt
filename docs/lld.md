@@ -33,7 +33,7 @@ erDiagram
 
 ### Summary
 
-**Not built.** The model has not passed its [trial](decisions/README.md#adr-004-try-the-bundled-model-first-for-the-summary).
+**Not built.** Both models failed the [trial](decisions/README.md#result-of-the-trial), so this waits for the owner.
 
 | Record | What it holds | Rule |
 | --- | --- | --- |

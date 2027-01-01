@@ -40,7 +40,18 @@ Turnlilt owns its behavior. These are source observations from pinned local chec
 
 ## Summaries with evidence
 
-Read on 2026-12-31 for the [summary](lld.md#summary). None of the larger projects links a point to its lines. Two small ones do. Take the ideas, not the code or a dependency.
+Read on 2026-12-31 and 2027-01-01 for the [summary](lld.md#summary). No larger meeting app was found that checks a point against its lines: [Cicada](https://github.com/wquguru/cicada/blob/dbf1b4f47416719f3a30f1d6c0d79c08f5f943da/Sources/Cicada/Notes.swift#L576-L760) asks for line IDs, but without a quote a wrong ID passes. Established projects outside of meetings do parts of it. Take the ideas, not the code or a dependency. The [trial](decisions/README.md#result-of-the-trial) used them.
+
+| Project | License | Idea |
+| --- | --- | --- |
+| [LangExtract `2f0cef65`](https://github.com/google/langextract/blob/2f0cef65f063c7062fa1395ecd1176af298a6f7a/langextract/resolver.py#L58-L63) | Apache-2.0 | Finds each extracted text in the source, with 75% of its words in order |
+| [Graphiti `d0c0d4e5`](https://github.com/getzep/graphiti/blob/d0c0d4e5ada02b6f92416a10738d11be066f27f4/graphiti_core/prompts/extract_nodes_and_edges.py#L120-L146) | Apache-2.0 | Numbers the messages, and each fact names its messages |
+| [LlamaIndex `84453fa8`](https://github.com/run-llama/llama_index/blob/84453fa82764fb8053e4ab9e32d68be486f1230d/llama-index-core/llama_index/core/query_engine/citation_query_engine.py#L37-L155) | MIT | Numbers the sources of an answer |
+| [GraphRAG `9f837908`](https://github.com/microsoft/graphrag/blob/9f837908c0cac04e3673f52db5f64800ac1cadb9/packages/graphrag/graphrag/config/defaults.py#L55-L152) | MIT | Windows of 1,200 tokens with an overlap of 100, and reports written from extracted facts |
+| [LightRAG `df498b73`](https://github.com/HKUDS/LightRAG/blob/df498b73c5f8717f5ec8dcc4adbc1c680a918d17/lightrag/lightrag.py#L1808-L1815) | MIT | The same windows |
+| [PaperQA `c692d0df`](https://github.com/Future-House/paper-qa/blob/c692d0dfeac4a0296599f7fe21a253a58b7ac12a/src/paperqa/settings.py#L95-L130) | Apache-2.0 | Answers only from notes that passed a score |
+
+Small projects and single tests, as warnings and not as proof:
 
 - [Modwen · 251806bb · Apache-2.0](https://github.com/AbdullhRtima/modwen/tree/251806bbd173163721ee00a421dbc528fb67ad10) stores the segments of each point, marks them on a click, and writes the summary from the points. It does not compare the quote, so a wrong but valid number passes.
 - [Hesper · 0a1629a4 · MIT](https://github.com/Gbally/Hesper/tree/0a1629a440bea04874b0eaf6575b88d472787a3c) accepts a line if it has 70% of the words of the quote, and finds more tasks with short windows.

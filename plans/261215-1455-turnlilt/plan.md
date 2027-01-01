@@ -21,7 +21,7 @@ This file has the direction and its reasons. The state is on GitHub: the owner a
 | --- | --- | --- |
 | Understand the call | Recording of both sides, English captions, Vietnamese for each sentence, scroll back, size, opacity, Hide, also by itself when the screen is shared | Vietnamese that waits while the speaker goes on without a clause or a full stop ([#93](https://github.com/itsthangtran/turnlilt/issues/93)), sentences cut by a pause (no repair known, tried in [#52](https://github.com/itsthangtran/turnlilt/issues/52)), a choice of the meeting language |
 | Say what you mean | Nothing in the app | Everything. A [trial](../reports/261227-2348-research-live-help-directions.md#test-on-this-mac) of typed thoughts narrowly missed its bar. |
-| Keep hold of the meeting | Notes in both languages, Library, folders, search that opens the line, Copy and Export | Summary, decisions, evidence, language of the summary, questions |
+| Keep hold of the meeting | Notes in both languages, Library, folders, search that opens the line, Copy and Export | Summary, decisions, evidence, language of the summary, questions. No model on this Mac has passed the [trial](../../docs/decisions/README.md#result-of-the-trial). |
 
 These limits are not met and stay recorded. The first two come from made-up speech:
 
@@ -39,15 +39,15 @@ These limits are not met and stay recorded. The first two come from made-up spee
 | Step | Part | Work | Needs |
 | --- | --- | --- | --- |
 | 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66), done) | |
-| 2 | Afterwards | [Trial of the summary model](https://github.com/itsthangtran/turnlilt/issues/89) | |
-| 3 | Afterwards | [Summary and decisions with evidence](https://github.com/itsthangtran/turnlilt/issues/90) | Step 2 |
+| 2 | Afterwards | [Trial of the summary model](https://github.com/itsthangtran/turnlilt/issues/89), done: [both models failed](../../docs/decisions/README.md#result-of-the-trial) | |
+| 3 | Afterwards | [Summary and decisions with evidence](https://github.com/itsthangtran/turnlilt/issues/90) | A model that passes. Waits for the owner |
 | 4 | Understand, afterwards | [Language of the meeting and of the summary](https://github.com/itsthangtran/turnlilt/issues/91) | Step 3, for the summary |
 | 5 | Speak | [Type a thought, get a sentence to say](https://github.com/itsthangtran/turnlilt/issues/92) | The owner's own try |
 | 6 | Understand | [Hiding when the screen is shared](https://github.com/itsthangtran/turnlilt/issues/112), done. The captions of the recorded meeting are [better, with two marks missed](https://github.com/itsthangtran/turnlilt/issues/93) | |
 
 - **Before step 5** the owner tries 5 to 10 real thoughts with the script that exists. The pass mark is fixed before that. If it fails, the input is not built. The next candidate is answers prepared before the call.
 - **Step 6** waits for no call by the owner. A recorded meeting can be repeated and measured, a call cannot. What only a call can show stays unverified.
-- **If the trial in step 2 fails,** go on with step 4, for the language of the meeting, or with step 5. Never ship points without evidence instead.
+- **The trial in step 2 failed.** Go on with step 4, for the language of the meeting, or with step 5. Never ship points without evidence instead.
 
 What comes after these steps is in [deferred](../../docs/deferred.md), without an order.
 
