@@ -117,11 +117,11 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 | 60 minutes of talk | 5 minutes | 70 seconds | 86 seconds |
 | Memory of the whole Mac | 4.5 GB | 4.04 GB | 4.09 GB |
 
-- **The fixed start of a line did its work.** Of the lines that both judges called wrong, one in each run made something look more certain than it was. Invented decisions were the main failure of the first trial.
-- **The model misreads short talk.** Most wrong lines keep the words and change what they mean: a loss became earnings, three practices became three people. Plain code cannot see this.
+- **No marked line invented a decision.** Of the lines that both judges called wrong, two in each run made something look more certain than it was: a hope, a doubt, a proposal or a condition became a fact. Invented decisions were the main failure of the first trial, but this one did not ask for decisions.
+- **The model misreads short talk.** Most wrong lines keep the words and change what they mean: a loss became earnings, three practices became three people. Plain code cannot see this. It also let through a wrong speaker in 1 and 4 lines, and a wrong or misleading number in 1 line of each run.
 - **It does not know what matters.** In the first run its lines named 46% of the main sentences in the keys, and the lines it picked for the note named 22%. With small windows these were 53% and 26%.
 - **The one allowed change did not help.** In long windows the model wrote about the beginning and left out the rest. Better instructions did not cure that on the tuning meetings, so they were not run on the held-back ones.
-- **Departure from the rules:** the second run on the held-back meetings used smaller windows of 1,200 tokens instead. The rules did not allow that change, and by then the author had seen the keys. So it could not count as a pass. It shows that the size of the window is not the cause.
+- **Departures from the rules:** the allowed second run was not made, because its change had not helped in tuning. The second run on the held-back meetings used smaller windows of 1,200 tokens instead, with at most 8 lines for each instead of 18 and instructions changed to match. The rules did not allow that change, and by then the author had seen the keys. So it could not count as a pass. Its lines covered more of each meeting, but as many main topics were missing. So smaller windows alone are not enough.
 - Not measured: real calls, real speech recognition of these meetings, a larger model and an M2 with 16 GB.
 
 The product design and the contract still describe a summary with decisions. They change when a design passes. Trying a larger model needs a new approval, because it is a new download.
@@ -213,7 +213,7 @@ The reasons are measured. On synthetic calls, the best on-device model wrote 3 o
 **Accepted by owner decision of 2026-12-31.** Turnlilt has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. Before, it was a prompter with a transcript at its side.
 
 - **English first in the note, the quotes and the summary.** Vietnamese supports it there. The caption panel does not change: during a meeting Vietnamese stays the large line, with the English smaller below it.
-- **After a meeting the summary comes first.** It is written on this Mac only. Since 2027-01-02 it has topics and what was said about them, without decisions: the owner changed this after the [first trial](#result-of-the-trial).
+- **After a meeting the summary comes first.** It is written on this Mac only. On 2027-01-02 the owner chose topics and what was said about them, without decisions, for a [second trial](#second-trial-notes-by-topic). It failed, so the content of the summary is open.
 - **Each point has evidence.** Pointing at it shows its sentences. A click opens the transcript at that line, marked.
 - **No replay of sound for now.** Kept audio stays possible, without a player.
 - **Two choices of language in Settings.** Meeting: Auto, English or Vietnamese. Summary: English by default, Vietnamese, or the same as the meeting.
