@@ -1,5 +1,6 @@
 use super::*;
 use crate::audio::InputProblem::Denied;
+use crate::runtime::recorder::Owner;
 use crate::session::{Access, InputCause, NoteId};
 use crate::{PanelState, media};
 
@@ -199,6 +200,70 @@ fn an_answer_that_came_in_time_counts_although_the_core_was_late() {
     rig.advance(DRAIN_DEADLINE);
     drop(held);
     assert_eq!(rig.finished().0, OutcomeKind::Saved);
+}
+
+#[test]
+fn an_answer_that_came_between_the_timeout_and_the_clock_counts() {
+    const LOOK_AFTER_THE_TIMEOUT: u32 = 2;
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    let stuck = lock(&rig.core.store);
+    rig.play(&[MIC], SECOND / 2);
+    rig.core.stop_meeting();
+    rig.until("closed", |s| !s.meeting.indicator);
+    rig.session_settled();
+    let after_a_pass = rig.hold_session_after_a_pass();
+    let held = rig.hold_session_at_look(LOOK_AFTER_THE_TIMEOUT, |_, _| {});
+    drop(after_a_pass);
+    held.recv_timeout(PATIENCE).expect("never held");
+    let queue_another_message_first = || rig.core.woke();
+    queue_another_message_first();
+    drop(stuck);
+    rig.wait("committed", || {
+        lock(&rig.core.store).committed(MIC.into()) == RATE / 2
+    });
+    rig.sim.advance(DRAIN_DEADLINE);
+    drop(held);
+    assert_eq!(rig.finished().0, OutcomeKind::Saved);
+}
+
+#[test]
+fn a_queue_that_never_gets_empty_does_not_hold_a_deadline_back() {
+    const LOOK_IN_THE_ENDLESS_TURN: u32 = 3;
+    const LOOKS: u32 = 100;
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    rig.keep_audio();
+    rig.record(Inputs::Microphone);
+    rig.play(&[MIC], SECOND);
+    rig.commit(&[MIC]);
+    let stuck = lock(&rig.core.store);
+    rig.play(&[MIC], SECOND / 2);
+    rig.core.stop_meeting();
+    rig.until("closed", |s| !s.meeting.indicator);
+    rig.session_settled();
+    let after_a_pass = rig.hold_session_after_a_pass();
+    let work = rig.core.shared().work.clone();
+    let queue_one_that_looks_at_the_clock = move || {
+        let silent = InputEvent::Silent { since: None };
+        let _ = work.send(Work::Input(Owner::Session(Generation(1), MIC), silent));
+    };
+    queue_one_that_looks_at_the_clock();
+    let held = rig.hold_session_at_look(LOOKS, move |sim, look| {
+        queue_one_that_looks_at_the_clock();
+        if look == LOOK_IN_THE_ENDLESS_TURN {
+            sim.advance(DRAIN_DEADLINE);
+        }
+    });
+    drop(after_a_pass);
+    held.recv_timeout(PATIENCE).expect("never held");
+    let commits_ended = rig.core.shared().commits_ended.load(Ordering::SeqCst);
+    assert_eq!(commits_ended, 1, "the deadline still waits");
+    drop(held);
+    drop(stuck);
+    assert_eq!(rig.finished().0, OutcomeKind::Incomplete);
 }
 
 #[test]

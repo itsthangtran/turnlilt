@@ -82,8 +82,11 @@ struct Room {
     unanswered: Vec<Report>,
 }
 
+type Look = Box<dyn FnMut(&Sim) + Send>;
+
 struct Sim {
     now: AtomicU64,
+    on_session_look: Mutex<Option<Look>>,
     room: Mutex<Room>,
     inputs: AtomicUsize,
     checks: AtomicUsize,
@@ -114,6 +117,11 @@ impl Platform for SimPlatform {
     }
 
     fn now(&self) -> u64 {
+        if thread::current().name() == Some("turnlilt-session")
+            && let Some(look) = &mut *lock(&self.0.on_session_look)
+        {
+            look(&self.0);
+        }
         self.0.now()
     }
 
@@ -131,6 +139,11 @@ impl Platform for SimPlatform {
 impl Sim {
     fn now(&self) -> u64 {
         self.now.load(Ordering::SeqCst)
+    }
+
+    fn advance(&self, time: Duration) {
+        let ns = u64::try_from(time.as_nanos()).unwrap();
+        self.now.fetch_add(ns, Ordering::SeqCst);
     }
 
     fn may_break(&self) {
@@ -271,6 +284,7 @@ impl Rig {
     fn open_later(profile: &Path, speech: Option<Arc<words::Engine>>, later: Duration) -> Self {
         let sim = Arc::new(Sim {
             now: AtomicU64::new(1_000_000_000 + u64::try_from(later.as_nanos()).unwrap()),
+            on_session_look: Mutex::default(),
             room: Mutex::default(),
             inputs: AtomicUsize::new(0),
             checks: AtomicUsize::new(0),
@@ -366,9 +380,28 @@ impl Rig {
         held
     }
 
+    #[must_use = "dropping it lets the session thread go on"]
+    fn hold_session_at_look(
+        &self,
+        last: u32,
+        mut at_each: impl FnMut(&Sim, u32) + Send + 'static,
+    ) -> mpsc::Receiver<()> {
+        let (stands, held) = mpsc::sync_channel(0);
+        let mut look = 0;
+        *lock(&self.sim.on_session_look) = Some(Box::new(move |sim| {
+            look += 1;
+            if look <= last {
+                at_each(sim, look);
+            }
+            if look == last {
+                let _ = stands.send(()).and_then(|()| stands.send(()));
+            }
+        }));
+        held
+    }
+
     fn advance(&self, time: Duration) {
-        let ns = u64::try_from(time.as_nanos()).unwrap();
-        self.sim.now.fetch_add(ns, Ordering::SeqCst);
+        self.sim.advance(time);
         self.core.woke();
     }
 

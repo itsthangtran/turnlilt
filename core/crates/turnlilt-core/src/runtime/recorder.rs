@@ -37,6 +37,7 @@ pub(crate) enum Work {
     Done(Done),
     Idle,
     Woke,
+    DeadlinesUntil(u64),
     Translations(Vec<WholeTranslation>),
     StoreBroke,
     End,
@@ -137,11 +138,12 @@ impl Recorder {
         #[cfg(test)]
         let mut quiet_since_answer = true;
         loop {
-            let mut next = match work.recv_timeout(self.pause()) {
+            let waited_for = match work.recv_timeout(self.pause()) {
                 Err(RecvTimeoutError::Disconnected) => return true,
                 received => received.ok(),
             };
             let heard_at = self.shared.platform.now();
+            let mut next = waited_for.or_else(|| work.try_recv().ok());
             #[cfg(test)]
             let mut asked = None;
             #[cfg(test)]
@@ -174,12 +176,14 @@ impl Recorder {
                         self.prepare_or_release();
                     }
                     Work::Woke => self.next_expiry = heard_at,
+                    Work::DeadlinesUntil(now) => self.pass_deadlines(now),
                     Work::Translations(whole) => self.send(Job::Translations(whole)),
                     #[cfg(test)]
                     Work::Settled { reply, after_store } => asked = Some((reply, after_store)),
                     #[cfg(test)]
                     Work::Hold(stands) => hold = Some(stands),
                 }
+                self.queue_due_deadlines_behind_answers();
                 next = work.try_recv().ok();
             }
             self.pass_time(heard_at);
@@ -218,13 +222,26 @@ impl Recorder {
         }
     }
 
-    fn pass_time(&mut self, now: u64) {
+    fn queue_due_deadlines_behind_answers(&self) {
+        if let Some(Reverse((at, _))) = self.timers.peek() {
+            let now = self.shared.platform.now();
+            if *at <= now {
+                let _ = self.shared.work.send(Work::DeadlinesUntil(now));
+            }
+        }
+    }
+
+    fn pass_deadlines(&mut self, now: u64) {
         while let Some(Reverse((at, operation))) = self.timers.peek().copied()
             && at <= now
         {
             self.timers.pop();
             self.shared.apply(Event::Deadline { operation });
         }
+    }
+
+    fn pass_time(&mut self, now: u64) {
+        self.pass_deadlines(now);
         if self.rest_at.is_some_and(|at| at <= now) {
             self.rest_at = None;
             self.prepared = false;
