@@ -19,16 +19,20 @@ This file has the direction and its reasons. The state is on GitHub: the owner a
 
 | Part | Built | Open |
 | --- | --- | --- |
-| Understand the call | Recording of both sides, English captions, Vietnamese for each sentence, scroll back, size, opacity, Hide | Speed on a MacBook Air, sentences cut by a pause ([#52](https://github.com/itsthangtran/turnlilt/issues/52)), a choice of the meeting language, hiding when the screen is shared |
+| Understand the call | Recording of both sides, English captions, Vietnamese for each sentence, scroll back, size, opacity, Hide | Vietnamese that waits while the speaker goes on ([#93](https://github.com/itsthangtran/turnlilt/issues/93)), sentences cut by a pause (no repair known, tried in [#52](https://github.com/itsthangtran/turnlilt/issues/52)), a choice of the meeting language, hiding when the screen is shared |
 | Say what you mean | Nothing in the app | Everything. A [trial](../reports/261227-2348-research-live-help-directions.md#test-on-this-mac) of typed thoughts narrowly missed its bar. |
 | Keep hold of the meeting | Notes in both languages, Library, folders, search that opens the line, Copy and Export | Summary, decisions, evidence, language of the summary, questions |
 
-Two limits are not met and stay recorded. All numbers come from made-up speech:
+These limits are not met and stay recorded. The first two come from made-up speech:
 
 - Vietnamese within 2 seconds after a sentence, for 95% of sentences. An M1 Max reached 85%.
 - On a MacBook Air, within 3 seconds for 95%. A replay reached 93%. The other limit there, half of them within 2 seconds, was met with 63%.
+- In a recorded meeting of four people, within 3 seconds for 95%. It was 75%, and 83% of sentences that nobody talked over.
+- In the same meeting, 40% of the pauses inside a sentence joined and at most 5% of separate sentences joined. It was 2 of 14 and 4 of 27.
 
-**Unverified:** real calls, a real microphone or headset, real voices and accents, sleep, and permission prompts in daily use.
+**The recorded meeting** is 15 minutes of ES2002c from the public [AMI corpus](https://groups.inf.ed.ac.uk/ami/corpus/) (CC BY 4.0), played from a file through the speech engine, the translator and the captions on an M1 Max, twice with nearly the same result ([numbers](https://github.com/itsthangtran/turnlilt/issues/93)). Its stored words were 10.7% wrong, missing or added, within the limit of 25%.
+
+**Unverified:** real calls, a real microphone or headset, system audio from macOS, other voices and accents, whether captions help in a meeting, sleep, and permission prompts in daily use.
 
 ## Order
 
@@ -39,10 +43,10 @@ Two limits are not met and stay recorded. All numbers come from made-up speech:
 | 3 | Afterwards | [Summary and decisions with evidence](https://github.com/itsthangtran/turnlilt/issues/90) | Step 2 |
 | 4 | Understand, afterwards | [Language of the meeting and of the summary](https://github.com/itsthangtran/turnlilt/issues/91) | Step 3, for the summary |
 | 5 | Speak | [Type a thought, get a sentence to say](https://github.com/itsthangtran/turnlilt/issues/92) | The owner's own try |
-| 6 | Understand | [The worst caption problem of real calls, and hiding when the screen is shared](https://github.com/itsthangtran/turnlilt/issues/93) | One real call |
+| 6 | Understand | [The worst caption problem of the recorded meeting, and hiding when the screen is shared](https://github.com/itsthangtran/turnlilt/issues/93) | |
 
 - **Before step 5** the owner tries 5 to 10 real thoughts with the script that exists. The pass mark is fixed before that. If it fails, the input is not built. The next candidate is answers prepared before the call.
-- **Step 6** needs one real call. It can happen at any time and blocks nothing.
+- **Step 6** waits for no call by the owner. A recorded meeting can be repeated and measured, a call cannot. What only a call can show stays unverified.
 - **If the trial in step 2 fails,** go on with step 4, for the language of the meeting, or with step 5. Never ship points without evidence instead.
 
 What comes after these steps is in [deferred](../../docs/deferred.md), without an order.
@@ -67,7 +71,7 @@ Issues, reports, code and the design index use the item IDs of the earlier plan 
 | S10 | Part 1, the Library, is built ([#61](https://github.com/itsthangtran/turnlilt/issues/61)). Start in the Library and playback are deferred. |
 | S11, S12 | Step 3. Confirming decisions and using them in the next call is deferred. |
 | S05 to S09, CAL, K01, K02, RES, ASK1, ASK2 | [Deferred](../../docs/deferred.md) |
-| S13, S14 | Dropped as items. Each step ends with its own checks, and step 6 begins with a real call. |
+| S13, S14 | Dropped as items. Each step ends with its own checks, and step 6 begins with the recorded meeting. |
 | K03, K04 | [Dropped](../../docs/deferred.md#dropped) |
 
 The full text of the old items is in the [old plan](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-plan-and-log.md), the [record of the captions](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-captions.md) and the [old backlog](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-backlog-m3-to-m5.md).
