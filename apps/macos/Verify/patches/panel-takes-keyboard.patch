@@ -9,12 +9,12 @@
          }
  
          #[unsafe(method(canBecomeMainWindow))]
-@@ -270,7 +270,7 @@
-             // With "Keyboard navigation" on, AppKit focuses the first button of a window that
-             // appears, also when it cannot have the keyboard. Only the user may do that here.
+@@ -277,7 +277,7 @@
+             // AppKit does it at once, and Full Keyboard Access a little later from its own process.
+             // Only the user may do that here.
              self.view.set_focusable(false);
 -            window.orderFrontRegardless();
 +            window.makeKeyAndOrderFront(None);
-             self.view.set_focusable(true);
-         }
-     }
+             let view = Retained::clone(&self.view);
+             let ended = move || view.set_focusable(true);
+             *self.refuses_focus.borrow_mut() =

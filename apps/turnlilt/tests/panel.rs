@@ -983,8 +983,9 @@ fn the_buttons_for_the_captions_say_what_they_do() {
     assert!(!enabled(&shown[1]) && enabled(&shown[2]));
 }
 
-// Forced by macOS: no process can turn "Keyboard navigation" on for itself alone. This test gives
-// the focus to the first button of a window that appears, as AppKit then does.
+// Forced by macOS: no process can turn these settings on for itself alone. This test gives a button
+// the focus as AppKit does with "Keyboard navigation", and then through its accessibility, as Full
+// Keyboard Access does a little later.
 fn only_the_user_focuses_a_button_of_the_panel() {
     static IS_ON: AtomicBool = AtomicBool::new(true);
     type Getter = extern "C-unwind" fn(&NSView, Sel) -> Bool;
@@ -1035,14 +1036,29 @@ fn only_the_user_focuses_a_button_of_the_panel() {
     };
     assert!(added.iter().all(|added| added.as_bool()));
     let hide = hide.downcast::<NSView>().unwrap();
+    let as_full_keyboard_access = || {
+        run_loop(0.3);
+        // SAFETY: a plain setter of NSView.
+        unsafe {
+            let () = msg_send![&*hide, setAccessibilityFocused: true];
+        }
+    };
+
+    let the_user_gets_the_focus = || {
+        (0..50).any(|_| {
+            run_loop(0.1);
+            window.selectNextKeyView(None);
+            panel.has_attention()
+        })
+    };
 
     for appearance in 1..=2 {
         panel.render(Presentation::Visible, shown.clone(), appearance);
+        as_full_keyboard_access();
         assert!(window.isVisible());
         assert!(!panel.has_attention(), "appearance {appearance}");
         assert_eq!(hide.alphaValue(), 0.0);
-        window.selectNextKeyView(None);
-        assert!(panel.has_attention(), "the user reaches the buttons");
+        assert!(the_user_gets_the_focus(), "the user reaches the buttons");
         if appearance == 1 {
             let until_the_buttons_have_faded_in = 0.3;
             run_loop(until_the_buttons_have_faded_in);
@@ -1055,8 +1071,7 @@ fn only_the_user_focuses_a_button_of_the_panel() {
     let speaks = |content: &Content| panel.render(Presentation::Visible, content.clone(), 3);
     assert!(!speaks(&saved), "silent while it appears");
     assert!(!panel.has_attention(), "Saved leaves by itself");
-    window.selectNextKeyView(None);
-    assert!(panel.has_attention(), "and waits for a user on Dismiss");
+    assert!(the_user_gets_the_focus(), "and waits for a user on Dismiss");
     let lost = message("Lost.", Icon::Warning, Controls::Outcome);
     assert!(speaks(&lost), "VoiceOver got it");
     assert!(!speaks(&lost), "once");
