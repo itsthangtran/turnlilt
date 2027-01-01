@@ -86,7 +86,7 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 
 **Approved by the owner on 2027-01-02, for the trial only** ([#120](https://github.com/itsthangtran/turnlilt/issues/120)). He chose a simpler summary: topics, each with a few lines that report what was said, and the sentences behind each line. It does not say what was agreed.
 
-**How it works.** Gemma 4 E4B reads windows of about 3,500 tokens. A grammar fixes how each line begins: You or Others, then said, asked, proposed, explained, mentioned, offered to, worried that, or disagreed that. So a line cannot open with a decision. Plain code checks who spoke, and that numbers, dates and names were said there. A second request sorts the lines into topics. It writes only the titles and cannot change a line.
+**How it works.** Gemma 4 E4B reads windows of about 3,500 tokens. A grammar fixes how each line begins: You or Others, then said, asked, proposed, explained, mentioned, offered to, worried that, or disagreed that. So a line cannot open with a decision. Plain code checks who spoke, and that numbers, dates and names were said there. Further short requests name the topics and pick the lines for each. They cannot change a line.
 
 **Limits, fixed before the first run.** New held-back meetings: three made-up ones (60 minutes in English, 30 minutes mixed, 20 minutes in which nothing is settled) and one AMI meeting that no trial has used. The meetings of the first trial are known now and serve for tuning.
 
