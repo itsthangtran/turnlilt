@@ -1043,11 +1043,11 @@ fn pictures_in_every_size(panel: &LivePanel, name: &str, content: &Content) {
 }
 
 fn asked_for(commands: &Reported) -> Option<CaptionId> {
-    let asked = commands.take().into_iter().filter_map(|it| match it {
+    let mut asked = commands.take().into_iter().filter_map(|it| match it {
         Command::FindAnswer(sentence) => Some(sentence),
         _ => None,
     });
-    asked.last()
+    asked.next_back()
 }
 
 fn find_answer_shows_at_the_pointer_and_moves_nothing_above_it() {

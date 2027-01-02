@@ -283,6 +283,9 @@ impl Card {
         let inside = NSRect::new(NSPoint::ZERO, frame.size);
         if self.scroll.frame() != inside {
             self.scroll.setFrame(inside);
+            if frame.size.height < self.natural_height.get() {
+                self.scroll.flashScrollers();
+            }
         }
     }
 
