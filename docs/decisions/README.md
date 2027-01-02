@@ -177,6 +177,37 @@ Two judges that had not seen the program read the notes of two designs in full. 
 
 Length and time were within the limits, and memory only just. Nothing is built. Whether a draft with this many errors is useful next to its source sentences is for the owner to decide.
 
+### Fourth trial: cards and a ledger
+
+**Approved by the owner on 2027-01-02, for the trial only** ([#125](https://github.com/itsthangtran/turnlilt/issues/125)). He wants notes that read like Granola's, written on the Mac by the bundled Gemma 4 E4B, and wants the flow of data and the rules to carry the quality instead of trust in the model.
+
+**How it works.** The model gets small jobs, and plain code checks each one.
+
+1. The model divides the meeting into episodes, each on one subject.
+2. For each episode it fills cards. A card is one fact, proposal or task, with the number of its line. The model cannot say that something was agreed. It can only point to a line that says yes or no. Code accepts a yes only from the other side (You or Others) and only if it has a clear word of agreement. Otherwise the card says “proposed” or “said”. Somebody has a task only if a line shows that he takes it.
+3. A ledger joins cards on the same matter from different episodes. The latest one counts. If it is unsure, they stay apart.
+4. The model writes one sentence for each matter from its card. If the sentence has a number, date, name, “not” or agreement that the card does not have, the note shows the spoken line instead.
+
+The model never checks itself, and there is no vote over several runs.
+
+**Order, fixed before the first run.** Each step is tried alone first, with correct input from a key, on the three known meetings of the third trial: cards, then the ledger, then episodes, then sentences. Cards come first because the first trial failed at a similar job. The keys are written by AI sessions that have not seen the program. The program is made to work on an older meeting before that.
+
+| Mark | Limit |
+| --- | --- |
+| Each step alone: wrong cards, wrong joins, wrong episodes, wrong sentences | At most 5% each |
+| Cards alone: cards of the key that are missing | At most 20% |
+| Whole flow: wrong lines | At most 5% |
+| Whole flow: serious errors | At most 1 for each hour of meeting |
+| Whole flow: missing main topics | At most 20% |
+| Lines that show the spoken line instead | At most 1 in 5 |
+| Length, time and memory | As in the third trial |
+
+- **Stop:** a step alone that is still above its limit after one change ends the trial. The later steps are then not run.
+- **A card is wrong** if what it says, its state or its person is not true at the end of its episode. A later change in another episode is the job of the ledger and not a fault of the card.
+- **Errors, judges and serious errors** are as in the third trial: two judges that have not seen the program, and an error counts if both see it. The share that either judge sees and the 95% interval are given too.
+- **If every step passes,** the whole flow is scored on the same meetings. Only a pass there allows new meetings: 9 hours and at least 300 lines as in the third trial, run once, without a change after it. A good score on known meetings alone is not a pass.
+- **90 minutes at most,** from the first model run to the last score sheet. Nothing is downloaded. Only made-up text goes to AI writers and judges.
+
 ## ADR-005: Separate note identity from capture authority
 
 **Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../architecture/disclosure.md#ask-and-note-review) on every read.
