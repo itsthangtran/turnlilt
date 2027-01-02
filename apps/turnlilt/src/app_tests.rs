@@ -7,8 +7,10 @@ use turnlilt_capture_macos::{Report, Script};
 use turnlilt_core::answers::AnswerView;
 use turnlilt_core::audio::{CaptureInput, InputProblem};
 use turnlilt_core::caption::{Translate, TranslateSink, TranslationRequest};
+use turnlilt_core::captions::{Caption, Vietnamese};
 use turnlilt_core::session::{Cutoff, Source};
 use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechSink, SpeechState};
+use turnlilt_core::transcript::SegmentId;
 use turnlilt_core::{Core, Platform, UserText};
 
 use super::*;
@@ -767,5 +769,55 @@ fn a_change_that_the_app_has_not_heard_of_counts_before_anything_is_sent() {
         (1, AnswerView::Closed),
         "a sentence of the meeting before is no question for this one"
     );
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
+}
+
+#[test]
+fn off_ends_the_search_at_the_click_and_holds_when_it_is_not_saved() {
+    let (profile, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = recording_core(profile.path());
+    core.add_project(folder.path()).unwrap();
+    core.set_answers_on(true).unwrap();
+    let answerer = Arc::new(Forgets::default());
+    let asked = || answerer.asked.load(Ordering::Relaxed);
+    let forgotten = || answerer.times.load(Ordering::Relaxed);
+    let sentence = Caption {
+        id: CaptionId {
+            segment: SegmentId(1),
+            sentence: 0,
+        },
+        joined: Vec::new(),
+        english: "How many tries?".into(),
+        vietnamese: Vietnamese::None,
+    };
+    let find = |ui: &mut Ui| {
+        let state = ui.state.clone().unwrap();
+        ui.answering.find(&sentence, &state, Instant::now());
+    };
+    let offers = |ui: &Ui| ui.answering.card(Instant::now()).is_possible;
+    let mut app = app(core);
+    app.state.answering = Answering::new(Some(Arc::clone(&answerer) as _));
+    app.update(Ui::refresh);
+    app.state.app = None;
+    app.update(|ui, _| find(ui));
+    assert_eq!(asked(), 1);
+
+    let before = forgotten();
+    app.update(|ui, _| {
+        ui.turn_answers(false);
+        assert_eq!(forgotten(), before + 1, "the save has not even begun");
+        assert!(!offers(ui));
+    });
+    app.update(Ui::refresh);
+    app.update(|ui, tx| ui.saved(Request::AnswersOn, true, tx));
+    app.update(|ui, _| find(ui));
+    assert!(!offers(&app.state), "the store still has it on");
+    assert_eq!(asked(), 1);
+
+    app.update(|ui, _| ui.turn_answers(true));
+    assert!(!offers(&app.state), "on counts only after it is saved");
+    app.update(|ui, tx| ui.saved(Request::AnswersOn, false, tx));
+    app.update(|ui, _| find(ui));
+    assert!(offers(&app.state) && asked() == 2);
     assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
 }

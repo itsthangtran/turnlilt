@@ -412,7 +412,7 @@ pub fn pop_up_button(
         .child(drawing(arrows, 16.0, 14.0, 1.4, color))
 }
 
-/// A switch. It shows the value that it was given, never the one the user just asked for.
+/// A switch. It shows the value that it was given.
 pub fn toggle(
     key: &'static str,
     name: &'static str,
