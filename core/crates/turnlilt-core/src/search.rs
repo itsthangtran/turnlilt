@@ -257,7 +257,7 @@ mod tests {
             note: NoteId([0; 16]),
             title: "".into(),
             created_at: 0,
-            folder: None,
+            project: None,
             title_matches: Vec::new(),
             lines: Vec::new(),
             has_more: false,

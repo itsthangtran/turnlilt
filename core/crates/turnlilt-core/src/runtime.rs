@@ -87,7 +87,7 @@ pub struct State {
     /// Increases with every change of any part.
     pub revision: u64,
     pub preferences: Preferences,
-    /// Increases when [`crate::Core::notes`] or [`crate::Core::folders`] would answer otherwise, also
+    /// Increases when [`crate::Core::notes`] or [`crate::Core::projects`] would answer otherwise, also
     /// when a meeting starts or ends.
     pub library_revision: u64,
     /// Increases when Vietnamese was stored, so that an open note can be read again.

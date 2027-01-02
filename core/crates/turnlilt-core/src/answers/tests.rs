@@ -1,18 +1,18 @@
 use super::*;
 use crate::transcript::Segment;
 
-fn project(id: i64) -> Project {
-    Project {
-        id: ProjectId(id),
+fn project(id: u8) -> ProjectToAsk {
+    ProjectToAsk {
+        id: ProjectId([id; 16]),
         name: "Parcel tracker".into(),
-        folder: format!("/projects/{id}").into(),
+        code: format!("/projects/{id}").into(),
         style: SpeakingStyle::Professional,
     }
 }
 
-fn following(generation: u64, id: i64) -> Answers {
+fn following(generation: u64, id: u8) -> Answers {
     let mut answers = Answers::default();
-    assert!(answers.follow(Some(Generation(generation)), Some(&project(id))));
+    assert!(answers.follow(Some(Generation(generation)), Some(project(id))));
     answers
 }
 
@@ -52,9 +52,15 @@ fn answer(answers: &mut Answers, id: AnswerId) {
 
 #[test]
 fn nothing_can_be_asked_until_the_user_turns_answers_on() {
+    let asked = project(1);
     let mut settings = AnswerSettings {
-        projects: vec![project(1)],
-        chosen: Some(ProjectId(1)),
+        projects: vec![Project {
+            id: asked.id,
+            name: asked.name,
+            code: Some(asked.code),
+            style: None,
+        }],
+        chosen: Some(asked.id),
         ..AnswerSettings::default()
     };
     let mut answers = Answers::default();
@@ -75,9 +81,32 @@ fn nothing_can_be_asked_until_the_user_turns_answers_on() {
 }
 
 #[test]
+fn a_project_is_asked_in_its_own_style_or_that_of_the_user_and_never_without_code() {
+    let asked = project(1);
+    let mut settings = AnswerSettings {
+        is_on: true,
+        projects: vec![Project {
+            id: asked.id,
+            name: asked.name.clone(),
+            code: Some(asked.code.clone()),
+            style: Some(SpeakingStyle::Professional),
+        }],
+        chosen: Some(asked.id),
+        style: SpeakingStyle::Casual,
+        ..AnswerSettings::default()
+    };
+    assert_eq!(settings.project_to_ask(), Some(asked));
+    settings.projects[0].style = None;
+    let style = settings.project_to_ask().map(|it| it.style);
+    assert_eq!(style, Some(SpeakingStyle::Casual));
+    settings.projects[0].code = None;
+    assert_eq!(settings.project_to_ask(), None);
+}
+
+#[test]
 fn a_question_ends_with_the_recording_the_project_and_its_folder() {
     let mut moved = project(1);
-    moved.folder = "/projects/elsewhere".into();
+    moved.code = "/projects/elsewhere".into();
     for (generation, next) in [
         (Some(2), Some(project(1))),
         (None, Some(project(1))),
@@ -87,7 +116,7 @@ fn a_question_ends_with_the_recording_the_project_and_its_folder() {
     ] {
         let mut answers = following(1, 1);
         let id = ask(&mut answers);
-        assert!(answers.follow(generation.map(Generation), next.as_ref()));
+        assert!(answers.follow(generation.map(Generation), next));
         answer(&mut answers, id);
         assert_eq!(answers.view(), &AnswerView::Closed, "a late answer");
     }
@@ -98,11 +127,11 @@ fn another_style_of_the_project_keeps_the_answer_and_counts_from_the_next_questi
     let mut answers = following(1, 1);
     let id = ask(&mut answers);
     answer(&mut answers, id);
-    let restyled = Project {
+    let restyled = ProjectToAsk {
         style: SpeakingStyle::Casual,
         ..project(1)
     };
-    assert!(!answers.follow(Some(Generation(1)), Some(&restyled)));
+    assert!(!answers.follow(Some(Generation(1)), Some(restyled)));
     assert!(matches!(answers.view(), AnswerView::Ready { .. }));
     let question = find(&mut answers).expect("it can be asked");
     assert_eq!(question.style, SpeakingStyle::Casual);
@@ -112,7 +141,7 @@ fn another_style_of_the_project_keeps_the_answer_and_counts_from_the_next_questi
 fn nothing_can_be_asked_without_a_recording_or_a_project() {
     for (recording, project) in [(None, Some(project(1))), (Some(Generation(1)), None)] {
         let mut answers = Answers::default();
-        let _ = answers.follow(recording, project.as_ref());
+        let _ = answers.follow(recording, project);
         assert!(!answers.is_possible());
         assert_eq!(find(&mut answers), None);
         assert_eq!(answers.view(), &AnswerView::Closed);

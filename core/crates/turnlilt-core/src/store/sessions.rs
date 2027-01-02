@@ -585,8 +585,9 @@ impl Store {
 
 fn new_note(tx: &Transaction<'_>, title: &str, now: UnixMillis) -> Result<NoteId, Fault> {
     Ok(tx.query_row(
-        "INSERT INTO notes (id, space_id, title, created_at)
-         SELECT lower(hex(randomblob(16))), id, ?1, ?2 FROM spaces ORDER BY rowid LIMIT 1
+        "INSERT INTO notes (id, space_id, title, created_at, project_id)
+         SELECT lower(hex(randomblob(16))), spaces.id, ?1, ?2, chosen_project
+         FROM spaces, preferences ORDER BY spaces.rowid LIMIT 1
          RETURNING id",
         params![title, now],
         |row| row.get(0).map(NoteId),

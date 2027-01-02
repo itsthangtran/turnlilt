@@ -2,27 +2,45 @@
 //! milliseconds since 1970.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::mem;
 use std::ops::Range;
+use std::path::PathBuf;
 
 use crate::UserText;
+use crate::answers::SpeakingStyle;
 use crate::captions::{joining, split};
 pub use crate::session::{KeptAudio, MissingAudio, NoteId, SessionId, Source};
 use crate::transcript::{Segment, SegmentId, TranscriptView};
 
-/// A folder has this many characters in its name at most.
-pub const FOLDER_NAME: usize = 60;
+/// A project has this many characters in its name at most.
+pub const PROJECT_NAME: usize = 60;
 /// A note has this many characters in its title at most.
 pub const NOTE_TITLE: usize = 200;
 
-/// Which folder. Stays the same when it is renamed.
+/// Which project. Stays the same when it is renamed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FolderId(pub [u8; 16]);
+pub struct ProjectId(pub [u8; 16]);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Folder {
-    pub id: FolderId,
+/// What meetings belong to, and what answers are found in. Having one allows nothing to be sent. Its
+/// `Debug` output leaves the code folder out, because a path has the name of the user.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Project {
+    pub id: ProjectId,
     pub name: UserText,
+    /// The folder that answers read. No other project has it. Without one nothing can be asked.
+    pub code: Option<PathBuf>,
+    /// `None` is the style of the user, [`crate::answers::AnswerSettings::style`].
+    pub style: Option<SpeakingStyle>,
+}
+
+impl fmt::Debug for Project {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Project")
+            .field("id", &self.id)
+            .field("style", &self.style)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,8 +48,8 @@ pub struct NoteSummary {
     pub id: NoteId,
     pub title: UserText,
     pub created_at: i64,
-    /// `None` is No Folder.
-    pub folder: Option<FolderId>,
+    /// `None` is No Project.
+    pub project: Option<ProjectId>,
     /// In the order they were recorded.
     pub sessions: Vec<SessionSummary>,
 }
@@ -128,7 +146,7 @@ pub struct Found {
     pub note: NoteId,
     pub title: UserText,
     pub created_at: i64,
-    pub folder: Option<FolderId>,
+    pub project: Option<ProjectId>,
     /// Bytes of the title to mark, in order. Empty when the title does not have all the words.
     pub title_matches: Vec<Range<usize>>,
     /// In the order of the meeting.

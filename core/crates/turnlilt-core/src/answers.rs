@@ -4,11 +4,12 @@
 //! [`Answers`] has no clock and does no I/O. Nothing in it is stored.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use crate::UserText;
+use crate::notes::{Project, ProjectId};
 use crate::session::{Generation, Source};
 use crate::transcript::{SegmentId, TranscriptView};
 
@@ -23,47 +24,58 @@ pub enum SpeakingStyle {
     Casual,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ProjectId(pub i64);
-
-/// A folder that the user added in Settings. Adding it allows nothing to be sent. Its `Debug` output
-/// leaves the folder out, because a path has the name of the user.
+/// A project that questions may be sent about. Its `Debug` output leaves the code folder out, because
+/// a path has the name of the user.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Project {
+pub struct ProjectToAsk {
     pub id: ProjectId,
     pub name: UserText,
-    pub folder: PathBuf,
+    pub code: PathBuf,
+    /// Its own, or else the one of the user.
     pub style: SpeakingStyle,
 }
 
-impl fmt::Debug for Project {
+impl fmt::Debug for ProjectToAsk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Project")
+        f.debug_struct("ProjectToAsk")
             .field("id", &self.id)
             .field("style", &self.style)
             .finish_non_exhaustive()
     }
 }
 
-/// What the user chose in Settings.
+impl ProjectToAsk {
+    fn place(&self) -> (ProjectId, &Path) {
+        (self.id, &self.code)
+    }
+}
+
+/// What the user chose for answers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AnswerSettings {
     /// The user agreed that his questions go to Claude Code. Off until he turns it on.
     pub is_on: bool,
-    /// In the order in which they were added.
+    /// The same as [`crate::Core::projects`].
     pub projects: Vec<Project>,
-    /// The one that answers use. One of `projects`, if there is any.
+    /// The one that answers use and that new meetings belong to. One of `projects`.
     pub chosen: Option<ProjectId>,
-    /// The style that a new project begins with.
-    pub new_style: SpeakingStyle,
+    /// For every project without a style of its own.
+    pub style: SpeakingStyle,
     /// What the user wants the wording to respect. Can be empty.
     pub instruction: UserText,
 }
 
 impl AnswerSettings {
-    /// The project that questions may be sent about. None while answers are off.
-    pub fn project_to_ask(&self) -> Option<&Project> {
-        self.project().filter(|_| self.is_on)
+    /// The project that questions may be sent about. None while answers are off, or if the chosen one
+    /// has no code folder.
+    pub fn project_to_ask(&self) -> Option<ProjectToAsk> {
+        let project = self.project().filter(|_| self.is_on)?;
+        Some(ProjectToAsk {
+            id: project.id,
+            code: project.code.clone()?,
+            name: project.name.clone(),
+            style: project.style.unwrap_or(self.style),
+        })
     }
 
     pub fn project(&self) -> Option<&Project> {
@@ -239,7 +251,7 @@ impl Asked {
 #[derive(Debug, Default)]
 pub struct Answers {
     recording: Option<Generation>,
-    project: Option<Project>,
+    project: Option<ProjectToAsk>,
     last: u64,
     asked: Option<Asked>,
     view: AnswerView,
@@ -251,11 +263,11 @@ impl Answers {
     /// does none. Returns whether the requests and the copy of the project must go
     /// ([`Answerer::forget`]).
     #[must_use]
-    pub fn follow(&mut self, recording: Option<Generation>, project: Option<&Project>) -> bool {
-        let place = |it: &Project| (it.id, it.folder.clone());
-        let is_same =
-            self.recording == recording && self.project.as_ref().map(place) == project.map(place);
-        self.project = project.cloned();
+    pub fn follow(&mut self, recording: Option<Generation>, project: Option<ProjectToAsk>) -> bool {
+        let before = self.project.as_ref().map(ProjectToAsk::place);
+        let now = project.as_ref().map(ProjectToAsk::place);
+        let is_same = self.recording == recording && before == now;
+        self.project = project;
         if is_same {
             return false;
         }
@@ -284,7 +296,7 @@ impl Answers {
         self.last += 1;
         let question = Question {
             id: AnswerId(self.last),
-            folder: project.folder.clone(),
+            folder: project.code.clone(),
             sentence: sentence.clone(),
             talk,
             style: project.style,

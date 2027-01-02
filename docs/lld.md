@@ -8,9 +8,9 @@ The records and rules of the core, by topic. **Built**, except where a section s
 
 ```mermaid
 erDiagram
-  SPACE ||--o{ FOLDER : contains
+  SPACE ||--o{ PROJECT : contains
   SPACE ||--o{ NOTE : owns
-  FOLDER o|--o{ NOTE : files
+  PROJECT o|--o{ NOTE : holds
   NOTE ||--o{ SESSION : groups
   SESSION ||--o{ SEGMENT : has
   SEGMENT ||--o{ TRANSLATION : "begins"
@@ -18,8 +18,9 @@ erDiagram
 
 | Record | What it holds, and what is always true |
 | --- | --- |
-| Space, Folder | Stable IDs. There is one Space, and nothing shows it. A Folder only says where a note is filed. |
-| Note | A stable ID, a title, one Space, an optional Folder and its sessions in order. |
+| Space | A stable ID. There is one Space, and nothing shows it. |
+| Project | A stable ID and a name. It holds notes. It can have a code folder and a style for [answers](architecture/disclosure.md#answers-from-a-project). One code folder belongs to one project at most. Without a style, the one from Settings counts. At most one project is chosen. Having a project reads nothing in its folder and allows nothing to be sent. |
+| Note | A stable ID, a title, one Space, an optional Project and its sessions in order. |
 | Session | One recording: its note, its number in it, its state, Keep Audio at Start, and its start and end. It has its own clock, which begins at 0. Every new session is heard as English. |
 | Input of a session | Microphone or system audio, the last accepted frame and how much is stored. A source is not a person. |
 | Gap | Where sound or words are missing, and why. Never filled with silence. |
@@ -27,7 +28,6 @@ erDiagram
 | Place | A segment and a range of bytes in its text. It is stable, because the text is. A sentence has one place, or several if pauses cut it. |
 | Translation | Vietnamese for the words from one place to another in one session. |
 | Kept audio | One file for each source, with its state and when it expires. It never stands in for the file of another meeting. |
-| Project | A folder of the user, its name and its style for [answers](architecture/disclosure.md#answers-from-a-project). One folder is there once, and one project is the chosen one. Adding it reads nothing in it and allows nothing to be sent. |
 
 ### Showing a transcript
 
@@ -91,7 +91,7 @@ What may be sent, and when, is in the [disclosure rules](architecture/disclosure
 | Part | Rule |
 | --- | --- |
 | Find Answer | Under the finished sentence that the user points at, live and when reading back. It makes room below that sentence, so nothing above the pointer moves. The room stays until the pointer leaves the panel. Where there is no room, it covers the end of the sentence. The keyboard and VoiceOver reach it at the newest sentence. Unseen, it takes no click. A click that began on one sentence never asks about another one. |
-| While answers are off, without a project, or if nothing can answer | The panel is as before. |
+| While answers are off, without a chosen project that has a code folder, or if nothing can answer | The panel is as before. |
 | The card | Below the captions, which go on. The panel gets no higher than it may be without a card: the captions give room, but the newest one stays, and a card that is still too long scrolls. Its buttons stay below the scrolling part, and Close above it. |
 | A source | Is selected in the Finder in the folder of the user, never opened. A path that leads out of the folder is refused. |
 | VoiceOver | Says an answer, or why there is none, once when it comes to the visible panel. |
@@ -117,9 +117,11 @@ What may be sent, and when, is in the [disclosure rules](architecture/disclosure
 `Core::note` gives every sentence of both sides, with its places and its Vietnamese. The app cuts no text itself.
 
 - **Notice.** `State::library_revision` grows with every change of the list, also at the start and end of a meeting. `State::translations_revision` grows when Vietnamese was stored.
-- **Folders.** A name has 1 to 60 characters and no line break, and no two folders of a Space share one in any case. Deleting a folder moves its notes to No Folder.
+- **Projects.** A name has 1 to 60 characters and no line break, and no two projects share one in any case. A project made from a code folder takes the name of the folder, with a number if that is taken. Deleting a project moves its notes to No Project and leaves its code folder alone. If it was chosen, none is.
+- **The chosen project.** A new meeting's note is created in it, together with the session. To choose another one while a meeting prepares or records also moves the note of that meeting, in one transaction. It never starts a new session. After Stop the note stays. Resume leaves a note in its project.
+- **Folders from before schema 9.** Each became a project with the same ID and all its notes. Each project of Settings kept its code folder and its style. If a folder had the same name in any case, the two became one. A second one with that name got a number. The chosen project stayed chosen.
 - **Deleting a note.** Refused while it records or saves. One transaction removes the note with its words and Vietnamese and lists its audio files. Then the files go. After a crash the next launch goes on with the list, and a file that stays is tried again every hour.
-- **Backups.** The copies of the store from before an update still have the words of a deleted note, so they go with the first note that is deleted, as part of the same step. Only files with the exact names of the store that hold a store of that version go, with their side files. One that cannot go is tried again every hour and at every launch, and the note is deleted all the same. Renaming, moving, or deleting a folder leaves the backups alone.
+- **Backups.** The copies of the store from before an update still have the words of a deleted note, so they go with the first note that is deleted, as part of the same step. Only files with the exact names of the store that hold a store of that version go, with their side files. One that cannot go is tried again every hour and at every launch, and the note is deleted all the same. Renaming, moving, or deleting a project leaves the backups alone.
 - **No words left in the store.** SQLite overwrites what is deleted (`secure_delete`), also in unused parts of the file. Versions before schema 6 did not, and left copies of words where SQLite had moved rows. So the first launch after that update writes the whole file anew, with the second copy in memory only. For 200 made-up meetings of 60 minutes (123 MB) that took half a second. If that fails or is interrupted, the notes work as before, and it is tried again with every deletion, every hour and at every launch. Only until then can a copy of a deleted word stay. There is no write-ahead log. The store stays locked, so SQLite would keep the finished rollback journal with the old words. For a deletion it is emptied. A copy that the user or Time Machine made, such as the `newer-store` folder of a [restore](restore-a-backup.md), is out of reach, and so is what the disk itself keeps of old blocks.
 - **Search.** Every word must begin a word of the title or of one sentence, in English and Vietnamese together. Case and accents do not count, also đ and d. There is no index, so nothing gets out of step or stays after a deletion: the core reads the words of one note after another and frees the store in between. With 200 made-up meetings of 60 minutes (19.6 MB of words) a search took at most 150 ms, and opening the list or a note at most 2 ms, in a release build on an M1 Max. `cargo run --release -p turnlilt-core --example library_speed` measures it.
 

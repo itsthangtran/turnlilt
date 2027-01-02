@@ -16,9 +16,11 @@ pub enum ErrorCode {
     RequestInvalid,
     /// The name is empty, too long or has a line break.
     NameInvalid,
-    /// Another folder of the Space has this name, perhaps in other case.
+    /// Another project has this name, perhaps in other case.
     NameTaken,
-    /// The note, folder or project is gone.
+    /// Another project has this code folder.
+    CodeTaken,
+    /// The note or project is gone.
     NotFound,
     /// The note records or saves.
     NoteInUse,
@@ -37,6 +39,7 @@ impl ErrorCode {
             Self::RequestInvalid => "request.invalid",
             Self::NameInvalid => "name.invalid",
             Self::NameTaken => "name.taken",
+            Self::CodeTaken => "project.code_taken",
             Self::NotFound => "library.not_found",
             Self::NoteInUse => "note.in_use",
         }

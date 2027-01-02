@@ -1,28 +1,13 @@
-use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::notes::read_error;
 use super::sessions::{self, Fault, SessionId, frames, one};
 use super::{Store, backups, fault_point, transcripts};
 use crate::captions::{self, Part, WholeTranslation};
-use crate::notes::{FOLDER_NAME, Folder, FolderId, Found, NOTE_TITLE, NoteId, Translated};
+use crate::notes::{Found, NOTE_TITLE, NoteId, Translated};
 use crate::search::Spoken;
 use crate::transcript::SegmentId;
 use crate::{CoreError, ErrorCode, UserText};
-
-impl ToSql for FolderId {
-    fn to_sql(&self, target: Assign<'_>) -> rusqlite::Result<()> {
-        format!("{:032x}", u128::from_be_bytes(self.0)).to_sql(target)
-    }
-}
-
-impl FromSql for FolderId {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        let id = u128::from_str_radix(value.as_str()?, 16);
-        id.map(|id| Self(id.to_be_bytes()))
-            .map_err(|_| FromSqlError::InvalidType)
-    }
-}
 
 enum Kept {
     Stored,
@@ -33,65 +18,6 @@ enum Kept {
 pub(crate) type Waiting = (SessionId, WholeTranslation);
 
 impl Store {
-    pub(crate) fn folders(&self) -> Result<Vec<Folder>, CoreError> {
-        let read = || {
-            self.conn
-                .prepare_cached("SELECT id, name FROM folders ORDER BY rowid")?
-                .query_map([], |row| {
-                    Ok(Folder {
-                        id: row.get(0)?,
-                        name: UserText::from(row.get_ref(1)?.as_str()?),
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()
-        };
-        read().map_err(|error| read_error(error.into()))
-    }
-
-    pub(crate) fn create_folder(&mut self, name: &str) -> Result<FolderId, CoreError> {
-        self.change(|tx, _| {
-            let name = trimmed_name(name, FOLDER_NAME)?;
-            is_free_in_the_only_space(tx, name, None)?;
-            Ok(tx.query_row(
-                "INSERT INTO folders (id, space_id, name)
-                 SELECT lower(hex(randomblob(16))), id, ?1 FROM spaces ORDER BY rowid LIMIT 1
-                 RETURNING id",
-                [name],
-                |row| row.get(0),
-            )?)
-        })
-    }
-
-    pub(crate) fn rename_folder(&mut self, id: FolderId, name: &str) -> Result<(), CoreError> {
-        self.change(|tx, _| {
-            let name = trimmed_name(name, FOLDER_NAME)?;
-            is_free_in_the_only_space(tx, name, Some(id))?;
-            found(tx.execute(
-                "UPDATE folders SET name = ?2 WHERE id = ?1",
-                params![id, name],
-            )?)
-        })
-    }
-
-    pub(crate) fn delete_folder(&mut self, id: FolderId) -> Result<(), CoreError> {
-        self.change(|tx, _| found(tx.execute("DELETE FROM folders WHERE id = ?1", [id])?))
-    }
-
-    pub(crate) fn move_note(
-        &mut self,
-        note: &NoteId,
-        folder: Option<FolderId>,
-    ) -> Result<(), CoreError> {
-        self.change(|tx, _| {
-            found(tx.execute(
-                "UPDATE notes SET folder_id = ?2 WHERE id = ?1 AND (?2 IS NULL OR EXISTS (
-                     SELECT 1 FROM folders
-                     WHERE folders.id = ?2 AND folders.space_id = notes.space_id))",
-                params![sessions::NoteId::from(*note).0, folder],
-            )?)
-        })
-    }
-
     pub(crate) fn rename_note(&mut self, note: &NoteId, title: &str) -> Result<(), CoreError> {
         self.change(|tx, _| {
             let title = trimmed_name(title, NOTE_TITLE)?;
@@ -217,7 +143,7 @@ impl Store {
     pub(crate) fn titles(&self) -> Result<Vec<Found>, CoreError> {
         let read = || {
             let mut query = self.conn.prepare_cached(
-                "SELECT id, title, created_at, folder_id FROM notes
+                "SELECT id, title, created_at, project_id FROM notes
                  ORDER BY created_at DESC, rowid DESC",
             )?;
             let mut rows = query.query([])?;
@@ -228,7 +154,7 @@ impl Store {
                     note: (&id).try_into().map_err(|_| Fault::Damaged)?,
                     title: UserText::from(row.get_ref(1)?.as_str().map_err(|_| Fault::Damaged)?),
                     created_at: row.get(2)?,
-                    folder: row.get(3)?,
+                    project: row.get(3)?,
                     title_matches: Vec::new(),
                     lines: Vec::new(),
                     has_more: false,
@@ -355,7 +281,7 @@ fn text(tx: &Transaction<'_>, session: &SessionId, part: &Part) -> Result<Option
         .optional()?)
 }
 
-fn trimmed_name(name: &str, most: usize) -> Result<&str, Fault> {
+pub(super) fn trimmed_name(name: &str, most: usize) -> Result<&str, Fault> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > most || name.contains(char::is_control) {
         return Err(Fault::Is(ErrorCode::NameInvalid));
@@ -363,23 +289,7 @@ fn trimmed_name(name: &str, most: usize) -> Result<&str, Fault> {
     Ok(name)
 }
 
-fn is_free_in_the_only_space(
-    tx: &Transaction<'_>,
-    name: &str,
-    except: Option<FolderId>,
-) -> Result<(), Fault> {
-    let name = name.to_lowercase();
-    let mut query = tx.prepare_cached("SELECT name FROM folders WHERE id IS NOT ?1")?;
-    let mut rows = query.query([except])?;
-    while let Some(row) = rows.next()? {
-        if row.get::<_, String>(0)?.to_lowercase() == name {
-            return Err(Fault::Is(ErrorCode::NameTaken));
-        }
-    }
-    Ok(())
-}
-
-fn found(changed: usize) -> Result<(), Fault> {
+pub(super) fn found(changed: usize) -> Result<(), Fault> {
     if changed == 1 {
         Ok(())
     } else {

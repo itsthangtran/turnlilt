@@ -49,6 +49,14 @@ These limits are not met and stay recorded. The first two come from made-up spee
 - **Step 6** waits for no call by the owner. A recorded meeting can be repeated and measured, a call cannot. What only a call can show stays unverified.
 - **The summary of step 2 is dropped,** together with its step to build it ([#90](https://github.com/itsthangtran/turnlilt/issues/90)) and the choice of a language ([#91](https://github.com/itsthangtran/turnlilt/issues/91)).
 
+**The current milestone** is [Projects, profile and AI services](https://github.com/itsthangtran/turnlilt/milestone/2), approved with its pictures on 2027-01-03. It comes before step 5, and each of its stages is merged on its own:
+
+1. [Projects instead of folders](https://github.com/itsthangtran/turnlilt/issues/135)
+2. [A profile, and context that answers use](https://github.com/itsthangtran/turnlilt/issues/136)
+3. [Set up and check Claude Code before the meeting](https://github.com/itsthangtran/turnlilt/issues/137)
+4. [Answers with an API key or a model on this Mac](https://github.com/itsthangtran/turnlilt/issues/138)
+5. [First launch, Start in the Library, Resume, and answers in the note](https://github.com/itsthangtran/turnlilt/issues/139)
+
 What comes after these steps is in [deferred](../../docs/deferred.md), without an order.
 
 ## How work runs

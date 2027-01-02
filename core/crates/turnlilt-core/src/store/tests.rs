@@ -5,10 +5,12 @@ use tempfile::TempDir;
 
 use super::sessions_tests::{die_with_uncommitted_pages_on_the_disk, fill_the_disk};
 use super::*;
+use crate::answers::{AnswerSettings, SpeakingStyle};
+use crate::notes::{Project, ProjectId};
 
 const CHILD_PROFILE: &str = "TURNLILT_TEST_INTERRUPTED_PROFILE";
 const CHILD_STAGE: &str = "TURNLILT_TEST_INTERRUPTED_STAGE";
-const OLD: [i64; 7] = [1, 2, 3, 4, 5, 6, 7];
+const OLD: [i64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 const RELEASED_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -187,6 +189,22 @@ const RELEASED_V7: &str = "
     INSERT INTO translations VALUES
         ('0123456789abcdef0123456789abcdef', 1, 0, 1, 10, 'Chào.');
     PRAGMA user_version = 7;";
+const RELEASED_V8: &str = "
+    CREATE TABLE projects (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        folder TEXT NOT NULL UNIQUE,
+        style TEXT NOT NULL
+    );
+    ALTER TABLE preferences ADD COLUMN chosen_project INTEGER REFERENCES projects (id);
+    ALTER TABLE preferences ADD COLUMN answers_on INTEGER NOT NULL DEFAULT 0
+        CHECK (answers_on IN (0, 1));
+    ALTER TABLE preferences ADD COLUMN answer_style TEXT NOT NULL DEFAULT 'natural';
+    ALTER TABLE preferences ADD COLUMN answer_instruction TEXT NOT NULL DEFAULT '';
+    INSERT INTO projects VALUES (4, 'clients', '/code/clients', 'casual');
+    UPDATE preferences SET chosen_project = 4, answers_on = 1, answer_style = 'professional',
+        answer_instruction = 'Short.';
+    PRAGMA user_version = 8;";
 const HEADER_AND_TEN_FRAMES: usize = 68 + 10 * 2;
 const AUDIO: (&str, [u8; HEADER_AND_TEN_FRAMES]) = (
     "0123456789abcdef0123456789abcdef-mic.caf",
@@ -206,7 +224,7 @@ pub(super) fn old_store(version: i64) -> TempDir {
                 INSERT INTO preferences VALUES (1, 1, 7);
                 PRAGMA user_version = 1;"
             }
-            2..=7 => RELEASED_V2,
+            2..=8 => RELEASED_V2,
             _ => unreachable!(),
         })
         .unwrap();
@@ -221,8 +239,11 @@ pub(super) fn old_store(version: i64) -> TempDir {
         if version >= 6 {
             raw(&profile).execute_batch(RELEASED_V6).unwrap();
         }
-        if version == 7 {
+        if version >= 7 {
             raw(&profile).execute_batch(RELEASED_V7).unwrap();
+        }
+        if version >= 8 {
+            raw(&profile).execute_batch(RELEASED_V8).unwrap();
         }
         let media = profile.path().join(crate::media::MEDIA_DIR);
         fs::create_dir(&media).unwrap();
@@ -247,7 +268,7 @@ fn suffixed(path: PathBuf, suffix: &str) -> PathBuf {
     path.into()
 }
 
-fn content(path: &Path) -> (i64, Vec<String>) {
+pub(super) fn content(path: &Path) -> (i64, Vec<String>) {
     let conn = Connection::open(path).unwrap();
     let version = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -288,6 +309,34 @@ fn assert_still_old(profile: &TempDir, version: i64) {
     );
 }
 
+fn answers_after(version: i64) -> AnswerSettings {
+    let id = ProjectId(0xaa_u128.to_be_bytes());
+    let clients = Project {
+        id,
+        name: "Clients".into(),
+        code: None,
+        style: None,
+    };
+    match version {
+        ..7 => AnswerSettings::default(),
+        7 => AnswerSettings {
+            projects: vec![clients],
+            ..AnswerSettings::default()
+        },
+        _ => AnswerSettings {
+            is_on: true,
+            projects: vec![Project {
+                code: Some("/code/clients".into()),
+                style: Some(SpeakingStyle::Casual),
+                ..clients
+            }],
+            chosen: Some(id),
+            style: SpeakingStyle::Professional,
+            instruction: "Short.".into(),
+        },
+    }
+}
+
 fn assert_migrates(profile: &TempDir, version: i64) {
     let mut store = Store::open(profile.path()).unwrap();
     assert_eq!(store.take_recovery(), Recovery::default());
@@ -318,11 +367,11 @@ fn assert_migrates(profile: &TempDir, version: i64) {
         placement,
         hide_shortcut: shortcut,
         keep_audio: match version {
-            3..=7 => KeepAudio::Days30,
+            3.. => KeepAudio::Days30,
             _ => KeepAudio::Off,
         },
         captions: match version {
-            5..=7 => CaptionStyle {
+            5.. => CaptionStyle {
                 size: TextSize::L,
                 opacity: Opacity::Percent80,
                 vietnamese: false,
@@ -330,16 +379,23 @@ fn assert_migrates(profile: &TempDir, version: i64) {
             },
             _ => CaptionStyle::default(),
         },
-        answers: Default::default(),
+        answers: answers_after(version),
         revision: 7,
     };
     assert_eq!(preferences, expected);
     if version > 1 {
         let (_, rows) = content(&profile.path().join(DATABASE_FILE));
-        for old in old_content(version).1 {
+        let is_in_the_preferences =
+            |row: &String| version == 8 && (row.starts_with("projects") || row.starts_with("pref"));
+        let old = old_content(version).1.into_iter();
+        for old in old.filter(|row| !is_in_the_preferences(row)) {
+            let now = match old.strip_prefix("folders|") {
+                Some(folder) => format!("projects|{folder}"),
+                None => old,
+            };
             assert!(
-                rows.iter().any(|row| row.starts_with(&old)),
-                "a migration may only add columns at the end: {old}"
+                rows.iter().any(|row| row.starts_with(&now)),
+                "a migration may only add columns at the end: {now}"
             );
         }
     }

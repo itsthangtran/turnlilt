@@ -79,7 +79,7 @@ impl Store {
 fn summaries(conn: &Connection, only: Option<NoteId>) -> Result<Vec<NoteSummary>, Fault> {
     let mut query = conn.prepare_cached(&format!(
         "SELECT notes.id, title, created_at, sessions.id, state, started_at, ended_at, {SAVED_NS},
-             {AUDIO}, folder_id
+             {AUDIO}, project_id
          FROM notes JOIN sessions ON note_id = notes.id
          WHERE ?1 IS NULL OR notes.id = ?1
          ORDER BY created_at DESC, notes.rowid DESC, ordinal"
@@ -105,7 +105,7 @@ fn summaries(conn: &Connection, only: Option<NoteId>) -> Result<Vec<NoteSummary>
                 id,
                 title: UserText::from(row.get::<_, String>(1)?),
                 created_at: row.get(2)?,
-                folder: row.get(9)?,
+                project: row.get(9)?,
                 sessions: vec![session],
             }),
         }
