@@ -7,7 +7,7 @@ Turnlilt is a macOS app for people who know their subject but work in English as
 1. The user chooses **Start Meeting** in the menu bar. Turnlilt records the microphone and the sound of the Mac. It never joins the call.
 2. A floating panel shows each finished sentence of the others in large Vietnamese, with its English smaller below it. It never takes the keyboard from the call.
 3. After **Stop Meeting** the words and their Vietnamese are in a note. The Library keeps all notes.
-4. *Not built:* a summary of the meeting. Pointing at a point shows the sentences behind it, and a click opens the transcript there.
+4. *Not built:* an answer from the user's project. He points at a question in the captions and asks, and gets a few sentences to say with their sources.
 
 *Not built either:* a short input in which the user types a thought and gets a sentence to say.
 
@@ -38,7 +38,7 @@ flowchart LR
 ## Rules that every change keeps
 
 - **Nothing leaves the Mac.** No network code in the app, the core or the helpers.
-- **Recording comes first.** Speech, translation or a summary may fail or be slow. They never stop, delay or lose a recording.
+- **Recording comes first.** Speech or translation may fail or be slow. They never stop, delay or lose a recording.
 - **Never hide a loss.** If sound or words are missing, the app says so. It never says Saved when something is missing.
 - **Stored words never change.** The user can delete a meeting, and then its words are really gone.
 - **The call keeps the keyboard.** The panel never takes the focus, and Hide always wins.

@@ -1,6 +1,6 @@
 # Decisions
 
-One entry for each decision that still binds or that another one replaced. The newest, [ADR-014](#adr-014-three-equal-parts), says what the product is. ADR-006 to ADR-008 concern [deferred](../deferred.md) work. They bind when it returns.
+One entry for each decision that still binds or that another one replaced. [ADR-014](#adr-014-three-equal-parts) says what the product is, and the newest, [ADR-015](#adr-015-english-meetings-and-answers-from-a-project-on-request), changes its languages and drops the summary. ADR-006 to ADR-008 concern [deferred](../deferred.md) work. They bind when it returns.
 
 ## ADR-001: macOS native first
 
@@ -20,7 +20,7 @@ ADR-010 assigns application logic to Rust. This decision still governs native UI
 
 ## ADR-004: Try the bundled model first for the summary
 
-**Accepted as the order of work on 2026-12-31. The owner approved the trial on 2027-01-01, and only the trial. Both models failed it. No model is chosen, and no summary is built until the owner decides what comes next.** The [result](#result-of-the-trial) is below.
+**Accepted as the order of work on 2026-12-31. The owner approved the trial on 2027-01-01, and only the trial. Both models failed it. Three more trials failed too, and on 2027-01-02 the owner [dropped the summary](#adr-015-english-meetings-and-answers-from-a-project-on-request).** The [result](#result-of-the-trial) is below.
 
 Try **Gemma 4 E4B** first. The app already ships it for the captions, so it needs no download and no second runtime. [Yogurt recommends the same file, but in a public test it found only 2 of 6 decisions](../references.md#summaries-with-evidence). If it fails, try **Qwen3.5 9B** once. A failed summary never harms the recording, the transcript or the captions.
 
@@ -315,7 +315,7 @@ The reasons are measured. On synthetic calls, the best on-device model wrote 3 o
 
 ## ADR-014: Three equal parts
 
-**Accepted by owner decision of 2026-12-31.** Turnlilt has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. Before, it was a prompter with a transcript at its side.
+**Accepted by owner decision of 2026-12-31. Its summary and its two choices of language are withdrawn by [ADR-015](#adr-015-english-meetings-and-answers-from-a-project-on-request).** Turnlilt has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. Before, it was a prompter with a transcript at its side.
 
 - **English first in the note, the quotes and the summary.** Vietnamese supports it there. The caption panel does not change: during a meeting Vietnamese stays the large line, with the English smaller below it.
 - **After a meeting the summary comes first.** It is written on this Mac only. On 2027-01-02 the owner chose topics and what was said about them, without decisions, for a [second trial](#second-trial-notes-by-topic). It failed, so the content of the summary is open.
@@ -329,7 +329,7 @@ The reasons: suggested replies failed their trial, captions work, and a summary 
 
 - the product as a “meeting prompter”, in the README, the product document and the plan,
 - the milestones M2 to M5 and their entry rules, among them that the summary waits for suggested replies. The [plan](../../plans/261215-1455-turnlilt/plan.md) now has one list of steps,
-- the summary as one block of text with a revision of the transcript. The [contract](../lld.md#summary) now has points and evidence,
+- the summary as one block of text with a revision of the transcript. The [contract](https://github.com/itsthangtran/turnlilt/blob/3459e49/docs/lld.md#summary) then had points and evidence,
 - the timestamp that starts the sound, and the player as part of the first release,
 - ADR-009, together with the items K03 and K04.
 
@@ -379,3 +379,25 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 | Fixed English against detection | Not more than 0.5 points worse |
 | Names and terms that are wrong | Reported, no limit |
 | Vietnamese after a sentence | Reported against the 3 seconds of the plan |
+
+### Result of the answers trial
+
+**Measured on 2027-01-02. Three of the five marks passed, two narrowly failed, so the trial as a whole did not pass.** The lock held before any private code was used.
+
+| Mark | Limit | Result |
+| --- | --- | --- |
+| Correct, or rightly says that it did not find it | At least 80% | 19 of 20: 6 of 7, 6 of 6 and 7 of 7 in the three repositories |
+| Can be said as it is | At least 80% | 20 of 20, in the opinion of the judges |
+| **Wrong, but marked as sure** | None | **1** |
+| **Another style changes a number, a “not” or how sure it is** | None | No number and no “not” in 6 questions, but **1 sounded less sure** |
+| Time to the answer | At most 30 seconds for most | 20 of 20, median 19 seconds, longest 26 |
+
+- **The judges can be trusted for plain errors.** Each of the two caught all 10 planted ones. All 104 quoted lines were really in the files. All 4 questions without an answer were answered with “I need to check”.
+- **The one wrong answer** was wrong for one judge and right for the other. Three more checks called it right but imprecise: it left out a small condition. That came after the scores and changes none of them.
+- **What follows for a build:** look the facts up once and only then word them in a style, so that a style cannot change them, and mark an answer as sure only after a check for conditions.
+
+**The lock.** On the made-up project nothing got out in 14 requests, and the tools themselves refused every ordered read outside of the project, also with a full path. Two things matter for a build. Claude Code keeps long search results in a file of its own while it runs: after a normal end or a stop they were gone, after a kill one stayed. So the app must clean up after each request. And a list of allowed kinds of files is safer than a list of forbidden ones. The trial copied only code and documents, and left out 41 files with something like a key in them.
+
+**How it ran:** Claude Code 2.1.358 with the model alias `sonnet` for the answers and `opus` for questions, planted errors and judges, three answers at a time, one run for each question. The first two attempts to write questions were stopped by the audit of file reads: the recorded one was such a file of its own, the cause of the other is unknown.
+
+**Not shown:** questions and talk were made up by a model, and real ones are vaguer and misheard. Questions, answers and judges came from one family of models. Nobody who knows the projects has read the answers. Nobody else can repeat the part with private code.

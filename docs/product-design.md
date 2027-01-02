@@ -2,7 +2,7 @@
 
 Turnlilt helps people who know their subject but work in English as a second language with online meetings. It runs on macOS. It has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards.
 
-**English comes first, and Vietnamese supports it.** The call and the summary are in English, and Vietnamese helps where English is hard. Everything runs on this Mac. The [decision of 2026-12-31](decisions/README.md#adr-014-three-equal-parts) gives the reasons.
+**English comes first, and Vietnamese supports it.** The call is in English, and Vietnamese helps where English is hard. Everything runs on this Mac. The decisions on the [three parts](decisions/README.md#adr-014-three-equal-parts) and on [English meetings](decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) give the reasons.
 
 Each section says **Built**, **Partly built** or **Not built**. Built means that it is in the app and was tested with made-up sound. Real calls and a real microphone are unverified everywhere.
 
@@ -23,14 +23,7 @@ Not built: Start from the Library, from a calendar or from a notification, and c
 
 ### Language
 
-**Not built.** Settings gets two choices:
-
-| Setting | Values | Rule |
-| --- | --- | --- |
-| Language of the meeting | Auto (default), English, Vietnamese | Applies from the next Start and is saved with the recording. With English, Vietnamese speech is written as English words, and the setting says so. With Vietnamese, nothing is translated. |
-| Language of the summary | English (default), Vietnamese, Same as the meeting | Applies to new summaries. A change never rewrites an old one. |
-
-Today the engine always detects the language and does not say which one it found. A Vietnamese sentence of the call is therefore also sent to the translator. With Auto, “Same as the meeting” means the language of most of the words, and English if that is unclear. The summary says which language it used.
+Meetings are in English, and Vietnamese only helps to read it. There is no choice of a language for the meeting. Today the engine detects the language of each piece by itself and can be wrong. [ADR-015](decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) says what replaces this.
 
 ## During the meeting
 
@@ -51,7 +44,7 @@ The panel is the only window that opens by itself. It floats above the call, als
 
 **Partly met:** the speed, above all when the speaker goes straight on, and sentences that a pause cuts in two ([plan](../plans/261215-1455-turnlilt/plan.md#where-we-are)).
 
-**Decided:** the panel keeps Vietnamese as the large line with the English smaller below it. English comes first only in the note, the quotes and the summary.
+**Decided:** the panel keeps Vietnamese as the large line with the English smaller below it. English comes first only in the note.
 
 ### Hide, Stop and problems
 
@@ -115,23 +108,9 @@ Saved appears only when everything is stored. It leaves on Open Note or after 10
 - **Copy** and **Export…** give plain text or Markdown.
 - Deleting a meeting removes its words, its Vietnamese, its audio and the backups that still have them.
 
-### Summary
+## Answers from a project
 
-**Not built.** After a meeting the summary comes first, above the transcript.
-
-- It has a few sentences and the decisions. Each is a **point**, and each point has at least one sentence of the meeting as evidence.
-- **Pointing at a point shows its sentences,** with Vietnamese if they have it. The keyboard and VoiceOver reach them too.
-- **A click opens the transcript at that line, and the line is marked.** A click on the point opens the first one.
-- There is no replay of sound for now.
-- The summary is written on this Mac only, after the meeting is saved. A new meeting stops it, and it starts again later.
-- A point without a sentence that exists is not shown. The app does not know names of speakers, so evidence says You or Others.
-- If words are missing from the meeting, the summary says so.
-- A failed, cancelled or missing summary changes nothing about the note. An old summary stays until a new one is complete.
-- A summary is a draft of the model. The sentences behind a point show what was said, not that the point is right.
-
-**Open question:** whether actions get a place of their own. The design has only the summary and decisions.
-
-The [contract](lld.md#summary) says how it is stored. No model has passed the [trial](decisions/README.md#result-of-the-trial), so the summary waits for the owner.
+**Not built, and not approved to build.** The user points at a question in the captions and asks for an answer. An outside model reads the project that he chose and returns one to three sentences to say, their Vietnamese, and the sources. [ADR-015](decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) has the rules, the trial and its result.
 
 ## Where the design differs
 
@@ -139,9 +118,9 @@ The [design snapshot](design/README.md) is older than these decisions. Until the
 
 | Design | Decision |
 | --- | --- |
-| Pointing at a point shows a button, and a press opens the sentences. | Pointing shows the sentences at once. A click opens the line. |
-| Evidence names people, such as “Marco · 8:20”. | The app knows two sides: “Others · 8:20” or “You · 8:20”. |
-| Settings have no choice of language, and all screens center on suggested replies. | Two language settings, captions, and three equal parts. They must be drawn before step 4 of the plan. |
+| A note begins with a summary and its evidence. | There is no summary. The note is the transcript. |
+| Lines name people, such as “Marco · 8:20”. | The app knows two sides: “Others · 8:20” or “You · 8:20”. |
+| All screens center on suggested replies. | Captions and three equal parts. Answers come only when the user asks, and must be drawn before they are built. |
 
 ## Deferred
 
@@ -155,10 +134,10 @@ The numbers stay the same, because tests, reports and the design use them. The m
 | --- | --- | --- |
 | UX-02 | Built | The panel survives a fullscreen call and a lost display, returns on the screen, and can be hidden without hiding the sign that it records. |
 | UX-04 | Partly built | A ready Start takes one click. Nothing starts without it. After Stop nothing late appears. Resume keeps the note and starts a new recording in it (in the core, without a button). |
-| UX-05 | Partly built | The Library opens the right note, also after a restart, a move to another folder and with two recordings in one note. The right summary opens with it (not built). |
+| UX-05 | Built | The Library opens the right note, also after a restart, a move to another folder and with two recordings in one note. |
 | UX-07 | Built | The transcript keeps its reading position when new words come. Hide survives a lost display and the end of a share. |
 | UX-08 | Built | Without permission nothing records. A lost input shows a gap, and the other goes on. Losing the last one saves an incomplete meeting. |
-| UX-16 | Partly built | Saved never opens a note by itself. The note works without a summary, or with a failed one. |
+| UX-16 | Built | Saved never opens a note by itself. |
 | UX-17 | Sample only | While a share is known, Show Captions needs a warning and a yes. A new share hides them again. Hide always wins. |
 | UX-18 | Built | The place of the panel survives a restart and a reconnected display. Hide removes the panel. |
 | UX-19 | Deferred, rule holds | Every way to Start resolves the same setup and shows the same problem. Two at once start at most one recording. |
@@ -166,8 +145,7 @@ The numbers stay the same, because tests, reports and the design use them. The m
 | UX-28 | Built, speed not met | A finished sentence of the call shows Vietnamese within 2 seconds, with technical terms in English. Numbers, dates, names and negations are the same in both. |
 | UX-29 | Built | A finished sentence shows whole. Every one can be read again during the meeting, and nothing moves while the user reads back. Without a translator, English and the recording go on. |
 | UX-30 | Not built | The shortcut, a short thought and Enter give a sentence to say within 2 seconds. The keys go back to the call. Nothing is spoken, sent or stored. |
-| UX-31 | Not built | Every point shows at least one sentence of that meeting. A click opens the transcript there, marked. A point whose sentences do not exist is not shown. |
-| UX-32 | Not built | A fixed language applies from the next meeting on. A new summary uses the chosen language and says which one. Old summaries stay as they are. |
+| UX-31, UX-32 | Dropped | They described the summary and the choice of a language ([old text](https://github.com/itsthangtran/turnlilt/blob/3459e49/docs/product-design.md#acceptance-scenarios)). |
 
 ## Non-goals
 

@@ -9,6 +9,7 @@ Everything below is **not built**. These rules hold from the first feature that 
 - **Local access is no consent to send.** A setting for a provider, a chosen file or a started recording allows nothing.
 - The user first sees the destination, the purpose and the exact text, and then agrees. The core checks this again at each send and before it shows a result.
 - One consent covers one purpose in one recording. It is never used for another one, and a new destination needs a new one. It never passes to the next recording, also not through Resume, a Folder switch or Switch Meeting.
+- **Open:** [answers from a project](../decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) need code and one consent for a meeting. The next rule still forbids the code. It changes only with the approval to build them.
 - Never send audio, unfinished words, whole files, code, names of the user's profile, or a text that a model made from any of them.
 - Leave out credentials, other projects and meetings outside the question entirely.
 - Never promise that a text is anonymous, or that a service deleted something.
@@ -22,7 +23,7 @@ Questions about meetings are [deferred](../deferred.md). When they come:
 
 - Ask runs only on a question by the user. Nothing searches old meetings by itself.
 - The page is the scope: this meeting or this Folder. A question never crosses Spaces.
-- An answer names its sentences, like a point of the [summary](../lld.md#summary). Without a sentence it says that it does not know.
+- An answer names its sentences. Without a sentence it says that it does not know.
 - An answer changes no note and no decision.
 - If text may go to a service, each question needs its own consent, also a second one on the same topic.
 
