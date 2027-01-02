@@ -1,5 +1,7 @@
 const QUOTES: [char; 3] = ['"', '\'', '`'];
 const LONGEST_TYPE: usize = 80;
+const LOOK_AHEAD: usize = 400;
+const LONG_WITHOUT_END: usize = 200;
 
 pub(crate) fn names_a_key(part: &str) -> bool {
     const HIDDEN: [&str; 3] = [".env", ".ssh", ".aws"];
@@ -75,7 +77,7 @@ pub(crate) fn holds_a_key(text: &str) -> bool {
     let low = text.to_ascii_lowercase();
     let after = |start: &'static str| {
         let places = low.match_indices(start);
-        places.map(|(at, found)| (at, &low[at + found.len()..]))
+        places.map(|(at, found)| (at, beginning(&low[at + found.len()..])))
     };
     let is_private = |rest: &str| {
         let words = many(rest, |it| it.is_ascii_lowercase() || it == ' ');
@@ -105,11 +107,15 @@ pub(crate) fn holds_a_key(text: &str) -> bool {
         || LONG_ENOUGH.into_iter().any(is_long)
         || NAMES.into_iter().any(|name| {
             after(name).any(|(at, rest)| {
-                let end = text.len() - rest.len() + many(rest, is_wide);
+                let end = at + name.len() + many(rest, is_wide);
                 let is_shouted = !text[at..end].contains(|it: char| it.is_ascii_lowercase());
                 is_given_a_value(rest, is_shouted)
             })
         })
+}
+
+fn beginning(text: &str) -> &str {
+    &text[..text.floor_char_boundary(LOOK_AHEAD)]
 }
 
 fn many(text: &str, is_part: impl Fn(char) -> bool) -> usize {
@@ -184,7 +190,9 @@ fn is_given_a_value(after_name: &str, is_shouted: bool) -> bool {
 fn quoted(value: &str) -> Option<&str> {
     let value = value.trim_start().trim_start_matches(['[', '(']);
     let quote = value.chars().next().filter(|it| QUOTES.contains(it))?;
-    let (inside, _) = value[1..].split_once(quote)?;
+    let value = &value[1..];
+    let has_an_end = value.contains(quote) || value.len() >= LONG_WITHOUT_END;
+    let inside = value.split(quote).next().filter(|_| has_an_end)?;
     let is_long = inside.chars().count() >= 12;
     (is_long && !inside.contains(char::is_whitespace)).then_some(inside)
 }
@@ -208,6 +216,25 @@ mod tests {
     use super::*;
 
     const LONG: &str = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+
+    #[test]
+    fn one_very_long_line_is_read_quickly() {
+        for part in [
+            "token:a,",
+            "password=",
+            "eyj",
+            "sk-",
+            "://a",
+            "secret: string ",
+        ] {
+            let line = part.repeat(200_000 / part.len());
+            let begun = std::time::Instant::now();
+            holds_a_key(&line);
+            assert!(begun.elapsed().as_secs() < 5, "{part}");
+        }
+        let long = LONG.repeat(60);
+        assert!(holds_a_key(&format!("const secret = '{long}'")));
+    }
 
     #[test]
     fn a_line_that_looks_like_a_key_is_noticed() {
