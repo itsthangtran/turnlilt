@@ -58,7 +58,7 @@ The core has no code for one system: its tests and its dependency gate run on Li
 
 ## Meeting journey checks
 
-The [acceptance scenarios](product-design.md#acceptance-scenarios) say what a meeting must do. Check each one with the item that builds it, on a signed build. For sending, check that nothing goes before the user agreed in this meeting, and that nothing but [answers from a project](architecture/disclosure.md#answers-from-a-project) goes at all. The journeys use made-up answers and send nothing.
+The [acceptance scenarios](product-design.md#acceptance-scenarios) say what a meeting must do. Check each one with the item that builds it, on a signed build. For sending, check that nothing goes while answers are off in Settings, or without a click, and that nothing but [answers from a project](architecture/disclosure.md#answers-from-a-project) goes at all. The journeys use made-up answers and send nothing.
 
 ## Evidence
 

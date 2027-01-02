@@ -2,7 +2,7 @@
 
 **One thing can leave the Mac: a question with its [answer from a project](#answers-from-a-project).** It goes only after a click, and only while the user has answers turned on in Settings. Everything else stays. `scripts/check-repository-rules.mjs` and the two dependency checks keep network code out of the app itself.
 
-The rules below hold for every feature that sends text. Answers from a project depart from two of them, by decision of the owner, and the [table](#answers-from-a-project) says how. The [draft](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-remote-processing.md) has the rest: allowed fields, project research, costs and diagrams.
+The rules below hold for every feature that sends text. Answers from a project depart from three of them, by decision of the owner: a setting is the consent, it holds for more than one recording, and the exact text does not show before it goes. The [draft](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-remote-processing.md) has the rest: allowed fields, project research, costs and diagrams.
 
 ## Rules
 
@@ -26,7 +26,7 @@ The rules below hold for every feature that sends text. Answers from a project d
 | What goes | The chosen sentence, the finished sentences of both sides from the three minutes before it, and what the model reads in the chosen project. For the wording: the facts that were found, the style and the instruction of the user. |
 | What never goes | Sound, unfinished words, the rest of the meeting, other meetings, the title of the note, and other projects. |
 | When | Only after a click on Find Answer, and it goes at once. Never by itself. |
-| Consent | A switch in Settings, “Answers with Claude Code”, off at first. The text beside it names the destination, the question, the three minutes of talk, the code, and that the talk holds words of the other people. Turning it on is the consent. It holds for all later recordings and for the project that is chosen. Turning it off takes it back: a request that runs ends, and Find Answer goes away. Another destination needs a consent of its own. |
+| Consent | A switch in Settings, “Answers with Claude Code”, off at first. The text beside it names the destination, the question, the three minutes of talk, the code and documents, and that the talk holds words of the other people. Turning it on is the consent. It holds for all later recordings and for the project that is chosen. Turning it off takes it back: a request that runs ends, and Find Answer goes away. Another destination needs a consent of its own. |
 | The price | Nothing in the meeting reminds the user of what goes, and he does not see the exact text before. In a meeting whose words must not go out, he has to leave Find Answer alone or turn the switch off. |
 | What the model can read | A temporary copy, never the folder itself. It holds only files that Git tracks, of listed kinds, and none with a name or a line that looks like a key. Files over 1 MB are left out, and a project over 50,000 such files or 200 MB is refused. That check can miss a key that looks like ordinary text. |
 | What the model can do | Read and search in the copy. No command, no change, no web, no other tool. An answer after any other call, or after output that Turnlilt does not know, is thrown away. |
