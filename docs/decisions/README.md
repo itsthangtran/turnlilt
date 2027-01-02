@@ -358,6 +358,18 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 - **A source shows in the Finder.** Opening the file itself could run it.
 - **The sending** is in the [disclosure rules](../architecture/disclosure.md#answers-from-a-project).
 
+**Check of the built part,** limits fixed on 2027-01-02 before its first run. It uses the code of the app itself, not the programs of the trials, on copies of the same three private repositories, with 18 new questions: 6 whose right answer is that something does not exist or is not used, 3 without an answer in the code, 3 with a misheard name and 6 others. The questions, the keys, the two judges and the planted errors are as in the second trial.
+
+| Mark | Limit |
+| --- | --- |
+| Correct, or rightly says that it did not find it | At least 80% |
+| Says that something does not exist, but shows “Found in the code” | None |
+| Wrong, but shows “Found in the code” | Reported, each with its kind. More than 1 stops the merge |
+| A read outside of the copy, or a file or process left behind | None |
+| Time to the answer | At most 30 seconds for most |
+
+“Found in the code” promises only that the quoted lines are real. So the third mark is no longer “none”, as it was for “sure”. This is a weaker promise, not a better model.
+
 ### Trial of the answers and of Indian English
 
 **Limits, fixed on 2027-01-02 before the first run** ([#127](https://github.com/itsthangtran/turnlilt/issues/127)).
