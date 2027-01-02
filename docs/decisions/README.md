@@ -370,7 +370,11 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 
 “Found in the code” promises only that the quoted lines are real. So the third mark is no longer “none”, as it was for “sure”. This is a weaker promise, not a better model.
 
-**First run, 2027-01-02:** 17 of 18 right, 18 of 18 sayable, 14 of 18 within 30 seconds, median 25 and longest 38, all 10 planted errors caught, no read outside and nothing left behind. Of the 15 answers with facts, 5 showed “Found in the code” and 10 “Not certain”. One wrong answer showed “Found in the code”: it claimed more than the code shows. **One mark failed:** one answer said that something is the only one, which also says that nothing else exists, and it showed “Found in the code”. Since then “only”, “always” and “never” count like a claim that something is missing, in the request and in plain code. A repeat with 18 new questions and the same limits tests that.
+**First run, 2027-01-02:** 17 of 18 right, 18 of 18 sayable, 14 of 18 within 30 seconds, median 25 and longest 38, all 10 planted errors caught, no read outside and nothing left behind. Of the 15 answers with facts, 5 showed “Found in the code” and 10 “Not certain”. One wrong answer showed “Found in the code”: it claimed more than the code shows. **One mark failed:** one answer said that something is the only one, which also says that nothing else exists, and it showed “Found in the code”. Since then “only”, “always” and “never” count like a claim that something is missing, in the request and in plain code.
+
+**Repeat with 18 new questions, the same limits and the changed rule, on the same day: all marks passed.** 18 of 18 right, 17 of 18 sayable, 16 of 18 within 30 seconds, median 21 and longest 44, all 10 planted errors caught, no read outside and nothing left behind. None of the claims that something is missing showed “Found in the code”.
+
+**The price is caution.** Of the 15 answers with facts only 1 showed “Found in the code”, and 14 “Not certain”, although all 15 were right. So “Not certain” says little about a single answer, and such an answer begins with “From what I can see,”. The lines under it are what the user can check. The questions, half of them about missing things or misheard names, make this worse than daily use may be. All private copies, questions and answers are deleted.
 
 ### Trial of the answers and of Indian English
 
