@@ -32,7 +32,7 @@ use crate::platform::{
 use crate::sample::{self, SampleAction, SampleMeeting};
 use crate::saver::Saver;
 use crate::screen_share::{ASK_EVERY, ENDS_AFTER, ScreenShare};
-use crate::settings::Settings;
+use crate::settings::{Settings, has_claude_code};
 use crate::sharing_warning::{self, show_warning};
 use crate::switch_question::{self, Leaving};
 use crate::windows::{self, WindowId};
@@ -91,6 +91,8 @@ pub struct Ui {
     pub open_settings_page: fn(Fix) -> bool,
     /// Whether the screen is shared or recorded now, if macOS can say. Tests answer for macOS.
     pub is_screen_captured: fn() -> Option<bool>,
+    /// Whether the program of Claude Code is on this Mac. Tests answer for the disk.
+    pub has_claude_code: fn() -> bool,
     share: ScreenShare,
     native: Option<Native>,
 }
@@ -303,6 +305,7 @@ impl Ui {
             keyboard_navigation: platform::keyboard_navigation,
             open_settings_page: platform::open_settings_page,
             is_screen_captured: platform::is_screen_captured,
+            has_claude_code,
             share: ScreenShare::default(),
             native: None,
         }
@@ -811,7 +814,7 @@ impl Ui {
         });
     }
 
-    fn save(
+    pub(crate) fn save(
         &self,
         request: Request,
         save: impl FnOnce(&Core) -> Result<Preferences, CoreError> + Send + 'static,
@@ -840,8 +843,14 @@ impl Ui {
                 wanted = self.settings.saving_captions.take();
                 self.problems.captions_not_saved = failed;
             }
+            Request::Projects => self.settings.answers.projects.finished(failed),
+            Request::NewStyle => self.settings.answers.new_style.finished(failed),
+            Request::Instruction => {}
         }
         self.refresh(tx);
+        if matches!(request, Request::Instruction) {
+            self.instruction_saved(failed);
+        }
         let saved = self.preferences().map(|it| it.captions);
         if let Some(wanted) = wanted.filter(|it| !failed && Some(*it) != saved) {
             self.set_captions(wanted);
@@ -851,6 +860,7 @@ impl Ui {
     /// Takes everything off the screen, waits for what was accepted and releases the profile. Does
     /// nothing the second time.
     pub fn quit(&mut self) -> QuitResponse {
+        self.save_instruction();
         self.quitting = true;
         let _sign_until_the_inputs_close = self.native.take().map(|native| native.status);
         platform::take_windows_off();
@@ -876,6 +886,9 @@ pub enum Request {
     KeepAudio,
     Captions,
     Placement,
+    Projects,
+    NewStyle,
+    Instruction,
 }
 
 #[cfg(test)]

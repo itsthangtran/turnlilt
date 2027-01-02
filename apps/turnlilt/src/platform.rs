@@ -4,6 +4,7 @@
 mod displays;
 mod menu;
 mod observe;
+mod open_panel;
 mod panel;
 mod save_panel;
 mod screen;
@@ -31,6 +32,7 @@ use rune::Color;
 use crate::theme::Palette;
 pub use menu::{MenuState, StatusItem};
 pub use observe::Observation;
+pub use open_panel::ask_for_folder;
 pub use panel::LivePanel;
 pub use save_panel::ask_where_to_save;
 pub use screen::is_screen_captured;

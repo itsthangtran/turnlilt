@@ -1,5 +1,8 @@
-//! Settings: the shortcut for Hide Captions, how long new recordings keep their audio, and how the
-//! captions look. The controls show what the core has saved, never what the user just asked for.
+//! Settings: the shortcut for Hide Captions, how long new recordings keep their audio, how the
+//! captions look, and the projects for answers. The controls show what the core has saved, never
+//! what the user just asked for.
+
+mod answers;
 
 use rune::{Cx, El, LiveRegion, PopupMenu, Tx, col, row, text};
 use turnlilt_core::{CaptionStyle, KeepAudio, Shortcut, TextSize};
@@ -8,13 +11,18 @@ use crate::app::Ui;
 use crate::controls::{Colors, HELP, LABEL, field_problem, focus_first, pop_up_button};
 use crate::messages;
 use crate::panel_content::{OPACITIES, SIZES, percent};
+use answers::AnswerControls;
+pub use answers::has_claude_code;
 
-pub const SIZE: (f32, f32) = (560.0, 476.0);
+/// The height is the most that it gets, which fits under the menu bar and above the Dock of a
+/// screen with 900 points. The rest scrolls.
+pub const SIZE: (f32, f32) = (560.0, 720.0);
 const LABELS: f32 = 176.0;
 
 /// What Settings knows beyond the saved preferences.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Settings {
+    pub answers: AnswerControls,
     /// A Keep Audio change waits for the core.
     pub saving_keep_audio: bool,
     /// Stays until a save works. Choosing again is the only way to retry.
@@ -138,7 +146,7 @@ impl Ui {
     pub fn keep_audio_problem(&self) -> Option<&'static str> {
         self.settings
             .keep_audio_not_saved
-            .then_some("Couldn’t save this setting. Try again.")
+            .then_some(messages::SETTING_NOT_SAVED)
     }
 
     fn shortcut_key(&self) -> char {
@@ -410,6 +418,8 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     focus_first(col(), "modifiers")
         .key("settings")
         .w_full()
+        .max_h(SIZE.1)
+        .scroll(rune::ScrollSpec::default())
         .padding(24.0)
         .gap(18.0)
         .fill(colors.window)
@@ -428,6 +438,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             &colors,
         ))
         .children(caption_settings(ui, &colors))
+        .children(answers::view(ui, &colors))
 }
 
 fn setting(

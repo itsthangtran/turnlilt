@@ -19,7 +19,10 @@ Not built: Start from the Library, from a calendar or from a notification, and c
 
 ## Speaking preferences
 
-**Not built.** Personal, Folder and Space styles belonged to suggested replies and are [deferred](deferred.md). Settings today has the Hide shortcut, Keep Audio, the text size, the opacity of the panel, Show Vietnamese and Hide while sharing.
+**Not built.** Personal, Folder and Space styles belonged to suggested replies and are [deferred](deferred.md). Settings today has the Hide shortcut, Keep Audio, the text size, the opacity of the panel, Show Vietnamese and Hide while sharing, and what belongs to [answers from a project](architecture/disclosure.md#answers-from-a-project):
+
+- **Projects.** The user adds a folder once. The one with the check mark is used for answers, and each has its own style: Simple & Natural, Professional or Casual. A menu on the row chooses a project or takes it off the list. Its folder stays. Adding a project sends nothing.
+- **Answers.** The style that a new project begins with, one optional instruction of up to 200 characters, and whether Claude Code is on this Mac. Settings only looks for its program and does not start it.
 
 ### Language
 

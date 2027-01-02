@@ -94,6 +94,9 @@ impl WindowId {
 
 fn closed(ui: &mut Ui, id: WindowId) {
     *id.window(ui) = None;
+    if id == WindowId::Settings {
+        ui.leave_instruction();
+    }
     ui.naming.take_if(|it| it.window == id);
     ui.unsaid.take_if(|it| it.window == id);
     ui.deleting.take_if(|it| it.window == id);
@@ -107,7 +110,9 @@ fn closed(ui: &mut Ui, id: WindowId) {
 
 /// Opens the window, or brings the open one to the front.
 pub fn open(ui: &mut Ui, tx: &mut Tx, id: WindowId) {
-    if id != WindowId::Settings {
+    if id == WindowId::Settings {
+        ui.look_for_claude_code();
+    } else {
         load_serif(tx);
     }
     let window = id.window(ui);

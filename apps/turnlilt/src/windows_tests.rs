@@ -331,3 +331,38 @@ fn what_a_closed_window_did_not_say_is_never_said_when_it_opens_again() {
     app.update(|ui, tx| open(ui, tx, WindowId::Library));
     assert_eq!(unsaid(&app), None);
 }
+
+#[test]
+fn closing_settings_saves_the_instruction_and_opening_it_again_takes_no_keyboard() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = app_with_workers(profile.path());
+    let show = |app: &mut Runtime<Ui>| {
+        app.update(|ui, tx| {
+            ui.keyboard_navigation = || false;
+            open(ui, tx, WindowId::Settings);
+        });
+        app.frame(0.0);
+        app.with_window("settings", settle);
+    };
+    show(&mut app);
+    app.with_window("settings", |window| {
+        window.update(|_, tx| tx.scroll_into_view("instruction"));
+        settle(window);
+        window.click("instruction");
+        window.key(KeyEvent::from(Key::Text("Keep it short.".into())));
+        settle(window);
+    });
+    app.request_close_window("settings");
+    app.frame(0.0);
+    let core = app.state.core.as_ref().unwrap().share();
+    let saved = until(&core, |it| {
+        !it.preferences.answers.instruction.as_str().is_empty()
+    });
+    assert_eq!(
+        saved.preferences.answers.instruction.as_str(),
+        "Keep it short."
+    );
+    show(&mut app);
+    let focus = app.with_window("settings", |window| focused(window));
+    assert_eq!(focus, Some(None));
+}

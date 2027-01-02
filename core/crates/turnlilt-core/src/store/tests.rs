@@ -8,7 +8,7 @@ use super::*;
 
 const CHILD_PROFILE: &str = "TURNLILT_TEST_INTERRUPTED_PROFILE";
 const CHILD_STAGE: &str = "TURNLILT_TEST_INTERRUPTED_STAGE";
-const OLD: [i64; 6] = [1, 2, 3, 4, 5, 6];
+const OLD: [i64; 7] = [1, 2, 3, 4, 5, 6, 7];
 
 const RELEASED_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -178,6 +178,15 @@ const RELEASED_V6: &str = "
     INSERT INTO rewrite_due SELECT 1 WHERE EXISTS (SELECT 1 FROM notes);
     DELETE FROM rewrite_due;
     PRAGMA user_version = 6;";
+const RELEASED_V7: &str = "
+    ALTER TABLE preferences ADD COLUMN hide_while_shared INTEGER NOT NULL DEFAULT 1
+        CHECK (hide_while_shared IN (0, 1));
+    UPDATE preferences SET hide_while_shared = 0;
+    INSERT INTO folders VALUES ('000000000000000000000000000000aa', 'space', 'Clients');
+    UPDATE notes SET folder_id = '000000000000000000000000000000aa';
+    INSERT INTO translations VALUES
+        ('0123456789abcdef0123456789abcdef', 1, 0, 1, 10, 'Chào.');
+    PRAGMA user_version = 7;";
 const HEADER_AND_TEN_FRAMES: usize = 68 + 10 * 2;
 const AUDIO: (&str, [u8; HEADER_AND_TEN_FRAMES]) = (
     "0123456789abcdef0123456789abcdef-mic.caf",
@@ -197,7 +206,7 @@ pub(super) fn old_store(version: i64) -> TempDir {
                 INSERT INTO preferences VALUES (1, 1, 7);
                 PRAGMA user_version = 1;"
             }
-            2..=6 => RELEASED_V2,
+            2..=7 => RELEASED_V2,
             _ => unreachable!(),
         })
         .unwrap();
@@ -209,8 +218,11 @@ pub(super) fn old_store(version: i64) -> TempDir {
         if version >= 5 {
             raw(&profile).execute_batch(RELEASED_V5).unwrap();
         }
-        if version == 6 {
+        if version >= 6 {
             raw(&profile).execute_batch(RELEASED_V6).unwrap();
+        }
+        if version == 7 {
+            raw(&profile).execute_batch(RELEASED_V7).unwrap();
         }
         let media = profile.path().join(crate::media::MEDIA_DIR);
         fs::create_dir(&media).unwrap();
@@ -306,18 +318,19 @@ fn assert_migrates(profile: &TempDir, version: i64) {
         placement,
         hide_shortcut: shortcut,
         keep_audio: match version {
-            3..=6 => KeepAudio::Days30,
+            3..=7 => KeepAudio::Days30,
             _ => KeepAudio::Off,
         },
         captions: match version {
-            5..=6 => CaptionStyle {
+            5..=7 => CaptionStyle {
                 size: TextSize::L,
                 opacity: Opacity::Percent80,
                 vietnamese: false,
-                hides_while_shared: true,
+                hides_while_shared: version < 7,
             },
             _ => CaptionStyle::default(),
         },
+        answers: Default::default(),
         revision: 7,
     };
     assert_eq!(preferences, expected);

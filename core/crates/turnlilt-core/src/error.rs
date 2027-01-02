@@ -18,7 +18,7 @@ pub enum ErrorCode {
     NameInvalid,
     /// Another folder of the Space has this name, perhaps in other case.
     NameTaken,
-    /// The note or folder is gone.
+    /// The note, folder or project is gone.
     NotFound,
     /// The note records or saves.
     NoteInUse,
