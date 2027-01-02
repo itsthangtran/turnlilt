@@ -378,7 +378,9 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 
 **Consent moved to Settings.** The first design asked “Send this to Claude?” at the first question of each meeting. The owner dropped it on 2027-01-02: in a call there is no time to read it, and setting up the service already is the decision. What is lost is the reminder in a meeting whose words should not go out. With it went the choice of a style under an answer and the text size, opacity and Vietnamese on the panel, which Settings already had.
 
-**Check of the final code.** The two runs above came before the filter for keys became stricter, the check of tool calls refused everything unknown, and words after the question were left out. So a third run with 18 new questions, the same limits and the final code has to pass before the merge. Until then the numbers above are not those of the final code.
+**Check of the final code.** The two runs above came before the filter for keys became stricter, the check of tool calls refused everything unknown, and words after the question were left out. So a third run with 18 new questions and the same limits tested the final code. **All marks passed:** 17 of 18 right, 18 of 18 sayable, 12 of 18 within 30 seconds, median 23 and longest 42, all 10 planted errors caught, no read outside, no private file and no process left. The wrong answer, about something that does not exist, made a false statement and showed “Not certain”. The limits on time passed by less than before. Of 16 answers with facts only 1 showed “Found in the code”, so the caution is the same. The questions came from copies that had gone through the stricter filter, so they ask nothing about files that the app leaves out.
+
+**What the first filter had let through.** In the three repositories the stricter filter leaves out 32 more files than the first one: 21 by their name and 11 by a line that looks like a key. They were in the copies of the earlier runs. Nobody knows whether the model read one of them, or whether a line was a real key. The owner was told.
 
 ### Trial of the answers and of Indian English
 
