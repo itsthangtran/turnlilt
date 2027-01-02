@@ -1,6 +1,6 @@
 # Turnlilt
 
-Turnlilt helps people who work in English as a second language with online meetings on a Mac. It has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. English comes first, and Vietnamese supports it. Recording, captions and notes run on this Mac and are sent nowhere. One thing can leave it, and only when you ask for it in a meeting: a question about your project, which goes to Claude.
+Turnlilt helps people who work in English as a second language with online meetings on a Mac. It has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. English comes first, and Vietnamese supports it. Recording, captions and notes run on this Mac. One thing can leave it, and only when you ask for it in a meeting: a question about your project goes to Claude, with the three minutes of talk before it as text.
 
 | Part | Today |
 | --- | --- |

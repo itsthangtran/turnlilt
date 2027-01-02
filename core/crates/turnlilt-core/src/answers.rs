@@ -71,7 +71,8 @@ pub struct Spoken {
     pub text: UserText,
 }
 
-/// Each click gets a new one, so that a late result never lands under another question.
+/// Each click that asks for something gets a new one, also one on another style, so that a late
+/// result never lands under another question or style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AnswerId(pub u64);
 
@@ -209,6 +210,8 @@ pub enum AnswerView {
         sentence: UserText,
         project: UserText,
         talk: Vec<Spoken>,
+        /// What the user wants for the wording. It goes too, unless it is empty.
+        instruction: UserText,
     },
     Looking {
         sentence: UserText,
@@ -239,6 +242,7 @@ pub enum AnswerView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Asked {
     question: Question,
+    waits_for: AnswerId,
     project: UserText,
     sent: bool,
     facts: Option<Arc<Facts>>,
@@ -308,10 +312,11 @@ impl Answers {
             sentence: sentence.clone(),
             talk: talk.clone(),
             style: project.style,
-            instruction,
+            instruction: instruction.clone(),
         };
         let project = project.name.clone();
         self.asked = Some(Asked {
+            waits_for: question.id,
             question,
             project: project.clone(),
             sent: false,
@@ -324,6 +329,7 @@ impl Answers {
             sentence,
             project,
             talk,
+            instruction,
         };
         None
     }
@@ -349,7 +355,7 @@ impl Answers {
 
     /// The user chose another style for the answer that shows.
     pub fn reword(&mut self, style: SpeakingStyle) -> Option<Request> {
-        let asked = self.asked.as_ref().filter(|_| self.agreed)?;
+        let asked = self.asked.as_mut().filter(|_| self.agreed)?;
         let AnswerView::Ready {
             facts,
             wording,
@@ -365,8 +371,10 @@ impl Answers {
         }
         *style_failed = false;
         *next = Some(style);
+        self.last += 1;
+        asked.waits_for = AnswerId(self.last);
         Some(Request::Reword(Rewording {
-            id: asked.question.id,
+            id: asked.waits_for,
             facts: Arc::clone(facts),
             style,
             instruction: asked.question.instruction.clone(),
@@ -402,13 +410,6 @@ impl Answers {
         runs
     }
 
-    /// Takes the consent back. Returns whether a request may run ([`Answerer::stop`]).
-    #[must_use]
-    pub fn withdraw(&mut self) -> bool {
-        self.agreed = false;
-        self.close()
-    }
-
     /// A result for any question but the open one is dropped. After a stop only
     /// [`AnswerEvent::Sending`] counts: it was on its way, so the text may have gone.
     pub fn hear(&mut self, event: AnswerEvent) {
@@ -419,7 +420,7 @@ impl Answers {
             | AnswerEvent::Failed(id, _) => *id,
         };
         let asked = self.asked.as_mut().filter(|_| self.agreed);
-        let Some(asked) = asked.filter(|it| it.question.id == id) else {
+        let Some(asked) = asked.filter(|it| it.waits_for == id) else {
             return;
         };
         if let AnswerView::Stopped { delivery, .. } = &mut self.view {
@@ -468,7 +469,8 @@ impl Answers {
 }
 
 /// The finished words of both sides before the sentence in `segment`, at most [`TALK_NS`] back,
-/// oldest first. Of that segment itself only what comes before the sentence. Nothing if it is unknown.
+/// oldest first. Words that somebody began before it and ended after it began are left out whole,
+/// because nobody knows which of them came later. Of that segment itself only what comes before the sentence. Nothing if it is unknown.
 pub fn talk_before(
     transcript: &TranscriptView,
     segment: SegmentId,
@@ -477,12 +479,12 @@ pub fn talk_before(
     let Some(asked) = transcript.segments.iter().find(|it| it.id == segment) else {
         return Vec::new();
     };
-    let end = asked.start_ns;
+    let begins = asked.start_ns;
     let mut before: Vec<_> = transcript
         .segments
         .iter()
         .filter(|it| it.is_final && it.id != segment)
-        .filter(|it| it.start_ns <= end && it.end_ns >= end.saturating_sub(TALK_NS))
+        .filter(|it| it.end_ns <= begins && it.end_ns >= begins.saturating_sub(TALK_NS))
         .collect();
     before.sort_by_key(|it| it.start_ns);
     let spoken = |it: &crate::transcript::Segment| Spoken {

@@ -73,7 +73,7 @@ fn not_now_gives_no_consent() {
 }
 
 #[test]
-fn consent_ends_with_the_recording_the_project_its_folder_and_when_taken_back() {
+fn consent_ends_with_the_recording_the_project_and_its_folder() {
     let mut moved = project(1);
     moved.folder = "/projects/elsewhere".into();
     for (generation, next) in [
@@ -92,11 +92,6 @@ fn consent_ends_with_the_recording_the_project_its_folder_and_when_taken_back() 
         assert!(answers.follow(Some(Generation(1)), Some(&project(1))));
         assert_eq!(find(&mut answers), None, "asks again");
     }
-    let mut answers = following(1, 1);
-    find(&mut answers);
-    answers.agree(Instant::now());
-    let _ = answers.withdraw();
-    assert_eq!(find(&mut answers), None);
 }
 
 #[test]
@@ -186,10 +181,26 @@ fn another_style_keeps_the_facts_and_a_failure_keeps_the_words() {
     let id = sent_id(answers.agree(Instant::now()));
     answer(&mut answers, id);
     assert_eq!(answers.reword(SpeakingStyle::Professional), None);
-    match answers.reword(SpeakingStyle::Casual) {
-        Some(Request::Reword(rewording)) => assert_eq!(rewording.facts, facts()),
+    let mut reword = |style| match answers.reword(style) {
+        Some(Request::Reword(rewording)) => {
+            assert_eq!(rewording.facts, facts());
+            rewording.id
+        }
         other => panic!("not a rewording: {other:?}"),
-    }
+    };
+    let earlier = reword(SpeakingStyle::Casual);
+    let id = reword(SpeakingStyle::Natural);
+    answers.hear(AnswerEvent::Worded(earlier, wording(SpeakingStyle::Casual)));
+    let waits = |answers: &Answers| {
+        matches!(
+            answers.view(),
+            AnswerView::Ready {
+                next: Some(SpeakingStyle::Natural),
+                ..
+            }
+        )
+    };
+    assert!(waits(&answers), "the style before the last click came late");
     answers.hear(AnswerEvent::Failed(id, AnswerProblem::TookTooLong));
     match answers.view() {
         AnswerView::Ready {
@@ -229,6 +240,7 @@ fn the_talk_is_finished_words_of_both_sides_from_the_three_minutes_before() {
             segment(5, Source::SystemAudio, (290, 300), true),
             segment(6, Source::SystemAudio, (310, 320), true),
             segment(3, Source::Microphone, (200, 210), true),
+            segment(7, Source::Microphone, (289, 314), true),
         ],
         gaps: Vec::new(),
     };

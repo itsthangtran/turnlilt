@@ -13,7 +13,7 @@ The rules below hold for every feature that sends text. The [draft](https://gith
 - Leave out credentials, other projects and meetings outside the question entirely.
 - Never promise that a text is anonymous, or that a service deleted something.
 - If a local model fails, never switch to a service by itself.
-- The user can take consent back at any time. That stops further sends and never the recording.
+- The user can take consent back at any time. That stops further sends and never the recording. Where each send needs its own click, not clicking is enough.
 - Keys live in the key store of macOS, never in the database, a log or a prompt. Logs hold times, states and sizes, no content.
 
 ## Answers from a project
@@ -26,7 +26,7 @@ The rules below hold for every feature that sends text. The [draft](https://gith
 | What goes | The chosen sentence, the finished sentences of both sides from the three minutes before it, and what the model reads in the chosen project. For the wording: the facts that were found, the style and the instruction of the user. |
 | What never goes | Sound, unfinished words, the rest of the meeting, other meetings, the title of the note, and other projects. |
 | When | Only after a click on Find Answer, or on another style of an answer that is there. Never by itself. |
-| Consent | Asked at the first click of a recording, for one project. It names all of the above and can show the exact talk. Later clicks in the same recording send without asking again. It ends with the recording, and with a change of the project. |
+| Consent | Asked at the first click of a recording, for one project. It names the question, the talk and the project, and can show the exact talk with the instruction of the user. Later clicks in the same recording send without asking again. It ends with the recording, and with a change of the project. |
 | What the model can read | A temporary copy, never the folder itself. It holds only files that Git tracks, of listed kinds, and none with a name or a line that looks like a key. That check can miss a key that looks like ordinary text. |
 | What the model can do | Read and search in the copy. No command, no change, no web, no other tool. An answer after any other call is thrown away. |
 | What stays | No session of Claude Code. The copy goes at the end of the recording, at Quit, and at the next launch after a crash. Answers are in memory only and go with the recording. |
