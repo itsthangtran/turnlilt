@@ -348,6 +348,16 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 - **What would be sent:** the question, about three minutes of finished sentences before it, and the passages that the model reads. Never sound. The user agrees once in each meeting. The present [disclosure rules](../architecture/disclosure.md) forbid sending code, so they must change before anything is built.
 - **How it speaks:** Simple & Natural (default), Professional or Casual, one optional instruction, and a style for each project. A style changes the wording, never a number, a “not”, a term or how sure the answer is.
 
+### Building the answers
+
+**Approved by the owner on 2027-01-02** ([#130](https://github.com/itsthangtran/turnlilt/issues/130)), after he had seen that one mark failed in both trials, and the pictures.
+
+- **The app never says that it is sure.** In the second trial every answer that was found was marked as sure, so the mark did not tell right from wrong. Another wording of the request would not change that. The app says what plain code can check: “Found in the code”, if every quoted line is really in its file. The user can look at each of them.
+- **“Not certain”** shows if the model left something open, if a quoted line is not there, or if the answer says that something does not exist. The model names such claims, and a search for usual phrases adds those that it did not name.
+- **A temporary copy of the project,** as in the trials, and not the folder itself. So the lock that was tested is the one that is used.
+- **A source shows in the Finder.** Opening the file itself could run it.
+- **The sending** is in the [disclosure rules](../architecture/disclosure.md#answers-from-a-project).
+
 ### Trial of the answers and of Indian English
 
 **Limits, fixed on 2027-01-02 before the first run** ([#127](https://github.com/itsthangtran/turnlilt/issues/127)).

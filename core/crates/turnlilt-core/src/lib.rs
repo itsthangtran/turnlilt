@@ -3,6 +3,7 @@
 //! A native host opens one [`Core`] per profile and keeps it for the life of the process.
 //! Clients call its public API directly. This crate never depends on them.
 
+pub mod answers;
 pub mod audio;
 pub mod caption;
 pub mod captions;

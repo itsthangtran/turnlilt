@@ -1,21 +1,37 @@
 # Disclosure
 
-**Today nothing leaves the Mac**, and there is no way to allow it. `scripts/check-repository-rules.mjs` and the two dependency checks keep network code out.
+**One thing can leave the Mac: a question with its [answer from a project](#answers-from-a-project).** It goes only after a click and after the user agreed in this meeting. Everything else stays. `scripts/check-repository-rules.mjs` and the two dependency checks keep network code out of the app itself.
 
-Everything below is **not built**. These rules hold from the first feature that would send text. The [draft](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-remote-processing.md) has the rest: allowed fields, project research, costs and diagrams.
+The rules below hold for every feature that sends text. The [draft](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-draft-remote-processing.md) has the rest: allowed fields, project research, costs and diagrams.
 
 ## Rules
 
 - **Local access is no consent to send.** A setting for a provider, a chosen file or a started recording allows nothing.
 - The user first sees the destination, the purpose and the exact text, and then agrees. The core checks this again at each send and before it shows a result.
 - One consent covers one purpose in one recording. It is never used for another one, and a new destination needs a new one. It never passes to the next recording, also not through Resume, a Folder switch or Switch Meeting.
-- **Open:** [answers from a project](../decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) need two changes here: to send passages of code, and to agree once for a meeting without seeing each text first. Until the owner approves building them, both are forbidden.
-- Never send audio, unfinished words, whole files, code, names of the user's profile, or a text that a model made from any of them.
+- Never send audio, unfinished words, whole files, code, names of the user's profile, or a text that a model made from any of them. Answers from a project are the only exception, for code and for facts that were found in it.
 - Leave out credentials, other projects and meetings outside the question entirely.
 - Never promise that a text is anonymous, or that a service deleted something.
 - If a local model fails, never switch to a service by itself.
 - The user can take consent back at any time. That stops further sends and never the recording.
 - Keys live in the key store of macOS, never in the database, a log or a prompt. Logs hold times, states and sizes, no content.
+
+## Answers from a project
+
+**Approved by the owner on 2027-01-02** ([#130](https://github.com/itsthangtran/turnlilt/issues/130)), with the pictures of the panel.
+
+| | Rule |
+| --- | --- |
+| Where to | Claude, through the Claude Code that is installed on this Mac and the account that is signed in there. Turnlilt holds no key and opens no connection itself. |
+| What goes | The chosen sentence, the finished sentences of both sides from the three minutes before it, and what the model reads in the chosen project. For the wording: the facts that were found, the style and the instruction of the user. |
+| What never goes | Sound, unfinished words, the rest of the meeting, other meetings, the title of the note, and other projects. |
+| When | Only after a click on Find Answer, or on another style of an answer that is there. Never by itself. |
+| Consent | Asked at the first click of a recording, for one project. It names all of the above and can show the exact talk. Later clicks in the same recording send without asking again. It ends with the recording, and with a change of the project. |
+| What the model can read | A temporary copy, never the folder itself. It holds only files that Git tracks, of listed kinds, and none with a name or a line that looks like a key. That check can miss a key that looks like ordinary text. |
+| What the model can do | Read and search in the copy. No command, no change, no web, no other tool. An answer after any other call is thrown away. |
+| What stays | No session of Claude Code. The copy goes at the end of the recording, at Quit, and at the next launch after a crash. Answers are in memory only and go with the recording. |
+
+What the service keeps, and for how long, depends on the account of the user. The app makes no promise about it. The talk holds the words of other people, and whether they may be sent is for the user to settle.
 
 ## Ask and note review
 
