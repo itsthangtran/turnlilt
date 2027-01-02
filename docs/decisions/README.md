@@ -126,6 +126,57 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 
 The product design and the contract still describe a summary with decisions. They change when a design passes. Trying a larger model needs a new approval, because it is a new download.
 
+### Third trial: plain notes of the whole meeting
+
+**Approved by the owner on 2027-01-02, for the trial only** ([#123](https://github.com/itsthangtran/turnlilt/issues/123)). It first planned a larger model. He stopped that before any run and asked for a better design around the model that the app already has.
+
+**Why another trial.** Meetily, Anarlog and Yogurt give a local model the whole meeting at once and ask for plain notes. The first two trials cut it into small pieces instead. In a look at the known meetings, one plain request with the bundled Gemma 4 E4B covered about 17 of 18 main topics, against 5 before. It also made serious errors, such as a dog that died and in truth was fine.
+
+**How it works.** One request reads the whole meeting, or parts of about an hour if it is longer, and writes short notes by topic. A second one looks only for what people said they would do. Then the model finds the passages behind each line and writes the line again from them alone. Plain code drops a line with a number, date or name that its passages do not have. What was tuned is frozen before new meetings are written.
+
+**Limits, fixed before the first run of this trial**
+
+| New held-back meetings | Pass |
+| --- | --- |
+| Wrong lines | At most 5% |
+| Serious errors | At most 1 for each hour of meeting |
+| Missing main topics | At most 20% |
+| Length of the notes | At most 40 lines for each hour of meeting, by code |
+| 60 minutes of talk, on an M1 Max | At most 5 minutes |
+| Growth of the memory of the whole Mac | At most 4.5 GB |
+
+- **Meetings:** 8 new made-up ones, 9 hours in all: English, mixed with Vietnamese, and one where nothing is settled. At least 300 lines are scored. With fewer lines the result says so and is not a pass.
+- **Wrong line, main topic, covered:** as in the second trial. Two judges that have not seen the program read every line.
+- **A serious error** is a wrong line that would make the reader act wrongly or believe a false result: what happened to somebody, what was agreed or taken back, who has to do something, or an amount or date that matters.
+- An error counts if both judges see it. Each mark is also given for errors that either judge sees, and the share of wrong lines with its 95% interval. If the disputed points can turn the result, the owner decides them.
+- **Stop early:** tuning uses the known meetings only. If two judges there still find more than 10% wrong lines, more than 2 serious errors for each hour, or more than 30% missing topics, no new meetings are written and the trial has failed.
+- **One run** on the held-back meetings, without a change after it. 90 minutes at most, from the first model run to the last score sheet.
+- Made-up text may go to AI writers and judges for this trial. Nothing is downloaded. A Mac with 16 GB and real calls stay unverified.
+
+### Result of the third trial
+
+**Failed on 2027-01-02. It stopped early, after 26 minutes, and no new meetings were written.** All numbers come from three known made-up meetings, 1.8 hours in all, that were also used for tuning. They are not a score on new meetings, which could be worse.
+
+Two judges that had not seen the program read the notes of two designs in full. Both designs give the model the whole meeting at once. The second one reasons first and has no list of next steps.
+
+| Errors that both judges see (either judge) | First design | Second design | Stop early above |
+| --- | --- | --- | --- |
+| Lines | 71 | 63 | |
+| Wrong lines | 15.5% (18.3%) | 20.6% (27.0%) | 10% |
+| 95% interval for wrong lines | 8.9 to 25.7% | 12.5 to 32.2% | |
+| Serious errors for each hour | 4.4 (6.0) | 6.0 (6.6) | 2 |
+| Missing main topics, of 18 | 16.7% (22.2%) | 16.7% (22.2%) | 30% |
+| 60 minutes of talk, on an M1 Max | 75 s | 110 s | |
+| Growth of the memory of the whole Mac | 4.5 GB | 4.3 GB | |
+
+- **Better than before:** most main topics are there. On the same three meetings the second trial missed 72%, but there they were new, and here they were used for tuning.
+- **The list of next steps was the weakest part of the first design.** 6 of its 11 wrong lines were there, mostly the wrong person or the wrong task. Without the list, 8.3% of the lines are wrong, with 2.2 serious errors for each hour: still just over the limit of 2, and over both limits for a pass. This was worked out after the scores were known, so it does not count. The second design had no such list and was worse.
+- **The other errors:** in the first design, 3 of the other 5 give an early state that was changed later, or an agreement that nobody made. The other 2 have a wrong date or interval. In the second design, 6 of 13 wrong lines have a wrong number or date.
+- **The model cannot check itself.** Writing each line again from its passages, or only the lines that the model itself called wrong, turned right lines into wrong ones. Writing topic by topic mixed the topics up. The author rejected these designs by reading, without judges, the last one after only a brief look. Of eight tuning runs two were judged, and one repeated another by mistake.
+- **Departures:** the scoring rules for the judges were written after the first tuning runs, and before the first score. The steps in “How it works” that write lines again were dropped while tuning.
+
+Length and time were within the limits, and memory only just. Nothing is built. Whether a draft with this many errors is useful next to its source sentences is for the owner to decide.
+
 ## ADR-005: Separate note identity from capture authority
 
 **Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../architecture/disclosure.md#ask-and-note-review) on every read.
