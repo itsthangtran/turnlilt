@@ -32,7 +32,7 @@ These limits are not met and stay recorded. The first two come from made-up spee
 
 **The recorded meeting** is 15 minutes of ES2002c from the public [AMI corpus](https://groups.inf.ed.ac.uk/ami/corpus/) (CC BY 4.0), played from a file through the speech engine, the translator and the captions on an M1 Max, twice with nearly the same result ([numbers](https://github.com/itsthangtran/turnlilt/issues/93)). Its stored words were 10.7% wrong, missing or added, within the limit of 25%.
 
-**Unverified:** real calls, a share from Zoom or Teams, a real microphone or headset, system audio from macOS, other voices and accents, whether captions help in a meeting, sleep, and permission prompts in daily use.
+**Unverified:** real calls, a share from Zoom or Teams, a real microphone or headset, system audio from macOS, other accents than the [Indian English of six recorded calls](../../docs/decisions/README.md#result-for-indian-english), whether captions help in a meeting, sleep, and permission prompts in daily use.
 
 ## Order
 

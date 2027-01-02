@@ -342,7 +342,7 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 **Accepted as a direction by owner decision of 2027-01-02. Approved is only the trial below, outside the app. Nothing is built, and today nothing leaves the Mac.**
 
 - **The meetings are in English,** Indian English above all. Meetings in Vietnamese are no longer a goal. The Vietnamese captions stay, because they help to read English.
-- **No choice of a meeting language.** The app is to read speech always as English, if that is no worse than detecting the language. This replaces the two language settings of [ADR-014](#adr-014-three-equal-parts).
+- **No choice of a meeting language.** The app is to read speech always as English, because that was [no worse than detecting the language](#result-for-indian-english). This is not built yet. This replaces the two language settings of [ADR-014](#adr-014-three-equal-parts).
 - **No summary.** Four [trials](#adr-004-try-the-bundled-model-first-for-the-summary) failed, and the owner wants no larger model for it.
 - **Answers from a project, on request.** The user points at a question in the captions and asks for an answer. An outside model reads the project that he chose and returns one to three sentences to say, their meaning in Vietnamese and the sources. Nothing runs without that click. This brings back the purpose of [project sources](../deferred.md), not the unrequested replies of ADR-002.
 - **What would be sent:** the question, about three minutes of finished sentences before it, and the passages that the model reads. Never sound. The user agrees once in each meeting. The present [disclosure rules](../architecture/disclosure.md) forbid sending code, so they must change before anything is built.
@@ -401,3 +401,23 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 **How it ran:** Claude Code 2.1.358 with the model alias `sonnet` for the answers and `opus` for questions, planted errors and judges, three answers at a time, one run for each question. The first two attempts to write questions were stopped by the audit of file reads: the recorded one was such a file of its own, the cause of the other is unknown.
 
 **Not shown:** questions and talk were made up by a model, and real ones are vaguer and misheard. Questions, answers and judges came from one family of models. Nobody who knows the projects has read the answers. Nobody else can repeat the part with private code.
+
+### Result for Indian English
+
+**Measured on 2027-01-02. Both limits are met.** The first five minutes of six calls between Indian speakers, 3,696 words, went in real time through the speech engine, the translator and the captions on an M1 Max.
+
+| Mark | Limit | Language detected | Fixed English |
+| --- | --- | --- | --- |
+| Wrong, missing or added words | At most 15% | 7.71% | 7.60%, and 2.9% to 11.5% in the single calls |
+| Fixed English against detection | At most 0.5 points worse | | 0.11 points better, too little to be an improvement |
+| Names and terms that are right | No limit | 75 of 109 | 77 of 109 |
+| Finished pieces in another language | No limit | 3 | None |
+| Vietnamese within 3 seconds of a sentence | 95% in the plan | 93.0% | 92.3%, half within 0.9 seconds |
+
+- **Fixed English is safe to build.** It no longer writes a piece of English as Japanese or French.
+- **Names and terms stay the weak point:** about 3 in 10 are wrong, above all Indian dishes. A misheard name in a question can also mislead an answer from a project, and that trial did not test it.
+- Nothing was invented where nobody spoke. Three faults of the scorer were corrected after its first output, in the same way for both settings.
+
+**Not shown:** these are role-played calls of a call center with clear sound. Work meetings, a real microphone, loudspeakers, a slower Mac and the quality of the Vietnamese were not measured. One call was repeated, with the same words when the Mac was quiet. The sentences counted as late include some that appeared split in another way.
+
+**Source:** [AppTek Call-Center Dialogues](https://huggingface.co/datasets/apptek-com/apptek_callcenter_dialogues), revision 8e1faa7, CC BY-SA 4.0.

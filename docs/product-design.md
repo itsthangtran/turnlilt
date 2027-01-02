@@ -23,7 +23,7 @@ Not built: Start from the Library, from a calendar or from a notification, and c
 
 ### Language
 
-Meetings are in English, and Vietnamese only helps to read it. There is no choice of a language for the meeting. Today the engine detects the language of each piece by itself and can be wrong. [ADR-015](decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) says what replaces this.
+Meetings are in English, and Vietnamese only helps to read it. There is no choice of a language for the meeting. Today the engine detects the language of each piece by itself and can be wrong. [ADR-015](decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) measured that reading everything as English is no worse. That change is not built.
 
 ## During the meeting
 
