@@ -22,7 +22,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     NSArray, NSDate, NSDistributedNotificationCenter, NSNotificationCenter, NSPoint, NSRect,
-    NSRunLoop, NSSize, NSString,
+    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
 use rune::QuitResponse;
 use turnlilt_app::app::{self, Command, Ui};
@@ -46,7 +46,7 @@ use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 33] = [
+const TESTS: [(&str, fn()); 38] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -151,6 +151,26 @@ const TESTS: [(&str, fn()); 33] = [
     (
         "find_answer_works_while_the_user_reads_back",
         find_answer_works_while_the_user_reads_back,
+    ),
+    (
+        "find_answer_takes_no_click_while_it_is_unseen",
+        find_answer_takes_no_click_while_it_is_unseen,
+    ),
+    (
+        "a_click_asks_only_about_the_sentence_it_began_on",
+        a_click_asks_only_about_the_sentence_it_began_on,
+    ),
+    (
+        "without_a_project_the_history_ignores_the_pointer",
+        without_a_project_the_history_ignores_the_pointer,
+    ),
+    (
+        "the_history_gets_no_higher_when_the_pointer_leaves",
+        the_history_gets_no_higher_when_the_pointer_leaves,
+    ),
+    (
+        "the_buttons_of_the_card_never_scroll_away",
+        the_buttons_of_the_card_never_scroll_away,
     ),
     (
         "the_question_shows_exactly_what_would_be_sent",
@@ -1181,6 +1201,167 @@ fn find_answer_works_while_the_user_reads_back() {
     picture(&panel, "history-consent");
 }
 
+fn live_part(all: &Content, sentences: std::ops::Range<usize>) -> Content {
+    let mut part = all.clone();
+    part.captions.sentences.truncate(sentences.end);
+    part.captions.live = sentences;
+    answering(part, AnswerView::Closed)
+}
+
+fn is_hit_in_its_middle(panel: &LivePanel, target: &NSView) -> bool {
+    let view = panel.window().contentView().unwrap();
+    view.setFrameSize(NSSize::new(panel.width(), panel.height()));
+    let NSRect { origin, size } = target.bounds();
+    let middle = NSPoint::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+    let middle = target.convertPoint_toView(middle, Some(&stage_of_view(&view)));
+    let hit = view.hitTest(middle);
+    hit.is_some_and(|it| ptr::eq(&*it, target))
+}
+
+fn find_answer_takes_no_click_while_it_is_unseen() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, commands) = panel(profile.path());
+    let all = talk(4);
+    panel.show(live_part(&all, 0..2));
+    let find = button(&panel, "Find Answer").unwrap();
+    assert!(!is_hit_in_its_middle(&panel, &find), "nobody points at it");
+    let first = captions_of(&panel)[0].1;
+    point_at(&panel, Some(first + 5.0));
+    assert!(is_hit_in_its_middle(&panel, &find));
+
+    panel.show(live_part(&all, 2..4));
+    assert_eq!(find.alphaValue(), 0.0, "its sentence left");
+    assert!(!is_hit_in_its_middle(&panel, &find));
+    commands.take();
+    press(&panel, "Find Answer");
+    assert_eq!(asked_for(&commands), Some(caption_id(4)), "VoiceOver can");
+}
+
+fn mouse_event(panel: &LivePanel, kind: usize, at: NSPoint) -> Retained<NSEvent> {
+    // SAFETY: a plain mouse event in the window of the panel.
+    let event: Option<Retained<NSEvent>> = unsafe {
+        msg_send![
+            NSEvent::class(),
+            mouseEventWithType: kind,
+            location: at,
+            modifierFlags: 0_usize,
+            timestamp: 0.0_f64,
+            windowNumber: panel.window().windowNumber(),
+            context: None::<&AnyObject>,
+            eventNumber: 0_isize,
+            clickCount: 1_isize,
+            pressure: 1.0_f32,
+        ]
+    };
+    event.unwrap()
+}
+
+fn a_click_asks_only_about_the_sentence_it_began_on() {
+    const DOWN: usize = 1;
+    const UP: usize = 2;
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, commands) = panel(profile.path());
+    let panel = Rc::new(panel);
+    keep_unseen(panel.window());
+    let all = talk(4);
+    for (next, asked) in [(0..2, Some(caption_id(1))), (2..4, None)] {
+        panel.render(Presentation::Visible, live_part(&all, 0..2), 1);
+        let first = captions_of(&panel)[0].1;
+        point_at(&panel, None);
+        point_at(&panel, Some(first + 5.0));
+        let find = button(&panel, "Find Answer").unwrap();
+        assert!(is_hit_in_its_middle(&panel, &find));
+        let size = find.bounds().size;
+        let middle = NSPoint::new(size.width / 2.0, size.height / 2.0);
+        let middle = find.convertPoint_toView(middle, None);
+        commands.take();
+        let (held, content) = (Rc::clone(&panel), live_part(&all, next.clone()));
+        let change = block2::RcBlock::new(move |_: std::ptr::NonNull<NSTimer>| {
+            held.render(Presentation::Visible, content.clone(), 1);
+            let find = button(&held, "Find Answer").unwrap();
+            let size = find.bounds().size;
+            let middle = NSPoint::new(size.width / 2.0, size.height / 2.0);
+            let at = find.convertPoint_toView(middle, None);
+            let main = MainThreadMarker::new().unwrap();
+            let app = NSApplication::sharedApplication(main);
+            app.postEvent_atStart(&mouse_event(&held, UP, at), false);
+        });
+        // SAFETY: the timer fires on this thread, in the loop that follows the mouse.
+        unsafe {
+            let timer = NSTimer::timerWithTimeInterval_repeats_block(0.05, false, &change);
+            NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+        }
+        find.mouseDown(&mouse_event(&panel, DOWN, middle));
+        assert_eq!(asked_for(&commands), asked, "{next:?}");
+    }
+}
+
+fn heights_when_the_pointer_leaves(content: fn(Content) -> Content) -> [f64; 2] {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    let all = talk(5);
+    let part = |count| content(live_part(&all, count - 2..count));
+    panel.show(part(2));
+    wheel(&panel, 300, false);
+    let first = captions_of(&panel)[0].1;
+    point_at(&panel, Some(first + 5.0));
+    panel.show(part(5));
+    let (before, captions) = (panel.height(), captions_of(&panel));
+    point_at(&panel, None);
+    assert_eq!(captions_of(&panel)[0], captions[0], "nothing jumps");
+    [before, panel.height()]
+}
+
+fn without_a_project_the_history_ignores_the_pointer() {
+    let [before, after] = heights_when_the_pointer_leaves(|it| Content {
+        answer: AnswerCard::default(),
+        ..it
+    });
+    assert_eq!(after, before);
+}
+
+fn the_history_gets_no_higher_when_the_pointer_leaves() {
+    let [before, after] = heights_when_the_pointer_leaves(|it| it);
+    assert_eq!(after, before);
+}
+
+fn the_buttons_of_the_card_never_scroll_away() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, _) = panel(profile.path());
+    let endless = "This never ends and ".repeat(40);
+    let mut long = found(Certainty::FoundInCode, &PROOFS);
+    if let AnswerView::Ready { wording, facts, .. } = &mut long {
+        wording.english = endless.as_str().into();
+        Arc::make_mut(facts).meant = endless.as_str().into();
+    }
+    let changes = ["Natural", "Professional", "Casual", "Copy Answer", "Close"];
+    for (view, buttons) in [(consent(), &["Not Now", "Send"][..]), (long, &changes[..])] {
+        for size in SIZES {
+            for captions in [asks(), talk(2)] {
+                panel.show(sized(size, answering(captions, view.clone())));
+                let is_consent = matches!(view, AnswerView::Consent { .. });
+                if is_consent && card_offers(&panel).contains(&"Show text".to_owned()) {
+                    press_in_card(&panel, "Show text");
+                }
+                let card = card(&panel).unwrap();
+                card.layoutSubtreeIfNeeded();
+                let bounds = card.bounds().size;
+                for name in buttons {
+                    let button = card_button(&panel, name);
+                    let NSRect { origin, size: own } =
+                        button.convertRect_toView(button.bounds(), Some(&card));
+                    assert!(
+                        origin.y >= 0.0 && origin.y + own.height <= bounds.height,
+                        "{name} in {size:?}: {origin:?} {own:?} of {bounds:?}"
+                    );
+                    assert!(button.enclosingScrollView().is_none(), "{name} scrolls");
+                    assert!(is_hit_in_its_middle(&panel, &button), "{name} in {size:?}");
+                }
+            }
+        }
+    }
+}
+
 const QUESTION: &str = "If a notification fails, how many times do we try again?";
 
 fn asks() -> Content {
@@ -1188,7 +1369,13 @@ fn asks() -> Content {
     said(&[(QUESTION, line)], "")
 }
 
+const INSTRUCTION: &str = "Say pickup, not delivery.";
+
 fn consent() -> AnswerView {
+    consent_with(INSTRUCTION)
+}
+
+fn consent_with(instruction: &str) -> AnswerView {
     let spoken = |source, text: &str| Spoken {
         source,
         text: text.into(),
@@ -1200,6 +1387,7 @@ fn consent() -> AnswerView {
             spoken(Source::SystemAudio, "Okay, next one, the parcel tracker."),
             spoken(Source::Microphone, "Sure, go ahead."),
         ],
+        instruction: instruction.into(),
     }
 }
 
@@ -1215,7 +1403,7 @@ fn the_question_shows_exactly_what_would_be_sent() {
         "Talk",
         "The last 3 minutes, as text.",
         "Project",
-        "Parcel tracker. Claude reads the files it needs, never password files.",
+        "Parcel tracker. Claude reads the files it needs. Files that look like passwords are left out.",
         "Never",
         "Sound, or the rest of the meeting",
         "Applies until this meeting ends. Each answer still needs your click.",
@@ -1232,12 +1420,20 @@ fn the_question_shows_exactly_what_would_be_sent() {
         "Sure, go ahead.",
         "Question",
         QUESTION,
+        "Your instruction",
+        INSTRUCTION,
     ];
     let all = card_says(&panel);
-    assert_eq!(all[5..11], sent);
+    assert_eq!(all[5..13], sent);
     assert_eq!(all.len(), told.len() + sent.len(), "nothing else is sent");
     assert!(panel.height() > height);
     pictures_in_every_size(&panel, "answer-consent-text", &content);
+    panel.show(answering(asks(), consent_with("")));
+    press_in_card(&panel, "Show text");
+    assert_eq!(card_says(&panel)[5..11], sent[..6]);
+    assert!(!card_says(&panel).contains(&"Your instruction".to_owned()));
+    panel.show(content.clone());
+    press_in_card(&panel, "Show text");
     press_in_card(&panel, "Hide text");
     assert_eq!(
         (card_says(&panel).len(), panel.height()),

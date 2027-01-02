@@ -1,6 +1,7 @@
 //! Brings the captions, the project that the user chose and what answers his questions together.
 //! [`Answers`] decides when something may be sent. Runs on the main thread, and nothing here waits.
 
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,10 +16,19 @@ use turnlilt_core::{State, UserText};
 use crate::panel_content::{AnswerAction, AnswerCard};
 
 /// What a button of the card does outside Turnlilt.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Outside {
     Copy(UserText),
     ShowFile { folder: PathBuf, file: PathBuf },
+}
+
+impl fmt::Debug for Outside {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Copy(text) => f.debug_tuple("Copy").field(text).finish(),
+            Self::ShowFile { .. } => f.debug_struct("ShowFile").finish_non_exhaustive(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -380,6 +390,8 @@ mod tests {
             file: "src/notify.ts".into(),
         };
         assert_eq!(shown, Some(file));
+        let printed = format!("{shown:?}");
+        assert!(!printed.contains("parcel") && !printed.contains("notify"));
         assert_eq!(answering.press(AnswerAction::Source(1), now), None);
         answering.source_is_missing();
         assert!(answering.card(now).source_missing);

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use rune::{Env, QuitReason, Runtime};
 use turnlilt_capture_macos::{Report, Script};
+use turnlilt_core::answers::AnswerView;
 use turnlilt_core::audio::{CaptureInput, InputProblem};
 use turnlilt_core::caption::{Translate, TranslateSink, TranslationRequest};
 use turnlilt_core::session::{Cutoff, Source};
@@ -673,16 +674,22 @@ fn a_shared_screen_hides_the_panel_from_the_first_moment_until_the_user_says_yes
 }
 
 #[derive(Default)]
-struct Forgets(AtomicU64);
+struct Forgets {
+    times: AtomicU64,
+    asked: AtomicU64,
+}
 
 impl turnlilt_core::answers::Answerer for Forgets {
     fn listen(&self, _: AnswerSink) {}
-    fn ask(&self, _: turnlilt_core::answers::Question) {}
+    fn ask(&self, _: turnlilt_core::answers::Question) {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn reword(&self, _: turnlilt_core::answers::Rewording) {}
     fn stop(&self) {}
 
     fn forget(&self) {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.times.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -692,7 +699,7 @@ fn quit_forgets_the_project_of_the_answers() {
     let core = recording_core(profile.path());
     core.add_project(project.path()).unwrap();
     let answerer = Arc::new(Forgets::default());
-    let forgotten = || answerer.0.load(Ordering::Relaxed);
+    let forgotten = || answerer.times.load(Ordering::Relaxed);
     let mut app = app(core);
     app.update(|ui, tx| {
         ui.answering = Answering::new(Some(Arc::clone(&answerer) as _));
@@ -702,4 +709,57 @@ fn quit_forgets_the_project_of_the_answers() {
     let before = forgotten();
     assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
     assert_eq!(forgotten(), before + 1);
+}
+
+#[test]
+fn a_change_that_the_app_has_not_heard_of_counts_before_anything_is_sent() {
+    let (profile, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let opened =
+        OpenCore::from(Core::open_with(profile.path(), Arc::new(Talks(Arc::default()))).unwrap());
+    let core = opened.share();
+    let project = core.add_project(folder.path()).unwrap().answers.projects[0].id;
+    let answerer = Arc::new(Forgets::default());
+    let asked = || answerer.asked.load(Ordering::Relaxed);
+    let mut app = app(opened);
+    app.state.answering = Answering::new(Some(Arc::clone(&answerer) as _));
+    let talks = |state: &State| {
+        let words = state.transcript.as_ref();
+        state.meeting.phase == Phase::Recording && words.is_some_and(|it| !it.segments.is_empty())
+    };
+    core.start_meeting(crate::sample::setup());
+    until(&core, talks);
+    app.update(Ui::refresh);
+    let view = |ui: &Ui| ui.answering.card(Instant::now()).view;
+    let captions = app
+        .state
+        .captioner
+        .view(Presentation::Visible, Instant::now());
+    let sentence = captions.0.sentences[0].id;
+    let first = core.state().meeting.generation;
+
+    app.update(|ui, _| ui.find_answer(sentence));
+    assert!(matches!(view(&app.state), AnswerView::Consent { .. }));
+    core.remove_project(project).unwrap();
+    app.update(|ui, _| ui.press_answer(AnswerAction::Send));
+    assert_eq!((asked(), view(&app.state)), (0, AnswerView::Closed));
+
+    core.add_project(folder.path()).unwrap();
+    app.update(Ui::refresh);
+    app.update(|ui, _| ui.find_answer(sentence));
+    app.update(|ui, _| ui.press_answer(AnswerAction::Send));
+    assert_eq!(asked(), 1);
+
+    core.stop_meeting();
+    until(&core, |state| state.meeting.outcome.is_some());
+    core.start_meeting(crate::sample::setup());
+    until(&core, |state| {
+        state.meeting.phase == Phase::Recording && state.meeting.generation != first
+    });
+    app.update(|ui, _| ui.find_answer(sentence));
+    assert_eq!(
+        (asked(), view(&app.state)),
+        (1, AnswerView::Closed),
+        "a sentence of the meeting before is no question for this one"
+    );
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
 }

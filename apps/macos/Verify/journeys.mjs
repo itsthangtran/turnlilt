@@ -994,13 +994,14 @@ export const JOURNEYS = {
     unlocked: true,
     async run(t) {
       const app = t.launch(await profileWithProject(t), { sample: true });
-      const seen = await t.act(app, waitForButton(FIND), button(FIND), picture('consent'), button('Show text'), picture('consent-text'),
+      // Before the second sentence there is no talk that could go with the question.
+      const seen = await t.act(app, waitForText(CAPTIONS[1][1]), button(FIND), picture('consent'), button('Show text'), picture('consent-text'),
         button('Not Now'), watchFor(3), button(FIND), button('Send'), waitForButton(COPY), button('Close'), button(FIND), button('Stop Looking'),
         menu(SWITCH_NOW), waitForButton(FIND), button(FIND));
       const [offered, asked, , text, , refused, , , , answered, , again, stopped, , , next] = seen.after;
       t.check('offers-only', !says(offered, CONSENT), 'nothing is asked before the click');
       t.check('asks-first', says(asked, CONSENT) && asksNothing(seen.actions[1]), 'the first click only says what would be sent');
-      t.check('shows-the-text', has(text, 'Hide text') && text.panel.texts.includes('Others') && text.panel.texts.filter((it) => it === CAPTIONS[0][0]).length >= 1,
+      t.check('shows-the-text', has(text, 'Hide text') && ['Others', CAPTIONS[0][0], CAPTIONS[1][0]].every((it) => says(text, it)),
         'the user can read the sentence and the talk that would go');
       t.check('not-now', !says(refused, CONSENT) && seen.actions.slice(5, 7).every(asksNothing), 'Not Now closes the card, and nothing is asked afterwards');
       t.check('answers-after-send', has(answered, COPY), 'the answer comes after Send');

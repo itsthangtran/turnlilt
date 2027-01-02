@@ -18,6 +18,13 @@ flowchart TD
   Caption -->|Vietnamese| App
   App -->|Whole translations| Store
   Store -->|Notes and search| App
+  App -->|Find Answer, Send, another style| Answers[Core: answers]
+  Answers -->|Question, only with consent| Answer[Answer crate]
+  Project[(Project folder)] -->|Temporary copy| Answer
+  Answer <-->|Question, facts, wording| Claude[Claude Code of the user]
+  Claude <-->|Leaves the Mac| Service((Claude))
+  Answer -->|Facts and wording| Answers
+  Answers -->|Card| App
 ```
 
 ## Who owns what
@@ -30,6 +37,8 @@ flowchart TD
 | Store | SQLite, kept audio, migration, search, deletion | What was committed stays. After a crash the next start recovers it. |
 | `captions` in the core | Which sentences show and what is translated next | English goes on. |
 | `Captioner` in the app | Loads the translator and hands sentences back and forth | The panel says that Vietnamese is not available. |
+| `answers` in the core | Whether a question may be sent: a recording, a project, a consent for both, and a click for each. Which card shows. | Nothing is sent. Another meeting or project takes the consent back. |
+| `turnlilt-answer` | The temporary copy of the project, and Claude Code in its own process | The card says why, and whether the request may have been sent. Recording and captions go on. |
 | Visibility in the core | Whether the panel may show. Hide wins over everything. | When unsure, hidden. |
 | App | Windows, menu, permissions, shortcut | Moving or closing a window never changes a recording. |
 

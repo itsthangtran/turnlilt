@@ -32,16 +32,19 @@ pub(super) struct Asking {
     hovered: Cell<Option<CaptionId>>,
     opened: RefCell<Vec<CaptionId>>,
     spots: RefCell<Vec<Spot>>,
+    is_possible: Cell<bool>,
     pub room_below: Cell<f64>,
 }
 
 impl Asking {
     pub fn new(main: MainThreadMarker, run: Rc<dyn Fn(Command)>) -> Self {
         let target = Rc::new(Cell::new(None));
+        let held_at = Rc::new(Cell::new(None));
         let pressed = {
-            let target = Rc::clone(&target);
+            let (target, held_at) = (Rc::clone(&target), Rc::clone(&held_at));
             Box::new(move || {
-                if let Some(sentence) = target.get() {
+                let is_same = |it: &CaptionId| held_at.get().is_none_or(|held| held == *it);
+                if let Some(sentence) = target.get().filter(is_same) {
                     run(Command::FindAnswer(sentence));
                 }
             })
@@ -50,7 +53,13 @@ impl Asking {
         button.setImage(symbol("magnifyingglass", 12.0).as_deref());
         button.setImagePosition(NSCellImagePosition::ImageLeading);
         button.setHidden(true);
+        button.set_seen(false);
         button.round(6.0);
+        let held = {
+            let target = Rc::clone(&target);
+            move |is_down: bool| held_at.set(target.get().filter(|_| is_down))
+        };
+        let _ = button.ivars().held.set(Box::new(held));
         let highlight = ClipView::new(main);
         highlight.setHidden(true);
         Self {
@@ -61,6 +70,7 @@ impl Asking {
             hovered: Cell::new(None),
             opened: RefCell::default(),
             spots: RefCell::default(),
+            is_possible: Cell::new(false),
             room_below: Cell::new(f64::INFINITY),
         }
     }
@@ -96,6 +106,7 @@ impl Asking {
             pointer.is_some_and(|at| (it.top - AROUND..bottom).contains(&at.y))
         };
         let hovered = spots.iter().find(is_at).map(|it| it.id);
+        let hovered = hovered.filter(|_| self.is_possible.get());
         self.hovered.replace(hovered) != hovered
     }
 
@@ -104,11 +115,11 @@ impl Asking {
         self.point(self.pointer.get())
     }
 
-    /// Takes all the room back. Returns whether there was any, or a button.
+    /// Takes all the room back. Returns whether there was any.
     pub fn close(&self) -> bool {
         self.pointer.set(None);
-        let had_button = self.hovered.take().is_some();
-        !self.opened.take().is_empty() || had_button
+        self.hovered.set(None);
+        !self.opened.take().is_empty()
     }
 
     /// Puts the button to its sentence, within `top` and `bottom`. Without a pointer it waits unseen
@@ -124,10 +135,11 @@ impl Asking {
         let find = |id: Option<CaptionId>| spots.iter().find(|it| Some(it.id) == id);
         let shown = find(self.shown()).filter(|_| is_possible);
         let spot = shown.or(spots.last()).filter(|_| is_possible);
+        self.is_possible.set(is_possible);
         self.target.set(spot.map(|it| it.id));
         self.button.setHidden(spot.is_none());
         let is_shown = shown.is_some();
-        self.button.setAlphaValue(if is_shown { 1.0 } else { 0.0 });
+        self.button.set_seen(is_shown);
         self.highlight.setHidden(!is_shown);
         if let Some(spot) = spot {
             let size = self.button.intrinsicContentSize();

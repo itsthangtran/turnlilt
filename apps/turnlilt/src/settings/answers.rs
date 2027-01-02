@@ -30,12 +30,15 @@ pub struct AnswerControls {
 pub struct Saves {
     waiting: usize,
     failed: bool,
+    failed_while_others_wait: bool,
 }
 
 impl Saves {
+    /// A failure stays until a change that was made after it works.
     pub const fn finished(&mut self, failed: bool) {
         self.waiting = self.waiting.saturating_sub(1);
-        self.failed = failed;
+        self.failed = failed || self.failed_while_others_wait;
+        self.failed_while_others_wait = self.failed && self.waiting > 0;
     }
 }
 

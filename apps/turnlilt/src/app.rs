@@ -424,9 +424,7 @@ impl Ui {
         let app = self.app.clone();
         let sink = || Self::translations_to_main_thread(app);
         self.captioner.follow(&state, sink, Instant::now());
-        let app = self.app.clone();
-        let sink = || Self::answers_to_main_thread(app);
-        self.answering.follow(&state, sink);
+        self.follow_answers(&state);
         self.keep_translations();
         self.state = Some(state);
         switch_question::follow(self);
@@ -457,22 +455,42 @@ impl Ui {
         })
     }
 
+    fn follow_answers(&mut self, state: &State) {
+        let app = self.app.clone();
+        let sink = || Self::answers_to_main_thread(app);
+        self.answering.follow(state, sink);
+    }
+
+    fn newest_for_answers(&mut self) -> Option<Arc<State>> {
+        let state = self.core.as_ref()?.state();
+        self.follow_answers(&state);
+        Some(state)
+    }
+
     pub(crate) fn answered(&mut self, event: AnswerEvent) {
         self.answering.hear(event);
         self.render();
     }
 
     fn find_answer(&mut self, sentence: CaptionId) {
+        let Some(state) = self.newest_for_answers() else {
+            return;
+        };
+        let generation = |it: &State| it.meeting.generation;
+        let is_of_this_meeting = self.state.as_deref().map(generation) == Some(generation(&state));
         let now = Instant::now();
         let captions = self.captioner.view(self.panel.presentation, now).0;
         let caption = answers::caption(&captions.sentences, sentence);
-        if let (Some(caption), Some(state)) = (caption, &self.state) {
-            self.answering.find(caption, state, now);
+        if let Some(caption) = caption.filter(|_| is_of_this_meeting) {
+            self.answering.find(caption, &state, now);
         }
         self.render();
     }
 
     fn press_answer(&mut self, action: AnswerAction) {
+        if matches!(action, AnswerAction::Send | AnswerAction::Style(_)) {
+            self.newest_for_answers();
+        }
         match self.answering.press(action, Instant::now()) {
             Some(Outside::Copy(text)) => (self.copy_text)(text.as_str()),
             Some(Outside::ShowFile { folder, file }) if !(self.show_in_finder)(&folder, &file) => {

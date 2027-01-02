@@ -90,9 +90,9 @@ What may be sent, and when, is in the [disclosure rules](architecture/disclosure
 
 | Part | Rule |
 | --- | --- |
-| Find Answer | Under the finished sentence that the user points at, live and when reading back. It makes room below that sentence, so nothing above the pointer moves. The room stays until the pointer leaves the panel. Where there is no room, it covers the end of the sentence. The keyboard and VoiceOver reach it at the newest sentence. |
+| Find Answer | Under the finished sentence that the user points at, live and when reading back. It makes room below that sentence, so nothing above the pointer moves. The room stays until the pointer leaves the panel. Where there is no room, it covers the end of the sentence. The keyboard and VoiceOver reach it at the newest sentence. Unseen, it takes no click. A click that began on one sentence never asks about another one. |
 | Without a project, or if nothing can answer | The panel is as before. |
-| The card | Below the captions, which go on. The panel gets no higher than it may be without a card: the captions give room, but the newest one stays, and a card that is still too long scrolls. |
+| The card | Below the captions, which go on. The panel gets no higher than it may be without a card: the captions give room, but the newest one stays, and a card that is still too long scrolls. Its buttons stay below the scrolling part, and Close above it. |
 | A source | Is selected in the Finder in the folder of the user, never opened. A path that leads out of the folder is refused. |
 | VoiceOver | Says an answer, or why there is none, once when it comes to the visible panel. |
 | Hidden panel | The card goes with it, and nothing else shows or names an answer. |
