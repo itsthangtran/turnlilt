@@ -308,22 +308,3 @@ fn only_what_is_below_home_gets_the_short_form() {
         assert_eq!(with_tilde_for_home(Path::new(folder), Some(home)), expected);
     }
 }
-
-#[test]
-fn claude_code_is_found_by_its_file_in_the_own_folder_or_in_path() {
-    let home = tempfile::tempdir().unwrap();
-    let own = home.path().join(".local/bin");
-    let listed = home.path().join("tools");
-    for place in [&own, &listed] {
-        let path = std::env::join_paths([Path::new("/nowhere"), &listed]).unwrap();
-        let name = place.join("claude");
-        fs::create_dir_all(&name).unwrap();
-        let usual = is_installed(None, None);
-        let found = || is_installed(Some(home.path()), Some(&path));
-        assert_eq!(found(), usual, "a folder is no program");
-        fs::remove_dir(&name).unwrap();
-        fs::write(&name, b"").unwrap();
-        assert!(found());
-        fs::remove_file(&name).unwrap();
-    }
-}

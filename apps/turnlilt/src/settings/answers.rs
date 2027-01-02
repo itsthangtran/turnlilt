@@ -1,4 +1,3 @@
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use rune::{
@@ -89,16 +88,7 @@ fn with_tilde_for_home(folder: &Path, home: Option<&Path>) -> String {
 
 /// Whether the program of Claude Code is on this Mac. It looks for the file only.
 pub fn has_claude_code() -> bool {
-    let home = std::env::home_dir();
-    is_installed(home.as_deref(), std::env::var_os("PATH").as_deref())
-}
-
-fn is_installed(home: Option<&Path>, path: Option<&OsStr>) -> bool {
-    let usual = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
-    let own = home.map(|home| home.join(".local/bin"));
-    let listed = path.into_iter().flat_map(std::env::split_paths);
-    let mut places = own.into_iter().chain(usual).chain(listed);
-    places.any(|place| place.is_absolute() && place.join("claude").is_file())
+    turnlilt_answer::find_claude_code().is_some()
 }
 
 impl Ui {
