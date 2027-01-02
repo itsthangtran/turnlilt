@@ -72,6 +72,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let quit = Instant::now();
     drop(worker);
     println!("quit in {} ms", quit.elapsed().as_millis());
-    std::fs::remove_dir(copies)?;
+    std::fs::remove_dir_all(copies)?;
     Ok(())
 }

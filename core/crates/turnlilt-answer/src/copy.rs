@@ -1,21 +1,42 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path};
 use std::process::Command;
-use std::{fs, io};
 
 use turnlilt_core::answers::AnswerProblem;
 use turnlilt_helper::Limit;
 
 use crate::Surroundings;
 use crate::folder::Folder;
+use crate::keys::{holds_a_key, names_a_key};
 use crate::process::{Broken, run, with_only};
 
 const KINDS: [&str; 12] = [
     "ts", "tsx", "js", "jsx", "mjs", "sql", "md", "mdx", "graphql", "prisma", "kt", "swift",
 ];
 const KIND_BY_NAME: &str = "package.json";
+const LARGEST_FILE: u64 = 1_000_000;
+
+struct Room {
+    files: usize,
+    bytes: usize,
+}
+
+impl Room {
+    const OF_A_COPY: Self = Self {
+        files: 50_000,
+        bytes: 200_000_000,
+    };
+
+    fn take(&mut self, bytes: usize) -> Option<()> {
+        self.files = self.files.checked_sub(1)?;
+        self.bytes = self.bytes.checked_sub(bytes)?;
+        Some(())
+    }
+}
 
 pub(crate) fn copy(
     project: &Path,
@@ -27,7 +48,7 @@ pub(crate) fn copy(
     let broken = |_: io::Error| AnswerProblem::NotWorking;
     let folder = Folder::create(parent, &surroundings.home).map_err(broken)?;
     let mut real_folders = HashMap::new();
-    let mut is_empty = true;
+    let mut room = Room::OF_A_COPY;
     for name in files.split(|byte| *byte == 0) {
         if limit.left().is_zero() {
             return Err(AnswerProblem::TookTooLong);
@@ -36,22 +57,30 @@ pub(crate) fn copy(
         if !may_be_read(name) || !is_real_file(project, name, &mut real_folders) {
             continue;
         }
-        let Ok(bytes) = fs::read(project.join(name)) else {
+        let Some(bytes) = read(&project.join(name)) else {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
         if text.contains('\0') || holds_a_key(&text) {
             continue;
         }
+        room.take(text.len())
+            .ok_or(AnswerProblem::ProjectUnreadable)?;
         let target = folder.path().join(name);
         fs::create_dir_all(target.parent().unwrap_or(folder.path())).map_err(broken)?;
         fs::write(&target, text.as_bytes()).map_err(broken)?;
-        is_empty = false;
     }
-    if is_empty {
+    if room.files == Room::OF_A_COPY.files {
         return Err(AnswerProblem::ProjectUnreadable);
     }
     Ok(folder)
+}
+
+fn read(file: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut file = File::open(file).ok()?.take(LARGEST_FILE + 1);
+    let length = file.read_to_end(&mut bytes).ok()?;
+    (length as u64 <= LARGEST_FILE).then_some(bytes)
 }
 
 fn tracked(
@@ -86,31 +115,9 @@ fn may_be_read(name: &Path) -> bool {
             .is_some_and(|it| KINDS.contains(&it));
     is_listed
         && name.components().all(|part| match part {
-            Component::Normal(part) => !is_named_like_a_key(&part.to_string_lossy()),
+            Component::Normal(part) => !names_a_key(&part.to_string_lossy()),
             _ => false,
         })
-}
-
-fn is_named_like_a_key(name: &str) -> bool {
-    const HIDDEN: [&str; 3] = [".env", ".ssh", ".aws"];
-    const NAMES: [&str; 12] = [
-        "secret",
-        "secrets",
-        "credentials",
-        "passwords",
-        "apikey",
-        "apikeys",
-        "privatekey",
-        "privatekeys",
-        "idrsa",
-        "iddsa",
-        "idecdsa",
-        "ided25519",
-    ];
-    let name = name.to_lowercase();
-    let first = name.trim_start_matches('.').split('.').next();
-    let plain = first.unwrap_or_default().replace(['-', '_'], "");
-    HIDDEN.iter().any(|it| name.starts_with(it)) || NAMES.contains(&plain.as_str())
 }
 
 fn is_real_file<'a>(
@@ -130,85 +137,23 @@ fn is_real_file<'a>(
     is_inside && fs::symlink_metadata(project.join(name)).is_ok_and(|it| it.is_file())
 }
 
-fn many(text: &str, is_part: impl Fn(char) -> bool) -> usize {
-    text.find(|it| !is_part(it)).unwrap_or(text.len())
-}
-
-fn holds_a_key(text: &str) -> bool {
-    let text = text.to_ascii_lowercase();
-    let after = |start: &'static str| {
-        let places = text.match_indices(start);
-        places.map(|(at, found)| &text[at + found.len()..])
-    };
-    let plain = |it: char| it.is_ascii_alphanumeric();
-    let wide = |it: char| it.is_ascii_alphanumeric() || matches!(it, '_' | '-');
-    let is_private = |rest: &str| {
-        let words = many(rest, |it| it.is_ascii_lowercase() || it == ' ');
-        rest[..words].contains("private")
-    };
-    let is_token = |rest: &str| {
-        let first = many(rest, wide);
-        let second = rest[first..].strip_prefix('.');
-        first >= 20 && second.is_some_and(|it| many(it, wide) >= 20)
-    };
-    after("-----begin ").any(is_private)
-        || after("akia").any(|it| many(it, plain) >= 16)
-        || after("aiza").any(|it| many(it, wide) >= 35)
-        || after("eyj").any(is_token)
-        || ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
-            .into_iter()
-            .any(|it| after(it).any(|it| many(it, plain) >= 30))
-        || ["password", "secret", "token", "apikey", "api_key"]
-            .into_iter()
-            .any(|it| after(it).any(is_given_a_value))
-}
-
-fn is_given_a_value(after_name: &str) -> bool {
-    let quotes = ['"', '\''];
-    let rest = after_name.strip_prefix(quotes).unwrap_or(after_name);
-    let value = rest
-        .trim_start()
-        .strip_prefix([':', '='])
-        .and_then(|it| it.trim_start().strip_prefix(quotes));
-    value.is_some_and(|value| {
-        let length = many(value, |it| !it.is_whitespace() && !"\"'${}".contains(it));
-        value[..length].chars().count() >= 12 && value[length..].starts_with(quotes)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_line_that_looks_like_a_key_is_noticed() {
-        let long = "a1".repeat(20);
-        for text in [
-            "-----BEGIN RSA PRIVATE KEY-----".to_owned(),
-            format!("const id = 'AKIA{}'", &long[..16]),
-            format!("AIza{}", &long[..35]),
-            format!("eyJ{long}.{long}"),
-            format!("ghp_{}", &long[..30]),
-            format!("\"apiKey\": \"{long}\""),
-            format!("let DB_PASSWORD='{long}'"),
-            format!("token =\n  \"{long}\""),
-        ] {
-            assert!(holds_a_key(&text), "{text}");
-        }
-    }
-
-    #[test]
-    fn ordinary_code_about_keys_is_kept() {
-        for text in [
-            "const token = await nextToken(stream, options);",
-            "password: 'too short'",
-            "secret: \"${process.env.THE_SECRET_OF_IT}\"",
-            "-----BEGIN CERTIFICATE-----",
-            "eyJhbGciOi.short",
-            "if (!password) return 'missing-password-in-request';",
-        ] {
-            assert!(!holds_a_key(text), "{text}");
-        }
+    fn a_copy_has_room_for_so_many_files_and_bytes() {
+        let mut room = Room {
+            files: 2,
+            bytes: 10,
+        };
+        assert!(room.take(4).is_some() && room.take(6).is_some());
+        assert!(room.take(0).is_none(), "a third file");
+        let mut room = Room {
+            files: 2,
+            bytes: 10,
+        };
+        assert!(room.take(11).is_none());
     }
 
     #[test]

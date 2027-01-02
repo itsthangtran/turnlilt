@@ -97,6 +97,16 @@ impl Mac {
         entries.map(|it| it.path()).collect()
     }
 
+    fn copies(&self) -> Vec<PathBuf> {
+        let mut copies = Self::left_in(&self.folder());
+        copies.retain(|it| it.is_dir());
+        copies
+            .iter()
+            .flat_map(|it| Self::left_in(it))
+            .filter(|it| it.is_dir())
+            .collect()
+    }
+
     fn kept_by_claude(&self) -> Vec<PathBuf> {
         Self::left_in(&self.surroundings.home.join(".claude/projects"))
     }
@@ -284,12 +294,15 @@ fn what_is_wrong_on_this_mac_is_said() {
 }
 
 #[test]
-fn an_answer_after_a_read_outside_of_the_copy_is_thrown_away() {
+fn output_that_cannot_be_trusted_is_thrown_away() {
     let mac = Mac::new();
     let asking = mac.start();
-    asking.ask(1, "escape");
-    asking.expect_sending(1);
-    asking.expect_failure(1, AnswerProblem::NotWorking);
+    for (id, sentence) in [(1, "escape"), (2, "not JSON"), (3, "endless")] {
+        asking.ask(id, sentence);
+        asking.expect_sending(id);
+        asking.expect_failure(id, AnswerProblem::NotWorking);
+    }
+    mac.assert_all_processes_end();
 }
 
 #[test]
@@ -391,23 +404,23 @@ fn one_copy_serves_a_recording_until_it_is_forgotten() {
     let asking = mac.start();
     asking.ask(1, "how often");
     asking.expect_answer(1);
-    let copies = Mac::left_in(&mac.folder());
+    let copies = mac.copies();
     assert_eq!(copies.len(), 1);
     let mode = fs::metadata(&copies[0]).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
     asking.ask(2, "how often");
     asking.expect_answer(2);
-    assert_eq!(Mac::left_in(&mac.folder()), copies);
+    assert_eq!(mac.copies(), copies);
 
     asking.worker.forget();
     let end = Instant::now() + SOON;
-    while !Mac::left_in(&mac.folder()).is_empty() {
+    while !mac.copies().is_empty() {
         assert!(Instant::now() < end);
         thread::sleep(Duration::from_millis(10));
     }
     asking.ask(3, "how often");
     asking.expect_answer(3);
-    assert_ne!(Mac::left_in(&mac.folder()), copies);
+    assert_ne!(mac.copies(), copies);
 }
 
 #[test]
@@ -419,7 +432,7 @@ fn a_quit_ends_everything_in_time() {
     let began = Instant::now();
     drop(asking.worker);
     assert!(began.elapsed() < LONGEST_QUIT);
-    assert!(Mac::left_in(&mac.folder()).is_empty());
+    assert!(mac.copies().is_empty());
     assert!(mac.kept_by_claude().is_empty());
     mac.assert_all_processes_end();
 }
@@ -427,7 +440,8 @@ fn a_quit_ends_everything_in_time() {
 #[test]
 fn a_start_deletes_what_a_crash_left_and_nothing_else() {
     let mac = Mac::new();
-    let old = mac.folder().join("turnlilt-answer-0123456789abcdef");
+    let crashed = mac.folder().join("turnlilt-answer-0123456789abcdef");
+    let old = crashed.join("copy-0123456789abcdef");
     fs::create_dir_all(old.join("src")).unwrap();
     let projects = mac.surroundings.home.join(".claude/projects");
     let name = |path: &Path| {
@@ -442,7 +456,7 @@ fn a_start_deletes_what_a_crash_left_and_nothing_else() {
     let asking = mac.start();
     asking.ask(1, "how often");
     asking.expect_answer(1);
-    assert!(!old.exists() && !kept.exists());
+    assert!(!crashed.exists() && !kept.exists());
     assert!(of_the_user.exists());
     assert!(mac.folder().join("something else").exists());
 }
@@ -456,6 +470,7 @@ fn keys_links_and_untracked_files_are_not_copied_and_the_project_starts_nothing(
     mac.write("keys.ts", "const password = 'a-long-made-up-one';");
     mac.write("secrets.ts", "text");
     mac.write("data.bin", "text");
+    mac.write("large.ts", &"a ".repeat(500_001));
     mac.write("moved/a.ts", "inside");
     mac.write("docs/a b ü.md", "text");
     symlink(outside.join("a.ts"), mac.project().join("link.ts")).unwrap();
@@ -475,7 +490,7 @@ fn keys_links_and_untracked_files_are_not_copied_and_the_project_starts_nothing(
     let files = mac.note("files");
     let mut names: Vec<_> = files
         .lines()
-        .filter_map(|it| Some(it.split_once("turnlilt-answer-")?.1.split_once('/')?.1))
+        .filter_map(|it| Some(it.split_once("/copy-")?.1.split_once('/')?.1))
         .collect();
     names.sort_unstable();
     assert_eq!(names, ["docs/a b ü.md", "src/config.ts"]);
@@ -495,4 +510,54 @@ fn a_folder_inside_of_a_repository_is_a_project_if_git_tracks_something_in_it() 
     asking.project = mac.project().join("other");
     asking.ask(2, "how often");
     asking.expect_failure(2, AnswerProblem::ProjectUnreadable);
+}
+
+#[test]
+fn a_second_app_leaves_the_first_one_alone() {
+    let mac = Mac::new();
+    let first = mac.start();
+    first.ask(1, "how often");
+    first.expect_answer(1);
+    let copies = mac.copies();
+    let second = mac.start();
+    second.ask(1, "how often");
+    second.expect_answer(1);
+    assert!(copies[0].is_dir());
+    assert_eq!(mac.copies().len(), 2);
+    drop(second);
+    assert_eq!(mac.copies(), copies);
+    first.ask(2, "how often");
+    first.expect_answer(2);
+    assert_eq!(mac.copies(), copies);
+}
+
+#[test]
+fn a_folder_that_was_deleted_is_made_again() {
+    let mac = Mac::new();
+    let asking = mac.start();
+    asking.ask(1, "how often");
+    let (facts, _) = asking.expect_answer(1);
+    fs::remove_dir_all(mac.folder()).unwrap();
+    asking.worker.reword(Rewording {
+        id: AnswerId(2),
+        facts,
+        style: SpeakingStyle::Natural,
+        instruction: "".into(),
+    });
+    asking.expect_sending(2);
+    assert!(matches!(asking.next(), Worded(AnswerId(2), _)));
+    asking.ask(3, "how often");
+    asking.expect_answer(3);
+    fs::remove_dir_all(&mac.copies()[0]).unwrap();
+    asking.ask(4, "how often");
+    asking.expect_answer(4);
+}
+
+#[test]
+fn a_child_that_outlives_claude_code_ends_too() {
+    let mac = Mac::new();
+    let asking = mac.start();
+    asking.ask(1, "a child that stays");
+    asking.expect_answer(1);
+    mac.assert_all_processes_end();
 }

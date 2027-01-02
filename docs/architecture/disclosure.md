@@ -27,8 +27,8 @@ The rules below hold for every feature that sends text. The [draft](https://gith
 | What never goes | Sound, unfinished words, the rest of the meeting, other meetings, the title of the note, and other projects. |
 | When | Only after a click on Find Answer, or on another style of an answer that is there. Never by itself. |
 | Consent | Asked at the first click of a recording, for one project. It names all of the above and can show the exact talk. Later clicks in the same recording send without asking again. It ends with the recording, and with a change of the project. |
-| What the model can read | A temporary copy, never the folder itself. It holds only files that Git tracks, of listed kinds, and none with a name or a line that looks like a key. That check can miss a key that looks like ordinary text. |
-| What the model can do | Read and search in the copy. No command, no change, no web, no other tool. An answer after any other call is thrown away. |
+| What the model can read | A temporary copy, never the folder itself. It holds only files that Git tracks, of listed kinds, and none with a name or a line that looks like a key. Files over 1 MB are left out, and a project over 50,000 such files or 200 MB is refused. That check can miss a key that looks like ordinary text. |
+| What the model can do | Read and search in the copy. No command, no change, no web, no other tool. An answer after any other call, or after output that Turnlilt does not know, is thrown away. |
 | What stays | No session of Claude Code. The copy goes at the end of the recording, at Quit, and at the next launch after a crash. Answers are in memory only and go with the recording. |
 
 What the service keeps, and for how long, depends on the account of the user. The app makes no promise about it. The talk holds the words of other people, and whether they may be sent is for the user to settle.

@@ -14,7 +14,7 @@ use turnlilt_helper::{Deadline, Limit, WorkerThread};
 
 use crate::claude::Claude;
 use crate::copy::copy;
-use crate::folder::{Folder, delete_left_behind};
+use crate::folder::{Folder, Own, delete_left_behind};
 use crate::{Surroundings, facts, words};
 
 /// Asks the installed Claude Code. Dropping it ends the request that runs and deletes the copy of
@@ -43,8 +43,8 @@ struct State {
 }
 
 impl AnswerWorker {
-    /// `folder` is for the copies of projects. Only one worker may use it at a time, because this
-    /// deletes what an earlier one left in it.
+    /// `folder` is for the copies of projects. Several apps may share it: each has a folder of its
+    /// own in it. This deletes what an app that crashed left there.
     pub fn new(folder: PathBuf, surroundings: Surroundings) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
         let thread = WorkerThread::start("turnlilt-answer", {
@@ -55,6 +55,7 @@ impl AnswerWorker {
                     folder,
                     surroundings,
                     copy: None,
+                    own: None,
                 };
                 asker.run(&shared);
             }
@@ -147,6 +148,7 @@ struct Asker {
     folder: PathBuf,
     surroundings: Surroundings,
     copy: Option<(PathBuf, Folder)>,
+    own: Option<Own>,
 }
 
 impl Asker {
@@ -195,11 +197,15 @@ impl Asker {
 
     fn ask(&mut self, turn: &Turn, question: &Question) -> Result<(), AnswerProblem> {
         let limit = turn.limit(self.surroundings.finding);
+        let own = self.own_folder(&limit)?;
         let claude = Claude::find(&self.surroundings)?;
-        let known = self.copy.take().filter(|(of, _)| *of == question.folder);
+        let known = self
+            .copy
+            .take()
+            .filter(|(of, project)| *of == question.folder && project.path().is_dir());
         let project = match known {
             Some((_, project)) => project,
-            None => copy(&question.folder, &self.folder, &self.surroundings, &limit)?,
+            None => copy(&question.folder, &own, &self.surroundings, &limit)?,
         };
         let (_, project) = self.copy.insert((question.folder.clone(), project));
         let facts = facts::find(&claude, project, question, &limit, || turn.may_send())?;
@@ -208,17 +214,29 @@ impl Asker {
         self.word(turn, &facts, question.style, &question.instruction)
     }
 
+    fn own_folder(&mut self, limit: &Limit) -> Result<PathBuf, AnswerProblem> {
+        if self.own.as_ref().is_none_or(|it| !it.path().is_dir()) {
+            self.copy = None;
+            self.own = None;
+            let made = Own::create(&self.folder, limit);
+            self.own = Some(made.map_err(|_| AnswerProblem::NotWorking)?);
+        }
+        let own = self.own.as_ref().ok_or(AnswerProblem::NotWorking)?;
+        Ok(own.path().into())
+    }
+
     fn word(
-        &self,
+        &mut self,
         turn: &Turn,
         facts: &Facts,
         style: SpeakingStyle,
         instruction: &UserText,
     ) -> Result<(), AnswerProblem> {
         let limit = turn.limit(self.surroundings.wording);
+        let own = self.own_folder(&limit)?;
+        let empty =
+            Folder::create(&own, &self.surroundings.home).map_err(|_| AnswerProblem::NotWorking)?;
         let claude = Claude::find(&self.surroundings)?;
-        let empty = Folder::create(&self.folder, &self.surroundings.home)
-            .map_err(|_| AnswerProblem::NotWorking)?;
         let may_send = || turn.may_send();
         let wording = words::say(&claude, &empty, facts, style, instruction, &limit, may_send)?;
         drop(empty);

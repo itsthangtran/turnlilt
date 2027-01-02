@@ -1,5 +1,5 @@
 use std::env;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -14,6 +14,7 @@ const LOOK_FOR_SHORTER_LIMIT: Duration = Duration::from_millis(20);
 const LOOK_FOR_END: Duration = Duration::from_millis(5);
 const TIME_TO_END_BY_ITSELF: Duration = Duration::from_millis(500);
 const TIME_TO_CLEAN_UP: Duration = Duration::from_millis(400);
+const LONGEST_OUTPUT: u64 = 64_000_000;
 const _: () = assert!(
     TIME_TO_CLEAN_UP.as_millis() < LONGEST_QUIT.as_millis() / 2,
     "a quit also has to delete files"
@@ -54,16 +55,17 @@ pub(crate) fn run(
         return Err(Broken::OutOfTime);
     }
     let failed = |_| Broken::Failed;
-    let child = command
+    let anchor = Anchor::start().map_err(failed)?;
+    let program = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .process_group(0)
+        .process_group(anchor.group())
         .spawn()
         .map_err(failed)?;
-    let mut group = Group(child);
-    let mut stdin = group.0.stdin.take().expect("piped above");
-    let mut stdout = group.0.stdout.take().expect("piped above");
+    let mut group = Group { program, anchor };
+    let mut stdin = group.program.stdin.take().expect("piped above");
+    let stdout = group.program.stdout.take().expect("piped above");
     if !may_write() {
         return Err(Broken::OutOfTime);
     }
@@ -78,7 +80,7 @@ pub(crate) fn run(
         .name("turnlilt-answer-output".into())
         .spawn(move || {
             let mut bytes = Vec::new();
-            let read = stdout.read_to_end(&mut bytes);
+            let read = stdout.take(LONGEST_OUTPUT + 1).read_to_end(&mut bytes);
             let _ = done.send(read.map(|_| bytes));
         })
         .map_err(failed)?;
@@ -88,7 +90,8 @@ pub(crate) fn run(
             return Err(Broken::OutOfTime);
         }
         match finished.recv_timeout(left.min(LOOK_FOR_SHORTER_LIMIT)) {
-            Ok(read) => break read.map_err(failed)?,
+            Ok(Ok(bytes)) if bytes.len() as u64 <= LONGEST_OUTPUT => break bytes,
+            Ok(_) => return Err(Broken::Failed),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Err(Broken::Failed),
         }
@@ -100,13 +103,16 @@ pub(crate) fn run(
     })
 }
 
-struct Group(Child);
+struct Group {
+    program: Child,
+    anchor: Anchor,
+}
 
 impl Group {
     fn ends_within(&mut self, time: Duration) -> Option<ExitStatus> {
         let end = Instant::now() + time;
         loop {
-            if let Ok(Some(status)) = self.0.try_wait() {
+            if let Ok(Some(status)) = self.program.try_wait() {
                 return Some(status);
             }
             if Instant::now() >= end {
@@ -115,8 +121,42 @@ impl Group {
             thread::sleep(LOOK_FOR_END);
         }
     }
+}
 
-    fn signal(&self, name: &str) {
+impl Drop for Group {
+    fn drop(&mut self) {
+        if self.ends_within(Duration::ZERO).is_none() {
+            self.anchor.signal_group("-TERM");
+            self.ends_within(TIME_TO_CLEAN_UP);
+        }
+        self.anchor.signal_group("-KILL");
+        let _ = self.program.kill();
+        let _ = self.program.wait();
+    }
+}
+
+// Forced by Unix: the number of a group is free for others once the process that began it was waited
+// for. This one is waited for last, so a signal never reaches a stranger.
+struct Anchor(Child);
+
+impl Anchor {
+    fn start() -> io::Result<Self> {
+        let waits_for_the_end_of_the_app = Stdio::piped();
+        Command::new("/bin/cat")
+            .env_clear()
+            .stdin(waits_for_the_end_of_the_app)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map(Self)
+    }
+
+    fn group(&self) -> i32 {
+        self.0.id().cast_signed()
+    }
+
+    fn signal_group(&self, name: &str) {
         let _ = Command::new("/bin/kill")
             .args([name, "--", &format!("-{}", self.0.id())])
             .env_clear()
@@ -127,13 +167,8 @@ impl Group {
     }
 }
 
-impl Drop for Group {
+impl Drop for Anchor {
     fn drop(&mut self) {
-        if self.ends_within(Duration::ZERO).is_none() {
-            self.signal("-TERM");
-            self.ends_within(TIME_TO_CLEAN_UP);
-        }
-        self.signal("-KILL");
         let _ = self.0.kill();
         let _ = self.0.wait();
     }

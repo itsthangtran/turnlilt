@@ -3,7 +3,7 @@ use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -56,7 +56,7 @@ fn leave_a_long_result(home: &Path, folder: &Path) -> io::Result<()> {
 }
 
 fn call(name: &str, input: &Value) {
-    let call = json!({"type": "tool_use", "id": name, "name": name, "input": input});
+    let call = json!({"caller": {"type": "direct"}, "type": "tool_use", "id": name, "name": name, "input": input});
     let result = json!({"type": "tool_result", "tool_use_id": name, "content": "text"});
     println!(
         "{}",
@@ -122,6 +122,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     notes.add("input", &input)?;
     notes.add_files(&folder)?;
     leave_a_long_result(&home, &folder)?;
+    let has_tools = arguments.iter().any(|it| it == "Read,Grep,Glob");
+    let tools = if has_tools {
+        json!(["Glob", "Grep", "Read", "StructuredOutput"])
+    } else {
+        json!(["StructuredOutput"])
+    };
+    println!(
+        "{}",
+        json!({"type": "system", "subtype": "init", "cwd": folder, "tools": tools, "mcp_servers": []})
+    );
     if input.contains("signed out") {
         let text = "Not logged in · Please run /login";
         println!(
@@ -130,13 +140,29 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
         process::exit(1);
     }
-    let has_tools = arguments.iter().any(|it| it == "Read,Grep,Glob");
     if input.contains(if has_tools {
         "hang first"
     } else {
         "hang later"
     }) {
         notes.hang()?;
+    }
+    if input.contains("not JSON") {
+        println!("no JSON");
+    }
+    if input.contains("endless") {
+        let line = [b'\n'; 1 << 16];
+        loop {
+            io::stdout().write_all(&line)?;
+        }
+    }
+    if input.contains("child that stays") {
+        let child = Command::new("/bin/sleep")
+            .arg("60")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()?;
+        notes.add("processes", &child.id().to_string())?;
     }
     if input.contains("escape") {
         call("Read", &json!({"file_path": "../outside.txt"}));
