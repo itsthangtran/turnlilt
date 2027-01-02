@@ -39,9 +39,9 @@ const LOOKS = [['light', ['-NSRequiresAquaSystemAppearance', 'YES']], ['dark', [
 // missing or mixed up line is noticed.
 const CAPTIONS = [
   [TALK[0].text, 'Chào buổi sáng. Chúng ta bắt đầu với ngân sách nhé?'],
-  ['The travel line is still too high, so I would like to move part of it into the offsite.',
+  ['The travel line is still too high so I would like to move part of it into the offsite.',
     'Khoản đi lại vẫn còn quá cao, nên tôi muốn chuyển một phần sang buổi offsite.'],
-  ['If orders-v2 stays under 250 ms at p95 until Friday, we can expand to 50%, but please do not remove the old version before QA signs off, because the rollback has not been tested yet.',
+  ['If orders-v2 stays under 250 ms at p95 until Friday, we can expand to 50% but please do not remove the old version before QA signs off, because the rollback has not been tested yet.',
     'Nếu orders-v2 giữ được dưới 250 ms ở p95 đến thứ Sáu, chúng ta có thể mở rộng lên 50%, nhưng xin đừng gỡ phiên bản cũ trước khi QA duyệt, vì việc rollback vẫn chưa được kiểm thử.'],
 ];
 const NO_VIETNAMESE = 'Vietnamese isn’t available. Captions go on in English.';
