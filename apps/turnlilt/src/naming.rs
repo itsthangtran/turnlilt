@@ -1,20 +1,21 @@
-//! Typing the name of a folder or of a meeting, in the place where the name stands. Return and
+//! Typing the name of a project or of a meeting, in the place where the name stands. Return and
 //! leaving the field save it, Escape keeps the old one. The store checks the name.
 
 use rune::{El, Key, KeyEvent, LiveRegion, TextEdit, Tx, col, el};
 use turnlilt_core::CoreError;
-use turnlilt_core::notes::{FolderId, NoteId};
+use turnlilt_core::notes::{NoteId, ProjectId};
 
 use crate::app::Ui;
 use crate::controls::{Colors, field_problem, name_field};
-use crate::library::{Place, hex};
+use crate::library::hex;
+use crate::project_page::create;
 use crate::windows::WindowId;
 
 /// Where a name is typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Named {
-    NewFolder,
-    Folder(FolderId),
+    NewProject,
+    Project(ProjectId),
     /// In a list of the Library.
     Row(NoteId),
     /// Above the note.
@@ -24,16 +25,18 @@ pub enum Named {
 impl Named {
     const fn label(self) -> &'static str {
         match self {
-            Self::NewFolder | Self::Folder(_) => "Folder name",
+            Self::NewProject | Self::Project(_) => "Project name",
             Self::Row(_) | Self::Title(_) => "Meeting title",
         }
     }
 
     // Forced by Rune: it gives the keyboard of a field that goes to whatever comes next.
-    fn focus_after(self, created: Option<FolderId>) -> String {
+    fn focus_after(self, created: Option<ProjectId>) -> String {
         match (self, created) {
-            (Self::Folder(id), _) | (Self::NewFolder, Some(id)) => format!("folder-{}", hex(&id.0)),
-            (Self::NewFolder, None) => "new-folder".to_owned(),
+            (Self::Project(id), _) | (Self::NewProject, Some(id)) => {
+                format!("project-{}", hex(&id.0))
+            }
+            (Self::NewProject, None) => "add-project".to_owned(),
             (Self::Row(id), _) => format!("note-{}", hex(&id.0)),
             (Self::Title(_), _) => "more".to_owned(),
         }
@@ -61,8 +64,8 @@ const NOT_SAVED: &str = "Couldn’t save the name. Try again.";
 
 fn problem(error: &CoreError, what: Named) -> &'static str {
     match (error.code().as_str(), what) {
-        ("name.taken", _) => "Another folder has this name.",
-        ("name.invalid", Named::NewFolder | Named::Folder(_)) => {
+        ("name.taken", _) => "Another project has this name.",
+        ("name.invalid", Named::NewProject | Named::Project(_)) => {
             "Use a name with 1 to 60 characters."
         }
         ("name.invalid", Named::Row(_) | Named::Title(_)) => {
@@ -118,7 +121,7 @@ impl Naming {
     fn none() -> Self {
         Self {
             window: WindowId::Library,
-            what: Named::NewFolder,
+            what: Named::NewProject,
             edit: TextEdit::default(),
             before: String::new(),
             problem: None,
@@ -131,8 +134,8 @@ impl Naming {
 impl Ui {
     pub fn start_naming(&mut self, window: WindowId, what: Named, tx: &mut Tx) {
         let before = match what {
-            Named::NewFolder => String::new(),
-            Named::Folder(id) => self.library.folder_name(id).unwrap_or_default().to_owned(),
+            Named::NewProject => String::new(),
+            Named::Project(id) => self.library.project_name(id).unwrap_or_default().to_owned(),
             Named::Row(id) | Named::Title(id) => {
                 let note = self.library.note(id);
                 note.map_or_else(String::new, |it| it.title.as_str().to_owned())
@@ -174,27 +177,26 @@ impl Ui {
             return;
         }
         naming.saving = true;
-        let label = name.clone();
         self.change(
             tx,
             move |core| match what {
-                Named::NewFolder => core.create_folder(&name).map(Some),
-                Named::Folder(id) => core.rename_folder(id, &name).map(|()| None),
+                Named::NewProject => create(core, |core| core.create_project(&name)).map(Some),
+                Named::Project(id) => core.rename_project(id, &name).map(|()| None),
                 Named::Row(id) | Named::Title(id) => core.rename_note(&id, &name).map(|()| None),
             },
-            move |ui, saved, _| {
+            move |ui, saved, tx| {
                 let shown = ui.naming.as_mut().filter(|it| it.what == what);
                 match saved {
                     Ok(created) => {
                         if let Some(naming) = shown {
                             if !naming.user_left {
-                                ui.next_focus = Some((naming.window, what.focus_after(created)));
+                                let id = created.as_ref().map(|it| it.0);
+                                ui.next_focus = Some((naming.window, what.focus_after(id)));
                             }
                             ui.naming = None;
                         }
-                        if let Some(folder) = created {
-                            ui.library.add_folder(folder, label);
-                            ui.go(Place::Folder(folder));
+                        if let Some(created) = created {
+                            ui.project_created(created, tx);
                         }
                     }
                     Err(error) => match shown {

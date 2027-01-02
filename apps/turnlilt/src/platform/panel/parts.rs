@@ -193,6 +193,43 @@ impl PanelButton {
         }
     }
 
+    pub(super) fn show_project(&self, name: &str, ink: rune::Color) {
+        let paragraph = NSMutableParagraphStyle::new();
+        paragraph.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
+        let font = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
+        let ink = color(ink);
+        // SAFETY: the types that AppKit documents for these attributes.
+        let title = unsafe {
+            let attributes = NSDictionary::from_slices::<NSString>(
+                &[
+                    NSFontAttributeName,
+                    NSForegroundColorAttributeName,
+                    NSParagraphStyleAttributeName,
+                ],
+                &[
+                    &font as &AnyObject,
+                    &ink as &AnyObject,
+                    &paragraph as &AnyObject,
+                ],
+            );
+            let words = NSString::from_str(&format!("in {name}"));
+            NSAttributedString::new_with_attributes(&words, &attributes)
+        };
+        self.setAttributedTitle(&title);
+        self.setContentTintColor(Some(&ink));
+        let name = NSString::from_str(name);
+        // Forced by AppKit: setting the same words again takes the open tooltip away.
+        if self.toolTip().is_some_and(|it| *it == *name) {
+            return;
+        }
+        self.setToolTip(Some(&name));
+        let label = NSString::from_str(&format!("Project, {name}"));
+        // SAFETY: a plain setter.
+        unsafe {
+            let () = msg_send![self, setAccessibilityLabel: &*label];
+        }
+    }
+
     pub(super) fn round(&self, radius: f64) {
         self.setWantsLayer(true);
         if let Some(layer) = self.layer() {

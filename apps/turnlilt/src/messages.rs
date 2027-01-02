@@ -13,7 +13,7 @@ pub const CAPTIONS_NOT_SAVED: &str = "Couldn’t save how the captions look. Try
 pub const SETTING_NOT_SAVED: &str = "Couldn’t save this setting. Try again.";
 pub const OFF_NOT_SAVED: &str =
     "Answers are off now, but this couldn’t be saved. They may be on again after a restart.";
-pub const PROJECTS_NOT_SAVED: &str = "Couldn’t change the projects. Try again.";
+pub const PROJECT_NOT_CHANGED: &str = "Couldn’t change the project. Try again.";
 pub const HIDDEN_FOR_SHARING: &str = "Captions are hidden while your screen is shared or recorded.";
 pub const SHARING_UNKNOWN: &str =
     "This version of macOS doesn’t say when the screen is shared. Hide the captions yourself.";

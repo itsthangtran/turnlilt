@@ -20,6 +20,11 @@ use crate::testing::{
     until,
 };
 
+fn choose_a_project(core: &Core, code: &std::path::Path) {
+    let project = core.create_project_from(code).unwrap();
+    core.choose_project(Some(project)).unwrap();
+}
+
 fn assert_ended_well(core: Arc<Core>, profile: &std::path::Path, route: &str) {
     let state = core.state();
     assert!(state.may_exit, "{route}: the core was told to quit");
@@ -698,7 +703,7 @@ impl turnlilt_core::answers::Answerer for Forgets {
 fn quit_forgets_the_project_of_the_answers() {
     let (profile, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let core = recording_core(profile.path());
-    core.add_project(project.path()).unwrap();
+    choose_a_project(&core, project.path());
     core.set_answers_on(true).unwrap();
     let answerer = Arc::new(Forgets::default());
     let forgotten = || answerer.times.load(Ordering::Relaxed);
@@ -719,7 +724,7 @@ fn a_change_that_the_app_has_not_heard_of_counts_before_anything_is_sent() {
     let opened =
         OpenCore::from(Core::open_with(profile.path(), Arc::new(Talks(Arc::default()))).unwrap());
     let core = opened.share();
-    core.add_project(folder.path()).unwrap();
+    choose_a_project(&core, folder.path());
     core.set_answers_on(true).unwrap();
     let answerer = Arc::new(Forgets::default());
     let asked = || answerer.asked.load(Ordering::Relaxed);
@@ -776,7 +781,7 @@ fn a_change_that_the_app_has_not_heard_of_counts_before_anything_is_sent() {
 fn off_ends_the_search_at_the_click_and_holds_when_it_is_not_saved() {
     let (profile, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let core = recording_core(profile.path());
-    core.add_project(folder.path()).unwrap();
+    choose_a_project(&core, folder.path());
     core.set_answers_on(true).unwrap();
     let answerer = Arc::new(Forgets::default());
     let asked = || answerer.asked.load(Ordering::Relaxed);

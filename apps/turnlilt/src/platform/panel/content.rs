@@ -255,7 +255,7 @@ impl PanelView {
             }),
             back: PanelButton::new(main, "", "", here(Self::back_to_now)),
             revision,
-            asking: Asking::new(main, Rc::clone(&run)),
+            asking: Asking::new(main, Rc::clone(&run), here(Self::open_projects)),
             card: Card::new(main, Rc::clone(&run)),
             card_height: Cell::new(0.0),
             laying_out: Cell::new(false),
@@ -325,13 +325,14 @@ impl PanelView {
         for part in live {
             state.stage.addSubview(part);
         }
-        let parts: [&NSView; 7] = [
+        let parts: [&NSView; 8] = [
             &state.icon,
             &state.context,
             &state.microphone,
             &state.asking.highlight,
             &state.stage,
             &state.asking.button,
+            &state.asking.project,
             &state.card.view,
         ];
         for part in parts {
@@ -340,7 +341,7 @@ impl PanelView {
         for button in self.buttons() {
             self.addSubview(button);
         }
-        for button in self.buttons().chain([&state.asking.button]) {
+        for button in self.buttons().chain(state.asking.buttons()) {
             let changed = self.callback(Self::attention_changed);
             let _ = button.ivars().focus_changed.set(changed);
         }
@@ -394,15 +395,16 @@ impl PanelView {
         let _ = self.ivars().attention.set(Box::new(changed));
     }
 
-    /// The user points at the panel or has the keyboard focus in it.
+    /// The user points at the panel, has the keyboard focus in it, or chooses a project.
     pub fn has_attention(&self) -> bool {
-        self.ivars().hovered.get() || self.has_focus()
+        let state = self.ivars();
+        state.hovered.get() || self.has_focus() || state.asking.projects.is_open()
     }
 
     /// Whether a button can get the keyboard focus.
     pub fn set_focusable(&self, focusable: bool) {
         let state = self.ivars();
-        for button in self.buttons().chain([&state.asking.button]) {
+        for button in self.buttons().chain(state.asking.buttons()) {
             button.setRefusesFirstResponder(!focusable);
         }
         state.card.set_focusable(focusable);
@@ -410,7 +412,7 @@ impl PanelView {
 
     fn has_focus(&self) -> bool {
         let state = self.ivars();
-        let mut buttons = self.buttons().chain([&state.asking.button]);
+        let mut buttons = self.buttons().chain(state.asking.buttons());
         buttons.any(|button| button.ivars().focused.get()) || state.card.has_focus()
     }
 
@@ -419,6 +421,24 @@ impl PanelView {
         if self.ivars().asking.point(Some(at)) {
             self.lay_out_again();
         }
+    }
+
+    fn open_projects(&self) {
+        let state = self.ivars();
+        let choice = Arc::clone(&state.shown.borrow().projects);
+        let asking = &state.asking;
+        asking.projects.show(&choice);
+        asking.projects.open_below(&asking.project);
+        // Forced by AppKit: an open menu keeps the movements of the pointer to itself.
+        let Some(window) = self.window().filter(|it| it.isVisible()) else {
+            return self.set_hovered(false);
+        };
+        let at = self.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+        let is_here = self.mouse_inRect(at, self.bounds());
+        if is_here && asking.point(Some(at)) {
+            self.lay_out_again();
+        }
+        self.set_hovered(is_here);
     }
 
     fn follow_attention(&self) {
@@ -457,6 +477,7 @@ impl PanelView {
     /// The panel leaves the screen, and the pointer with it.
     pub fn leave(&self) {
         let asking = &self.ivars().asking;
+        asking.projects.close();
         if asking.close() || asking.button.is_seen() {
             self.lay_out_again();
         }
@@ -739,7 +760,7 @@ impl PanelView {
         let is_possible = shown.answer.is_possible;
         if lines.is_empty() {
             state.stage.setHidden(true);
-            asking.place(Vec::new(), is_possible, (top, top), reading, &palette);
+            asking.place(Vec::new(), shown, (top, top), reading, &palette);
             let card = self.share_room(0.0, 0.0, reading, top, 0.0).1;
             state.card_height.set(card);
             return top;
@@ -783,9 +804,8 @@ impl PanelView {
             y += part + LIVE_SENTENCE_GAP;
         }
         let bottom = self.set_stage(reading, top, height);
-        if asking.place(spots, is_possible, (start, bottom), reading, &palette) {
-            cells.push(Some(Retained::clone(&asking.button).into()));
-        }
+        asking.place(spots, shown, (start, bottom), reading, &palette);
+        cells.extend(asking.offered());
         bottom
     }
 
@@ -893,9 +913,8 @@ impl PanelView {
             }
         }
         let bottom = self.set_stage(reading, top, room);
-        if asking.place(spots, is_possible, (start, bottom), reading, &palette) {
-            cells.push(Some(Retained::clone(&asking.button).into()));
-        }
+        asking.place(spots, shown, (start, bottom), reading, &palette);
+        cells.extend(asking.offered());
         state.back.show_title(&back_title(unseen));
         let size = state.back.intrinsicContentSize();
         let origin = NSPoint::new(reading.inset, bottom + (BACK_BUTTON_LINE - size.height));

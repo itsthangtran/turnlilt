@@ -1,26 +1,19 @@
-use std::path::{Path, PathBuf};
-
-use rune::{
-    El, HasPopup, Key, KeyEvent, LiveRegion, PopupItem, PopupMenu, TextEdit, Tx, col, el, row, text,
-};
+use rune::{El, Key, KeyEvent, LiveRegion, TextEdit, Tx, col, el, row, text};
 use turnlilt_core::ANSWER_INSTRUCTION;
-use turnlilt_core::answers::{AnswerSettings, Project, ProjectId, SpeakingStyle};
+use turnlilt_core::answers::{AnswerSettings, SpeakingStyle};
 
 use crate::app::{Request, Ui};
-use crate::controls::{
-    Colors, HELP, LABEL, STRONG, Symbol, button, field_problem, name_field, pop_up_button, symbol,
-    toggle, with_menu,
-};
+use crate::controls::{Colors, HELP, LABEL, STRONG, button, field_problem, name_field, toggle};
 use crate::messages;
-use crate::platform;
+use crate::speaking_style::{OF_THE_USER, style_button};
+use crate::windows::{self, WindowId};
 
 /// What Settings knows of the answers beyond the saved preferences. Without `Debug`, because the
 /// instruction is private.
 #[derive(Default)]
 pub struct AnswerControls {
     pub switch: Saves,
-    pub projects: Saves,
-    pub new_style: Saves,
+    pub style: Saves,
     draft: Option<TextEdit>,
     instruction_problem: Option<&'static str>,
     has_claude_code: bool,
@@ -43,54 +36,14 @@ impl Saves {
     }
 }
 
-const STYLES: [(SpeakingStyle, &str); 3] = [
-    (SpeakingStyle::Natural, "Simple & Natural"),
-    (SpeakingStyle::Professional, "Professional"),
-    (SpeakingStyle::Casual, "Casual"),
-];
-const STYLE_WIDTH: f32 = 150.0;
 const SWITCH: &str = "Answers with Claude Code";
 const WHAT_IS_SENT: &str = "Find Answer sends the question, the last 3 minutes of talk, and the code and documents it reads to your Claude account. Never sound. Nothing is sent without your click.";
 const OTHERS_TOO: &str = "This includes the words of the other people in the call.";
-const USE: &str = "use";
-const REMOVE: &str = "remove";
 const TOO_LONG: &str = "Use at most 200 characters.";
 const _: () = assert!(ANSWER_INSTRUCTION == 200);
 
-const fn style_title(style: SpeakingStyle) -> &'static str {
-    match style {
-        SpeakingStyle::Natural => STYLES[0].1,
-        SpeakingStyle::Professional => STYLES[1].1,
-        SpeakingStyle::Casual => STYLES[2].1,
-    }
-}
-
-fn style_named(picked: Option<&str>) -> Option<SpeakingStyle> {
-    let style = STYLES.iter().find(|(_, title)| Some(*title) == picked);
-    style.map(|(style, _)| *style)
-}
-
-fn style_menu(style: SpeakingStyle) -> PopupMenu {
-    PopupMenu::picker(STYLES.map(|(_, title)| (title, title)), style_title(style))
-}
-
-fn project_menu(is_chosen: bool) -> PopupMenu {
-    PopupMenu::new()
-        .item(PopupItem::new(USE, "Use for Answers").checked(is_chosen))
-        .separator()
-        .item(PopupItem::new(REMOVE, "Remove"))
-}
-
 fn one_line(typed: &str) -> String {
     typed.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn with_tilde_for_home(folder: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| folder.strip_prefix(home).ok()) {
-        Some(below) if below.as_os_str().is_empty() => "~".to_owned(),
-        Some(below) => format!("~/{}", below.display()),
-        None => folder.display().to_string(),
-    }
 }
 
 /// Whether the program of Claude Code is on this Mac. It looks for the file only.
@@ -125,60 +78,11 @@ impl Ui {
         self.save(Request::AnswersOn, move |core| core.set_answers_on(is_on));
     }
 
-    fn ask_for_project(&mut self) {
-        let window = self.settings_window.as_ref();
-        let (Some(window), Some(app)) = (window.and_then(|it| it.window_number()), &self.app)
-        else {
-            return;
-        };
-        let app = app.clone();
-        let opened = platform::ask_for_folder(window, move |folder| {
-            if let Some(folder) = folder {
-                app.update(move |ui, _| ui.add_project(folder));
-            }
+    fn choose_style(&mut self, style: SpeakingStyle) {
+        self.settings.answers.style.waiting += 1;
+        self.save(Request::AnswerStyle, move |core| {
+            core.set_answer_style(style)
         });
-        if !opened {
-            self.settings.answers.projects.failed = true;
-        }
-    }
-
-    /// The user picked this folder in the dialog.
-    pub fn add_project(&mut self, folder: PathBuf) {
-        self.settings.answers.projects.waiting += 1;
-        self.save(Request::Projects, move |core| core.add_project(&folder));
-    }
-
-    fn pick_for_project(&mut self, id: ProjectId, picked: Option<&str>, tx: &mut Tx) {
-        let saves = &mut self.settings.answers.projects;
-        match picked {
-            Some(USE) => {
-                saves.waiting += 1;
-                self.save(Request::Projects, move |core| core.choose_project(id));
-            }
-            Some(REMOVE) => {
-                saves.waiting += 1;
-                // Forced by Rune: the keyboard of a row that goes is lost.
-                tx.focus("add-project", tx.focus_visible());
-                self.save(Request::Projects, move |core| core.remove_project(id));
-            }
-            _ => {}
-        }
-    }
-
-    fn choose_project_style(&mut self, id: ProjectId, picked: Option<&str>) {
-        if let Some(style) = style_named(picked) {
-            self.settings.answers.projects.waiting += 1;
-            self.save(Request::Projects, move |core| {
-                core.set_project_style(id, style)
-            });
-        }
-    }
-
-    fn choose_new_style(&mut self, picked: Option<&str>) {
-        if let Some(style) = style_named(picked) {
-            self.settings.answers.new_style.waiting += 1;
-            self.save(Request::NewStyle, move |core| core.set_answer_style(style));
-        }
     }
 
     fn saved_instruction(&self) -> &str {
@@ -237,28 +141,14 @@ impl Ui {
     }
 }
 
-/// The groups below the other settings.
-pub fn view(ui: &Ui, colors: &Colors) -> [El; 3] {
-    let home = std::env::home_dir();
-    let answers = ui.answers();
-    let projects = answers.into_iter().flat_map(|answers| {
-        let chosen = answers.chosen;
-        let home = home.as_deref();
-        answers
-            .projects
-            .iter()
-            .map(move |it| project_row(ui, it, chosen == Some(it.id), home, colors))
-    });
-    let rows = projects.chain([add_row(ui, colors)]).collect();
-    let wording = vec![new_style_row(ui, colors), instruction_row(ui, colors)];
-    [
-        group("Answers", vec![switch_row(ui, colors)], colors),
-        group("Projects", rows, colors),
-        group("Wording", wording, colors),
-    ]
-}
-
-fn group(title: &'static str, rows: Vec<El>, colors: &Colors) -> El {
+/// The group below the other settings.
+pub fn view(ui: &Ui, colors: &Colors) -> El {
+    let rows = [
+        switch_row(ui, colors),
+        style_row(ui, colors),
+        instruction_row(ui, colors),
+        projects_row(colors),
+    ];
     let rows = rows.into_iter().enumerate().map(|(index, row)| {
         if index == 0 {
             row
@@ -270,7 +160,7 @@ fn group(title: &'static str, rows: Vec<El>, colors: &Colors) -> El {
         .w_full()
         .gap(8.0)
         .child(
-            text(title)
+            text("Answers")
                 .role("heading")
                 .font(STRONG)
                 .color(colors.base.text_primary),
@@ -329,113 +219,35 @@ fn label(title: &str, help: &str, colors: &Colors) -> El {
         )
 }
 
-fn style_button(
-    key: String,
-    name: String,
-    style: SpeakingStyle,
-    ready: bool,
-    colors: &Colors,
-    pick: impl Fn(&mut Ui, Option<&str>) + Clone + 'static,
-) -> El {
-    pop_up_button(key.clone(), name, style_title(style), ready, colors)
-        .w(STYLE_WIDTH)
-        .on_press(move |_: &mut Ui, tx: &mut Tx| {
-            let pick = pick.clone();
-            tx.popup_menu(
-                style_menu(style),
-                key.as_str(),
-                move |ui: &mut Ui, picked, _| pick(ui, picked),
-            );
-        })
+fn projects_row(colors: &Colors) -> El {
+    let help = "Each has its own code and style, in the Library.";
+    group_row().child(label("Projects", help, colors)).child(
+        button("open-library", "Open Library", colors)
+            .on_press(|ui: &mut Ui, tx: &mut Tx| windows::open(ui, tx, WindowId::Library)),
+    )
 }
 
-fn project_row(
-    ui: &Ui,
-    project: &Project,
-    is_chosen: bool,
-    home: Option<&Path>,
-    colors: &Colors,
-) -> El {
-    let id = project.id;
-    let key = format!("project-{}", id.0);
-    let name = project.name.as_str();
-    let folder = with_tilde_for_home(&project.folder, home);
-    let check = if is_chosen {
-        symbol(Symbol::Check, 14.0, colors.base.accent)
-    } else {
-        el().size(14.0, 14.0)
-    };
-    let open = move |ui: &mut Ui, at: rune::PopupAnchor, tx: &mut Tx| {
-        let is_chosen = ui.answers().is_some_and(|it| it.chosen == Some(id));
-        tx.popup_menu(
-            project_menu(is_chosen),
-            at,
-            move |ui: &mut Ui, picked, tx| {
-                ui.pick_for_project(id, picked, tx);
-            },
-        );
-    };
-    let at = key.clone();
-    let place = row()
-        .role("button")
-        .has_popup(HasPopup::Menu)
-        .label(format!("{name}, {folder}"))
-        .a11y_selected(is_chosen)
-        .focusable(true)
-        .grow(1.0)
-        .min_w(0.0)
-        .px(4.0)
-        .py(2.0)
-        .gap(6.0)
-        .radius(6.0)
-        .hover(colors.hover)
-        .focus_ring(3.0, 0.0, colors.base.accent)
-        .on_press(move |ui: &mut Ui, tx: &mut Tx| open(ui, at.as_str().into(), tx))
-        .child(check.mt(2.0))
-        .child(label(name, &folder, colors).grow(1.0).min_w(0.0));
-    let style = style_button(
-        format!("style-{}", id.0),
-        format!("Style for {name}"),
-        project.style,
-        ui.settings.answers.projects.waiting == 0,
-        colors,
-        move |ui, picked| ui.choose_project_style(id, picked),
-    );
-    group_row()
-        .key(format!("{key}-row"))
-        .pl(8.0)
-        .child(with_menu(place, key, open))
-        .child(style)
-}
-
-fn add_row(ui: &Ui, colors: &Colors) -> El {
-    let ready = ui.preferences().is_some();
-    let add = button("add-project", "Add Project…", colors)
-        .disabled(!ready)
-        .focusable(ready)
-        .on_press(|ui: &mut Ui, _: &mut Tx| ui.ask_for_project());
-    let row = group_row().child(add);
-    let failed = ui.settings.answers.projects.failed;
-    let problem = failed.then_some(messages::PROJECTS_NOT_SAVED);
-    with_problem(row, "projects-problem", problem, colors)
-}
-
-fn new_style_row(ui: &Ui, colors: &Colors) -> El {
-    let saves = &ui.settings.answers.new_style;
-    let style = ui.answers().map(|it| it.new_style).unwrap_or_default();
-    let name = "Style for new projects";
-    let style = style_button(
-        "new-style".to_owned(),
-        name.to_owned(),
-        style,
+fn style_row(ui: &Ui, colors: &Colors) -> El {
+    let saves = &ui.settings.answers.style;
+    let style = ui.answers().map(|it| it.style).unwrap_or_default();
+    let button = style_button(
+        "answer-style",
+        "Style",
+        (OF_THE_USER, Some(style)),
         ui.preferences().is_some() && saves.waiting == 0,
         colors,
-        Ui::choose_new_style,
+        |ui, style, _| {
+            if let Some(style) = style {
+                ui.choose_style(style);
+            }
+        },
     );
-    let title = text(name).font(LABEL).color(colors.base.text_primary);
-    let row = group_row().child(title).child(style);
+    let help = "A project can have its own.";
+    let row = group_row()
+        .child(label("Style", help, colors))
+        .child(button);
     let problem = saves.failed.then_some(messages::SETTING_NOT_SAVED);
-    with_problem(row, "new-style-problem", problem, colors)
+    with_problem(row, "answer-style-problem", problem, colors)
 }
 
 fn instruction_row(ui: &Ui, colors: &Colors) -> El {

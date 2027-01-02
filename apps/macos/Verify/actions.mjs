@@ -4,7 +4,7 @@
 /** The fields that each action needs. Those of the focus step and `save` are not offered. */
 const ACTIONS = {
   menu: ['title'], button: ['title'], copies: ['title'], focusButton: ['title'], scroll: ['y'], move: ['x', 'y'],
-  press: ['window', 'title'], pick: ['window', 'title', 'path'], pickInRow: ['window', 'title', 'path'],
+  pickInPanel: ['title', 'path'], press: ['window', 'title'], pick: ['window', 'title', 'path'], pickInRow: ['window', 'title', 'path'],
   offers: ['window', 'title', 'path'], write: ['window', 'title', 'path'], return: [], closeSettings: [],
   inFront: ['title'], inView: ['window', 'title'], modifiers: ['title'], key: ['title'], shortcut: ['title'],
   waitFor: ['title'], waitForNoPanel: [], waitForHeight: ['y'], waitForText: ['title'], waitForButton: ['title'],

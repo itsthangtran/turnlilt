@@ -1,11 +1,15 @@
 --- a/apps/turnlilt/src/answers.rs
 +++ b/apps/turnlilt/src/answers.rs
-@@ -74,7 +74,7 @@ impl Answering {
+@@ -74,7 +74,11 @@ impl Answering {
          }
          let meeting = &state.meeting;
          let recording = (meeting.phase == Phase::Recording).then_some(meeting.generation);
 -        let project = state.preferences.answers.project_to_ask();
-+        let project = state.preferences.answers.project();
++        let on = turnlilt_core::answers::AnswerSettings {
++            is_on: true,
++            ..state.preferences.answers.clone()
++        };
++        let project = on.project_to_ask();
          let project = project.filter(|_| !self.is_turned_off);
+         self.folder = project.as_ref().map(|it| it.code.clone());
          if self.answers.follow(recording, project) {
-             answerer.forget();

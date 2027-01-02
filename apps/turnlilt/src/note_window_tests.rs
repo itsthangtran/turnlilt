@@ -32,7 +32,7 @@ pub(crate) fn summary(state: SessionState) -> NoteSummary {
         id: NoteId([1; 16]),
         title: "Weekly Sync".into(),
         created_at: START,
-        folder: None,
+        project: None,
         sessions: vec![SessionSummary {
             id: SessionId([2; 16]),
             state,
@@ -1181,10 +1181,22 @@ fn a_chosen_note_stays_while_a_meeting_starts_and_open_note_goes_back() {
 }
 
 #[test]
-fn a_saved_note_can_be_filed_exported_and_renamed_and_a_live_one_cannot() {
+fn every_note_shows_its_project_and_only_a_saved_one_can_be_exported_and_renamed() {
     let saved = shown(stored(SessionState::Saved, talk(), None), LIGHT);
-    let live = shown(live(Phase::Recording, None, talk()), LIGHT);
-    for name in ["Folder, No Folder", "Export…", "More"] {
+    let mut live = live(Phase::Recording, None, talk());
+    let note = summary(SessionState::Recording);
+    let meeting = newest(&mut live).meeting.meeting.as_mut().unwrap();
+    meeting.saved = Some(SavedSetup {
+        session: note.sessions[0].id,
+        note: note.id,
+    });
+    live.library.notes = vec![note];
+    let live = shown(live, LIGHT);
+    for window in [&saved, &live] {
+        let project = window.find_by_role("button", "Project, No Project");
+        assert!(project.is_ok());
+    }
+    for name in ["Export…", "More"] {
         assert!(saved.find_by_role("button", name).is_ok(), "{name}");
         assert!(live.find_by_role("button", name).is_err(), "{name}");
     }

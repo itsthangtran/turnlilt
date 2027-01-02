@@ -22,6 +22,8 @@ pub mod note_text;
 pub mod note_window;
 pub mod panel_content;
 pub mod platform;
+pub mod project_choice;
+pub mod project_page;
 pub mod question;
 pub mod sample;
 pub mod sample_answers;
@@ -32,6 +34,7 @@ pub mod screen_share;
 pub mod settings;
 pub mod sharing_warning;
 pub mod sidebar;
+pub mod speaking_style;
 pub mod switch_question;
 #[cfg(test)]
 mod testing;

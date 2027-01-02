@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/library.rs
 +++ b/apps/turnlilt/src/library.rs
-@@ -437,7 +437,10 @@
+@@ -519,7 +519,10 @@
              };
              ui.start_naming(window, what, tx);
          }
@@ -10,5 +10,5 @@
 +            ui.answer_delete(true, tx);
 +        }
          Some(other) => {
-             let folder = other.strip_prefix(MOVE);
-             let mut folders = ui.library.folders.iter().map(|it| it.id);
+             let project = other.strip_prefix(MOVE);
+             let mut projects = ui.library.projects.iter().map(|it| it.id);

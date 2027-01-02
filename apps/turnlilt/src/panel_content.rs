@@ -1,6 +1,7 @@
 //! What the live panel shows.
 
 use std::fmt;
+use std::sync::Arc;
 
 use turnlilt_core::answers::AnswerView;
 use turnlilt_core::captions::CaptionView;
@@ -9,6 +10,7 @@ use turnlilt_core::{CaptionStyle, Opacity, TextSize};
 use crate::controls::Icon;
 use crate::meeting_text::{Controls, Panel};
 use crate::messages;
+use crate::project_choice::ProjectChoice;
 
 /// Until the first line of a meeting.
 pub const LISTENING: &str = "Captions appear here when someone in the call speaks.";
@@ -81,6 +83,8 @@ pub struct Content {
     /// Whether the microphone records. A static sign, not a level.
     pub microphone: bool,
     pub answer: AnswerCard,
+    /// The user can change the chosen one beside Find Answer.
+    pub projects: Arc<ProjectChoice>,
 }
 
 impl fmt::Debug for Content {
@@ -133,6 +137,7 @@ impl Content {
             controls: meeting.controls,
             microphone,
             answer: AnswerCard::default(),
+            projects: Arc::default(),
         }
     }
 
@@ -168,8 +173,6 @@ pub const fn percent(opacity: Opacity) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use turnlilt_core::answers::{
         AnswerProblem, Certainty, Delivery, Facts, SpeakingStyle, Wording,
     };

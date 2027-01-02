@@ -41,7 +41,7 @@ use crate::controls::{
     CAPSULE, Colors, HELP, Icon, LABEL, NOTE_TITLE, SMALL, SPEAKER, SPEECH, Symbol, TIME,
     TRANSLATION, button, capsule, focus_first, icon, message, quiet_message, symbol,
 };
-use crate::library::{folder_menu, hex, pick_for_note};
+use crate::library::{hex, pick_for_note, project_menu};
 use crate::library_window::{clock, question};
 use crate::meeting_text::{self, until_silence};
 use crate::naming::{self, Named, Naming};
@@ -51,6 +51,7 @@ use crate::note::{
 };
 use crate::note_text::{self, Format};
 use crate::platform;
+use crate::project_choice::NO_PROJECT;
 use crate::sidebar::{self, BAND, LIGHTS};
 use crate::windows::WindowId;
 use turnlilt_core::{CoreError, State, UserText};
@@ -254,6 +255,13 @@ impl NotePane {
         saved.filter(|it| !is_hidden && !it.is_in_use())
     }
 
+    fn live_note(&self) -> Option<NoteId> {
+        let meeting = self.meeting().filter(|_| self.chosen.is_none())?;
+        let live = meeting.meeting.as_ref();
+        let saved = live.filter(|_| meeting.phase != Phase::Idle)?.saved;
+        saved.map(|it| it.note)
+    }
+
     /// The newest note, once it is stored.
     pub fn newest(&self) -> Option<NoteId> {
         self.newest.stored.as_ref().map(|it| it.id)
@@ -275,14 +283,14 @@ impl NotePane {
         was_newest
     }
 
-    /// Takes new titles and folders from the list.
+    /// Takes new titles and projects from the list.
     pub fn name(&mut self, notes: &[NoteSummary]) {
         let chosen = self.chosen.as_mut().map(|(_, page)| page);
         let pages = chosen.into_iter().chain([&mut self.newest]);
         for shown in pages.filter_map(|it| it.stored.as_mut()) {
             if let Some(note) = notes.iter().find(|it| it.id == shown.id) {
                 shown.title = note.title.clone();
-                shown.folder = note.folder;
+                shown.project = note.project;
             }
         }
     }
@@ -640,13 +648,14 @@ fn top(ui: &Ui, header: &Header, colors: &Colors) -> El {
             }
         })
     });
-    let folder = saved.map(|note| folder_button(ui, note, colors));
-    let controls = (stop.is_some() || folder.is_some()).then(|| {
+    let live = ui.note.live_note().and_then(|id| ui.library.note(id));
+    let project = live.or(saved).map(|note| project_button(ui, note, colors));
+    let controls = (stop.is_some() || project.is_some()).then(|| {
         row()
             .w_full()
             .mt(6.0)
             .gap(8.0)
-            .children(folder)
+            .children(project)
             .children(stop.map(|it| row().grow(1.0).justify_end().child(it)))
     });
     col()
@@ -662,12 +671,12 @@ fn top(ui: &Ui, header: &Header, colors: &Colors) -> El {
         )
 }
 
-fn folder_button(ui: &Ui, note: &NoteSummary, colors: &Colors) -> El {
+fn project_button(ui: &Ui, note: &NoteSummary, colors: &Colors) -> El {
     let id = note.id;
-    let folder = note.folder.and_then(|it| ui.library.folder_name(it));
-    let name = folder.unwrap_or("No Folder");
+    let project = note.project.and_then(|it| ui.library.project_name(it));
+    let name = project.unwrap_or(NO_PROJECT);
     let ink = colors.base.text_tertiary;
-    capsule("folder", &format!("Folder, {name}"), colors)
+    capsule("project", &format!("Project, {name}"), colors)
         .has_popup(HasPopup::Menu)
         .min_w(0.0)
         .child(symbol(Symbol::Folder, 14.0, ink))
@@ -680,8 +689,8 @@ fn folder_button(ui: &Ui, note: &NoteSummary, colors: &Colors) -> El {
         )
         .child(symbol(Symbol::Down, 12.0, ink))
         .on_press(move |ui: &mut Ui, tx: &mut Tx| {
-            let menu = folder_menu(&ui.library, id);
-            tx.popup_menu(menu, "folder", move |ui: &mut Ui, picked, tx| {
+            let menu = project_menu(&ui.library, id);
+            tx.popup_menu(menu, "project", move |ui: &mut Ui, picked, tx| {
                 pick_for_note(ui, WindowId::Note, id, picked, tx);
             });
         })

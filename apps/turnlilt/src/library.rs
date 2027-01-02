@@ -1,4 +1,4 @@
-//! What the Library knows: every meeting and folder, the page that is open, and what a search found.
+//! What the Library knows: every meeting and project, the page that is open, and what a search found.
 //! The core owns all of it. This only asks, off the main thread, and keeps the newest answer.
 
 use std::borrow::Cow;
@@ -6,12 +6,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::{PopupItem, PopupMenu, TextEdit, Tx};
-use turnlilt_core::notes::{Folder, FolderId, Found, NoteId, NoteSummary};
+use turnlilt_core::notes::{Found, NoteId, NoteSummary, Project, ProjectId};
+use turnlilt_core::session::Phase;
 use turnlilt_core::{Core, CoreError};
 
 use crate::app::Ui;
 use crate::naming::Named;
 use crate::note_window::Goal;
+use crate::project_choice::NO_PROJECT;
+use crate::project_page::{CODE_TAKEN, Tab};
 use crate::windows::{self, WindowId};
 
 const MOST_LINES_PER_MEETING: usize = 20;
@@ -28,8 +31,8 @@ pub enum Place {
     /// Every meeting.
     #[default]
     Home,
-    Folder(FolderId),
-    NoFolder,
+    Project(ProjectId),
+    NoProject,
 }
 
 /// One line of the list of what a search found.
@@ -46,7 +49,7 @@ pub enum Hit {
 /// What waits for a yes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Doomed {
-    Folder(FolderId),
+    Project(ProjectId),
     Note(NoteId),
 }
 
@@ -63,10 +66,12 @@ pub struct Library {
     /// Newest first.
     pub notes: Vec<NoteSummary>,
     /// In the order they were created.
-    pub folders: Vec<Folder>,
+    pub projects: Vec<Project>,
     /// The first answer is there.
     pub is_read: bool,
     pub place: Place,
+    /// What the page of a project shows.
+    pub tab: Tab,
     /// The notes of `place`, as numbers in `notes`.
     pub shown: Vec<usize>,
     problem: Option<&'static str>,
@@ -83,9 +88,10 @@ impl Default for Library {
         Self {
             revision: None,
             notes: Vec::new(),
-            folders: Vec::new(),
+            projects: Vec::new(),
             is_read: false,
             place: Place::Home,
+            tab: Tab::default(),
             shown: Vec::new(),
             problem: None,
             sidebar: true,
@@ -107,9 +113,12 @@ impl Library {
         self.notes.iter().find(|it| it.id == id)
     }
 
-    pub fn folder_name(&self, id: FolderId) -> Option<&str> {
-        let folder = self.folders.iter().find(|it| it.id == id);
-        folder.map(|it| it.name.as_str())
+    pub fn project(&self, id: ProjectId) -> Option<&Project> {
+        self.projects.iter().find(|it| it.id == id)
+    }
+
+    pub fn project_name(&self, id: ProjectId) -> Option<&str> {
+        self.project(id).map(|it| it.name.as_str())
     }
 
     pub fn is_searching(&self) -> bool {
@@ -144,8 +153,8 @@ impl Library {
         let place = self.place;
         let is_here = |note: &NoteSummary| match place {
             Place::Home => true,
-            Place::Folder(id) => note.folder == Some(id),
-            Place::NoFolder => note.folder.is_none(),
+            Place::Project(id) => note.project == Some(id),
+            Place::NoProject => note.project.is_none(),
         };
         let here = self.notes.iter().enumerate();
         self.shown = here
@@ -154,20 +163,10 @@ impl Library {
             .collect();
     }
 
-    /// Shows a new folder before the next list has it, so that it can get the keyboard at once.
-    pub fn add_folder(&mut self, id: FolderId, name: String) {
-        if self.folder_name(id).is_none() {
-            self.folders.push(Folder {
-                id,
-                name: name.into(),
-            });
-        }
-    }
-
-    fn list(&mut self, notes: Vec<NoteSummary>, folders: Vec<Folder>) {
-        (self.notes, self.folders, self.is_read) = (notes, folders, true);
-        if let Place::Folder(id) = self.place
-            && self.folder_name(id).is_none()
+    fn list(&mut self, notes: Vec<NoteSummary>, projects: Vec<Project>) {
+        (self.notes, self.projects, self.is_read) = (notes, projects, true);
+        if let Place::Project(id) = self.place
+            && self.project(id).is_none()
         {
             self.place = Place::Home;
         }
@@ -207,11 +206,11 @@ impl Ui {
         self.library.revision = revision;
         self.read(
             tx,
-            |core| Ok((core.notes()?, core.folders()?)),
+            |core| Ok((core.notes()?, core.projects()?)),
             |ui, answer: Result<_, CoreError>, tx| {
                 match answer {
-                    Ok((notes, folders)) => {
-                        ui.library.list(notes, folders);
+                    Ok((notes, projects)) => {
+                        ui.library.list(notes, projects);
                         ui.solved(UNREADABLE);
                     }
                     Err(_) => {
@@ -232,8 +231,10 @@ impl Ui {
     /// Opens a page and leaves the search.
     pub fn go(&mut self, place: Place) {
         self.library.place = place;
+        self.library.tab = Tab::default();
         self.library.query = TextEdit::default();
         self.solved(GONE);
+        self.solved(CODE_TAKEN);
         self.library.forget_hits();
         self.library.arrange();
     }
@@ -345,19 +346,35 @@ impl Ui {
         );
     }
 
+    /// The note of a meeting that runs goes with the project of the meeting, so that its questions and
+    /// its note never belong to two projects.
     pub fn move_note(
         &mut self,
         window: WindowId,
         id: NoteId,
-        folder: Option<FolderId>,
+        project: Option<ProjectId>,
         tx: &mut Tx,
     ) {
-        if self.library.note(id).is_some_and(|it| it.folder == folder) {
+        if self
+            .library
+            .note(id)
+            .is_some_and(|it| it.project == project)
+        {
             return;
         }
         self.change(
             tx,
-            move |core| core.move_note(&id, folder),
+            move |core| {
+                let state = core.state();
+                let meeting = state.meeting.meeting.as_ref();
+                let is_live = meeting.is_some_and(|it| it.saved.is_some_and(|it| it.note == id))
+                    && matches!(state.meeting.phase, Phase::Preparing | Phase::Recording);
+                if is_live {
+                    core.choose_project(project)
+                } else {
+                    core.move_note(&id, project)
+                }
+            },
             move |ui, moved, _| ui.show_problem(window, moved.err().map(|_| NOT_MOVED)),
         );
     }
@@ -389,7 +406,7 @@ impl Ui {
         self.change(
             tx,
             move |core| match what {
-                Doomed::Folder(id) => core.delete_folder(id),
+                Doomed::Project(id) => core.delete_project(id),
                 Doomed::Note(id) => core.delete_note(&id),
             },
             move |ui, deleted, _| {
@@ -463,19 +480,19 @@ const RENAME: &str = "rename";
 const DELETE: &str = "delete";
 const MOVE: &str = "move-";
 
-/// The folders to choose from, with a check at the one that has the note.
-pub fn folder_menu(library: &Library, id: NoteId) -> PopupMenu {
-    let folder = library.note(id).and_then(|it| it.folder);
+/// The projects to choose from, with a check at the one that has the note.
+pub fn project_menu(library: &Library, id: NoteId) -> PopupMenu {
+    let project = library.note(id).and_then(|it| it.project);
     let item = |id: Option<&[u8; 16]>, name: &str, is_here| {
         let id = id.map_or_else(|| "none".to_owned(), hex);
         PopupItem::new(format!("{MOVE}{id}"), name).checked(is_here)
     };
-    let mut menu = PopupMenu::new().item(item(None, "No Folder", folder.is_none()));
-    if !library.folders.is_empty() {
+    let mut menu = PopupMenu::new().item(item(None, NO_PROJECT, project.is_none()));
+    if !library.projects.is_empty() {
         menu = menu.separator();
     }
-    menu.items(library.folders.iter().map(|it| {
-        let is_here = folder == Some(it.id);
+    menu.items(library.projects.iter().map(|it| {
+        let is_here = project == Some(it.id);
         item(Some(&it.id.0), it.name.as_str(), is_here)
     }))
 }
@@ -486,7 +503,7 @@ pub fn note_menu(library: &Library, id: NoteId) -> PopupMenu {
     PopupMenu::new()
         .item(PopupItem::new(OPEN, "Open"))
         .item(PopupItem::new(RENAME, "Rename").enabled(is_free))
-        .submenu("Move to", folder_menu(library, id))
+        .submenu("Move to Project", project_menu(library, id))
         .separator()
         .item(PopupItem::new(DELETE, "Delete Meeting…").enabled(is_free))
 }
@@ -504,33 +521,33 @@ pub fn pick_for_note(ui: &mut Ui, window: WindowId, id: NoteId, picked: Option<&
         }
         Some(DELETE) => ui.ask_to_delete(window, Doomed::Note(id)),
         Some(other) => {
-            let folder = other.strip_prefix(MOVE);
-            let mut folders = ui.library.folders.iter().map(|it| it.id);
-            let chosen = folders.find(|it| folder == Some(hex(&it.0).as_str()));
+            let project = other.strip_prefix(MOVE);
+            let mut projects = ui.library.projects.iter().map(|it| it.id);
+            let chosen = projects.find(|it| project == Some(hex(&it.0).as_str()));
             ui.move_note(window, id, chosen, tx);
         }
         None => {}
     }
 }
 
-/// For a folder in the sidebar.
+/// For a project in the sidebar.
 pub fn sidebar_menu() -> PopupMenu {
     PopupMenu::new()
         .item(PopupItem::new(RENAME, "Rename"))
         .separator()
-        .item(PopupItem::new(DELETE, "Delete Folder…"))
+        .item(PopupItem::new(DELETE, "Delete Project…"))
 }
 
-pub fn pick_for_folder(
+pub fn pick_for_project(
     ui: &mut Ui,
     window: WindowId,
-    id: FolderId,
+    id: ProjectId,
     picked: Option<&str>,
     tx: &mut Tx,
 ) {
     match picked {
-        Some(RENAME) => ui.start_naming(window, Named::Folder(id), tx),
-        Some(DELETE) => ui.ask_to_delete(window, Doomed::Folder(id)),
+        Some(RENAME) => ui.start_naming(window, Named::Project(id), tx),
+        Some(DELETE) => ui.ask_to_delete(window, Doomed::Project(id)),
         _ => {}
     }
 }

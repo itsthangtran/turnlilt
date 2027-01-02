@@ -247,7 +247,7 @@ pub enum Symbol {
     Sidebar,
     Home,
     Folder,
-    /// What no folder holds.
+    /// What no project holds.
     Tray,
     Plus,
     Search,
@@ -472,20 +472,30 @@ fn titled_button(key: &'static str, title: &'static str, ink: Color, colors: &Co
 
 /// The button that Return presses.
 pub fn default_button(key: &'static str, title: &'static str, colors: &Colors) -> El {
+    main_button(key, title, true, colors).default_button()
+}
+
+/// What a page is for.
+pub fn main_button(key: &'static str, title: &'static str, enabled: bool, colors: &Colors) -> El {
+    let (fill, ink) = if enabled {
+        (colors.accent_fill, colors.on_accent)
+    } else {
+        (colors.subtle, colors.base.text_secondary)
+    };
     row()
         .key(key)
         .role("button")
         .label_static(title)
-        .default_button()
-        .focusable(true)
+        .disabled(!enabled)
+        .focusable(enabled)
         .h(24.0)
         .px(12.0)
         .center()
         .radius(6.0)
-        .fill(colors.accent_fill)
+        .fill(fill)
         .hover(colors.hover)
         .focus_ring(3.0, 1.0, colors.base.accent)
-        .child(text(title).font(LABEL).color(colors.on_accent))
+        .child(text(title).font(LABEL).color(ink))
 }
 
 /// A sentence about a problem under the control it belongs to. `live` is for the text itself, because

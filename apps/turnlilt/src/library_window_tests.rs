@@ -5,30 +5,31 @@ use std::time::{Duration, UNIX_EPOCH};
 use rune::rune_a11y::{Live as Urgency, Role};
 use rune::{Ime, Key, KeyEvent, Runtime};
 use turnlilt_core::notes::{
-    Folder, FolderId, FoundLine, NoteId, Sentence, SessionId, SessionSummary, Source,
+    FoundLine, NoteId, Project, ProjectId, Sentence, SessionId, SessionSummary, Source,
 };
 use turnlilt_core::transcript::SegmentId;
 
 use super::*;
 use crate::library::Deleting;
 use crate::note_samples::START;
+use crate::project_page::Tab;
 use crate::testing::{
     LIGHT, LOOKS, Look, View, VoiceOver, assert_message_is_said_once, assert_nothing_is_cut,
-    element, focused, picture, recording_core, settle, ui, until, window, words,
+    element, focused, picture, recording_core, saved_ui, settle, state, ui, until, window, words,
 };
 
 const DAY: i64 = 86_400_000;
-const PAYMENTS: FolderId = FolderId([1; 16]);
-const MOBILE: FolderId = FolderId([2; 16]);
-const EMPTY: FolderId = FolderId([3; 16]);
+const PAYMENTS: ProjectId = ProjectId([1; 16]);
+const MOBILE: ProjectId = ProjectId([2; 16]);
+const EMPTY: ProjectId = ProjectId([3; 16]);
 
-fn meeting(number: u8, days_ago: i64, title: &str, folder: Option<FolderId>) -> NoteSummary {
+fn meeting(number: u8, days_ago: i64, title: &str, project: Option<ProjectId>) -> NoteSummary {
     let start = START - days_ago * DAY;
     NoteSummary {
         id: NoteId([number; 16]),
         title: title.into(),
         created_at: start,
-        folder,
+        project,
         sessions: vec![SessionSummary {
             id: SessionId([number; 16]),
             state: SessionState::Saved,
@@ -41,10 +42,12 @@ fn meeting(number: u8, days_ago: i64, title: &str, folder: Option<FolderId>) -> 
     }
 }
 
-fn folder(id: FolderId, name: &str) -> Folder {
-    Folder {
+fn project(id: ProjectId, name: &str) -> Project {
+    Project {
         id,
         name: name.into(),
+        code: None,
+        style: None,
     }
 }
 
@@ -61,10 +64,10 @@ fn library() -> Ui {
         meeting(2, 7, "Weekly Sync · Rollout", Some(PAYMENTS)),
         meeting(1, 7, "Call with Minh", None),
     ];
-    ui.library.folders = vec![
-        folder(PAYMENTS, "Payments Platform"),
-        folder(MOBILE, "Mobile App"),
-        folder(EMPTY, "Hiring"),
+    ui.library.projects = vec![
+        project(PAYMENTS, "Payments Platform"),
+        project(MOBILE, "Mobile App"),
+        project(EMPTY, "Hiring"),
     ];
     ui.library.is_read = true;
     ui.go(Place::Home);
@@ -74,6 +77,15 @@ fn library() -> Ui {
 fn at_place(place: Place) -> Ui {
     let mut ui = library();
     ui.go(place);
+    ui
+}
+
+fn context() -> Ui {
+    let mut ui = at_place(Place::Project(PAYMENTS));
+    ui.library.tab = Tab::Context;
+    ui.library.projects[0].code = Some("/made-up/payments-platform".into());
+    ui.state = saved_ui().state;
+    state(&mut ui).meeting.can_start = true;
     ui
 }
 
@@ -102,7 +114,7 @@ fn searched() -> Ui {
         note: NoteId([2; 16]),
         title: "Weekly Sync · Rollout".into(),
         created_at: START - 7 * DAY,
-        folder: Some(PAYMENTS),
+        project: Some(PAYMENTS),
         title_matches: iter::once("Weekly Sync · ".len().."Weekly Sync · Rollout".len()).collect(),
         lines: vec![
             line(
@@ -136,7 +148,7 @@ fn shown(ui: Ui, look: Look) -> Runtime<Ui> {
 
 type Case = (&'static str, fn() -> Ui, &'static [&'static str]);
 
-const STATES: [Case; 7] = [
+const STATES: [Case; 8] = [
     (
         "library-home",
         library,
@@ -150,14 +162,23 @@ const STATES: [Case; 7] = [
         ],
     ),
     (
-        "library-folder",
-        || at_place(Place::Folder(PAYMENTS)),
+        "library-project",
+        || at_place(Place::Project(PAYMENTS)),
         &["Meetings", "11 Dec", "Incident follow-up"],
     ),
     (
-        "library-empty-folder",
-        || at_place(Place::Folder(EMPTY)),
-        &["No meetings in this folder."],
+        "library-project-context",
+        context,
+        &[
+            "/made-up/payments-platform",
+            "Only files that Git tracks. Nothing is read until you click Find Answer.",
+            "Same as Settings",
+        ],
+    ),
+    (
+        "library-empty-project",
+        || at_place(Place::Project(EMPTY)),
+        &["No meetings in this project."],
     ),
     (
         "library-empty",
@@ -179,11 +200,11 @@ const STATES: [Case; 7] = [
         ],
     ),
     (
-        "library-delete-folder",
-        || asks(Doomed::Folder(PAYMENTS)),
+        "library-delete-project",
+        || asks(Doomed::Project(PAYMENTS)),
         &[
             "Delete “Payments Platform”?",
-            "Its 3 meetings move to No Folder.",
+            "Its 3 meetings stay and move to No Project. Files on your Mac are not touched.",
         ],
     ),
     (
@@ -237,15 +258,15 @@ fn tab_passes_the_list_with_one_press() {
 }
 
 #[test]
-fn a_folder_and_the_rest_hold_every_meeting_once() {
+fn a_project_and_the_rest_hold_every_meeting_once() {
     let listed = |place| at_place(place).library.shown;
     assert_eq!(listed(Place::Home), [0, 1, 2, 3, 4]);
-    let folders = [
-        Place::Folder(PAYMENTS),
-        Place::Folder(MOBILE),
-        Place::NoFolder,
+    let projects = [
+        Place::Project(PAYMENTS),
+        Place::Project(MOBILE),
+        Place::NoProject,
     ];
-    let mut all: Vec<_> = folders.into_iter().flat_map(listed).collect();
+    let mut all: Vec<_> = projects.into_iter().flat_map(listed).collect();
     all.sort_unstable();
     assert_eq!(all, [0, 1, 2, 3, 4]);
 }
@@ -255,7 +276,7 @@ fn a_place_in_the_sidebar_opens_and_leaves_the_search() {
     let mut window = shown(searched(), LIGHT);
     window.click_by_role("button", "Mobile App");
     settle(&mut window);
-    assert_eq!(window.state.library.place, Place::Folder(MOBILE));
+    assert_eq!(window.state.library.place, Place::Project(MOBILE));
     let title = element(&window, "title").unwrap().text;
     assert_eq!(title.as_deref(), Some("Mobile App"));
     assert!(window.state.library.query.text.is_empty());
@@ -272,11 +293,17 @@ fn the_question_starts_on_cancel_and_escape_keeps_everything() {
 
 #[test]
 fn what_is_deleted_is_named_before() {
-    for (folder, detail) in [
-        (MOBILE, "Its meeting moves to No Folder."),
-        (EMPTY, "It has no meetings."),
+    for (project, detail) in [
+        (
+            MOBILE,
+            "Its meeting stays and moves to No Project. Files on your Mac are not touched.",
+        ),
+        (
+            EMPTY,
+            "It has no meetings. Files on your Mac are not touched.",
+        ),
     ] {
-        let words = words(&shown(asks(Doomed::Folder(folder)), LIGHT));
+        let words = words(&shown(asks(Doomed::Project(project)), LIGHT));
         assert!(words.iter().any(|it| it == detail), "{detail}");
     }
 }
@@ -299,7 +326,10 @@ fn escape_keeps_the_name_and_the_keyboard_stays_on_its_row() {
             Named::Row(NoteId([2; 16])),
             format!("note-{}", hex(&[2; 16])),
         ),
-        (Named::Folder(MOBILE), format!("folder-{}", hex(&MOBILE.0))),
+        (
+            Named::Project(MOBILE),
+            format!("project-{}", hex(&MOBILE.0)),
+        ),
     ] {
         for key in [Key::Escape, Key::Enter] {
             window.update(|ui, tx| ui.start_naming(WindowId::Library, what, tx));
@@ -362,16 +392,20 @@ fn a_word_that_an_input_method_still_writes_is_searched() {
 }
 
 #[test]
-fn a_new_folder_gets_the_keyboard() {
+fn a_new_project_gets_the_keyboard() {
     let profile = tempfile::tempdir().unwrap();
     let mut window = real_library(profile.path(), "Weekly Sync");
-    window.click_by_role("button", "New Folder");
+    window.click_by_role("button", "Add Project");
+    window.resolve_popup(Some("new")).unwrap();
     settle(&mut window);
     window.key(KeyEvent::from(Key::Text("K".into())));
     window.key(KeyEvent::from(Key::Enter));
     settle(&mut window);
-    let folder = window.state.library.folders[0].id;
-    assert_eq!(focused(&window), Some(format!("folder-{}", hex(&folder.0))));
+    let project = window.state.library.projects[0].id;
+    assert_eq!(
+        focused(&window),
+        Some(format!("project-{}", hex(&project.0)))
+    );
 }
 
 #[test]
@@ -385,7 +419,7 @@ fn voiceover_says_a_message_of_the_library_once() {
 
 fn assert_wrong_name_is_said_once(window: &mut Runtime<Ui>, at: WindowId, what: Named) {
     let problem = match what {
-        Named::NewFolder | Named::Folder(_) => "Use a name with 1 to 60 characters.",
+        Named::NewProject | Named::Project(_) => "Use a name with 1 to 60 characters.",
         Named::Row(_) | Named::Title(_) => "Use a title with 1 to 200 characters.",
     };
     let once = [(Role::Status, Urgency::Polite, problem.to_owned())];
@@ -415,12 +449,12 @@ fn voiceover_says_once_that_a_name_in_the_library_cannot_be_saved() {
     let mut window = real_library(profile.path(), "Weekly Sync");
     window.update(|ui, tx| {
         let core = ui.core.as_ref().unwrap();
-        core.create_folder("Hiring").unwrap();
+        core.create_project("Hiring").unwrap();
         ui.refresh(tx);
     });
-    let folder = window.state.library.folders[0].id;
+    let project = window.state.library.projects[0].id;
     let note = window.state.library.notes[0].id;
-    for what in [Named::NewFolder, Named::Folder(folder), Named::Row(note)] {
+    for what in [Named::NewProject, Named::Project(project), Named::Row(note)] {
         assert_wrong_name_is_said_once(&mut window, WindowId::Library, what);
     }
 }

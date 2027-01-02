@@ -352,6 +352,7 @@ struct Step: Sendable {
             case "menu": try app.choose(title)
             case "button": try app.pressPanelButton(title)
             case "copies": done.copied = try copied(by: { try app.pressPanelButton(title) })
+            case "pickInPanel": try app.pickInPanel(action.path?.first ?? "", of: title)
             case "focusButton": try app.focusPanelButton(title)
             case "scroll": try app.scrollPanel(by: action.y ?? 0)
             case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)

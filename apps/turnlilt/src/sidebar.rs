@@ -1,12 +1,14 @@
 //! The sidebar of the Library, which the note window can show too.
 
-use rune::{El, Tx, col, row, text};
-use turnlilt_core::notes::Folder;
+use rune::{El, HasPopup, Tx, col, row, text};
+use turnlilt_core::notes::Project;
 
 use crate::app::Ui;
 use crate::controls::{Colors, PLACE, SMALL_STRONG, Symbol, symbol, symbol_button, with_menu};
-use crate::library::{Place, hex, pick_for_folder, sidebar_menu};
+use crate::library::{Place, hex, pick_for_project, sidebar_menu};
 use crate::naming::{self, Named};
+use crate::project_choice::NO_PROJECT;
+use crate::project_page::{add_menu, pick_to_add};
 use crate::windows::{self, WindowId};
 
 pub const WIDTH: f32 = 232.0;
@@ -33,7 +35,7 @@ pub fn view(ui: &Ui, window: WindowId, colors: &Colors) -> El {
     let new = ui
         .naming
         .as_ref()
-        .filter(|it| it.is_at(window, Named::NewFolder));
+        .filter(|it| it.is_at(window, Named::NewProject));
     let header = row()
         .w_full()
         .h(24.0)
@@ -43,29 +45,33 @@ pub fn view(ui: &Ui, window: WindowId, colors: &Colors) -> El {
         .items_center()
         .justify_between()
         .child(
-            text("Folders")
+            text("Projects")
                 .role("heading")
                 .font(SMALL_STRONG)
                 .color(colors.base.text_tertiary),
         )
         .child(
-            symbol_button("new-folder", "New Folder", Symbol::Plus, 22.0, colors).on_press(
-                move |ui: &mut Ui, tx: &mut Tx| ui.start_naming(window, Named::NewFolder, tx),
-            ),
+            symbol_button("add-project", "Add Project", Symbol::Plus, 22.0, colors)
+                .has_popup(HasPopup::Menu)
+                .on_press(move |_: &mut Ui, tx: &mut Tx| {
+                    tx.popup_menu(add_menu(), "add-project", move |ui: &mut Ui, picked, tx| {
+                        pick_to_add(ui, window, picked, tx);
+                    });
+                }),
         );
-    let folder = |folder: &Folder| {
-        let what = Named::Folder(folder.id);
+    let project = |project: &Project| {
+        let what = Named::Project(project.id);
         let naming = ui.naming.as_ref().filter(|it| it.is_at(window, what));
         match naming {
             Some(naming) => name_row(naming, colors),
             None => {
-                let id = folder.id;
-                let key = format!("folder-{}", hex(&id.0));
-                let name = folder.name.as_str();
-                let row = place(Place::Folder(id), key.clone(), name, Symbol::Folder);
+                let id = project.id;
+                let key = format!("project-{}", hex(&id.0));
+                let name = project.name.as_str();
+                let row = place(Place::Project(id), key.clone(), name, Symbol::Folder);
                 with_menu(row, key, move |_, at, tx| {
                     tx.popup_menu(sidebar_menu(), at, move |ui: &mut Ui, picked, tx| {
-                        pick_for_folder(ui, window, id, picked, tx);
+                        pick_for_project(ui, window, id, picked, tx);
                     });
                 })
             }
@@ -84,12 +90,12 @@ pub fn view(ui: &Ui, window: WindowId, colors: &Colors) -> El {
         .scroll(rune::ScrollSpec::default())
         .child(place(Place::Home, "home".to_owned(), "Home", Symbol::Home))
         .child(header)
-        .children(library.folders.iter().map(folder))
+        .children(library.projects.iter().map(project))
         .children(new.map(|it| name_row(it, colors)))
         .child(place(
-            Place::NoFolder,
-            "no-folder".to_owned(),
-            "No Folder",
+            Place::NoProject,
+            "no-project".to_owned(),
+            NO_PROJECT,
             Symbol::Tray,
         ));
     col()

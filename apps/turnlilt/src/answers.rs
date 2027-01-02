@@ -76,11 +76,11 @@ impl Answering {
         let recording = (meeting.phase == Phase::Recording).then_some(meeting.generation);
         let project = state.preferences.answers.project_to_ask();
         let project = project.filter(|_| !self.is_turned_off);
+        self.folder = project.as_ref().map(|it| it.code.clone());
         if self.answers.follow(recording, project) {
             answerer.forget();
             self.source_missing = false;
         }
-        self.folder = project.map(|it| it.folder.clone());
     }
 
     /// The user wants an answer to this sentence.
@@ -185,10 +185,10 @@ mod tests {
 
     use turnlilt_core::Core;
     use turnlilt_core::answers::{
-        AnswerId, AnswerProblem, Certainty, Facts, Project, ProjectId, Proof, Question,
-        SpeakingStyle, Wording,
+        AnswerId, AnswerProblem, Certainty, Facts, Proof, Question, SpeakingStyle, Wording,
     };
     use turnlilt_core::captions::Vietnamese;
+    use turnlilt_core::notes::{Project, ProjectId};
     use turnlilt_core::session::{Generation, Source};
     use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 
@@ -268,13 +268,13 @@ mod tests {
         }));
         let answers = &mut state.preferences.answers;
         answers.projects = vec![Project {
-            id: ProjectId(1),
+            id: ProjectId([1; 16]),
             name: "Parcel tracker".into(),
-            folder: "/made-up/parcel".into(),
-            style: SpeakingStyle::Professional,
+            code: Some("/made-up/parcel".into()),
+            style: Some(SpeakingStyle::Professional),
         }];
         answers.is_on = true;
-        answers.chosen = Some(ProjectId(1));
+        answers.chosen = Some(ProjectId([1; 16]));
         answers.instruction = "Say pickup, not delivery.".into();
         state
     }

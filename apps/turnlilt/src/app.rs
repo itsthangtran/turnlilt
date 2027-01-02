@@ -10,7 +10,7 @@ use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, WindowHandle, el};
 use turnlilt_core::answers::{AnswerEvent, AnswerSink};
 use turnlilt_core::caption::{TranslateSink, TranslationEvent};
 use turnlilt_core::captions::CaptionId;
-use turnlilt_core::notes::Note;
+use turnlilt_core::notes::{Note, ProjectId};
 use turnlilt_core::session::{Destination, Generation, Inputs, MeetingSetup, NoteId, Phase};
 use turnlilt_core::{
     CaptionStyle, Core, CoreError, KeepAudio, PanelEvent, PanelState, Preferences, Presentation,
@@ -33,6 +33,7 @@ use crate::panel_content::{AnswerAction, Content};
 use crate::platform::{
     self, HideShortcut, LivePanel, MenuState, Observation, ShortcutStatus, StatusItem, Timer,
 };
+use crate::project_choice::ProjectChoice;
 use crate::sample::{self, SampleAction, SampleMeeting};
 use crate::saver::Saver;
 use crate::screen_share::{ASK_EVERY, ENDS_AFTER, ScreenShare};
@@ -81,6 +82,7 @@ pub struct Ui {
     opening: Option<Worker>,
     pub captioner: Captioner,
     pub answering: Answering,
+    projects: Arc<ProjectChoice>,
     countdown: Countdown,
     refused: Option<Fix>,
     /// The question whether to leave a meeting.
@@ -131,6 +133,7 @@ pub(crate) struct Problems {
     pub no_inputs: bool,
     pub shortcut_not_saved: bool,
     pub placement_not_saved: bool,
+    pub project_not_chosen: bool,
     pub shortcut_taken: Option<Shortcut>,
 }
 
@@ -144,6 +147,9 @@ impl Problems {
             .or(self
                 .placement_not_saved
                 .then_some(messages::PLACEMENT_NOT_SAVED))
+            .or(self
+                .project_not_chosen
+                .then_some(messages::PROJECT_NOT_CHANGED))
             .map(str::to_owned)
             .or_else(|| self.shortcut_taken.map(messages::shortcut_taken))
     }
@@ -157,6 +163,8 @@ pub enum Command {
     Show,
     Stop,
     Start,
+    /// Answers and new meetings use this project, and so does the meeting that records.
+    ChooseProject(Option<ProjectId>),
     /// Opens the page of System Settings that can remove the problem.
     Fix,
     /// The user has read the state of the meeting with this revision.
@@ -298,6 +306,7 @@ impl Ui {
             opening: None,
             captioner: Captioner::default(),
             answering: Answering::default(),
+            projects: Arc::default(),
             countdown: Countdown::default(),
             refused: None,
             leaving: None,
@@ -409,6 +418,9 @@ impl Ui {
         let sink = || Self::translations_to_main_thread(app);
         self.captioner.follow(&state, sink, Instant::now());
         self.follow_answers(&state);
+        if !self.projects.is_of(&state.preferences.answers) {
+            self.projects = Arc::new(ProjectChoice::new(&state.preferences.answers));
+        }
         self.keep_translations();
         self.state = Some(state);
         switch_question::follow(self);
@@ -549,6 +561,7 @@ impl Ui {
             });
             let content = Content {
                 answer: self.answering.card(now),
+                projects: Arc::clone(&self.projects),
                 ..Content::new(captions, state.preferences.captions, panel)
             };
             let next = self.answering.until_next_second(now);
@@ -569,6 +582,7 @@ impl Ui {
             revision,
             glyph: &glyph,
             next: next.as_ref().map(UserText::as_str),
+            projects: &self.projects,
             has_note: self.note.has_note(),
             earlier: &earlier.unwrap_or_default(),
             presentation,
@@ -740,6 +754,7 @@ impl Ui {
                 };
                 self.meeting(tx, |core| core.start_meeting(setup));
             }
+            Command::ChooseProject(project) => self.choose_project(project, tx),
             Command::Fix => self.open_fix(tx),
             Command::Dismiss(revision) => self.meeting(tx, |core| core.acknowledge(revision)),
             Command::AskToSwitch => {
@@ -904,8 +919,7 @@ impl Ui {
                     self.answering.allow();
                 }
             }
-            Request::Projects => self.settings.answers.projects.finished(failed),
-            Request::NewStyle => self.settings.answers.new_style.finished(failed),
+            Request::AnswerStyle => self.settings.answers.style.finished(failed),
             Request::Instruction => {}
         }
         self.refresh(tx);
@@ -945,8 +959,7 @@ pub enum Request {
     Captions,
     Placement,
     AnswersOn,
-    Projects,
-    NewStyle,
+    AnswerStyle,
     Instruction,
 }
 
