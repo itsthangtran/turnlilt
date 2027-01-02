@@ -42,6 +42,8 @@ const REVIEWED = new Set([
   'turnlilt-helper',
   // our own caption crate, which runs llama.cpp in a helper program that CMake builds
   'turnlilt-caption',
+  // our own crate that asks the installed Claude Code about a project, and opens no connection itself
+  'turnlilt-answer',
   // our own speech crate, and the engine with what builds it. Only the helper program links the engine.
   'turnlilt-speech', 'transcribe-cpp', 'transcribe-cpp-sys', 'transcribe-cpp-types', 'cmake', 'log', 'thiserror',
   'thiserror-impl', 'proc-macro2', 'quote', 'syn', 'unicode-ident', 'serde_json', 'serde_core', 'itoa', 'memchr', 'zmij',
@@ -50,7 +52,7 @@ const REVIEWED = new Set([
   'rustc_version', 'semver',
 ]);
 
-const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-helper', 'turnlilt-speech', 'turnlilt-caption']);
+const OURS = new Set(['turnlilt-core', 'turnlilt-capture-macos', 'turnlilt-helper', 'turnlilt-speech', 'turnlilt-caption', 'turnlilt-answer']);
 
 const LICENSES = new Set([
   'MIT', 'Zlib', 'MIT OR Apache-2.0', 'MIT/Apache-2.0', 'Zlib OR Apache-2.0 OR MIT', 'MIT OR Apache-2.0 OR Zlib',

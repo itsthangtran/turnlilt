@@ -1,0 +1,18 @@
+[package]
+name = "turnlilt-answer"
+description = "Answers from a project for Turnlilt, through the installed Claude Code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+turnlilt-core.workspace = true
+turnlilt-helper.workspace = true
+serde_json = "1.0"
+
+[dev-dependencies]
+tempfile.workspace = true
