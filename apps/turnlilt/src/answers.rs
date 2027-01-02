@@ -62,7 +62,7 @@ impl Answering {
     /// sent.
     pub fn find(&mut self, caption: &Caption, state: &State, now: Instant) {
         let transcript = state.transcript.as_deref();
-        let talk = transcript.map(|it| talk_before(it, caption.id.segment));
+        let talk = transcript.map(|it| talk_before(it, caption.id.segment, &caption.english));
         let instruction = state.preferences.answers.instruction.clone();
         self.source_missing = false;
         let sentence = caption.english.clone();

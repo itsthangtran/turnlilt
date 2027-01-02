@@ -468,12 +468,16 @@ impl Answers {
 }
 
 /// The finished words of both sides before the sentence in `segment`, at most [`TALK_NS`] back,
-/// oldest first. The words of that segment itself are left out. Nothing if it is unknown.
-pub fn talk_before(transcript: &TranscriptView, segment: SegmentId) -> Vec<Spoken> {
-    let asked = transcript.segments.iter().find(|it| it.id == segment);
-    let Some(end) = asked.map(|it| it.start_ns) else {
+/// oldest first. Of that segment itself only what comes before the sentence. Nothing if it is unknown.
+pub fn talk_before(
+    transcript: &TranscriptView,
+    segment: SegmentId,
+    sentence: &UserText,
+) -> Vec<Spoken> {
+    let Some(asked) = transcript.segments.iter().find(|it| it.id == segment) else {
         return Vec::new();
     };
+    let end = asked.start_ns;
     let mut before: Vec<_> = transcript
         .segments
         .iter()
@@ -485,7 +489,13 @@ pub fn talk_before(transcript: &TranscriptView, segment: SegmentId) -> Vec<Spoke
         source: it.source,
         text: it.text.clone(),
     };
-    before.into_iter().map(spoken).collect()
+    let lead_in = asked.text.as_str().split_once(sentence.as_str());
+    let lead_in = lead_in.map(|(before, _)| before.trim());
+    let lead_in = lead_in.filter(|it| !it.is_empty()).map(|it| Spoken {
+        source: asked.source,
+        text: it.into(),
+    });
+    before.into_iter().map(spoken).chain(lead_in).collect()
 }
 
 #[cfg(test)]

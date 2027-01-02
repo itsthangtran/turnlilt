@@ -232,11 +232,31 @@ fn the_talk_is_finished_words_of_both_sides_from_the_three_minutes_before() {
         ],
         gaps: Vec::new(),
     };
-    let talk = talk_before(&transcript, SegmentId(5));
+    let talk = talk_before(&transcript, SegmentId(5), &"5".into());
     let words: Vec<_> = talk.iter().map(|it| it.text.as_str()).collect();
     assert_eq!(words, ["2", "3"]);
     assert_eq!(talk[1].source, Source::Microphone);
-    assert!(talk_before(&transcript, SegmentId(9)).is_empty());
+    assert!(talk_before(&transcript, SegmentId(9), &"5".into()).is_empty());
+}
+
+#[test]
+fn what_the_same_speaker_said_right_before_the_question_goes_with_it() {
+    let mut asked = segment(1, Source::SystemAudio, (0, 9), false);
+    asked.text = "The tracker is slow. How often does it try? I need to".into();
+    let transcript = TranscriptView {
+        revision: 1,
+        segments: vec![asked],
+        gaps: Vec::new(),
+    };
+    for (sentence, expected) in [
+        ("How often does it try?", vec!["The tracker is slow."]),
+        ("The tracker is slow.", vec![]),
+        ("Corrected words.", vec![]),
+    ] {
+        let talk = talk_before(&transcript, SegmentId(1), &sentence.into());
+        let words: Vec<_> = talk.iter().map(|it| it.text.as_str()).collect();
+        assert_eq!(words, expected, "{sentence}");
+    }
 }
 
 #[test]
