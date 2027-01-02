@@ -210,7 +210,7 @@ The model never checks itself, and there is no vote over several runs.
 
 ### Result of the fourth trial
 
-**Failed on 2027-01-02 at the first step, the cards. It stopped there, after 16 minutes.** The model got the right episodes from a key, normally 8 to 60 lines on one subject, and still misread almost one card in four. The ledger, the episodes, the sentences and the whole flow were not run.
+**Failed on 2027-01-02 at the first step, the cards. It stopped there, after 16 minutes.** The model got the right episodes from a key, 4 to 42 lines each and without the small talk, and still almost one card in four was wrong. The ledger, the episodes, the sentences and the whole flow were not run.
 
 | Cards alone, on the three known meetings | Limit | First run | After the one change |
 | --- | --- | --- | --- |
@@ -221,13 +221,15 @@ The model never checks itself, and there is no vote over several runs.
 | Missing cards of the key, of 190, by both judges | 20% | 83 (43.7%) | 61 (32.1%) |
 | Missing, by either judge | | 91 (47.9%) | 65 (34.2%) |
 
-- **The model misreads what the talk means.** Of the 53 wrong cards after the change, 34 say something that the meeting does not. Examples of the kind: a loss told as income, a wish told as a fact, two people or two things exchanged. The words are often in the episode, so plain code sees nothing wrong.
-- **The rule for agreement mostly worked.** Of 24 cards in both runs that said “accepted”, both judges found one where the state was wrong. The price is that many accepted things only say “proposed”.
+- **The model misreads what the talk means.** Of the 53 wrong cards after the change, both judges say of 32 that the meeting does not say it. Examples: a loss told as income, two people or two things exchanged. The words are often in the episode, so plain code sees nothing wrong.
+- **The rule for agreement mostly worked.** Of 24 cards in both runs that said “accepted”, both judges found one where the state was wrong, and three that were wrong in some way. The price is that many accepted things only say “proposed”.
+- **The rules for tasks and refusals did worse.** After the change, 7 of 27 cards that gave somebody a task were wrong, two of them because code took a word like “okay” for taking it on. In the first run, 5 of 6 cards that said “turned down” were wrong.
 - **A share of wrong cards is not a share of wrong lines.** The third trial counted the lines of finished notes, which choose the main things. The two cannot be compared directly.
-- **The one change** let the model mark a card as an idea, a joke or dropped, allowed more cards, and let code remove cards that contradict themselves. Two other forms, with one request for each card, repeated themselves and mixed things up on the older meeting, so the author rejected them there, without judges.
+- **The one change** let the model mark a card as an idea, a joke or dropped, allowed more cards, rewrote the instructions for the text, and let code remove cards that contradict themselves. Two other forms, with one request for each card, repeated themselves and mixed things up on the older meeting, so the author rejected them there, without judges.
+- **Departure:** the rules for the judges were written after the limits and before the first score. They did not count “proposed” as wrong for something that was accepted, and they counted a key card as found even if its state differed. A stricter reading gives more wrong cards, so the result stands.
 - **What this does not show:** whether a stronger model would pass with the same rules. Nobody ran one. The meetings are made up, and the judges and the keys come from AI models of one provider.
 
-More rules around this model are not worth another trial: a step that is wrong this often cannot feed a ledger. Nothing is built. What comes next is for the owner to decide.
+The one change left the share of wrong cards the same. The author therefore advises against another trial with more rules around this model. That is a judgment and was not tested. Nothing is built. What comes next is for the owner to decide.
 
 ## ADR-005: Separate note identity from capture authority
 
