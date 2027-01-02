@@ -126,25 +126,32 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 
 The product design and the contract still describe a summary with decisions. They change when a design passes. Trying a larger model needs a new approval, because it is a new download.
 
-### Third and last trial: two models, and a gate
+### Third trial: plain notes of the whole meeting
 
-**Approved by the owner on 2027-01-02, for the trial only** ([#123](https://github.com/itsthangtran/turnlilt/issues/123)). In the second trial, limits of the program also cut content. This trial removes them and tries two models with the same program: the bundled Gemma 4 E4B, and Gemma 4 26B A4B in Google's 4-bit file (14.4 GB, one more download, for Macs with 24 GB or more).
+**Approved by the owner on 2027-01-02, for the trial only** ([#123](https://github.com/itsthangtran/turnlilt/issues/123)). It first planned a larger model. He stopped that before any run and asked for a better design around the model that the app already has.
 
-**How it works now.** The model reads windows of about 1,200 tokens and writes as many lines as it needs, in the same fixed form. It names the topics and picks all lines that belong to each. Then it gets the real sentences behind those lines and writes the 2 to 6 lines that the note shows. The same plain checks follow.
+**Why another trial.** Meetily, Anarlog and Yogurt give a local model the whole meeting at once and ask for plain notes. The first two trials cut it into small pieces instead. In a look at the known meetings, one plain request with the bundled Gemma 4 E4B covered about 17 of 18 main topics, against 5 before. It also made serious errors, such as a dog that died and in truth was fine.
 
-**Gate, before any new meeting is written.** The keyed meetings of the second trial are known now and serve for tuning. A model goes on only if on them:
+**How it works.** One request reads the whole meeting, or parts of about an hour if it is longer, and writes short notes by topic. A second one looks only for what people said they would do. Then the model finds the passages behind each line and writes the line again from them alone. Plain code drops a line with a number, date or name that its passages do not have. What was tuned is frozen before new meetings are written.
 
-- no window ends because of a limit on lines
-- the lines that it wrote reach at least 90% of the 18 main topics, and the lines that the note shows at least 80%
+**Limits, fixed before the first run of this trial**
 
-A topic counts as reached if the lines name at least 3 of its main sentences, or sentences next to them. This is a rough count, not a proof that the topic is covered. A model that does not pass the gate stops there.
+| New held-back meetings | Pass |
+| --- | --- |
+| Wrong lines | At most 5% |
+| Serious errors | At most 1 for each hour of meeting |
+| Missing main topics | At most 20% |
+| Length of the notes | At most 40 lines for each hour of meeting, by code |
+| 60 minutes of talk, on an M1 Max | At most 5 minutes |
+| Growth of the memory of the whole Mac | At most 4.5 GB |
 
-**Limits, fixed before the first run.** They are those of the second trial, with its definitions and two judges: at most 5% wrong lines, at most 20% missing main topics, at most 5 minutes for 60 minutes of talk on an M1 Max. Memory of the whole Mac may grow by 4.5 GB with the E4B and by 17 GB with the 26B. The new held-back meetings are again three made-up ones (60 minutes in English, 30 mixed, 20 without a result), written after the program is frozen, and one unused AMI meeting.
-
-- An error counts if both judges see it. If the disputed points can turn the result, the owner decides them.
-- Each model runs once on the held-back meetings. There is no change and no second run after that.
-- One hour at most, from the first model run to the last score sheet, without the time of the download.
-- If both fail, no more models are tried. The owner decides whether to drop the summary.
+- **Meetings:** 8 new made-up ones, 9 hours in all: English, mixed with Vietnamese, and one where nothing is settled. At least 300 lines are scored. With fewer lines the result says so and is not a pass.
+- **Wrong line, main topic, covered:** as in the second trial. Two judges that have not seen the program read every line.
+- **A serious error** is a wrong line that would make the reader act wrongly or believe a false result: what happened to somebody, what was agreed or taken back, who has to do something, or an amount or date that matters.
+- An error counts if both judges see it. Each mark is also given for errors that either judge sees, and the share of wrong lines with its 95% interval. If the disputed points can turn the result, the owner decides them.
+- **Stop early:** tuning uses the known meetings only. If two judges there still find more than 10% wrong lines, more than 2 serious errors for each hour, or more than 30% missing topics, no new meetings are written and the trial has failed.
+- **One run** on the held-back meetings, without a change after it. 90 minutes at most, from the first model run to the last score sheet.
+- Made-up text may go to AI writers and judges for this trial. Nothing is downloaded. A Mac with 16 GB and real calls stay unverified.
 
 ## ADR-005: Separate note identity from capture authority
 
