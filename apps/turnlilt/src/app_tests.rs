@@ -4,10 +4,13 @@ use std::time::Duration;
 
 use rune::{Env, QuitReason, Runtime};
 use turnlilt_capture_macos::{Report, Script};
+use turnlilt_core::answers::AnswerView;
 use turnlilt_core::audio::{CaptureInput, InputProblem};
 use turnlilt_core::caption::{Translate, TranslateSink, TranslationRequest};
+use turnlilt_core::captions::{Caption, Vietnamese};
 use turnlilt_core::session::{Cutoff, Source};
 use turnlilt_core::speech::{Speech, SpeechAnswer, SpeechEvent, SpeechSink, SpeechState};
+use turnlilt_core::transcript::SegmentId;
 use turnlilt_core::{Core, Platform, UserText};
 
 use super::*;
@@ -670,4 +673,151 @@ fn a_shared_screen_hides_the_panel_from_the_first_moment_until_the_user_says_yes
         Presentation::Visible,
         "an old share does not hide the next meeting"
     );
+}
+
+#[derive(Default)]
+struct Forgets {
+    times: AtomicU64,
+    asked: AtomicU64,
+}
+
+impl turnlilt_core::answers::Answerer for Forgets {
+    fn listen(&self, _: AnswerSink) {}
+    fn ask(&self, _: turnlilt_core::answers::Question) {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn stop(&self) {}
+
+    fn forget(&self) {
+        self.times.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn quit_forgets_the_project_of_the_answers() {
+    let (profile, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = recording_core(profile.path());
+    core.add_project(project.path()).unwrap();
+    core.set_answers_on(true).unwrap();
+    let answerer = Arc::new(Forgets::default());
+    let forgotten = || answerer.times.load(Ordering::Relaxed);
+    let mut app = app(core);
+    app.update(|ui, tx| {
+        ui.answering = Answering::new(Some(Arc::clone(&answerer) as _));
+        ui.refresh(tx);
+        assert!(ui.answering.card(Instant::now()).is_possible);
+    });
+    let before = forgotten();
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
+    assert_eq!(forgotten(), before + 1);
+}
+
+#[test]
+fn a_change_that_the_app_has_not_heard_of_counts_before_anything_is_sent() {
+    let (profile, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let opened =
+        OpenCore::from(Core::open_with(profile.path(), Arc::new(Talks(Arc::default()))).unwrap());
+    let core = opened.share();
+    core.add_project(folder.path()).unwrap();
+    core.set_answers_on(true).unwrap();
+    let answerer = Arc::new(Forgets::default());
+    let asked = || answerer.asked.load(Ordering::Relaxed);
+    let mut app = app(opened);
+    app.state.answering = Answering::new(Some(Arc::clone(&answerer) as _));
+    let talks = |state: &State| {
+        let words = state.transcript.as_ref();
+        state.meeting.phase == Phase::Recording && words.is_some_and(|it| !it.segments.is_empty())
+    };
+    core.start_meeting(crate::sample::setup());
+    until(&core, talks);
+    app.update(Ui::refresh);
+    let view = |ui: &Ui| ui.answering.card(Instant::now()).view;
+    let captions = app
+        .state
+        .captioner
+        .view(Presentation::Visible, Instant::now());
+    let sentence = captions.0.sentences[0].id;
+    let first = core.state().meeting.generation;
+
+    core.set_answers_on(false).unwrap();
+    app.update(|ui, _| ui.find_answer(sentence));
+    assert_eq!((asked(), view(&app.state)), (0, AnswerView::Closed));
+
+    core.set_answers_on(true).unwrap();
+    app.update(|ui, _| ui.find_answer(sentence));
+    assert_eq!(asked(), 1);
+    assert!(matches!(view(&app.state), AnswerView::Looking { .. }));
+
+    let forgotten = || answerer.times.load(Ordering::Relaxed);
+    let before = forgotten();
+    core.set_answers_on(false).unwrap();
+    app.update(Ui::refresh);
+    assert_eq!(forgotten(), before + 1, "the switch ends what runs");
+    assert!(!app.state.answering.card(Instant::now()).is_possible);
+    core.set_answers_on(true).unwrap();
+
+    core.stop_meeting();
+    until(&core, |state| state.meeting.outcome.is_some());
+    core.start_meeting(crate::sample::setup());
+    until(&core, |state| {
+        state.meeting.phase == Phase::Recording && state.meeting.generation != first
+    });
+    app.update(|ui, _| ui.find_answer(sentence));
+    assert_eq!(
+        (asked(), view(&app.state)),
+        (1, AnswerView::Closed),
+        "a sentence of the meeting before is no question for this one"
+    );
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
+}
+
+#[test]
+fn off_ends_the_search_at_the_click_and_holds_when_it_is_not_saved() {
+    let (profile, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = recording_core(profile.path());
+    core.add_project(folder.path()).unwrap();
+    core.set_answers_on(true).unwrap();
+    let answerer = Arc::new(Forgets::default());
+    let asked = || answerer.asked.load(Ordering::Relaxed);
+    let forgotten = || answerer.times.load(Ordering::Relaxed);
+    let sentence = Caption {
+        id: CaptionId {
+            segment: SegmentId(1),
+            sentence: 0,
+        },
+        joined: Vec::new(),
+        english: "How many tries?".into(),
+        vietnamese: Vietnamese::None,
+    };
+    let find = |ui: &mut Ui| {
+        let state = ui.state.clone().unwrap();
+        ui.answering.find(&sentence, &state, Instant::now());
+    };
+    let offers = |ui: &Ui| ui.answering.card(Instant::now()).is_possible;
+    let mut app = app(core);
+    app.state.answering = Answering::new(Some(Arc::clone(&answerer) as _));
+    app.update(Ui::refresh);
+    app.state.app = None;
+    app.update(|ui, _| find(ui));
+    assert_eq!(asked(), 1);
+
+    let before = forgotten();
+    app.update(|ui, _| {
+        ui.turn_answers(false);
+        assert_eq!(forgotten(), before + 1, "the save has not even begun");
+        assert!(!offers(ui));
+    });
+    app.update(Ui::refresh);
+    app.update(|ui, tx| ui.saved(Request::AnswersOn, true, tx));
+    app.update(|ui, _| find(ui));
+    assert!(!offers(&app.state), "the store still has it on");
+    assert_eq!(asked(), 1);
+
+    app.update(|ui, _| ui.turn_answers(true));
+    assert!(!offers(&app.state), "on counts only after it is saved");
+    app.update(|ui, tx| ui.saved(Request::AnswersOn, false, tx));
+    app.update(|ui, _| find(ui));
+    assert!(offers(&app.state) && asked() == 2);
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
 }

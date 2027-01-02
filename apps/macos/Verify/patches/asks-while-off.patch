@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/answers.rs
++++ b/apps/turnlilt/src/answers.rs
+@@ -74,7 +74,7 @@ impl Answering {
+         }
+         let meeting = &state.meeting;
+         let recording = (meeting.phase == Phase::Recording).then_some(meeting.generation);
+-        let project = state.preferences.answers.project_to_ask();
++        let project = state.preferences.answers.project();
+         let project = project.filter(|_| !self.is_turned_off);
+         if self.answers.follow(recording, project) {
+             answerer.forget();

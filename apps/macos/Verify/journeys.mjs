@@ -39,15 +39,14 @@ const LOOKS = [['light', ['-NSRequiresAquaSystemAppearance', 'YES']], ['dark', [
 // missing or mixed up line is noticed.
 const CAPTIONS = [
   [TALK[0].text, 'Chào buổi sáng. Chúng ta bắt đầu với ngân sách nhé?'],
-  ['The travel line is still too high, so I would like to move part of it into the offsite.',
+  ['The travel line is still too high so I would like to move part of it into the offsite.',
     'Khoản đi lại vẫn còn quá cao, nên tôi muốn chuyển một phần sang buổi offsite.'],
-  ['If orders-v2 stays under 250 ms at p95 until Friday, we can expand to 50%, but please do not remove the old version before QA signs off, because the rollback has not been tested yet.',
+  ['If orders-v2 stays under 250 ms at p95 until Friday, we can expand to 50% but please do not remove the old version before QA signs off, because the rollback has not been tested yet.',
     'Nếu orders-v2 giữ được dưới 250 ms ở p95 đến thứ Sáu, chúng ta có thể mở rộng lên 50%, nhưng xin đừng gỡ phiên bản cũ trước khi QA duyệt, vì việc rollback vẫn chưa được kiểm thử.'],
 ];
 const NO_VIETNAMESE = 'Vietnamese isn’t available. Captions go on in English.';
 // The heights of the panel without a caption, with the first line of the call and with the last two.
 const [EMPTY, SHORT, LONG] = [50, 116, 300];
-const LOOK_BUTTONS = ['Smaller Text', 'Larger Text', 'Opacity, 100%', 'Hide Vietnamese'];
 // They show once a sentence was said.
 const [EARLIER, LATER, BACK] = ['Earlier Sentences', 'Later Sentences', 'Back to now'];
 
@@ -169,6 +168,23 @@ async function plantedStore(t, sql) {
   await t.quit(t.launch(profile));
   t.plant(profile, sql);
   return profile;
+}
+
+const [FIND, COPY, LOOKS_FOR, SWITCH] = ['Find Answer', 'Copy Answer', 'Stop Looking', 'Answers with Claude Code'];
+const ANSWER = 'We try twice more, so three times in total. That’s only for timeouts. Any other error isn’t retried.';
+const ANSWER_MEANING = 'Mình thử thêm hai lần, tổng cộng ba lần. Chỉ áp dụng khi bị timeout. Lỗi khác thì không thử lại.';
+const says = (state, text) => state?.panel?.texts?.includes(text) === true;
+const has = (state, name) => state?.panel?.buttons?.includes(name) === true;
+/** No state looks for an answer or has one. */
+const asksNothing = ({ samples }) => samples.every(({ state }) => !has(state, LOOKS_FOR) && !has(state, COPY));
+
+/** A profile whose answers use a made-up project with one of the two files that the sample names. */
+async function profileWithProject(t, { isOn = true } = {}) {
+  const folder = t.profile('parcel-tracker');
+  t.makeDir(`${folder}/src`);
+  t.writeFile(`${folder}/src/notify.ts`, 'made up\n');
+  return plantedStore(t, `INSERT INTO projects (id, name, folder, style) VALUES (1, 'Parcel tracker', '${folder}', 'natural');
+    UPDATE preferences SET chosen_project = 1, answers_on = ${Number(isOn)};`);
 }
 
 /** A profile with one meeting, whose first sentence has its Vietnamese. */
@@ -769,7 +785,7 @@ export const JOURNEYS = {
     async run(t) {
       const app = t.launch(t.profile('profile'), { sample: true });
       const { now: caption, captured: { plain } } = await t.act(app, waitForHeight(SHORT), picture('plain'));
-      t.check('controls-exposed', same(caption.panel.buttons, [EARLIER, ...LOOK_BUTTONS, HIDE, STOP]), 'the panel has the buttons for the history and its look, Hide Captions and Stop Meeting');
+      t.check('controls-exposed', same(caption.panel.buttons, [EARLIER, HIDE, STOP]), 'the panel has the button for the history, Hide Captions and Stop Meeting, and no setting');
       const seen = await t.act(app, focusButton(HIDE), picture('focused'), button(HIDE), menu(SHOW), button(STOP));
       t.check('focus-reveals', seen.captured.focused.topLine > plain.topLine + 0.02, 'the buttons show above the caption on focus');
       t.check('hidden', !seen.after[2].panel && titles(seen.after[2].menu).includes(SHOW), 'Hide in the panel removes it');
@@ -857,23 +873,23 @@ export const JOURNEYS = {
   },
 
   'captions-look': {
-    summary: 'The buttons in the panel change its size, opacity and languages, and a relaunch keeps that.',
+    summary: 'The size and languages that Settings has act on the visible panel, the opacity is stored, and a relaunch keeps them.',
     unlocked: true,
     async run(t) {
       const profile = t.profile('profile');
       const app = t.launch(profile, { sample: true });
-      const seen = await t.act(app, button('Larger Text'), button('Opacity, 100%'), button('Hide Vietnamese'), waitForText(CAPTIONS[2][0]));
-      const usual = (buttons) => buttons.filter((name) => name !== EARLIER); // it comes with the first sentence
-      const changed = ['Smaller Text', 'Larger Text', 'Opacity, 90%', 'Show Vietnamese', HIDE, STOP];
-      t.check('wider', seen.before.panel.box.width === 440 && seen.after[0].panel.box.width === 500, 'larger text makes the panel wider');
-      t.check('buttons-follow', same(usual(seen.now.panel.buttons), changed), 'the buttons name what they do next');
-      t.check('english-only', seen.now.panel.texts.every((text) => CAPTIONS.some(([english]) => english === text)), 'only English shows');
-      checkInactive(t, seen);
+      const seen = await t.act(app, picture('usual'), menu(SETTINGS), pick(SETTINGS_WINDOW, 'Text size', 'Large'), pick(SETTINGS_WINDOW, 'Panel opacity', '90%'),
+        pick(SETTINGS_WINDOW, 'Show Vietnamese', 'Off'), closeSettings, waitForText(CAPTIONS[2][0]), picture('changed'));
+      const isEnglish = ({ texts }) => texts.every((text) => CAPTIONS.some(([english]) => english === text));
+      t.check('wider', seen.before.panel.box.width === 440 && seen.after[2].panel.box.width === 500, 'larger text makes the panel wider while Settings is open');
+      t.check('english-only', isEnglish(seen.now.panel), 'only English shows');
       await t.quit(app);
       t.checkStore('look-saved', profile, { revision: 3 });
+      const [look] = t.query(profile, 'SELECT caption_size, caption_opacity, show_vietnamese FROM preferences');
+      t.check('look-stored', same(look, { caption_size: 'l', caption_opacity: '90', show_vietnamese: 0 }), 'the store holds the size, the opacity and English only');
       const again = t.launch(profile, { sample: true });
-      const { before: { panel } } = await t.act(again);
-      t.check('kept', panel.box.width === 500 && same(usual(panel.buttons), changed), 'the panel looks the same after a relaunch');
+      const { now: { panel } } = await t.act(again, waitForText(CAPTIONS[0][0]), picture('again'));
+      t.check('kept', panel.box.width === 500 && isEnglish(panel), 'the panel looks the same after a relaunch');
       await t.quit(again);
     },
   },
@@ -971,6 +987,64 @@ export const JOURNEYS = {
     },
   },
 
+  'answers-off': {
+    summary: 'Nothing can be asked until the user turns answers on in Settings. Then each click asks at once, and nothing else does.',
+    unlocked: true,
+    async run(t) {
+      const profile = await profileWithProject(t, { isOn: false });
+      const app = t.launch(profile, { sample: true });
+      const seen = await t.act(app, waitForText(CAPTIONS[1][1]), watchFor(3), menu(SETTINGS), press(SETTINGS_WINDOW, SWITCH),
+        { do: 'captureSettings', title: 'on' }, closeSettings, waitForButton(FIND), watchFor(3), button(FIND), waitForButton(COPY), picture('answer'),
+        button('Close'), button(FIND), button(LOOKS_FOR), menu(SWITCH_NOW), waitForButton(FIND), watchFor(3));
+      const offers = ({ samples }) => samples.some(({ state }) => has(state, FIND));
+      const looks = ({ samples }) => samples.some(({ state }) => has(state, LOOKS_FOR));
+      t.check('offers-nothing-while-off', !seen.actions.slice(0, 3).some(offers), 'no sentence has Find Answer while answers are off');
+      t.check('waits-for-the-click', seen.actions.slice(3, 8).every(asksNothing), 'turning it on asks nothing by itself');
+      t.check('asks-at-once', looks(seen.actions[8]), 'one click on Find Answer starts the search');
+      t.check('answers', says(seen.after[9], ANSWER), 'the answer comes without another step');
+      t.check('stops', looks(seen.actions[12]) && says(seen.after[13], 'Stopped waiting. Your request may have been sent to Claude.'), 'Stop says what is known about the sending');
+      t.check('new-meeting-waits', has(seen.now, FIND) && seen.actions.slice(15).every(asksNothing), 'another meeting needs its own click');
+      await t.quit(app);
+      t.check('stored', same(t.query(profile, 'SELECT answers_on FROM preferences'), [{ answers_on: 1 }]), 'the store holds that answers are on');
+    },
+  },
+
+  'answer-card': {
+    summary: 'An answer names its sources, copies the English only, and closes.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(await profileWithProject(t), { sample: true });
+      // The made-up project has no src/config.ts, so this source opens no window of the Finder.
+      const seen = await t.act(app, waitForButton(FIND), button(FIND), waitForButton(COPY), picture('answer'), { do: 'copies', title: COPY },
+        button('config.ts, line 2'), button('Close'));
+      const [, , answer, , , source, closed] = seen.after;
+      t.check('answer', [ANSWER, ANSWER_MEANING, 'Found in the code'].every((text) => says(answer, text)), 'the card has the English, its meaning and what was checked');
+      t.check('sources', ['notify.ts, line 5', 'config.ts, line 2'].every((name) => has(answer, name)), 'each source is a button with its file and line');
+      t.check('copies-english', seen.actions[4].copied === ANSWER, 'Copy takes the English and nothing else');
+      t.check('missing-source', says(source, 'This file isn’t in the project folder anymore.'), 'a source that is gone is told, and nothing opens');
+      t.check('closes', Boolean(closed.panel) && !has(closed, COPY), 'Close takes the card away and leaves the captions');
+      checkInactive(t, seen);
+      await t.quit(app);
+    },
+  },
+
+  'answer-hidden-while-sharing': {
+    summary: 'The card leaves with the panel while the screen is shared, also when the answer comes then, and shows nowhere else.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(await profileWithProject(t), { sample: true });
+      const seen = await t.act(app, waitForButton(FIND), button(FIND), menu('Start Sharing'), watchFor(6), menu('End Sharing'),
+        waitForButton(COPY), picture('back'));
+      const shared = seen.actions.slice(2, 4);
+      t.check('looked-before', has(seen.after[1], LOOKS_FOR), 'the search runs when the sharing begins');
+      t.check('stays-away', hiddenOnceGone({ samples: shared.flatMap(({ samples }) => samples) }) && !seen.after[3].panel, 'the panel stays away, also when the answer comes');
+      const menus = shared.flatMap(({ samples }) => samples).flatMap(({ state }) => titles(state.menu));
+      t.check('not-in-the-menu', !menus.some((title) => [ANSWER, ANSWER_MEANING, 'Parcel tracker'].some((text) => title.includes(text))), 'the menu names neither the answer nor the project');
+      t.check('comes-back', says(seen.now, ANSWER), 'the answer is there after the sharing');
+      await t.quit(app);
+    },
+  },
+
   focus: {
     summary: 'A fullscreen call keeps the keyboard while Turnlilt starts and its panel changes, moves, hides, shows and stops.',
     core: true,
@@ -978,7 +1052,7 @@ export const JOURNEYS = {
     async run(t) {
       const profile = t.profile('profile');
       const seen = await t.actWhileTyping(profile, waitForHeight(SHORT), move(-250, 200), waitForHeight(LONG), scroll(200), button(LATER),
-        button(EARLIER), button(BACK), button('Larger Text'), button(HIDE), menu(SHOW), menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu(START));
+        button(EARLIER), button(BACK), button(HIDE), menu(SHOW), menu(HIDE), menu(SHOW), focusButton(STOP), menu('Start Sharing'), menu('End Sharing'), button(STOP), menu(START));
       const { typing } = seen;
       t.check('typed-throughout', typing.sent > 100 && typing.fullscreen, 'the call was typed in and stayed fullscreen');
       t.check('panel-over-call', typing.panelTicks > 0 && typing.panelInFrontTicks === typing.panelTicks, 'the panel shows in front of the fullscreen call');
@@ -1037,4 +1111,7 @@ export const FAULTS = {
   'backup-keeps-words': { journey: 'library-delete', check: 'in-no-file' },
   'panel-takes-keyboard': { journey: 'focus', check: 'no-resign-key' },
   'helper-outlives-quit': { journey: 'quit-during-load', check: 'none-after-quit' },
+  'asks-while-off': { journey: 'answers-off', check: 'offers-nothing-while-off' },
+  'copies-the-meaning': { journey: 'answer-card', check: 'copies-english' },
+  'answer-shows-while-shared': { journey: 'answer-hidden-while-sharing', check: 'stays-away' },
 };

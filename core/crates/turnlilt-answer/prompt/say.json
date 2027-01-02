@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["say","vi"],"properties":{"say":{"type":"string"},"vi":{"type":"string"}}}

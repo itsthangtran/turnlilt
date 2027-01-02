@@ -2,7 +2,7 @@
 
 Turnlilt is one Mac app around a portable Rust core. The core decides everything about a meeting and owns the data. The app draws its state and talks to macOS. Speech recognition and translation run in two helper processes, so they can fail without harm to a recording.
 
-**Built,** except for the input for the user's own words, answers from a project and everything in [deferred](deferred.md).
+**Built,** except for the input for the user's own words and everything in [deferred](deferred.md).
 
 ```mermaid
 flowchart TD
@@ -18,6 +18,13 @@ flowchart TD
   Caption -->|Vietnamese| App
   App -->|Whole translations| Store
   Store -->|Notes and search| App
+  App -->|Find Answer| Answers[Core: answers]
+  Answers -->|Question, only while turned on| Answer[Answer crate]
+  Project[(Project folder)] -->|Temporary copy| Answer
+  Answer <-->|Question, facts, wording| Claude[Claude Code of the user]
+  Claude <-->|Leaves the Mac| Service((Claude))
+  Answer -->|Facts and wording| Answers
+  Answers -->|Card| App
 ```
 
 ## Who owns what
@@ -30,6 +37,8 @@ flowchart TD
 | Store | SQLite, kept audio, migration, search, deletion | What was committed stays. After a crash the next start recovers it. |
 | `captions` in the core | Which sentences show and what is translated next | English goes on. |
 | `Captioner` in the app | Loads the translator and hands sentences back and forth | The panel says that Vietnamese is not available. |
+| `answers` in the core | Whether a question may be sent: a recording, a project, the switch in Settings, and a click for each. Which card shows. | Nothing is sent. Another meeting or project, or the switch, drops the question. |
+| `turnlilt-answer` | The temporary copy of the project, and Claude Code in its own process | The card says why, and whether the request may have been sent. Recording and captions go on. |
 | Visibility in the core | Whether the panel may show. Hide wins over everything. | When unsure, hidden. |
 | App | Windows, menu, permissions, shortcut | Moving or closing a window never changes a recording. |
 
@@ -37,7 +46,7 @@ The app drives the translation, because only what shows needs it.
 
 ## Boundaries
 
-- Nothing leaves the Mac. There is no account, server, plugin system or process that always runs. [Disclosure](architecture/disclosure.md) says what would have to be true before that changes.
+- Nothing leaves the Mac, except a question about a project that the user sends himself ([disclosure](architecture/disclosure.md#answers-from-a-project)). Turnlilt has no account, server, plugin system or process that always runs.
 - Disk, models and windows never run on the thread of the audio callback.
 - A helper opens no device and no connection, and writes no words to a file.
 - The app ships its models and never downloads one.

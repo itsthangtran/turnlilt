@@ -56,6 +56,7 @@ pub fn ui(profile: &Path) -> Ui {
         sound: Sound::None,
     });
     ui.is_screen_captured = || Some(false);
+    ui.has_claude_code = || true;
     ui
 }
 

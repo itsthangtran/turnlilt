@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use tempfile::TempDir;
+use turnlilt_core::answers::{Project, ProjectId, SpeakingStyle};
 use turnlilt_core::{
-    CaptionStyle, Core, DATABASE_FILE, Display, ErrorCode, KeepAudio, Opacity, PanelEvent,
-    Preferences, Presentation, Rect, Shortcut, Subscription, TextSize,
+    ANSWER_INSTRUCTION, CaptionStyle, Core, DATABASE_FILE, Display, ErrorCode, KeepAudio, Opacity,
+    PanelEvent, Preferences, Presentation, Rect, Shortcut, Subscription, TextSize,
 };
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -22,6 +23,7 @@ fn state(hide_shortcut: Option<Shortcut>, revision: u64) -> Preferences {
         hide_shortcut,
         keep_audio: KeepAudio::Off,
         captions: CaptionStyle::default(),
+        answers: Default::default(),
         revision,
     }
 }
@@ -335,6 +337,158 @@ fn the_look_of_the_captions_survives_a_reopen() {
         let core = Core::open(profile.path()).unwrap();
         assert_eq!(core.preferences().unwrap().captions, captions);
     }
+}
+
+struct Projects {
+    _folders: TempDir,
+    profile: TempDir,
+    paths: [std::path::PathBuf; 3],
+    core: Core,
+}
+
+fn three_projects() -> Projects {
+    let folders = TempDir::new().unwrap();
+    let paths = ["parcel-tracker", "website", "billing"]
+        .map(|name| folders.path().canonicalize().unwrap().join(name));
+    let profile = TempDir::new().unwrap();
+    let core = Core::open(profile.path()).unwrap();
+    for path in &paths {
+        std::fs::create_dir(path).unwrap();
+        core.add_project(path).unwrap();
+    }
+    Projects {
+        _folders: folders,
+        profile,
+        paths,
+        core,
+    }
+}
+
+fn names(projects: &[Project]) -> Vec<&str> {
+    projects.iter().map(|it| it.name.as_str()).collect()
+}
+
+#[test]
+fn projects_and_their_styles_survive_a_reopen() {
+    let Projects {
+        _folders,
+        profile,
+        paths,
+        core,
+    } = three_projects();
+    let answers = core.preferences().unwrap().answers;
+    assert_eq!(
+        names(&answers.projects),
+        ["parcel-tracker", "website", "billing"]
+    );
+    assert_eq!(answers.project().unwrap().folder, paths[2]);
+    let [parcel, website, _] = [0, 1, 2].map(|index| answers.projects[index].id);
+    core.set_project_style(parcel, SpeakingStyle::Professional)
+        .unwrap();
+    assert!(!answers.is_on, "a project alone is no consent");
+    assert!(core.set_answers_on(true).unwrap().answers.is_on);
+    core.set_answer_style(SpeakingStyle::Casual).unwrap();
+    core.set_answer_instruction("  Keep it short. ").unwrap();
+    let later = paths[0].join("later");
+    std::fs::create_dir(&later).unwrap();
+    core.add_project(&later).unwrap();
+    let saved = core.choose_project(website).unwrap();
+    assert_eq!(core.state().preferences, saved);
+    drop(core);
+
+    let stored = Core::open(profile.path()).unwrap().preferences().unwrap();
+    assert_eq!(stored, saved);
+    let answers = stored.answers;
+    let styles: Vec<_> = answers.projects.iter().map(|it| it.style).collect();
+    use SpeakingStyle::{Casual, Natural, Professional};
+    assert_eq!(styles, [Professional, Natural, Natural, Casual]);
+    assert_eq!(answers.project().unwrap().folder, paths[1]);
+    assert_eq!(answers.new_style, Casual);
+    assert!(answers.is_on);
+    assert_eq!(answers.instruction.as_str(), "Keep it short.");
+}
+
+#[test]
+fn a_folder_that_is_added_again_is_only_chosen() {
+    let projects = three_projects();
+    let core = &projects.core;
+    let before = core.preferences().unwrap().answers;
+    let first = &projects.paths[0];
+    core.set_answer_style(SpeakingStyle::Casual).unwrap();
+    let link = projects.profile.path().join("link");
+    std::os::unix::fs::symlink(first, &link).unwrap();
+    for other_path in [first.join("../parcel-tracker/"), link] {
+        core.choose_project(before.projects[1].id).unwrap();
+        let after = core.add_project(&other_path).unwrap();
+        assert_eq!(after.answers.projects, before.projects);
+        assert_eq!(after.answers.chosen, Some(before.projects[0].id));
+        let again = core.add_project(&other_path).unwrap();
+        assert_eq!(again.revision, after.revision);
+    }
+}
+
+#[test]
+fn a_removed_project_gives_its_place_to_the_next_one() {
+    let projects = three_projects();
+    let core = &projects.core;
+    let ids: Vec<_> = core.preferences().unwrap().answers.projects;
+    let [parcel, website, billing] = [0, 1, 2].map(|index| ids[index].id);
+    core.choose_project(parcel).unwrap();
+    assert_eq!(
+        core.remove_project(parcel).unwrap().answers.chosen,
+        Some(website)
+    );
+    core.choose_project(billing).unwrap();
+    let last = core.remove_project(billing).unwrap().answers;
+    assert_eq!(last.chosen, Some(website));
+    let none = core.remove_project(website).unwrap().answers;
+    assert_eq!((none.projects.len(), none.chosen), (0, None));
+    assert!(projects.paths.iter().all(|path| path.is_dir()));
+}
+
+#[test]
+fn removing_another_project_keeps_the_chosen_one() {
+    let projects = three_projects();
+    let answers = projects.core.preferences().unwrap().answers;
+    let after = projects.core.remove_project(answers.projects[0].id);
+    let after = after.unwrap().answers;
+    assert_eq!(names(&after.projects), ["website", "billing"]);
+    assert_eq!(after.chosen, answers.chosen);
+}
+
+#[test]
+fn what_is_no_project_or_no_instruction_changes_nothing() {
+    let projects = three_projects();
+    let core = &projects.core;
+    let before = core.preferences().unwrap();
+    let file = projects.paths[0].join("file");
+    std::fs::write(&file, b"").unwrap();
+    for folder in [
+        "website".as_ref(),
+        "/".as_ref(),
+        file.as_path(),
+        &projects.paths[0].join("gone"),
+    ] {
+        let error = core.add_project(folder).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::RequestInvalid);
+    }
+    let gone = ProjectId(99);
+    for result in [
+        core.remove_project(gone),
+        core.choose_project(gone),
+        core.set_project_style(gone, SpeakingStyle::Casual),
+    ] {
+        assert_eq!(result.unwrap_err().code(), ErrorCode::NotFound);
+    }
+    let longest = "ạ".repeat(ANSWER_INSTRUCTION);
+    for text in [&format!("{longest}a"), "two\nlines"] {
+        let error = core.set_answer_instruction(text).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::RequestInvalid);
+    }
+    assert_eq!(core.preferences().unwrap(), before);
+    core.set_answer_instruction(&longest).unwrap();
+    let cleared = core.set_answer_instruction(" ").unwrap();
+    assert_eq!(cleared.answers.instruction.as_str(), "");
 }
 
 #[test]

@@ -2,11 +2,13 @@
 
 use std::fmt;
 
+use turnlilt_core::answers::AnswerView;
 use turnlilt_core::captions::CaptionView;
 use turnlilt_core::{CaptionStyle, Opacity, TextSize};
 
 use crate::controls::Icon;
 use crate::meeting_text::{Controls, Panel};
+use crate::messages;
 
 /// Until the first line of a meeting.
 pub const LISTENING: &str = "Captions appear here when someone in the call speaks.";
@@ -14,6 +16,56 @@ pub const NO_VIETNAMESE: &str = "Vietnamese isn’t available. Captions go on in
 pub const PREPARES: &str = "Getting Vietnamese ready…";
 /// Under a sentence that shows in English meanwhile.
 pub const WAITS: &str = "Waiting for Vietnamese…";
+
+/// A button in the card of an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerAction {
+    Stop,
+    Close,
+    Copy,
+    /// The source with this number.
+    Source(usize),
+}
+
+/// The answers, as the panel shows them.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct AnswerCard {
+    /// Whether the user can ask about a sentence.
+    pub is_possible: bool,
+    pub view: AnswerView,
+    /// How long the search has run.
+    pub seconds: u64,
+    /// The source that the user chose last is not in the project.
+    pub source_missing: bool,
+}
+
+impl AnswerCard {
+    /// What VoiceOver announces when this takes the place of `old`: an answer that is there now, or
+    /// why there is none.
+    pub fn news(&self, old: &Self) -> Option<String> {
+        if self.view == old.view {
+            return None;
+        }
+        match &self.view {
+            AnswerView::Ready {
+                wording,
+                facts,
+                project,
+                ..
+            } => {
+                let state = messages::certainty(facts.certainty, project.as_str());
+                Some(format!("{} {state}", wording.english.as_str()))
+            }
+            AnswerView::Failed {
+                problem, delivery, ..
+            } => {
+                let why = messages::answer_problem(*problem);
+                Some(format!("{why} {}", messages::delivery(*delivery)))
+            }
+            _ => None,
+        }
+    }
+}
 
 /// The captions, with what the user must know about the recording.
 #[derive(Clone, PartialEq, Eq)]
@@ -28,6 +80,7 @@ pub struct Content {
     pub controls: Controls,
     /// Whether the microphone records. A static sign, not a level.
     pub microphone: bool,
+    pub answer: AnswerCard,
 }
 
 impl fmt::Debug for Content {
@@ -79,6 +132,7 @@ impl Content {
             style,
             controls: meeting.controls,
             microphone,
+            answer: AnswerCard::default(),
         }
     }
 
@@ -100,26 +154,8 @@ impl Content {
     }
 }
 
-/// A change of one part of the style, from a button in the panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StyleChange {
-    Smaller,
-    Larger,
-    /// 100, 90, 80 and 100 percent again.
-    NextOpacity,
-    Vietnamese,
-}
-
 pub const SIZES: [TextSize; 4] = [TextSize::S, TextSize::M, TextSize::L, TextSize::XL];
 pub const OPACITIES: [Opacity; 3] = [Opacity::Full, Opacity::Percent90, Opacity::Percent80];
-
-pub fn smaller(size: TextSize) -> Option<TextSize> {
-    SIZES.into_iter().rev().find(|other| *other < size)
-}
-
-pub fn larger(size: TextSize) -> Option<TextSize> {
-    SIZES.into_iter().find(|other| *other > size)
-}
 
 /// "90%".
 pub const fn percent(opacity: Opacity) -> &'static str {
@@ -130,34 +166,13 @@ pub const fn percent(opacity: Opacity) -> &'static str {
     }
 }
 
-pub fn changed(style: CaptionStyle, change: StyleChange) -> CaptionStyle {
-    match change {
-        StyleChange::Smaller => CaptionStyle {
-            size: smaller(style.size).unwrap_or(style.size),
-            ..style
-        },
-        StyleChange::Larger => CaptionStyle {
-            size: larger(style.size).unwrap_or(style.size),
-            ..style
-        },
-        StyleChange::NextOpacity => {
-            let at = OPACITIES.iter().position(|it| *it == style.opacity);
-            CaptionStyle {
-                opacity: OPACITIES[at.map_or(0, |at| (at + 1) % OPACITIES.len())],
-                ..style
-            }
-        }
-        StyleChange::Vietnamese => CaptionStyle {
-            vietnamese: !style.vietnamese,
-            ..style
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
+    use turnlilt_core::answers::{
+        AnswerProblem, Certainty, Delivery, Facts, SpeakingStyle, Wording,
+    };
     use turnlilt_core::captions::{Caption, CaptionId, Vietnamese};
     use turnlilt_core::transcript::SegmentId;
 
@@ -252,23 +267,42 @@ mod tests {
     }
 
     #[test]
-    fn each_button_changes_one_part_of_the_style() {
-        let start = CaptionStyle::default();
-        let mut style = start;
-        for expected in [TextSize::L, TextSize::XL, TextSize::XL] {
-            style = changed(style, StyleChange::Larger);
-            assert_eq!(style.size, expected);
-        }
-        for expected in [TextSize::L, TextSize::M, TextSize::S, TextSize::S] {
-            style = changed(style, StyleChange::Smaller);
-            assert_eq!(style.size, expected);
-        }
-        style = start;
-        for expected in ["90%", "80%", "100%"] {
-            style = changed(style, StyleChange::NextOpacity);
-            assert_eq!(percent(style.opacity), expected);
-        }
-        assert_eq!(style, start);
-        assert!(!changed(start, StyleChange::Vietnamese).vietnamese);
+    fn an_answer_is_announced_once() {
+        let ready = |english: &str| AnswerCard {
+            view: AnswerView::Ready {
+                sentence: "How many?".into(),
+                project: "Parcel tracker".into(),
+                facts: Arc::new(Facts {
+                    meant: "How many?".into(),
+                    certainty: Certainty::NotFound,
+                    points: Vec::new(),
+                    proofs: Vec::new(),
+                }),
+                wording: Wording {
+                    style: SpeakingStyle::Natural,
+                    english: english.into(),
+                    vietnamese: "Ba.".into(),
+                },
+            },
+            ..AnswerCard::default()
+        };
+        let (none, three) = (AnswerCard::default(), ready("Three."));
+        let said = Some("Three. Not found in Parcel tracker".to_owned());
+        assert_eq!(three.news(&none), said);
+        assert_eq!(ready("Three.").news(&three), None, "the same words");
+        assert!(ready("Just three.").news(&three).is_some());
+        assert_eq!(none.news(&three), None);
+        let failed = AnswerCard {
+            view: AnswerView::Failed {
+                sentence: "How many?".into(),
+                problem: AnswerProblem::SignedOut,
+                delivery: Delivery::NotSent,
+            },
+            ..AnswerCard::default()
+        };
+        let why =
+            "Claude Code is signed out. Sign in there, then try again. This request wasn’t sent.";
+        assert_eq!(failed.news(&none).as_deref(), Some(why));
+        assert_eq!(failed.news(&failed), None);
     }
 }

@@ -7,9 +7,8 @@ use rune::{App, AppSpec, Env, Runtime};
 use turnlilt_core::Core;
 
 use super::*;
-use crate::app::{Command, Request};
+use crate::app::Request;
 use crate::capture::OpenCore;
-use crate::panel_content::StyleChange;
 use crate::testing::{
     LIGHT, LOOKS, VoiceOver, assert_nothing_is_cut, element, focused, picture, saved_ui, state, ui,
     window, words,
@@ -17,16 +16,16 @@ use crate::testing::{
 
 const TALL: (f32, f32) = (SIZE.0, 600.0);
 
-struct Live {
+pub(super) struct Live {
     // Forced by Rust: fields drop in this order, and the window waits for the saver.
     go_on: Option<Sender<()>>,
-    window: Runtime<Ui>,
-    core: Arc<Core>,
+    pub window: Runtime<Ui>,
+    pub core: Arc<Core>,
     _profile: tempfile::TempDir,
 }
 
 impl Live {
-    fn open() -> Self {
+    pub fn open() -> Self {
         let profile = tempfile::tempdir().unwrap();
         let app = App::new(AppSpec::new("Turnlilt", TALL, || ui("none".as_ref()), view));
         let handle = app.handle();
@@ -47,7 +46,7 @@ impl Live {
         live
     }
 
-    fn draw(&mut self) {
+    pub fn draw(&mut self) {
         crate::testing::settle(&mut self.window);
     }
 
@@ -62,15 +61,18 @@ impl Live {
     }
 
     fn saving(&self) -> bool {
-        let ui = &self.window.state;
-        ui.saving_shortcut || ui.settings.saving_keep_audio || ui.settings.saving_captions.is_some()
+        is_saving(&self.window.state)
     }
 
     fn answer(&mut self) {
         assert!(self.saving());
         self.go_on = None;
+        self.wait(|ui| !is_saving(ui));
+    }
+
+    pub fn wait(&mut self, done: impl Fn(&Ui) -> bool) {
         let late = Instant::now() + Duration::from_secs(20);
-        while self.saving() {
+        while !done(&self.window.state) {
             assert!(Instant::now() < late, "no answer");
             std::thread::sleep(Duration::from_millis(1));
             self.draw();
@@ -87,7 +89,7 @@ impl Live {
         self.draw();
     }
 
-    fn control(&self, name: &str) -> (String, bool) {
+    pub fn control(&self, name: &str) -> (String, bool) {
         let it = self.window.find_by_role("combobox", name).unwrap();
         let texts = self.window.elements();
         let inside =
@@ -100,9 +102,13 @@ impl Live {
         self.core.preferences().unwrap().hide_shortcut
     }
 
-    fn says(&self, sentence: &str) -> bool {
+    pub fn says(&self, sentence: &str) -> bool {
         words(&self.window).iter().any(|it| it == sentence)
     }
+}
+
+fn is_saving(ui: &Ui) -> bool {
+    ui.saving_shortcut || ui.settings.saving_keep_audio || ui.settings.saving_captions
 }
 
 const FAILED: &str = "Couldn’t save the shortcut. Try again.";
@@ -156,6 +162,10 @@ fn voiceover_says_a_failed_save_once_and_again_after_a_save_that_worked() {
         (Request::Shortcut, FAILED),
         (Request::KeepAudio, NOT_KEPT),
         (Request::Captions, messages::CAPTIONS_NOT_SAVED),
+        (Request::AnswersOn, NOT_KEPT),
+        (Request::Projects, messages::PROJECTS_NOT_SAVED),
+        (Request::NewStyle, NOT_KEPT),
+        (Request::Instruction, NOT_KEPT),
     ] {
         let mut live = Live::open();
         let mut voiceover = VoiceOver::listen(&live.window);
@@ -215,7 +225,12 @@ fn every_menu_checks_the_saved_value_and_every_choice_is_valid() {
         ("Panel opacity", "100%", 3),
         ("Show Vietnamese", ON, 2),
         ("Hide while sharing", ON, 2),
+        ("Style for new projects", "Simple & Natural", 3),
     ] {
+        let key = live.window.find_by_role("combobox", control).unwrap().key;
+        live.window
+            .update(|_, tx| tx.scroll_into_view(key.unwrap().as_str()));
+        live.draw();
         live.window.click_by_role("combobox", control);
         let menu = live.window.popup_menu().unwrap();
         assert_eq!(menu.selected.as_deref(), Some(checked), "{control}");
@@ -311,18 +326,6 @@ fn a_failed_save_of_the_captions_shows_beside_other_problems() {
 }
 
 #[test]
-fn a_second_press_while_the_first_one_is_saved_is_not_lost() {
-    let mut live = Live::open();
-    live.window.update(|ui, tx| {
-        for _ in 0..2 {
-            ui.run(Command::ChangeStyle(StyleChange::Larger), tx);
-        }
-    });
-    live.answer();
-    assert_eq!(live.core.preferences().unwrap().captions.size, TextSize::XL);
-}
-
-#[test]
 fn changes_accepted_before_quit_are_saved() {
     let mut live = Live::open();
     live.pick("Shortcut key", Some("J"));
@@ -339,7 +342,7 @@ fn the_controls_wait_for_the_profile() {
     let window = window(ui(profile.path()), view, TALL, LIGHT);
     let controls = window.elements().into_iter();
     let controls: Vec<_> = controls.filter(|it| it.role == "combobox").collect();
-    assert_eq!(controls.len(), 7);
+    assert_eq!(controls.len(), 8);
     assert!(controls.iter().all(|it| it.disabled));
 }
 
@@ -351,7 +354,7 @@ const STATES: [Case; 6] = [
         let mut ui = saved_ui();
         ui.saving_shortcut = true;
         ui.settings.saving_keep_audio = true;
-        ui.settings.saving_captions = Some(CaptionStyle::default());
+        ui.settings.saving_captions = true;
         ui
     }),
     ("failed", || {

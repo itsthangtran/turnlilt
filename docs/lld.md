@@ -27,6 +27,7 @@ erDiagram
 | Place | A segment and a range of bytes in its text. It is stable, because the text is. A sentence has one place, or several if pauses cut it. |
 | Translation | Vietnamese for the words from one place to another in one session. |
 | Kept audio | One file for each source, with its state and when it expires. It never stands in for the file of another meeting. |
+| Project | A folder of the user, its name and its style for [answers](architecture/disclosure.md#answers-from-a-project). One folder is there once, and one project is the chosen one. Adding it reads nothing in it and allows nothing to be sent. |
 
 ### Showing a transcript
 
@@ -82,6 +83,19 @@ The core decides which sentences the live view shows and what is translated next
 | Not working | “Vietnamese isn’t available. Captions go on in English.” for 10 seconds, once for each meeting, counted from when the panel is on the screen. Each start of a meeting tries again. |
 
 Texts of the call never appear in debug output or logs.
+
+### Showing an answer
+
+What may be sent, and when, is in the [disclosure rules](architecture/disclosure.md#answers-from-a-project). `turnlilt_core::answers` decides it, and the app passes requests and events on.
+
+| Part | Rule |
+| --- | --- |
+| Find Answer | Under the finished sentence that the user points at, live and when reading back. It makes room below that sentence, so nothing above the pointer moves. The room stays until the pointer leaves the panel. Where there is no room, it covers the end of the sentence. The keyboard and VoiceOver reach it at the newest sentence. Unseen, it takes no click. A click that began on one sentence never asks about another one. |
+| While answers are off, without a project, or if nothing can answer | The panel is as before. |
+| The card | Below the captions, which go on. The panel gets no higher than it may be without a card: the captions give room, but the newest one stays, and a card that is still too long scrolls. Its buttons stay below the scrolling part, and Close above it. |
+| A source | Is selected in the Finder in the folder of the user, never opened. A path that leads out of the folder is refused. |
+| VoiceOver | Says an answer, or why there is none, once when it comes to the visible panel. |
+| Hidden panel | The card goes with it, and nothing else shows or names an answer. |
 
 ### Keeping the Vietnamese
 

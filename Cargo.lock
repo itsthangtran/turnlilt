@@ -1468,6 +1468,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e7f97482b15eaef61f3233de7ddbf6b0fcef437e87df2f714408c4b79112d91"
 
 [[package]]
+name = "turnlilt-answer"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "turnlilt-core",
+ "turnlilt-helper",
+]
+
+[[package]]
 name = "turnlilt-app"
 version = "0.1.0"
 dependencies = [
@@ -1479,6 +1489,7 @@ dependencies = [
  "objc2-quartz-core",
  "rune",
  "tempfile",
+ "turnlilt-answer",
  "turnlilt-caption",
  "turnlilt-capture-macos",
  "turnlilt-core",

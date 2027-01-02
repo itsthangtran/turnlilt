@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/app.rs
 +++ b/apps/turnlilt/src/app.rs
-@@ -596,7 +596,23 @@ impl Ui {
+@@ -704,7 +704,23 @@ impl Ui {
              Command::Settings => windows::open(self, tx, WindowId::Settings),
              Command::Hide => self.panel_event(PanelEvent::Hide, tx),
              Command::Show => self.panel_event(PanelEvent::Show, tx),
@@ -22,6 +22,6 @@
 +                    });
 +                }
 +            }
-             Command::ChangeStyle(change) => {
-                 let saved = self.preferences().map(|saved| saved.captions);
-                 if let Some(style) = self.settings.saving_captions.or(saved) {
+             Command::PanelMoved => self.save(Request::Placement, Core::save_panel_placement),
+             Command::MenuOpens => {
+                 if self.shortcut_taken {

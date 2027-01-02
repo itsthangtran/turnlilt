@@ -1,15 +1,19 @@
 //! Everything that calls AppKit. The only place in the app where `unsafe` is allowed.
 #![allow(unsafe_code)]
 
+mod clipboard;
 mod displays;
+mod finder;
 mod menu;
 mod observe;
+mod open_panel;
 mod panel;
 mod save_panel;
 mod screen;
 mod settings_page;
 mod shortcut;
 
+use std::cell::{Cell, RefCell};
 use std::mem;
 use std::ptr::{self, NonNull};
 use std::time::Duration;
@@ -19,18 +23,23 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Imp, Sel};
 use objc2::{ClassType, MainThreadMarker, ffi, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSColor, NSImage,
-    NSImageSymbolConfiguration, NSModalPanelWindowLevel, NSStatusWindowLevel, NSWindow,
-    NSWindowCollectionBehavior, NSWorkspace, NSWorkspaceDidWakeNotification,
-    NSWorkspaceWillSleepNotification,
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
+    NSApplicationDidHideNotification, NSColor, NSImage, NSImageSymbolConfiguration,
+    NSModalPanelWindowLevel, NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior,
+    NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
-use objc2_foundation::{NSArray, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, ns_string};
+use objc2_foundation::{
+    NSArray, NSNotificationCenter, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, ns_string,
+};
 use objc2_quartz_core::CATransaction;
 use rune::Color;
 
 use crate::theme::Palette;
+pub use clipboard::copy_text;
+pub use finder::show_in_finder;
 pub use menu::{MenuState, StatusItem};
 pub use observe::Observation;
+pub use open_panel::ask_for_folder;
 pub use panel::LivePanel;
 pub use save_panel::ask_where_to_save;
 pub use screen::is_screen_captured;
@@ -43,6 +52,10 @@ pub const JOIN_ALL_SPACES: usize = NSWindowCollectionBehavior::CanJoinAllSpaces.
     | NSWindowCollectionBehavior::FullScreenAuxiliary.0;
 pub const MODAL_PANEL_LEVEL: isize = NSModalPanelWindowLevel;
 
+thread_local! {
+    static ONCE_HIDDEN: RefCell<Option<Observation>> = const { RefCell::new(None) };
+}
+
 /// Whether "Keyboard navigation" is on in System Settings.
 pub fn keyboard_navigation() -> bool {
     MainThreadMarker::new()
@@ -50,15 +63,34 @@ pub fn keyboard_navigation() -> bool {
 }
 
 /// Hides the app if it is active. macOS then gives the keyboard back to the app that the user was
-/// in last, which it knows best. The live panel stays, because it cannot be hidden this way.
+/// in last, which it knows best. The live panel stays, because it cannot be hidden this way. Then
+/// the app shows again without becoming active, because macOS tells assistive technology that a
+/// hidden app has no windows, and the panel would be gone for VoiceOver.
 pub fn give_keyboard_back() {
     let Some(main) = MainThreadMarker::new() else {
         return;
     };
     let app = NSApplication::sharedApplication(main);
-    if app.isActive() {
-        app.hide(None);
+    if !app.isActive() {
+        return;
     }
+    let is_waiting = Cell::new(true);
+    let shows_again = move || {
+        if is_waiting.take() {
+            NSApplication::sharedApplication(main).unhideWithoutActivation();
+        }
+    };
+    // SAFETY: AppKit posts this notification on the main thread.
+    let once_hidden = unsafe {
+        Observation::new(
+            &NSNotificationCenter::defaultCenter(),
+            NSApplicationDidHideNotification,
+            None,
+            shows_again,
+        )
+    };
+    ONCE_HIDDEN.set(Some(once_hidden));
+    app.hide(None);
 }
 
 /// Takes every window off the screen now, because the event loop stands still during Quit. The sign

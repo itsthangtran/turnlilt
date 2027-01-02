@@ -26,6 +26,7 @@ unsafe_code = "deny"
 undocumented_unsafe_blocks = "warn"
 
 [dependencies]
+turnlilt-answer = { path = "../../core/crates/turnlilt-answer" }
 turnlilt-caption = { path = "../../core/crates/turnlilt-caption" }
 turnlilt-core.workspace = true
 turnlilt-speech = { path = "../../core/crates/turnlilt-speech" }
@@ -82,14 +83,20 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSLayoutConstraint",
     "NSMenu",
     "NSMenuItem",
+    "NSOpenPanel",
     "NSPanel",
     "NSParagraphStyle",
+    "NSPasteboard",
+    "NSProgressIndicator",
     "NSResponder",
     "NSSavePanel",
     "NSScreen",
+    "NSScroller",
+    "NSScrollView",
     "NSStatusBar",
     "NSStatusBarButton",
     "NSStatusItem",
+    "NSStringDrawing",
     "NSText",
     "NSTextField",
     "NSTrackingArea",

@@ -254,6 +254,7 @@ pub enum Symbol {
     Clear,
     Down,
     More,
+    Check,
 }
 
 /// The name of the control says the same, so assistive technology skips it.
@@ -283,6 +284,7 @@ pub fn symbol(symbol: Symbol, size: f32, color: Color) -> El {
         Symbol::Clear => &["M4.5 4.5L11.5 11.5", "M11.5 4.5L4.5 11.5"],
         Symbol::Down => &["M4.5 6.25L8 9.75L11.5 6.25"],
         Symbol::More => &["M3.5 8h.01M8 8h.01M12.5 8h.01"],
+        Symbol::Check => &["M3.25 8.5L6.5 11.75L12.75 4.75"],
     };
     let width = if symbol == Symbol::More { 1.9 } else { 1.45 };
     drawing(paths, 16.0, size, width, color)
@@ -375,8 +377,8 @@ pub fn name_field(edit: &TextEdit, style: TextStyle, name: &'static str, colors:
 /// Shows `value` and opens a menu. The value is always the one it was given, never the one the
 /// user just asked for.
 pub fn pop_up_button(
-    key: &'static str,
-    name: &'static str,
+    key: impl Into<String>,
+    name: impl Into<String>,
     value: &str,
     enabled: bool,
     colors: &Colors,
@@ -388,10 +390,10 @@ pub fn pop_up_button(
     };
     let arrows = &["M5.5 6L8 3.5L10.5 6", "M5.5 10L8 12.5L10.5 10"];
     row()
-        .key(key)
+        .key(key.into())
         .role("combobox")
         .has_popup(HasPopup::Menu)
-        .label_static(name)
+        .label(name)
         .a11y_value(value)
         .disabled(!enabled)
         .focusable(enabled)
@@ -408,6 +410,38 @@ pub fn pop_up_button(
         .focus_ring(3.0, 1.0, colors.base.accent)
         .child(text(value).font(LABEL).color(color).a11y_hidden())
         .child(drawing(arrows, 16.0, 14.0, 1.4, color))
+}
+
+/// A switch. It shows the value that it was given.
+pub fn toggle(
+    key: &'static str,
+    name: &'static str,
+    is_on: bool,
+    enabled: bool,
+    colors: &Colors,
+) -> El {
+    let (track, edge, knob) = if is_on {
+        (colors.accent_fill, colors.accent_fill, colors.on_accent)
+    } else {
+        (colors.window, colors.border, colors.base.text_secondary)
+    };
+    let place = row()
+        .key(key)
+        .role("switch")
+        .label_static(name)
+        .checked(is_on)
+        .disabled(!enabled)
+        .focusable(enabled)
+        .size(34.0, 20.0)
+        .px(3.0)
+        .items_center()
+        .radius(10.0)
+        .fill(track)
+        .border(1.0, edge)
+        .hover(colors.hover)
+        .focus_ring(3.0, 1.0, colors.base.accent);
+    let place = if is_on { place.justify_end() } else { place };
+    place.child(el().size(14.0, 14.0).radius(7.0).fill(knob))
 }
 
 pub fn button(key: &'static str, title: &'static str, colors: &Colors) -> El {

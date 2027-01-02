@@ -14,7 +14,7 @@ None of this is built or approved, and it has no order. Each item needs the owne
 | Resume | Go on in a finished note | The core can do it, the app has no button | A new session with fresh checks ([lifecycle](architecture/session-lifecycle.md#continuation)) |
 | Questions about one meeting | Ask, with the sentences as evidence | Not asked for since the summary was dropped | Only on an explicit question (ADR-006). [Rules](architecture/disclosure.md#ask-and-note-review) |
 | Questions across meetings | Ask about a Folder | Needs questions about one meeting | The same, and never across Spaces |
-| Sending text to a service | Better models, except for answers on request | Nothing leaves the Mac today | [Disclosure](architecture/disclosure.md) |
+| Sending text to a service | Better models for captions and notes | Only answers on request send anything | [Disclosure](architecture/disclosure.md) |
 | Start in the Library or from a notification | A second and third way to Start | The menu works | All ways use the same checks |
 
 ## Dropped

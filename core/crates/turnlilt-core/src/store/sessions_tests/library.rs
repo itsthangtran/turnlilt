@@ -653,7 +653,7 @@ fn only_backups_of_the_store_go_and_only_with_a_deleted_note() {
         fs::write(path(name), b"mine").unwrap();
     }
     fs::create_dir(path(".v3-backup-2")).unwrap();
-    for (name, version) in [(".v7-backup", 7), (".v4-backup", 5)] {
+    for (name, version) in [(".v8-backup", 8), (".v4-backup", 5)] {
         back_up(profile.path(), &format!("{DATABASE_FILE}{name}"), version);
     }
     let all_there = |names: &[&str]| names.iter().all(|name| path(name).exists());
@@ -677,7 +677,7 @@ fn only_backups_of_the_store_go_and_only_with_a_deleted_note() {
         assert!(!path(name).exists(), "{name}");
     }
     assert!(all_there(&foreign));
-    assert!(all_there(&[".v3-backup-2", ".v7-backup", ".v4-backup"]));
+    assert!(all_there(&[".v3-backup-2", ".v8-backup", ".v4-backup"]));
     for name in foreign {
         assert_eq!(fs::read(path(name)).unwrap(), b"mine", "{name}");
     }

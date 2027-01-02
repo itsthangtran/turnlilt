@@ -1,7 +1,7 @@
 diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/src/store.rs
 --- a/core/crates/turnlilt-core/src/store.rs
 +++ b/core/crates/turnlilt-core/src/store.rs
-@@ -144,7 +144,14 @@ impl Store {
+@@ -144,7 +144,18 @@ impl Store {
              0 => store.create()?,
              1 => store.migrate_v1(profile_dir, reached)?,
              old @ 2..SCHEMA_VERSION => store.upgrade(old, profile_dir, reached)?,
@@ -11,7 +11,11 @@ diff --git a/core/crates/turnlilt-core/src/store.rs b/core/crates/turnlilt-core/
 +                .conn
 +                .execute_batch(&format!(
 +                    "{CREATE_V2} ALTER TABLE preferences ADD COLUMN keep_audio TEXT NOT NULL DEFAULT 'off'; {UPGRADE_TO_V5}
-+                     INSERT INTO preferences VALUES (1, NULL, 'control+shift+command+H', 0, 'off', 'm', '100', 1);"
++                     INSERT INTO preferences VALUES (1, NULL, 'control+shift+command+H', 0, 'off', 'm', '100', 1); {UPGRADE_TO_V7}
++                     ALTER TABLE preferences ADD COLUMN chosen_project INTEGER;
++                     ALTER TABLE preferences ADD COLUMN answers_on INTEGER NOT NULL DEFAULT 0;
++                     ALTER TABLE preferences ADD COLUMN answer_style TEXT NOT NULL DEFAULT 'natural';
++                     ALTER TABLE preferences ADD COLUMN answer_instruction TEXT NOT NULL DEFAULT '';"
 +                ))
 +                .map_err(open_error)?,
              _ => return Err(CoreError::new(ErrorCode::StoreIncompatible)),

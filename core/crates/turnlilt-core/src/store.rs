@@ -1,3 +1,4 @@
+mod answers;
 mod backups;
 mod ids;
 mod library;
@@ -14,6 +15,7 @@ use crate::media::{Media, sync_dir};
 use crate::{
     CaptionStyle, CoreError, ErrorCode, PanelPlacement, Preferences, RelativeBounds, Shortcut,
 };
+pub use answers::ANSWER_INSTRUCTION;
 pub(crate) use library::Waiting;
 pub(crate) use sessions::{
     CaptureEnd, EndReason, LossCause, Origin, Outcome, Overflow, Progress, SessionId, Source,
@@ -28,7 +30,7 @@ pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// When the name is taken by something else, a number follows it: `.v1-backup-2`.
 /// The backup of a later version has its number in the name instead.
 pub const V1_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup";
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 const CREATE_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -178,12 +180,26 @@ const UPGRADE_TO_V7: &str = "
     ALTER TABLE preferences ADD COLUMN hide_while_shared INTEGER NOT NULL DEFAULT 1
         CHECK (hide_while_shared IN (0, 1));";
 
-const UPGRADES_FROM: [(i64, &str); 5] = [
+const UPGRADE_TO_V8: &str = "
+    CREATE TABLE projects (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        folder TEXT NOT NULL UNIQUE,
+        style TEXT NOT NULL
+    );
+    ALTER TABLE preferences ADD COLUMN chosen_project INTEGER REFERENCES projects (id);
+    ALTER TABLE preferences ADD COLUMN answers_on INTEGER NOT NULL DEFAULT 0
+        CHECK (answers_on IN (0, 1));
+    ALTER TABLE preferences ADD COLUMN answer_style TEXT NOT NULL DEFAULT 'natural';
+    ALTER TABLE preferences ADD COLUMN answer_instruction TEXT NOT NULL DEFAULT '';";
+
+const UPGRADES_FROM: [(i64, &str); 6] = [
     (2, UPGRADE_TO_V3),
     (3, UPGRADE_TO_V4),
     (4, UPGRADE_TO_V5),
     (5, UPGRADE_TO_V6),
     (6, UPGRADE_TO_V7),
+    (7, UPGRADE_TO_V8),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,6 +527,7 @@ fn read_preferences(conn: &Connection) -> rusqlite::Result<Preferences> {
             .map_err(|()| rusqlite::Error::InvalidQuery)?,
         keep_audio,
         captions,
+        answers: answers::read(conn)?,
         revision: u64::try_from(revision)
             .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(3, revision))?,
     })

@@ -1,12 +1,15 @@
 //! The state behind every window, and the life of the app.
 
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use objc2::MainThreadMarker;
 use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, WindowHandle, el};
+use turnlilt_core::answers::{AnswerEvent, AnswerSink};
 use turnlilt_core::caption::{TranslateSink, TranslationEvent};
+use turnlilt_core::captions::CaptionId;
 use turnlilt_core::notes::Note;
 use turnlilt_core::session::{Destination, Generation, Inputs, MeetingSetup, NoteId, Phase};
 use turnlilt_core::{
@@ -15,6 +18,7 @@ use turnlilt_core::{
 };
 
 use crate::announce::Unsaid;
+use crate::answers::{self, Answering, Outside};
 use crate::captioner::Captioner;
 use crate::capture::{OpenCore, open_core};
 use crate::countdown::Countdown;
@@ -25,14 +29,14 @@ use crate::messages;
 use crate::naming::Naming;
 use crate::note::Clock;
 use crate::note_window::NotePane;
-use crate::panel_content::{Content, StyleChange, changed};
+use crate::panel_content::{AnswerAction, Content};
 use crate::platform::{
     self, HideShortcut, LivePanel, MenuState, Observation, ShortcutStatus, StatusItem, Timer,
 };
 use crate::sample::{self, SampleAction, SampleMeeting};
 use crate::saver::Saver;
 use crate::screen_share::{ASK_EVERY, ENDS_AFTER, ScreenShare};
-use crate::settings::Settings;
+use crate::settings::{Settings, has_claude_code};
 use crate::sharing_warning::{self, show_warning};
 use crate::switch_question::{self, Leaving};
 use crate::windows::{self, WindowId};
@@ -76,6 +80,7 @@ pub struct Ui {
     translations: u64,
     opening: Option<Worker>,
     pub captioner: Captioner,
+    pub answering: Answering,
     countdown: Countdown,
     refused: Option<Fix>,
     /// The question whether to leave a meeting.
@@ -91,6 +96,12 @@ pub struct Ui {
     pub open_settings_page: fn(Fix) -> bool,
     /// Whether the screen is shared or recorded now, if macOS can say. Tests answer for macOS.
     pub is_screen_captured: fn() -> Option<bool>,
+    /// Puts text on the clipboard. Tests have one of their own.
+    pub copy_text: fn(&str),
+    /// Shows a file of a project in the Finder, if it is there. Tests answer for the Finder.
+    pub show_in_finder: fn(&Path, &Path) -> bool,
+    /// Whether the program of Claude Code is on this Mac. Tests answer for the disk.
+    pub has_claude_code: fn() -> bool,
     share: ScreenShare,
     native: Option<Native>,
 }
@@ -106,6 +117,7 @@ struct Native {
     countdown_timer: Option<Timer>,
     caption_timer: Option<Timer>,
     line_timer: Option<Timer>,
+    answer_timer: Option<Timer>,
     share_timer: Option<Timer>,
     menu_timer: Option<Timer>,
     _keyboard: Observation,
@@ -119,7 +131,6 @@ pub(crate) struct Problems {
     pub no_inputs: bool,
     pub shortcut_not_saved: bool,
     pub placement_not_saved: bool,
-    pub captions_not_saved: bool,
     pub shortcut_taken: Option<Shortcut>,
 }
 
@@ -133,21 +144,8 @@ impl Problems {
             .or(self
                 .placement_not_saved
                 .then_some(messages::PLACEMENT_NOT_SAVED))
-            .or(self
-                .captions_not_saved
-                .then_some(messages::CAPTIONS_NOT_SAVED))
             .map(str::to_owned)
             .or_else(|| self.shortcut_taken.map(messages::shortcut_taken))
-    }
-
-    /// For Settings, where the captions have a row of their own.
-    pub fn beside_captions(&self) -> Option<String> {
-        let captions_not_saved = false;
-        Self {
-            captions_not_saved,
-            ..*self
-        }
-        .first()
     }
 }
 
@@ -159,8 +157,6 @@ pub enum Command {
     Show,
     Stop,
     Start,
-    /// A button in the panel changes how the captions look.
-    ChangeStyle(StyleChange),
     /// Opens the page of System Settings that can remove the problem.
     Fix,
     /// The user has read the state of the meeting with this revision.
@@ -178,6 +174,12 @@ pub enum Command {
     ShareDue,
     /// The caption changes or leaves by itself.
     CaptionsDue,
+    /// The user wants an answer to this sentence.
+    FindAnswer(CaptionId),
+    /// A button in the card of the answer.
+    Answer(AnswerAction),
+    /// Another second of looking for an answer went by.
+    AnswerDue,
     /// The saved meeting showed for long enough.
     CountdownOver,
     /// The user put the panel somewhere else.
@@ -250,6 +252,7 @@ impl Native {
             countdown_timer: None,
             caption_timer: None,
             line_timer: None,
+            answer_timer: None,
             share_timer: None,
             menu_timer: None,
             _sleep: None,
@@ -294,6 +297,7 @@ impl Ui {
             translations: 0,
             opening: None,
             captioner: Captioner::default(),
+            answering: Answering::default(),
             countdown: Countdown::default(),
             refused: None,
             leaving: None,
@@ -303,6 +307,9 @@ impl Ui {
             keyboard_navigation: platform::keyboard_navigation,
             open_settings_page: platform::open_settings_page,
             is_screen_captured: platform::is_screen_captured,
+            copy_text: platform::copy_text,
+            show_in_finder: platform::show_in_finder,
+            has_claude_code,
             share: ScreenShare::default(),
             native: None,
         }
@@ -349,6 +356,7 @@ impl Ui {
         };
         (self.saver, self.reader) = (Some(saver), Some(reader));
         self.captioner = Captioner::new(core.translator());
+        self.answering = Answering::new(core.answerer());
         if let Some(native) = &mut self.native {
             let run = Rc::new(sender(&native.app));
             native.panel = Some(LivePanel::new(native.main, core.share(), run));
@@ -400,6 +408,7 @@ impl Ui {
         let app = self.app.clone();
         let sink = || Self::translations_to_main_thread(app);
         self.captioner.follow(&state, sink, Instant::now());
+        self.follow_answers(&state);
         self.keep_translations();
         self.state = Some(state);
         switch_question::follow(self);
@@ -420,6 +429,51 @@ impl Ui {
                 app.update(move |ui, _| ui.translated(event));
             }
         })
+    }
+
+    fn answers_to_main_thread(app: Option<AppHandle<Self>>) -> AnswerSink {
+        Box::new(move |event| {
+            if let Some(app) = &app {
+                app.update(move |ui, _| ui.answered(event));
+            }
+        })
+    }
+
+    pub(crate) fn follow_answers(&mut self, state: &State) {
+        let app = self.app.clone();
+        let sink = || Self::answers_to_main_thread(app);
+        self.answering.follow(state, sink);
+    }
+
+    pub(crate) fn answered(&mut self, event: AnswerEvent) {
+        self.answering.hear(event);
+        self.render();
+    }
+
+    fn find_answer(&mut self, sentence: CaptionId) {
+        let Some(core) = &self.core else { return };
+        let state = core.state();
+        self.follow_answers(&state);
+        let generation = |it: &State| it.meeting.generation;
+        let is_of_this_meeting = self.state.as_deref().map(generation) == Some(generation(&state));
+        let now = Instant::now();
+        let captions = self.captioner.view(self.panel.presentation, now).0;
+        let caption = answers::caption(&captions.sentences, sentence);
+        if let Some(caption) = caption.filter(|_| is_of_this_meeting) {
+            self.answering.find(caption, &state, now);
+        }
+        self.render();
+    }
+
+    fn press_answer(&mut self, action: AnswerAction) {
+        match self.answering.press(action) {
+            Some(Outside::Copy(text)) => (self.copy_text)(text.as_str()),
+            Some(Outside::ShowFile { folder, file }) if !(self.show_in_finder)(&folder, &file) => {
+                self.answering.source_is_missing();
+            }
+            _ => {}
+        }
+        self.render();
     }
 
     fn keep_translations(&mut self) {
@@ -467,7 +521,7 @@ impl Ui {
         self.problems.shortcut_taken = saved.filter(|_| self.shortcut_taken);
     }
 
-    fn render(&mut self) {
+    pub(crate) fn render(&mut self) {
         let problem = self.problem();
         let sample = self.options.is_sample();
         let next = sample.then(|| self.next_meeting().setup.title);
@@ -493,7 +547,15 @@ impl Ui {
                 let left = due.saturating_duration_since(now);
                 Timer::after(native.main, left, move || run(Command::CaptionsDue))
             });
-            let content = Content::new(captions, state.preferences.captions, panel);
+            let content = Content {
+                answer: self.answering.card(now),
+                ..Content::new(captions, state.preferences.captions, panel)
+            };
+            let next = self.answering.until_next_second(now);
+            native.answer_timer = next.map(|left| {
+                let run = sender(&native.app);
+                Timer::after(native.main, left, move || run(Command::AnswerDue))
+            });
             let message = content.spoken().to_owned();
             if view.render(presentation, content, revision) {
                 self.note.panel_said(message);
@@ -642,12 +704,6 @@ impl Ui {
             Command::Hide => self.panel_event(PanelEvent::Hide, tx),
             Command::Show => self.panel_event(PanelEvent::Show, tx),
             Command::Stop => self.meeting(tx, Core::stop_meeting),
-            Command::ChangeStyle(change) => {
-                let saved = self.preferences().map(|saved| saved.captions);
-                if let Some(style) = self.settings.saving_captions.or(saved) {
-                    self.set_captions(changed(style, change));
-                }
-            }
             Command::PanelMoved => self.save(Request::Placement, Core::save_panel_placement),
             Command::MenuOpens => {
                 if self.shortcut_taken {
@@ -703,7 +759,9 @@ impl Ui {
             }
             Command::OpenLibrary => windows::open(self, tx, WindowId::Library),
             Command::Attention => self.count_down(),
-            Command::LineDue | Command::CaptionsDue => self.render(),
+            Command::LineDue | Command::CaptionsDue | Command::AnswerDue => self.render(),
+            Command::FindAnswer(sentence) => self.find_answer(sentence),
+            Command::Answer(action) => self.press_answer(action),
             Command::ShareDue => {
                 if let Some(native) = &mut self.native {
                     native.share_timer = None;
@@ -773,9 +831,10 @@ impl Ui {
         }
     }
 
-    /// Saves how the captions look. One change at a time, and the newest one follows.
+    /// Saves how the captions look. One change at a time.
     pub fn set_captions(&mut self, captions: CaptionStyle) {
-        if self.state.is_some() && self.settings.saving_captions.replace(captions).is_none() {
+        if !self.settings.saving_captions && self.state.is_some() {
+            self.settings.saving_captions = true;
             self.save(Request::Captions, move |core| core.set_captions(captions));
         }
     }
@@ -811,7 +870,7 @@ impl Ui {
         });
     }
 
-    fn save(
+    pub(crate) fn save(
         &self,
         request: Request,
         save: impl FnOnce(&Core) -> Result<Preferences, CoreError> + Send + 'static,
@@ -825,7 +884,6 @@ impl Ui {
     }
 
     pub fn saved(&mut self, request: Request, failed: bool, tx: &mut Tx) {
-        let mut wanted = None;
         match request {
             Request::Shortcut => {
                 self.saving_shortcut = false;
@@ -837,24 +895,34 @@ impl Ui {
                 self.settings.keep_audio_not_saved = failed;
             }
             Request::Captions => {
-                wanted = self.settings.saving_captions.take();
-                self.problems.captions_not_saved = failed;
+                self.settings.saving_captions = false;
+                self.settings.captions_not_saved = failed;
             }
+            Request::AnswersOn => {
+                self.settings.answers.switch.finished(failed);
+                if !failed {
+                    self.answering.allow();
+                }
+            }
+            Request::Projects => self.settings.answers.projects.finished(failed),
+            Request::NewStyle => self.settings.answers.new_style.finished(failed),
+            Request::Instruction => {}
         }
         self.refresh(tx);
-        let saved = self.preferences().map(|it| it.captions);
-        if let Some(wanted) = wanted.filter(|it| !failed && Some(*it) != saved) {
-            self.set_captions(wanted);
+        if matches!(request, Request::Instruction) {
+            self.instruction_saved(failed);
         }
     }
 
     /// Takes everything off the screen, waits for what was accepted and releases the profile. Does
     /// nothing the second time.
     pub fn quit(&mut self) -> QuitResponse {
+        self.save_instruction();
         self.quitting = true;
         let _sign_until_the_inputs_close = self.native.take().map(|native| native.status);
         platform::take_windows_off();
         self.app = None;
+        self.answering.release();
         if let Some(core) = &self.core {
             core.quit();
         }
@@ -876,6 +944,10 @@ pub enum Request {
     KeepAudio,
     Captions,
     Placement,
+    AnswersOn,
+    Projects,
+    NewStyle,
+    Instruction,
 }
 
 #[cfg(test)]

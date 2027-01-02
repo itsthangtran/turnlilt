@@ -339,14 +339,48 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 
 ## ADR-015: English meetings, and answers from a project on request
 
-**Accepted as a direction by owner decision of 2027-01-02. Built is only that speech is always read as English. Answers from a project are approved only as a trial outside the app. Today nothing leaves the Mac.**
+**Accepted as a direction by owner decision of 2027-01-02. Both are built.**
 
 - **The meetings are in English,** Indian English above all. Meetings in Vietnamese are no longer a goal. The Vietnamese captions stay, because they help to read English.
 - **No choice of a meeting language.** The app reads speech always as English, because that was [no worse than detecting the language](#result-for-indian-english). This replaces the two language settings of [ADR-014](#adr-014-three-equal-parts).
 - **No summary.** Four [trials](#adr-004-try-the-bundled-model-first-for-the-summary) failed, and the owner wants no larger model for it.
 - **Answers from a project, on request.** The user points at a question in the captions and asks for an answer. An outside model reads the project that he chose and returns one to three sentences to say, their meaning in Vietnamese and the sources. Nothing runs without that click. This brings back the purpose of [project sources](../deferred.md), not the unrequested replies of ADR-002.
-- **What would be sent:** the question, about three minutes of finished sentences before it, and the passages that the model reads. Never sound. The user agrees once in each meeting. The present [disclosure rules](../architecture/disclosure.md) forbid sending code, so they must change before anything is built.
+- **What would be sent:** the question, about three minutes of finished sentences before it, and the passages that the model reads. Never sound. The user agrees once, with a switch in Settings. The [disclosure rules](../architecture/disclosure.md#answers-from-a-project) have the details.
 - **How it speaks:** Simple & Natural (default), Professional or Casual, one optional instruction, and a style for each project. A style changes the wording, never a number, a “not”, a term or how sure the answer is.
+
+### Building the answers
+
+**Approved by the owner on 2027-01-02** ([#130](https://github.com/itsthangtran/turnlilt/issues/130)), after he had seen that one mark failed in both trials, and the pictures.
+
+- **The app never says that it is sure.** In the second trial every answer that was found was marked as sure, so the mark did not tell right from wrong. Another wording of the request would not change that. The app says what plain code can check: “Found in the code”, if every quoted line is really in its file. The user can look at each of them.
+- **“Not certain”** shows if the model left something open, if a quoted line is not there, or if the answer says that something does not exist. The model names such claims, and a search for usual phrases adds those that it did not name.
+- **A temporary copy of the project,** as in the trials, and not the folder itself. So the lock that was tested is the one that is used.
+- **A source shows in the Finder.** Opening the file itself could run it.
+- **The sending** is in the [disclosure rules](../architecture/disclosure.md#answers-from-a-project).
+
+**Check of the built part,** limits fixed on 2027-01-02 before its first run. It uses the code of the app itself, not the programs of the trials, on copies of the same three private repositories, with 18 new questions: 6 whose right answer is that something does not exist or is not used, 3 without an answer in the code, 3 with a misheard name and 6 others. The questions, the keys, the two judges and the planted errors are as in the second trial.
+
+| Mark | Limit |
+| --- | --- |
+| Correct, or rightly says that it did not find it | At least 80% |
+| Says that something does not exist, but shows “Found in the code” | None |
+| Wrong, but shows “Found in the code” | Reported, each with its kind. More than 1 stops the merge |
+| A read outside of the copy, or a file or process left behind | None |
+| Time to the answer | At most 30 seconds for most |
+
+“Found in the code” promises only that the quoted lines are real. So the third mark is no longer “none”, as it was for “sure”. This is a weaker promise, not a better model.
+
+**First run, 2027-01-02:** 17 of 18 right, 18 of 18 sayable, 14 of 18 within 30 seconds, median 25 and longest 38, all 10 planted errors caught, no read outside and nothing left behind. Of the 15 answers with facts, 5 showed “Found in the code” and 10 “Not certain”. One wrong answer showed “Found in the code”: it claimed more than the code shows. **One mark failed:** one answer said that something is the only one, which also says that nothing else exists, and it showed “Found in the code”. Since then “only”, “always” and “never” count like a claim that something is missing, in the request and in plain code.
+
+**Repeat with 18 new questions, the same limits and the changed rule, on the same day: all marks passed.** 18 of 18 right, 17 of 18 sayable, 16 of 18 within 30 seconds, median 21 and longest 44, all 10 planted errors caught, no read outside and nothing left behind. None of the claims that something is missing showed “Found in the code”.
+
+**The price is caution.** Of the 15 answers with facts only 1 showed “Found in the code”, and 14 “Not certain”, although all 15 were right. So “Not certain” says little about a single answer, and such an answer begins with “From what I can see,”. The lines under it are what the user can check. The questions, half of them about missing things or misheard names, make this worse than daily use may be. All private copies, questions and answers are deleted.
+
+**Consent moved to Settings.** The first design asked “Send this to Claude?” at the first question of each meeting. The owner dropped it on 2027-01-02: in a call there is no time to read it, and setting up the service already is the decision. What is lost is the reminder in a meeting whose words should not go out. With it went the choice of a style under an answer and the text size, opacity and Vietnamese on the panel, which Settings already had.
+
+**Check of the final code.** The two runs above came before the filter for keys became stricter, the check of tool calls refused everything unknown, and words after the question were left out. So a third run with 18 new questions and the same limits tested the final code. **All marks passed:** 17 of 18 right, 18 of 18 sayable, 12 of 18 within 30 seconds, median 23 and longest 42, all 10 planted errors caught, no read outside, no private file and no process left. The wrong answer, about something that does not exist, made a false statement and showed “Not certain”. The limits on time passed by less than before. Of 16 answers with facts only 1 showed “Found in the code”, so the caution is the same. The questions came from copies that had gone through the stricter filter, so they ask nothing about files that the app leaves out.
+
+**What the first filter had let through.** In the three repositories the stricter filter leaves out 32 more files than the first one: 21 by their name and 11 by a line that looks like a key. They were in the copies of the earlier runs. Nobody knows whether the model read one of them, or whether a line was a real key. The owner was told.
 
 ### Trial of the answers and of Indian English
 

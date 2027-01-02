@@ -40,7 +40,7 @@ Preconditions: the baseline in the [index](README.md).
 
 ## Gotchas
 
-- App tests cover the caption controls in Settings. `captions-look` uses the buttons in the panel.
+- App tests cover the caption controls in Settings. `captions-look` changes three of them beside a visible panel, and `answers-off` turns answers on.
 - The journeys ask macOS who holds the shortcut. Nobody presses it, so the press itself is not covered.
 - macOS reports a conflict only when both apps claim the shortcut exclusively. Turnlilt cannot see an app that does not,
   and takes the shortcut from it.

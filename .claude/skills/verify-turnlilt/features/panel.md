@@ -31,10 +31,17 @@ Unlocked screen:
   sentence, that nothing moves while the call goes on, that the button counts and goes back, and that Hide and Stop end it.
 - `captions-without-vietnamese` proves that the panel says when translation fails, that English and the recording go on,
   and that Vietnamese returns, also for what was said meanwhile.
-- `captions-look` proves that text size, opacity and Show Vietnamese work in the panel and stay after a relaunch.
+- `captions-look` proves that text size and Show Vietnamese in Settings act on the visible panel, that the opacity is stored, and that all stay after a relaunch. A test of the panel holds that the opacity shows at once.
 - `drag-and-relaunch` proves that a moved panel stays, is saved, comes back after a relaunch and never ends up off the
   screen.
 - `position-write-failure` proves the message for a position that cannot be saved, and that the next move saves it.
+- `answers-off` proves that no sentence has Find Answer while answers are off, that the switch in Settings asks nothing by
+  itself, that one click then starts the search and the answer comes without another step, that Stop says what is known
+  about the sending, and that another meeting needs its own click.
+- `answer-card` proves that an answer shows its English, its meaning, what was checked and its sources, that a source that is gone is
+  told, that Copy takes the English only, and that Close leaves the captions.
+- `answer-hidden-while-sharing` proves that the card leaves with the panel while the screen is shared, also when the answer comes
+  then, that the menu names neither the answer nor the project, and that the answer is there afterwards.
 - `focus` proves that a fullscreen call stays active and keeps the keyboard while Turnlilt starts and its panel changes,
   moves, hides, shows and stops.
 - `focus-returns` proves that the call gets the keyboard back when Settings closes, also when Settings was
@@ -45,6 +52,8 @@ Unlocked screen:
 
 - Open Turnlilt with `--profile <empty folder> --sample-meeting`.
 - Wait. The sample call says three lines and starts again after 44 seconds.
+- Add a project under **Settings** and turn on **Answers with Claude Code**, then point at a sentence and click **Find Answer**. The answers are made up, and nothing is
+  read or sent. Each question of a meeting shows another state: found, not certain, not found, signed out, and a slow one.
 - Use **Start Sharing**, **Break Translation** and the other items under **Sample Data** in the menu.
 - Point at the panel to see its buttons. Drag it by its background.
 
@@ -54,6 +63,7 @@ Preconditions: the baseline in the [index](README.md).
 
 - **Panel.** Run `apps/macos/scripts/verify.sh run first-placement panel-grows hide-and-show`.
 - **Hiding.** Run `apps/macos/scripts/verify.sh run no-surprise-reveal hidden-while-shared display-gone`.
+- **Answers.** Run `apps/macos/scripts/verify.sh run answers-off answer-card answer-hidden-while-sharing` with the screen unlocked.
 - **Unlocked screen.** Run `apps/macos/scripts/verify.sh run @unlocked` and leave the Mac alone until it ends. The `focus`
   journeys fill the screen for a few seconds.
 - **Proof.** No check reads the drawn text, so look at the pictures for cut or overlapping words. `panel-controls` has

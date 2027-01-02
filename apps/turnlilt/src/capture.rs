@@ -6,8 +6,11 @@ use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+#[cfg(not(test))]
+use turnlilt_answer::{AnswerWorker, Surroundings};
 use turnlilt_caption::CaptionWorker;
 use turnlilt_capture_macos::{Report, Script};
+use turnlilt_core::answers::Answerer;
 use turnlilt_core::audio::{CaptureInput, InputEvent, InputProblem};
 use turnlilt_core::caption::Translate;
 use turnlilt_core::session::Source;
@@ -17,6 +20,7 @@ use turnlilt_speech::{EngineProcess, SpeechWorker};
 
 use crate::launch::{LaunchOptions, Sound};
 use crate::sample::Outages;
+use crate::sample_answers::SampleAnswerer;
 use crate::sample_speech::SampleSpeech;
 use crate::sample_translation::SampleTranslator;
 
@@ -94,7 +98,18 @@ impl CaptureInput for NoInput {
 }
 
 #[cfg(not(test))]
-struct Mac(NoInputs);
+struct Mac {
+    engines: NoInputs,
+    answerer: Option<Arc<dyn Answerer>>,
+}
+
+#[cfg(not(test))]
+fn claude() -> Option<Arc<dyn Answerer>> {
+    let surroundings = Surroundings::of_this_mac()?;
+    let folder_without_backups = env::temp_dir().join("turnlilt-answers");
+    let worker = AnswerWorker::new(folder_without_backups, surroundings).ok()?;
+    Some(Arc::new(worker))
+}
 
 #[cfg(not(test))]
 impl Platform for Mac {
@@ -106,21 +121,28 @@ impl Platform for Mac {
     }
 
     fn now(&self) -> u64 {
-        self.0.now()
+        self.engines.now()
     }
 
     fn speech(&self) -> Option<Arc<dyn Speech>> {
-        self.0.speech()
+        self.engines.speech()
     }
 
     fn translator(&self) -> Option<Arc<dyn Translate>> {
-        self.0.translator()
+        self.engines.translator()
+    }
+
+    fn answerer(&self) -> Option<Arc<dyn Answerer>> {
+        self.answerer.clone()
     }
 }
 
 #[cfg(not(test))]
 fn real_inputs() -> Arc<dyn Platform> {
-    Arc::new(Mac(NoInputs::new()))
+    Arc::new(Mac {
+        engines: NoInputs::new(),
+        answerer: claude(),
+    })
 }
 
 #[cfg(test)]
@@ -156,6 +178,10 @@ impl Platform for MadeUp {
     fn translator(&self) -> Option<Arc<dyn Translate>> {
         let outage = self.outages.translation.clone();
         Some(Arc::new(SampleTranslator::new(outage)))
+    }
+
+    fn answerer(&self) -> Option<Arc<dyn Answerer>> {
+        Some(Arc::new(SampleAnswerer::default()))
     }
 }
 

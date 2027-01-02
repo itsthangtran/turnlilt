@@ -3,6 +3,7 @@
 //! A native host opens one [`Core`] per profile and keeps it for the life of the process.
 //! Clients call its public API directly. This crate never depends on them.
 
+pub mod answers;
 pub mod audio;
 pub mod caption;
 pub mod captions;
@@ -27,6 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::Instant;
 
+use answers::{AnswerSettings, ProjectId, SpeakingStyle};
 pub use error::{CoreError, ErrorCode};
 pub use placement::{Display, PanelPlacement, Rect, RelativeBounds};
 pub use runtime::{KeptAudio, Platform, Recovered, State};
@@ -34,7 +36,7 @@ use runtime::{NoCapture, Runtime, Shared};
 use session::{Destination, Event, Generation, MeetingSetup, NoteId, OperationId};
 pub use shortcut::Shortcut;
 use store::Store;
-pub use store::{DATABASE_FILE, KeepAudio, Opacity, TextSize, V1_BACKUP_FILE};
+pub use store::{ANSWER_INSTRUCTION, DATABASE_FILE, KeepAudio, Opacity, TextSize, V1_BACKUP_FILE};
 pub use text::UserText;
 pub use visibility::{PanelEvent, PanelState, Presentation};
 
@@ -46,6 +48,7 @@ pub struct Preferences {
     /// Applies to new recordings only.
     pub keep_audio: KeepAudio,
     pub captions: CaptionStyle,
+    pub answers: AnswerSettings,
     /// Increases with every committed change. Clients drop states older than the one shown.
     pub revision: u64,
 }
@@ -250,10 +253,62 @@ impl Core {
         self.write(|store| store.set_captions(captions))
     }
 
+    /// Adds a project, named after its folder, in the style for new ones, and chooses it. A folder
+    /// that is there already is only chosen, also when it comes by another path. Reads the disk, so
+    /// call it off the main thread. Fails with [`ErrorCode::RequestInvalid`] if the path is not
+    /// absolute or is no folder. Nothing in the folder is read.
+    pub fn add_project(&self, folder: &Path) -> Result<Preferences, CoreError> {
+        self.write(|store| store.add_project(folder))
+    }
+
+    /// Takes a project off the list and leaves its folder alone. If answers used it, they use the
+    /// next one, or the one before if it was the last. Fails with [`ErrorCode::NotFound`], like
+    /// everything below that names a project.
+    pub fn remove_project(&self, id: ProjectId) -> Result<Preferences, CoreError> {
+        self.write(|store| store.remove_project(id))
+    }
+
+    /// Makes answers use this project.
+    pub fn choose_project(&self, id: ProjectId) -> Result<Preferences, CoreError> {
+        self.write(|store| store.choose_project(id))
+    }
+
+    pub fn set_project_style(
+        &self,
+        id: ProjectId,
+        style: SpeakingStyle,
+    ) -> Result<Preferences, CoreError> {
+        self.write(|store| store.set_project_style(id, style))
+    }
+
+    /// Turning it on is the consent of the user that his questions go to Claude Code, with what
+    /// belongs to them. Turning it off takes it back.
+    pub fn set_answers_on(&self, is_on: bool) -> Result<Preferences, CoreError> {
+        self.write(|store| store.set_answers_on(is_on))
+    }
+
+    /// The style that later projects begin with.
+    pub fn set_answer_style(&self, new_style: SpeakingStyle) -> Result<Preferences, CoreError> {
+        self.write(|store| store.set_answer_style(new_style))
+    }
+
+    /// What the wording of answers should respect. White space around it does not count, and it can
+    /// be empty. Fails with [`ErrorCode::RequestInvalid`] if it has more than
+    /// [`ANSWER_INSTRUCTION`] characters or a line break.
+    pub fn set_answer_instruction(&self, text: &str) -> Result<Preferences, CoreError> {
+        self.write(|store| store.set_answer_instruction(text))
+    }
+
     /// Translates finished lines for captions. `None` when this platform has no translator. The
     /// client calls it from published state, never on the path of the audio.
     pub fn translator(&self) -> Option<Arc<dyn caption::Translate>> {
         self.shared().translator()
+    }
+
+    /// Answers questions about a project. `None` when this platform has nothing for it. Only
+    /// [`answers::Answers`] says when it may be asked.
+    pub fn answerer(&self) -> Option<Arc<dyn answers::Answerer>> {
+        self.shared().answerer()
     }
 
     /// Persists an explicit shortcut, or turns it off. On failure the stored state is unchanged.

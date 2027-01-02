@@ -86,6 +86,17 @@ impl Palette {
         }
     }
 
+    /// The background of the card in the panel. Always solid, so that its small text stays readable.
+    pub fn card(&self) -> Color {
+        let mix = |back: f32, ink: f32| back + (ink - back) * 0.04;
+        Color {
+            r: mix(self.bg_panel.r, self.text_primary.r),
+            g: mix(self.bg_panel.g, self.text_primary.g),
+            b: mix(self.bg_panel.b, self.text_primary.b),
+            a: 1.0,
+        }
+    }
+
     pub const fn current(dark: bool, contrast: bool) -> Self {
         match (dark, contrast) {
             (false, false) => Self::LIGHT,
@@ -181,6 +192,31 @@ const fn text_size(size: f64, line_height: f64, medium: bool) -> TypeSize {
     }
 }
 
+/// The text of the card in the panel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CardText {
+    /// What the user can say.
+    pub say: TypeSize,
+    pub meaning: TypeSize,
+    pub body: TypeSize,
+    pub small: TypeSize,
+}
+
+pub const fn card_text(size: TextSize) -> CardText {
+    let (say, meaning, body, small) = match size {
+        TextSize::S => ((18.0, 25.0), (14.0, 20.0), (13.0, 18.0), 12.0),
+        TextSize::M => ((20.0, 28.0), (15.0, 21.0), (14.0, 20.0), 13.0),
+        TextSize::L => ((23.0, 31.0), (16.0, 22.0), (15.0, 21.0), 13.0),
+        TextSize::XL => ((27.0, 36.0), (19.0, 26.0), (17.0, 24.0), 15.0),
+    };
+    CardText {
+        say: text_size(say.0, say.1, true),
+        meaning: text_size(meaning.0, meaning.1, false),
+        body: text_size(body.0, body.1, false),
+        small: text_size(small, small + 5.0, false),
+    }
+}
+
 pub const BODY: TextStyle = style(text_size(13.0, 16.0, false));
 
 const fn style(size: TypeSize) -> TextStyle {
@@ -262,6 +298,19 @@ mod tests {
                 assert!(
                     ratio >= floor,
                     "{ratio} in dark {dark}, contrast {contrast}"
+                );
+            }
+            for color in [
+                palette.text_primary,
+                palette.text_secondary,
+                palette.text_tertiary,
+                palette.accent,
+                palette.warning,
+            ] {
+                let ratio = ratio(color, palette.card());
+                assert!(
+                    ratio >= 4.5,
+                    "{ratio} on the card in dark {dark}, contrast {contrast}"
                 );
             }
         }
