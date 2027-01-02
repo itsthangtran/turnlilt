@@ -148,6 +148,19 @@ impl Store {
         )
     }
 
+    pub(crate) fn set_answers_on(&mut self, is_on: bool) -> Result<(Preferences, bool), CoreError> {
+        self.update(
+            |old| old.answers.is_on != is_on,
+            |tx| {
+                tx.execute(
+                    "UPDATE preferences SET answers_on = ?1, revision = revision + 1
+                     WHERE id = 1",
+                    [is_on],
+                )
+            },
+        )
+    }
+
     pub(crate) fn set_answer_style(
         &mut self,
         style: SpeakingStyle,
@@ -207,7 +220,7 @@ pub(super) fn read(conn: &Connection) -> rusqlite::Result<AnswerSettings> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     conn.query_row(
-        "SELECT chosen_project, answer_style, answer_instruction FROM preferences WHERE id = 1",
+        "SELECT chosen_project, answer_style, answer_instruction, answers_on FROM preferences WHERE id = 1",
         [],
         |row| {
             Ok(AnswerSettings {
@@ -215,6 +228,7 @@ pub(super) fn read(conn: &Connection) -> rusqlite::Result<AnswerSettings> {
                 chosen: row.get(0)?,
                 new_style: row.get(1)?,
                 instruction: UserText::from(row.get_ref(2)?.as_str()?),
+                is_on: row.get(3)?,
             })
         },
     )

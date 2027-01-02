@@ -385,6 +385,8 @@ fn projects_and_their_styles_survive_a_reopen() {
     let [parcel, website, _] = [0, 1, 2].map(|index| answers.projects[index].id);
     core.set_project_style(parcel, SpeakingStyle::Professional)
         .unwrap();
+    assert!(!answers.is_on, "a project alone is no consent");
+    assert!(core.set_answers_on(true).unwrap().answers.is_on);
     core.set_answer_style(SpeakingStyle::Casual).unwrap();
     core.set_answer_instruction("  Keep it short. ").unwrap();
     let later = paths[0].join("later");
@@ -402,6 +404,7 @@ fn projects_and_their_styles_survive_a_reopen() {
     assert_eq!(styles, [Professional, Natural, Natural, Casual]);
     assert_eq!(answers.project().unwrap().folder, paths[1]);
     assert_eq!(answers.new_style, Casual);
+    assert!(answers.is_on);
     assert_eq!(answers.instruction.as_str(), "Keep it short.");
 }
 

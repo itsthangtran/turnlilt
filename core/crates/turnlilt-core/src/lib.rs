@@ -281,6 +281,12 @@ impl Core {
         self.write(|store| store.set_project_style(id, style))
     }
 
+    /// Turning it on is the consent of the user that his questions go to Claude Code, with what
+    /// belongs to them. Turning it off takes it back.
+    pub fn set_answers_on(&self, is_on: bool) -> Result<Preferences, CoreError> {
+        self.write(|store| store.set_answers_on(is_on))
+    }
+
     /// The style that later projects begin with.
     pub fn set_answer_style(&self, new_style: SpeakingStyle) -> Result<Preferences, CoreError> {
         self.write(|store| store.set_answer_style(new_style))

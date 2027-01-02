@@ -16,15 +16,12 @@ fn following(generation: u64, id: i64) -> Answers {
     answers
 }
 
-fn find(answers: &mut Answers) -> Option<Request> {
+fn find(answers: &mut Answers) -> Option<Question> {
     answers.find("How often?".into(), Vec::new(), "".into(), Instant::now())
 }
 
-fn sent_id(request: Option<Request>) -> AnswerId {
-    match request {
-        Some(Request::Ask(question)) => question.id,
-        other => panic!("not a question: {other:?}"),
-    }
+fn ask(answers: &mut Answers) -> AnswerId {
+    find(answers).expect("it can be asked").id
 }
 
 fn facts() -> Arc<Facts> {
@@ -54,26 +51,31 @@ fn answer(answers: &mut Answers, id: AnswerId) {
 }
 
 #[test]
-fn nothing_goes_before_the_user_agrees_and_later_questions_go_at_once() {
-    let mut answers = following(1, 1);
-    assert_eq!(answers.agree(Instant::now()), None, "nothing was asked");
+fn nothing_can_be_asked_until_the_user_turns_answers_on() {
+    let mut settings = AnswerSettings {
+        projects: vec![project(1)],
+        chosen: Some(ProjectId(1)),
+        ..AnswerSettings::default()
+    };
+    let mut answers = Answers::default();
+    let _ = answers.follow(Some(Generation(1)), settings.project_to_ask());
+    assert!(!answers.is_possible());
     assert_eq!(find(&mut answers), None);
-    assert!(matches!(answers.view(), AnswerView::Consent { .. }));
-    sent_id(answers.agree(Instant::now()));
-    sent_id(find(&mut answers));
+    settings.is_on = true;
+    assert!(answers.follow(Some(Generation(1)), settings.project_to_ask()));
+    let id = ask(&mut answers);
+    settings.is_on = false;
+    assert!(
+        answers.follow(Some(Generation(1)), settings.project_to_ask()),
+        "the request that runs must end"
+    );
+    answer(&mut answers, id);
+    assert_eq!(answers.view(), &AnswerView::Closed, "a late answer");
+    assert_eq!(find(&mut answers), None);
 }
 
 #[test]
-fn not_now_gives_no_consent() {
-    let mut answers = following(1, 1);
-    find(&mut answers);
-    assert!(!answers.close());
-    assert_eq!(answers.agree(Instant::now()), None);
-    assert_eq!(find(&mut answers), None);
-}
-
-#[test]
-fn consent_ends_with_the_recording_the_project_and_its_folder() {
+fn a_question_ends_with_the_recording_the_project_and_its_folder() {
     let mut moved = project(1);
     moved.folder = "/projects/elsewhere".into();
     for (generation, next) in [
@@ -84,30 +86,26 @@ fn consent_ends_with_the_recording_the_project_and_its_folder() {
         (Some(1), None),
     ] {
         let mut answers = following(1, 1);
-        find(&mut answers);
-        let id = sent_id(answers.agree(Instant::now()));
+        let id = ask(&mut answers);
         assert!(answers.follow(generation.map(Generation), next.as_ref()));
         answer(&mut answers, id);
         assert_eq!(answers.view(), &AnswerView::Closed, "a late answer");
-        assert!(answers.follow(Some(Generation(1)), Some(&project(1))));
-        assert_eq!(find(&mut answers), None, "asks again");
     }
 }
 
 #[test]
-fn another_style_of_the_project_keeps_the_consent() {
+fn another_style_of_the_project_keeps_the_answer_and_counts_from_the_next_question() {
     let mut answers = following(1, 1);
-    find(&mut answers);
-    answers.agree(Instant::now());
+    let id = ask(&mut answers);
+    answer(&mut answers, id);
     let restyled = Project {
         style: SpeakingStyle::Casual,
         ..project(1)
     };
     assert!(!answers.follow(Some(Generation(1)), Some(&restyled)));
-    match find(&mut answers) {
-        Some(Request::Ask(question)) => assert_eq!(question.style, SpeakingStyle::Casual),
-        other => panic!("not a question: {other:?}"),
-    }
+    assert!(matches!(answers.view(), AnswerView::Ready { .. }));
+    let question = find(&mut answers).expect("it can be asked");
+    assert_eq!(question.style, SpeakingStyle::Casual);
 }
 
 #[test]
@@ -124,9 +122,8 @@ fn nothing_can_be_asked_without_a_recording_or_a_project() {
 #[test]
 fn a_result_for_an_earlier_question_is_dropped() {
     let mut answers = following(1, 1);
-    find(&mut answers);
-    let old = sent_id(answers.agree(Instant::now()));
-    let new = sent_id(find(&mut answers));
+    let old = ask(&mut answers);
+    let new = ask(&mut answers);
     answer(&mut answers, old);
     assert!(matches!(answers.view(), AnswerView::Looking { .. }));
     answer(&mut answers, new);
@@ -137,8 +134,7 @@ fn a_result_for_an_earlier_question_is_dropped() {
 fn a_stop_says_whether_something_may_have_gone() {
     for (sends, delivery) in [(false, Delivery::NotSent), (true, Delivery::MaySent)] {
         let mut answers = following(1, 1);
-        find(&mut answers);
-        let id = sent_id(answers.agree(Instant::now()));
+        let id = ask(&mut answers);
         if sends {
             answers.hear(AnswerEvent::Sending(id));
         }
@@ -154,8 +150,7 @@ fn a_stop_says_whether_something_may_have_gone() {
 #[test]
 fn a_sending_that_was_on_its_way_at_the_stop_still_counts() {
     let mut answers = following(1, 1);
-    find(&mut answers);
-    let id = sent_id(answers.agree(Instant::now()));
+    let id = ask(&mut answers);
     assert!(answers.stop());
     answer(&mut answers, id);
     let (sentence, delivery) = ("How often?".into(), Delivery::MaySent);
@@ -166,51 +161,11 @@ fn a_sending_that_was_on_its_way_at_the_stop_still_counts() {
 #[test]
 fn closing_ends_a_request_that_is_not_sent_yet() {
     let mut answers = following(1, 1);
-    find(&mut answers);
-    let id = sent_id(answers.agree(Instant::now()));
+    let id = ask(&mut answers);
     assert!(answers.close());
     answer(&mut answers, id);
     assert_eq!(answers.view(), &AnswerView::Closed);
     assert!(!answers.close(), "nothing runs any more");
-}
-
-#[test]
-fn another_style_keeps_the_facts_and_a_failure_keeps_the_words() {
-    let mut answers = following(1, 1);
-    find(&mut answers);
-    let id = sent_id(answers.agree(Instant::now()));
-    answer(&mut answers, id);
-    assert_eq!(answers.reword(SpeakingStyle::Professional), None);
-    let mut reword = |style| match answers.reword(style) {
-        Some(Request::Reword(rewording)) => {
-            assert_eq!(rewording.facts, facts());
-            rewording.id
-        }
-        other => panic!("not a rewording: {other:?}"),
-    };
-    let earlier = reword(SpeakingStyle::Casual);
-    let id = reword(SpeakingStyle::Natural);
-    answers.hear(AnswerEvent::Worded(earlier, wording(SpeakingStyle::Casual)));
-    let waits = |answers: &Answers| {
-        matches!(
-            answers.view(),
-            AnswerView::Ready {
-                next: Some(SpeakingStyle::Natural),
-                ..
-            }
-        )
-    };
-    assert!(waits(&answers), "the style before the last click came late");
-    answers.hear(AnswerEvent::Failed(id, AnswerProblem::TookTooLong));
-    match answers.view() {
-        AnswerView::Ready {
-            wording: shown,
-            next: None,
-            style_failed: true,
-            ..
-        } => assert_eq!(shown, &wording(SpeakingStyle::Professional)),
-        other => panic!("the answer is gone: {other:?}"),
-    }
 }
 
 fn segment(id: u64, source: Source, seconds: (i64, i64), is_final: bool) -> Segment {
@@ -274,8 +229,7 @@ fn what_the_same_speaker_said_right_before_the_question_goes_with_it() {
 #[test]
 fn debug_output_has_no_path_and_no_words() {
     let mut answers = following(1, 1);
-    find(&mut answers);
-    let request = answers.agree(Instant::now());
+    let request = find(&mut answers);
     let proof = Proof {
         file: "secret/file.rs".into(),
         line: 7,

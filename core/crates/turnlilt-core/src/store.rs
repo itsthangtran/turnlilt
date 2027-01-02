@@ -188,6 +188,8 @@ const UPGRADE_TO_V8: &str = "
         style TEXT NOT NULL
     );
     ALTER TABLE preferences ADD COLUMN chosen_project INTEGER REFERENCES projects (id);
+    ALTER TABLE preferences ADD COLUMN answers_on INTEGER NOT NULL DEFAULT 0
+        CHECK (answers_on IN (0, 1));
     ALTER TABLE preferences ADD COLUMN answer_style TEXT NOT NULL DEFAULT 'natural';
     ALTER TABLE preferences ADD COLUMN answer_instruction TEXT NOT NULL DEFAULT '';";
 

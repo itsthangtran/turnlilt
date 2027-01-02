@@ -48,6 +48,8 @@ impl fmt::Debug for Project {
 /// What the user chose in Settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AnswerSettings {
+    /// The user agreed that his questions go to Claude Code. Off until he turns it on.
+    pub is_on: bool,
     /// In the order in which they were added.
     pub projects: Vec<Project>,
     /// The one that answers use. One of `projects`, if there is any.
@@ -59,6 +61,11 @@ pub struct AnswerSettings {
 }
 
 impl AnswerSettings {
+    /// The project that questions may be sent about. None while answers are off.
+    pub fn project_to_ask(&self) -> Option<&Project> {
+        self.project().filter(|_| self.is_on)
+    }
+
     pub fn project(&self) -> Option<&Project> {
         self.projects.iter().find(|it| Some(it.id) == self.chosen)
     }
@@ -71,8 +78,7 @@ pub struct Spoken {
     pub text: UserText,
 }
 
-/// Each click that asks for something gets a new one, also one on another style, so that a late
-/// result never lands under another question or style.
+/// Each click on Find Answer gets a new one, so that a late result never lands under another question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AnswerId(pub u64);
 
@@ -95,15 +101,6 @@ impl fmt::Debug for Question {
             .field("id", &self.id)
             .finish_non_exhaustive()
     }
-}
-
-/// Says facts that are already there in another style. Reads no project.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Rewording {
-    pub id: AnswerId,
-    pub facts: Arc<Facts>,
-    pub style: SpeakingStyle,
-    pub instruction: UserText,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -187,17 +184,10 @@ pub trait Answerer: Send + Sync {
     /// Gives [`AnswerEvent::Found`] and then [`AnswerEvent::Worded`], or one
     /// [`AnswerEvent::Failed`].
     fn ask(&self, question: Question);
-    fn reword(&self, rewording: Rewording);
     /// Ends the request that runs.
     fn stop(&self);
     /// Ends the request that runs and deletes the copy of the project.
     fn forget(&self);
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Request {
-    Ask(Question),
-    Reword(Rewording),
 }
 
 /// What the panel shows of the answers.
@@ -205,14 +195,6 @@ pub enum Request {
 pub enum AnswerView {
     #[default]
     Closed,
-    /// Nothing was sent. Show exactly this talk if the user wants to see it.
-    Consent {
-        sentence: UserText,
-        project: UserText,
-        talk: Vec<Spoken>,
-        /// What the user wants for the wording. It goes too, unless it is empty.
-        instruction: UserText,
-    },
     Looking {
         sentence: UserText,
         project: UserText,
@@ -223,10 +205,6 @@ pub enum AnswerView {
         project: UserText,
         facts: Arc<Facts>,
         wording: Wording,
-        /// Another style is on its way.
-        next: Option<SpeakingStyle>,
-        /// The last try of another style failed. The wording from before stays.
-        style_failed: bool,
     },
     Stopped {
         sentence: UserText,
@@ -242,7 +220,6 @@ pub enum AnswerView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Asked {
     question: Question,
-    waits_for: AnswerId,
     project: UserText,
     sent: bool,
     facts: Option<Arc<Facts>>,
@@ -258,21 +235,21 @@ impl Asked {
     }
 }
 
-/// The one question that is open, and the consent of this recording.
+/// The one question that is open.
 #[derive(Debug, Default)]
 pub struct Answers {
     recording: Option<Generation>,
     project: Option<Project>,
-    agreed: bool,
     last: u64,
     asked: Option<Asked>,
     view: AnswerView,
 }
 
 impl Answers {
-    /// Call it with every change of the meeting or of Settings. Another recording, or another
-    /// project, takes the consent back and drops the question. Returns whether the requests and
-    /// the copy of the project must go ([`Answerer::forget`]).
+    /// Call it with every change of the meeting or of Settings, and with
+    /// [`AnswerSettings::project_to_ask`]. Another recording or project drops the question, and so
+    /// does none. Returns whether the requests and the copy of the project must go
+    /// ([`Answerer::forget`]).
     #[must_use]
     pub fn follow(&mut self, recording: Option<Generation>, project: Option<&Project>) -> bool {
         let place = |it: &Project| (it.id, it.folder.clone());
@@ -283,26 +260,25 @@ impl Answers {
             return false;
         }
         self.recording = recording;
-        self.agreed = false;
         self.asked = None;
         self.view = AnswerView::Closed;
         true
     }
 
-    /// Whether a question can be asked at all: a recording and a project.
+    /// Whether a question can be asked at all: a recording, and a project that may be sent.
     pub const fn is_possible(&self) -> bool {
         self.recording.is_some() && self.project.is_some()
     }
 
-    /// The user clicked Find Answer on a sentence. Without consent it is only shown what would be
-    /// sent, and [`Self::agree`] gives the request.
+    /// The user clicked Find Answer on a sentence. Returns what to send.
+    #[must_use]
     pub fn find(
         &mut self,
         sentence: UserText,
         talk: Vec<Spoken>,
         instruction: UserText,
         now: Instant,
-    ) -> Option<Request> {
+    ) -> Option<Question> {
         self.recording?;
         let project = self.project.as_ref()?;
         self.last += 1;
@@ -310,75 +286,22 @@ impl Answers {
             id: AnswerId(self.last),
             folder: project.folder.clone(),
             sentence: sentence.clone(),
-            talk: talk.clone(),
+            talk,
             style: project.style,
-            instruction: instruction.clone(),
+            instruction,
         };
-        let project = project.name.clone();
         self.asked = Some(Asked {
-            waits_for: question.id,
-            question,
-            project: project.clone(),
+            question: question.clone(),
+            project: project.name.clone(),
             sent: false,
             facts: None,
         });
-        if self.agreed {
-            return self.send(now);
-        }
-        self.view = AnswerView::Consent {
-            sentence,
-            project,
-            talk,
-            instruction,
-        };
-        None
-    }
-
-    /// The user read what would be sent and agreed, for the rest of this recording.
-    pub fn agree(&mut self, now: Instant) -> Option<Request> {
-        if !matches!(self.view, AnswerView::Consent { .. }) {
-            return None;
-        }
-        self.agreed = true;
-        self.send(now)
-    }
-
-    fn send(&mut self, now: Instant) -> Option<Request> {
-        let asked = self.asked.as_ref()?;
         self.view = AnswerView::Looking {
-            sentence: asked.question.sentence.clone(),
-            project: asked.project.clone(),
+            sentence,
+            project: project.name.clone(),
             since: now,
         };
-        Some(Request::Ask(asked.question.clone()))
-    }
-
-    /// The user chose another style for the answer that shows.
-    pub fn reword(&mut self, style: SpeakingStyle) -> Option<Request> {
-        let asked = self.asked.as_mut().filter(|_| self.agreed)?;
-        let AnswerView::Ready {
-            facts,
-            wording,
-            next,
-            style_failed,
-            ..
-        } = &mut self.view
-        else {
-            return None;
-        };
-        if next.unwrap_or(wording.style) == style {
-            return None;
-        }
-        *style_failed = false;
-        *next = Some(style);
-        self.last += 1;
-        asked.waits_for = AnswerId(self.last);
-        Some(Request::Reword(Rewording {
-            id: asked.waits_for,
-            facts: Arc::clone(facts),
-            style,
-            instruction: asked.question.instruction.clone(),
-        }))
+        Some(question)
     }
 
     /// The user does not want to wait. Returns whether a request runs ([`Answerer::stop`]).
@@ -397,15 +320,11 @@ impl Answers {
         true
     }
 
-    /// Takes the card away: Not Now, or its close button. A consent that was given stays. Returns
-    /// whether a request may run ([`Answerer::stop`]), also one that is not sent yet.
+    /// Takes the card away. Returns whether a request may run ([`Answerer::stop`]), also one that is not sent yet.
     #[must_use]
     pub fn close(&mut self) -> bool {
         self.asked = None;
-        let runs = matches!(
-            self.view,
-            AnswerView::Looking { .. } | AnswerView::Ready { next: Some(_), .. }
-        );
+        let runs = matches!(self.view, AnswerView::Looking { .. });
         self.view = AnswerView::Closed;
         runs
     }
@@ -419,8 +338,8 @@ impl Answers {
             | AnswerEvent::Worded(id, _)
             | AnswerEvent::Failed(id, _) => *id,
         };
-        let asked = self.asked.as_mut().filter(|_| self.agreed);
-        let Some(asked) = asked.filter(|it| it.waits_for == id) else {
+        let asked = self.asked.as_mut();
+        let Some(asked) = asked.filter(|it| it.question.id == id) else {
             return;
         };
         if let AnswerView::Stopped { delivery, .. } = &mut self.view {
@@ -441,25 +360,15 @@ impl Answers {
                     project: asked.project.clone(),
                     facts,
                     wording,
-                    next: None,
-                    style_failed: false,
                 };
             }
-            AnswerEvent::Failed(_, problem) => match &mut self.view {
-                AnswerView::Ready {
-                    next, style_failed, ..
-                } => {
-                    *next = None;
-                    *style_failed = true;
-                }
-                _ => {
-                    self.view = AnswerView::Failed {
-                        sentence: asked.question.sentence.clone(),
-                        problem,
-                        delivery: asked.delivery(),
-                    };
-                }
-            },
+            AnswerEvent::Failed(_, problem) => {
+                self.view = AnswerView::Failed {
+                    sentence: asked.question.sentence.clone(),
+                    problem,
+                    delivery: asked.delivery(),
+                };
+            }
         }
     }
 
