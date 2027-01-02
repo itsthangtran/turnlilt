@@ -1,6 +1,6 @@
 //! Settings: the shortcut for Hide Captions, how long new recordings keep their audio, how the
-//! captions look, and the projects for answers. The controls show what the core has saved, never
-//! what the user just asked for.
+//! captions look, and how answers work. The controls show what the core has saved, never what the
+//! user just asked for.
 
 mod answers;
 
@@ -439,7 +439,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             &colors,
         ))
         .children(caption_settings(ui, &colors))
-        .children(answers::view(ui, &colors))
+        .child(answers::view(ui, &colors))
 }
 
 fn setting(

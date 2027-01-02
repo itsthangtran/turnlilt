@@ -1,6 +1,6 @@
 # Session lifecycle
 
-**Built,** except where a line says otherwise. Resume, a Folder switch and Switch Meeting work in the core. The app offers no Resume and no Folder switch, and only the sample meeting offers Switch Meeting. Nothing sends text, so the rules about grants wait.
+**Built,** except where a line says otherwise. Resume, a Folder switch and Switch Meeting work in the core. The app offers no Resume and no Folder switch, and only the sample meeting offers Switch Meeting. To [choose another project](../lld.md#the-library) is none of them: the note moves and the session goes on. Nothing sends text, so the rules about grants wait.
 
 The Rust session coordinator owns transitions, cutoff and publication. In these sequences, UI and Capture communicate through the [native boundary](platform-boundary.md#state-and-effects). Store is a Rust service. Device results do not change state until the core accepts their operation and generation. Frames use the separate [audio path](platform-boundary.md#audio-data-path).
 
@@ -92,7 +92,7 @@ At the cutoffs, speech recognition still has words to finish. It answers once, c
 ## Continuation
 
 - **Resume:** Accept any finished note. Resolve the proposed scope again and require explicit Start through Resume. Never infer permission from the note’s location. A missing Space blocks capture. Reject a different Space and require a new note.
-- **Switch active Folder:** Confirm the target within the same Space. Follow [Switch Meeting](#switch-meeting) steps 1 to 3, then start a new session in the same note. As in step 4, every selected input must open. Close the old session through Stop, discard live memory and cancel pending work. Never carry the transcript or captions into the new session. If the transition fails, show the interruption and preserve prior data. Never silently restart.
+- **Folder switch:** A new session in the same note. The name is from the time when notes had folders, and no change of project needs it. Follow [Switch Meeting](#switch-meeting) steps 1 to 3, then start the new session. As in step 4, every selected input must open. Close the old session through Stop, discard live memory and cancel pending work. Never carry the transcript or captions into the new session. If the transition fails, show the interruption and preserve prior data. Never silently restart.
 - **Duplicate action:** Serialize Start, Resume and switches. Ignore repeated activation while preparing or recording the requested session. Ignore a switch while Preparing. Ignore Start and Resume while another session is Preparing, Recording, Stopping or Saving. Only Switch Meeting or a Folder switch replaces a recording session. A move in Library never triggers a switch.
 
 ## Switch Meeting
@@ -120,7 +120,7 @@ sequenceDiagram
   end
 ```
 
-1. **Check B while A records.** Bind the explicit switch to A and the displayed destination B. Validate Space, Folder, inputs, permissions, retention and processing choice locally. Do not open B’s inputs, test access to system audio, send text or change A. B’s start tests access once A’s inputs are closed. Cancellation or a blocked check leaves A recording with Stop available. Require a fresh action after a blocked attempt. A capture fault in A during the check cancels the switch and follows the ordinary fault path.
+1. **Check B while A records.** Bind the explicit switch to A and the displayed destination B. Validate Space, inputs, permissions, retention and processing choice locally. Do not open B’s inputs, test access to system audio, send text or change A. B’s start tests access once A’s inputs are closed. Cancellation or a blocked check leaves A recording with Stop available. Require a fresh action after a blocked attempt. A capture fault in A during the check cancels the switch and follows the ordinary fault path.
 2. **Finish A.** Apply the normal Stop cutoff, close inputs, drain within the deadline, give the [last words](#last-words) their shorter deadline and commit locally. Do not wait for other inference or provider responses. Never admit B on a drain timeout, incomplete audio, failure or an unconfirmed input close. Missing words alone do not stop the switch: A ends as WordsMissing and B goes on. Preserve committed data and offer recovery only when possible. A separate Start requires an informed action after protecting recoverable data.
 3. **Recheck B.** Once all of A's audio is saved, validate the displayed setup and any fresh authorization again. A changed destination, lost input or invalid grant blocks admission. Show the change for explicit review rather than substituting a source or project. A stays saved. Never restart it automatically.
 4. **Start B.** Use ordinary preparation with a new note and session, including across Spaces. Do not reuse anything of A’s transcript or captions. Only personal preferences and a pending manual Hide carry over. Reassess sharing before rendering. If any selected input fails to open, the displayed setup has changed: close partial inputs and report B as not started.

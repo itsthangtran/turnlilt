@@ -849,7 +849,7 @@ pub const fn reason(blocker: Blocker) -> &'static str {
             source: SystemAudio,
         } => "System audio isn’t available.",
         Blocker::CheckTimedOut => "The permission check took too long.",
-        Blocker::PlaceMissing => "The folder for this meeting is missing.",
+        Blocker::PlaceMissing => "The note for this meeting is missing.",
         Blocker::SetupNotSaved => "The new meeting couldn’t be saved, so recording didn’t start.",
         Blocker::DidNotOpen { source: Microphone } => {
             "The microphone didn’t open, so recording didn’t start."

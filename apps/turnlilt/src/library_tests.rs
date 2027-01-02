@@ -47,11 +47,11 @@ fn a_meeting_is_listed_filed_renamed_and_deleted() {
     assert_eq!(app.state.library.notes.len(), 2, "listed without a restart");
     let id = app.state.library.notes[0].id;
 
-    name(&mut app, Named::NewFolder, "  Hội thảo ");
-    let folder = app.state.library.folders[0].id;
-    assert_eq!(app.state.library.folder_name(folder), Some("Hội thảo"));
-    assert_eq!(app.state.library.place, Place::Folder(folder));
-    app.update(|ui, tx| ui.move_note(WindowId::Library, id, Some(folder), tx));
+    name(&mut app, Named::NewProject, "  Hội thảo ");
+    let project = app.state.library.projects[0].id;
+    assert_eq!(app.state.library.project_name(project), Some("Hội thảo"));
+    assert_eq!(app.state.library.place, Place::Project(project));
+    app.update(|ui, tx| ui.move_note(WindowId::Library, id, Some(project), tx));
     assert_eq!(app.state.library.shown.len(), 1, "the page has it at once");
     name(&mut app, Named::Row(id), "Rollout");
     assert_eq!(
@@ -60,12 +60,12 @@ fn a_meeting_is_listed_filed_renamed_and_deleted() {
     );
 
     app.update(|ui, tx| {
-        ui.ask_to_delete(WindowId::Library, Doomed::Folder(folder));
+        ui.ask_to_delete(WindowId::Library, Doomed::Project(project));
         ui.answer_delete(true, tx);
     });
     assert_eq!(app.state.library.place, Place::Home);
-    let kept = app.state.library.note(id).expect("the folder's meeting");
-    assert_eq!(kept.folder, None);
+    let kept = app.state.library.note(id).expect("the project's meeting");
+    assert_eq!(kept.project, None);
 
     for (confirmed, left) in [(false, 2), (true, 1)] {
         app.update(|ui, tx| {
@@ -110,19 +110,19 @@ fn changes_and_reads_do_not_wait_for_each_other() {
 fn a_name_that_cannot_be_is_told_and_stays_to_be_changed() {
     let profile = tempfile::tempdir().unwrap();
     let mut app = after(profile.path(), 1);
-    name(&mut app, Named::NewFolder, "Mobile App");
+    name(&mut app, Named::NewProject, "Mobile App");
     let too_long = "x".repeat(61);
     for wrong in ["mobile app", "", too_long.as_str()] {
-        name(&mut app, Named::NewFolder, wrong);
+        name(&mut app, Named::NewProject, wrong);
         assert!(app.state.naming.is_some(), "it can be corrected");
-        assert_eq!(app.state.library.folders.len(), 1);
+        assert_eq!(app.state.library.projects.len(), 1);
     }
     app.update(|ui, tx| {
         ui.type_name("Hiring");
         ui.save_name(tx);
     });
     assert!(app.state.naming.is_none());
-    assert_eq!(app.state.library.folders.len(), 2);
+    assert_eq!(app.state.library.projects.len(), 2);
 }
 
 #[test]

@@ -272,8 +272,8 @@ fn the_list_follows_and_a_deleted_note_stays_gone() {
     let refused = rig.core.delete_note(&note.id).unwrap_err();
     assert_eq!(refused.code(), ErrorCode::NoteInUse);
     assert_eq!(revision(), started, "nothing changed");
-    let folder = rig.core.create_folder("Payments").unwrap();
-    rig.core.move_note(&note.id, Some(folder)).unwrap();
+    let project = rig.core.create_project("Payments").unwrap();
+    rig.core.move_note(&note.id, Some(project)).unwrap();
     rig.core.rename_note(&note.id, "Rollout").unwrap();
     assert!(revision() >= started + 3);
     let filed = revision();
@@ -282,8 +282,8 @@ fn the_list_follows_and_a_deleted_note_stays_gone() {
     assert!(revision() > filed);
     let note = rig.core.notes().unwrap().remove(0);
     assert_eq!(
-        (note.title.as_str(), note.folder),
-        ("Rollout", Some(folder))
+        (note.title.as_str(), note.project),
+        ("Rollout", Some(project))
     );
 
     screen.reread(&rig.core, 1);
@@ -296,6 +296,73 @@ fn the_list_follows_and_a_deleted_note_stays_gone() {
     assert_eq!(core.notes().unwrap(), []);
     assert_eq!(core.search("Friday", 5).unwrap(), []);
     assert_eq!(core.state().kept_audio, []);
+}
+
+#[test]
+fn the_meeting_follows_the_chosen_project_until_stop() {
+    let profile = TempDir::new().unwrap();
+    let rig = Rig::open(&profile);
+    let projects = ["A", "B", "C"].map(|name| rig.core.create_project(name).unwrap());
+    let [a, b, c] = projects.map(Some);
+    let places = || {
+        let notes = rig.core.notes().unwrap().into_iter();
+        notes.map(|it| it.project).collect::<Vec<_>>()
+    };
+    let opens_late = Script {
+        opens: None,
+        ..WORKS
+    };
+    rig.script(Source::Microphone, opens_late);
+    rig.core.choose_project(a).unwrap();
+    rig.core
+        .start_meeting(setup("Weekly Sync", Inputs::Microphone));
+    rig.wait("a note", || places() == [a]);
+    assert_eq!(rig.core.state().meeting.phase, Phase::Preparing);
+    rig.core.choose_project(b).unwrap();
+    assert_eq!(places(), [b], "it prepares");
+    rig.core.stop_meeting();
+    rig.wait("discarded", || places().is_empty());
+    drop(rig);
+
+    let rig = Rig::open(&profile);
+    let places = || {
+        let notes = rig.core.notes().unwrap().into_iter();
+        notes.map(|it| it.project).collect::<Vec<_>>()
+    };
+    let generation = rig.record(Inputs::Both).meeting.generation;
+    assert_eq!(places(), [b], "the choice is stored");
+    for next in [c, None, a] {
+        rig.core.choose_project(next).unwrap();
+        assert_eq!(places(), [next]);
+    }
+    let chosen = || rig.core.state().preferences.answers.chosen;
+    let note = rig.core.notes().unwrap()[0].id;
+    for next in [b, a] {
+        rig.core.move_note(&note, next).unwrap();
+        assert_eq!((places(), chosen()), (vec![next], next));
+    }
+    let state = rig.core.state();
+    assert_eq!(state.meeting.generation, generation);
+    assert_eq!(state.meeting.phase, Phase::Recording);
+    assert_eq!(rig.core.notes().unwrap()[0].sessions.len(), 1);
+
+    let held = rig.hold_session_after_a_pass();
+    rig.core.stop_meeting();
+    rig.core.choose_project(b).unwrap();
+    assert_eq!(places(), [a], "the store has not heard of Stop yet");
+    rig.core.move_note(&note, c).unwrap();
+    assert_eq!((places(), chosen()), (vec![c], b));
+    rig.core.move_note(&note, a).unwrap();
+    drop(held);
+    rig.finished();
+    rig.core.choose_project(c).unwrap();
+    assert_eq!(places(), [a]);
+
+    rig.record(Inputs::Both);
+    assert_eq!(places(), [c, a]);
+    rig.core.delete_project(projects[2]).unwrap();
+    assert_eq!(places(), [None, a]);
+    assert_eq!(rig.core.state().preferences.answers.chosen, None);
 }
 
 #[test]

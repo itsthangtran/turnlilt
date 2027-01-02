@@ -3,6 +3,7 @@ mod backups;
 mod ids;
 mod library;
 mod notes;
+mod projects;
 mod sessions;
 mod transcripts;
 
@@ -17,6 +18,7 @@ use crate::{
 };
 pub use answers::ANSWER_INSTRUCTION;
 pub(crate) use library::Waiting;
+pub(crate) use projects::CodeFolder;
 pub(crate) use sessions::{
     CaptureEnd, EndReason, LossCause, Origin, Outcome, Overflow, Progress, SessionId, Source,
     UnixMillis,
@@ -30,7 +32,7 @@ pub const DATABASE_FILE: &str = "turnlilt.sqlite3";
 /// When the name is taken by something else, a number follows it: `.v1-backup-2`.
 /// The backup of a later version has its number in the name instead.
 pub const V1_BACKUP_FILE: &str = "turnlilt.sqlite3.v1-backup";
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 const CREATE_V2: &str = "
     CREATE TABLE panel_bounds (
@@ -193,13 +195,16 @@ const UPGRADE_TO_V8: &str = "
     ALTER TABLE preferences ADD COLUMN answer_style TEXT NOT NULL DEFAULT 'natural';
     ALTER TABLE preferences ADD COLUMN answer_instruction TEXT NOT NULL DEFAULT '';";
 
-const UPGRADES_FROM: [(i64, &str); 6] = [
-    (2, UPGRADE_TO_V3),
-    (3, UPGRADE_TO_V4),
-    (4, UPGRADE_TO_V5),
-    (5, UPGRADE_TO_V6),
-    (6, UPGRADE_TO_V7),
-    (7, UPGRADE_TO_V8),
+type Upgrade = fn(&Transaction<'_>) -> Result<(), Fault>;
+
+const UPGRADES_FROM: [(i64, Upgrade); 7] = [
+    (2, |tx| Ok(tx.execute_batch(UPGRADE_TO_V3)?)),
+    (3, |tx| Ok(tx.execute_batch(UPGRADE_TO_V4)?)),
+    (4, |tx| Ok(tx.execute_batch(UPGRADE_TO_V5)?)),
+    (5, |tx| Ok(tx.execute_batch(UPGRADE_TO_V6)?)),
+    (6, |tx| Ok(tx.execute_batch(UPGRADE_TO_V7)?)),
+    (7, |tx| Ok(tx.execute_batch(UPGRADE_TO_V8)?)),
+    (8, projects::join_folders_and_projects),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,12 +289,13 @@ impl Store {
                 [Shortcut::DEFAULT.to_string()],
             )?;
             for (_, upgrade) in UPGRADES_FROM {
-                tx.execute_batch(upgrade)?;
+                upgrade(&tx)?;
             }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            tx.commit()
+            Ok::<_, Fault>(tx.commit()?)
         };
-        self.exclusive().and_then(create).map_err(open_error)
+        let tx = self.exclusive().map_err(open_error)?;
+        create(tx).map_err(|_| CoreError::new(ErrorCode::StoreUnavailable))
     }
 
     fn migrate_v1(&mut self, dir: &Path, reached: Reached) -> Result<(), CoreError> {
@@ -326,12 +332,13 @@ impl Store {
             self.back_up(dir, reached).ok_or_else(failed)?;
             reached(Stage::BackupReady, &self.conn);
             let migrate = |tx: Transaction<'_>| {
-                tx.execute_batch(upgrade)?;
+                upgrade(&tx)?;
                 tx.pragma_update(None, "user_version", version + 1)?;
                 reached(Stage::BeforeCommit, &tx);
-                tx.commit()
+                Ok::<_, Fault>(tx.commit()?)
             };
-            self.exclusive().and_then(migrate).map_err(|_| failed())?;
+            let tx = self.exclusive().map_err(|_| failed())?;
+            migrate(tx).map_err(|_| failed())?;
         }
         Ok(())
     }

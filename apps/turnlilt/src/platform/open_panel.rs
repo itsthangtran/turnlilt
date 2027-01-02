@@ -16,6 +16,6 @@ pub fn ask_for_folder(window: u32, answer: impl FnOnce(Option<PathBuf>) + 'stati
     panel.setCanChooseFiles(false);
     panel.setCanChooseDirectories(true);
     panel.setAllowsMultipleSelection(false);
-    panel.setPrompt(Some(ns_string!("Add")));
+    panel.setPrompt(Some(ns_string!("Choose")));
     ask_on(main, window, &panel, answer)
 }

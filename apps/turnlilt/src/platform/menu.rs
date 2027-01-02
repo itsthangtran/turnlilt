@@ -1,6 +1,7 @@
 #![allow(unsafe_code)]
 
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use objc2::rc::Retained;
@@ -16,17 +17,19 @@ use rune::Color;
 use turnlilt_core::{Presentation, Shortcut};
 
 use super::panel::announce;
+use super::project_menu::ProjectMenu;
 use super::{Observation, Timer, following_appearance, symbol};
 use crate::app::Command;
 use crate::meeting_text::{EARLIER, Glyph, Menu};
 use crate::messages;
+use crate::project_choice::{NO_PROJECT, ProjectChoice};
 use crate::sample::SampleAction;
 use crate::theme::Palette;
 
 const MOST_LINE_WIDTH: f64 = 480.0;
 
 struct TargetState {
-    run: Box<dyn Fn(Command)>,
+    run: Rc<dyn Fn(Command)>,
     revision: Cell<u64>,
     says_saved: Cell<bool>,
     warns_below_start: Cell<bool>,
@@ -116,10 +119,13 @@ pub struct MenuState<'a> {
     pub glyph: &'a Glyph,
     /// The title of the meeting that the user could switch to.
     pub next: Option<&'a str>,
+    pub projects: &'a ProjectChoice,
     pub has_note: bool,
     /// What an earlier launch left behind.
     pub earlier: &'a [Option<String>; EARLIER],
     pub presentation: Presentation,
+    /// Something captures the screen, so the title names no project, also while the menu is open.
+    pub is_shared: bool,
     /// The active Hide shortcut.
     pub shortcut: Option<Shortcut>,
     /// Where the user finds the setting that macOS did not open.
@@ -151,7 +157,8 @@ pub struct StatusItem {
     sample_header: Retained<NSMenuItem>,
     header: Retained<NSMenuItem>,
     lines: Lines,
-    folder: Retained<NSMenuItem>,
+    project: Retained<NSMenuItem>,
+    projects: ProjectMenu,
     commands: [Retained<NSMenuItem>; FIRST_SAMPLE_COMMAND],
     sample: Retained<NSMenuItem>,
     separators: [Retained<NSMenuItem>; 3],
@@ -167,8 +174,12 @@ impl StatusItem {
     pub fn new(main: MainThreadMarker, run: impl Fn(Command) + 'static) -> Self {
         let menu = NSMenu::new(main);
         menu.setAutoenablesItems(false);
+        let run: Rc<dyn Fn(Command)> = Rc::new(run);
+        let projects = ProjectMenu::new(main, Rc::clone(&run));
+        let project = item(main, NO_PROJECT, None, "");
+        project.setSubmenu(Some(&projects.menu));
         let target = Target::alloc(main).set_ivars(TargetState {
-            run: Box::new(run),
+            run,
             revision: Cell::new(0),
             says_saved: Cell::new(false),
             warns_below_start: Cell::new(false),
@@ -210,7 +221,8 @@ impl StatusItem {
                 speech: words(""),
                 keeps: words(""),
             },
-            folder: words("No Folder"),
+            project,
+            projects,
             commands: std::array::from_fn(|index| command_item(main, &target, index)),
             sample: item(main, "Sample Data", None, ""),
             separators: std::array::from_fn(|_| NSMenuItem::separatorItem(main)),
@@ -261,7 +273,7 @@ impl StatusItem {
             fix,
             dismiss,
             start,
-            &this.folder,
+            &this.project,
             &lines.speech,
             &lines.keeps,
             stop,
@@ -288,9 +300,11 @@ impl StatusItem {
             revision: 0,
             glyph: &Glyph::default(),
             next: None,
+            projects: &ProjectChoice::default(),
             has_note: false,
             earlier: &Default::default(),
             presentation: Presentation::NoMeeting,
+            is_shared: false,
             shortcut: None,
             fix_path: None,
             problem: None,
@@ -328,6 +342,12 @@ impl StatusItem {
 
     pub fn render(&self, state: &MenuState) {
         self.render_button(state.glyph);
+        let title = match state.projects.name() {
+            Some(_) if state.is_shared => "Project",
+            Some(name) => &format!("Project: {name}"),
+            None => NO_PROJECT,
+        };
+        self.project.setTitle(&NSString::from_str(title));
         let meeting = state.meeting;
         let target = self.target.ivars();
         let speech = meeting.speech.as_ref();
@@ -367,7 +387,7 @@ impl StatusItem {
             (fix, meeting.fix.is_some()),
             (dismiss, meeting.offers_dismiss),
             (start, offers_start),
-            (&self.folder, offers_start),
+            (&self.project, offers_start || meeting.offers_stop),
             (stop, meeting.offers_stop),
             (switch, meeting.offers_switch && state.next.is_some()),
             (keep, meeting.offers_keep_recording),
@@ -380,6 +400,8 @@ impl StatusItem {
         if let Some(title) = state.next {
             switch.setTitle(&NSString::from_str(&format!("Switch to {title}…")));
         }
+        self.projects.show(state.projects);
+        self.project.setEnabled(state.is_open);
         library.setEnabled(state.is_open);
         settings.setEnabled(state.is_open);
         let key = state
@@ -499,7 +521,7 @@ fn command_item(main: MainThreadMarker, target: &Target, index: usize) -> Retain
     item
 }
 
-fn item(
+pub(super) fn item(
     main: MainThreadMarker,
     title: &str,
     action: Option<Sel>,

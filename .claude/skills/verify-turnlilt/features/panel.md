@@ -39,9 +39,11 @@ Unlocked screen:
   itself, that one click then starts the search and the answer comes without another step, that Stop says what is known
   about the sending, and that another meeting needs its own click.
 - `answer-card` proves that an answer shows its English, its meaning, what was checked and its sources, that a source that is gone is
-  told, that Copy takes the English only, and that Close leaves the captions.
+  told, that Copy takes the English only, and that Close leaves the captions. It then chooses another project on the panel, and proves that
+  the next answer looks in that one and that the note of the meeting moves to it.
 - `answer-hidden-while-sharing` proves that the card leaves with the panel while the screen is shared, also when the answer comes
-  then, that the menu names neither the answer nor the project, and that the answer is there afterwards.
+  then, that the menu never names the answer, that the title of its project item says only “Project” once the panel is gone, and
+  that the answer is there afterwards. The list that this item opens still names the projects, and no journey reads it.
 - `focus` proves that a fullscreen call stays active and keeps the keyboard while Turnlilt starts and its panel changes,
   moves, hides, shows and stops.
 - `focus-returns` proves that the call gets the keyboard back when Settings closes, also when Settings was
@@ -52,7 +54,7 @@ Unlocked screen:
 
 - Open Turnlilt with `--profile <empty folder> --sample-meeting`.
 - Wait. The sample call says three lines and starts again after 44 seconds.
-- Add a project under **Settings** and turn on **Answers with Claude Code**, then point at a sentence and click **Find Answer**. The answers are made up, and nothing is
+- Add a project from a code folder in the Library and turn on **Answers with Claude Code** in **Settings…**, then point at a sentence and click **Find Answer**. The answers are made up, and nothing is
   read or sent. Each question of a meeting shows another state: found, not certain, not found, signed out, and a slow one.
 - Use **Start Sharing**, **Break Translation** and the other items under **Sample Data** in the menu.
 - Point at the panel to see its buttons. Drag it by its background.

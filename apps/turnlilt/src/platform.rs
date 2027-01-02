@@ -8,6 +8,7 @@ mod menu;
 mod observe;
 mod open_panel;
 mod panel;
+mod project_menu;
 mod save_panel;
 mod screen;
 mod settings_page;

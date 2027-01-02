@@ -28,15 +28,15 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::Instant;
 
-use answers::{AnswerSettings, ProjectId, SpeakingStyle};
+use answers::{AnswerSettings, SpeakingStyle};
 pub use error::{CoreError, ErrorCode};
 pub use placement::{Display, PanelPlacement, Rect, RelativeBounds};
 pub use runtime::{KeptAudio, Platform, Recovered, State};
 use runtime::{NoCapture, Runtime, Shared};
-use session::{Destination, Event, Generation, MeetingSetup, NoteId, OperationId};
+use session::{Destination, Event, Generation, MeetingSetup, NoteId, OperationId, Phase};
 pub use shortcut::Shortcut;
-use store::Store;
 pub use store::{ANSWER_INSTRUCTION, DATABASE_FILE, KeepAudio, Opacity, TextSize, V1_BACKUP_FILE};
+use store::{CodeFolder, Store};
 pub use text::UserText;
 pub use visibility::{PanelEvent, PanelState, Presentation};
 
@@ -173,13 +173,14 @@ impl Core {
         self.shared().level()
     }
 
-    /// Starts a meeting in a new note. Like every action below it never waits, does nothing when
-    /// it does not fit the state, and shows its result in [`Core::state`] when it returns.
+    /// Starts a meeting in a new note of the chosen project. Like every action below it never waits,
+    /// does nothing when it does not fit the state, and shows its result in [`Core::state`] when it
+    /// returns.
     pub fn start_meeting(&self, setup: MeetingSetup) {
         self.shared().apply(Event::Start { setup });
     }
 
-    /// Records again into a finished note.
+    /// Records again into a finished note, which stays in its project.
     pub fn resume_meeting(&self, note: NoteId, setup: MeetingSetup) {
         self.shared().apply(Event::Resume { note, setup });
     }
@@ -253,43 +254,15 @@ impl Core {
         self.write(|store| store.set_captions(captions))
     }
 
-    /// Adds a project, named after its folder, in the style for new ones, and chooses it. A folder
-    /// that is there already is only chosen, also when it comes by another path. Reads the disk, so
-    /// call it off the main thread. Fails with [`ErrorCode::RequestInvalid`] if the path is not
-    /// absolute or is no folder. Nothing in the folder is read.
-    pub fn add_project(&self, folder: &Path) -> Result<Preferences, CoreError> {
-        self.write(|store| store.add_project(folder))
-    }
-
-    /// Takes a project off the list and leaves its folder alone. If answers used it, they use the
-    /// next one, or the one before if it was the last. Fails with [`ErrorCode::NotFound`], like
-    /// everything below that names a project.
-    pub fn remove_project(&self, id: ProjectId) -> Result<Preferences, CoreError> {
-        self.write(|store| store.remove_project(id))
-    }
-
-    /// Makes answers use this project.
-    pub fn choose_project(&self, id: ProjectId) -> Result<Preferences, CoreError> {
-        self.write(|store| store.choose_project(id))
-    }
-
-    pub fn set_project_style(
-        &self,
-        id: ProjectId,
-        style: SpeakingStyle,
-    ) -> Result<Preferences, CoreError> {
-        self.write(|store| store.set_project_style(id, style))
-    }
-
     /// Turning it on is the consent of the user that his questions go to Claude Code, with what
     /// belongs to them. Turning it off takes it back.
     pub fn set_answers_on(&self, is_on: bool) -> Result<Preferences, CoreError> {
         self.write(|store| store.set_answers_on(is_on))
     }
 
-    /// The style that later projects begin with.
-    pub fn set_answer_style(&self, new_style: SpeakingStyle) -> Result<Preferences, CoreError> {
-        self.write(|store| store.set_answer_style(new_style))
+    /// The style of every project that has none of its own.
+    pub fn set_answer_style(&self, style: SpeakingStyle) -> Result<Preferences, CoreError> {
+        self.write(|store| store.set_answer_style(style))
     }
 
     /// What the wording of answers should respect. White space around it does not count, and it can
@@ -341,34 +314,75 @@ impl Core {
         lock(&self.store).note(id)
     }
 
-    /// Every folder, in the order they were created.
-    pub fn folders(&self) -> Result<Vec<notes::Folder>, CoreError> {
-        lock(&self.store).folders()
+    /// Every project, in the order they were created. Any change of them shows in
+    /// [`State::preferences`] when its call returns.
+    pub fn projects(&self) -> Result<Vec<notes::Project>, CoreError> {
+        lock(&self.store).projects()
     }
 
-    /// Adds a folder. White space around the name does not count. Fails with
-    /// [`ErrorCode::NameInvalid`] or [`ErrorCode::NameTaken`].
-    pub fn create_folder(&self, name: &str) -> Result<notes::FolderId, CoreError> {
-        self.arrange(|store| store.create_folder(name))
+    /// Adds a project without a code folder, and does not choose it. White space around the name does
+    /// not count. Fails with [`ErrorCode::NameInvalid`] or [`ErrorCode::NameTaken`].
+    pub fn create_project(&self, name: &str) -> Result<notes::ProjectId, CoreError> {
+        self.change_projects(|store| store.create_project(name))
     }
 
-    /// As [`Core::create_folder`], and [`ErrorCode::NotFound`].
-    pub fn rename_folder(&self, id: notes::FolderId, name: &str) -> Result<(), CoreError> {
-        self.arrange(|store| store.rename_folder(id, name))
+    /// Adds a project with this code folder, and does not choose it. It gets the name of the folder,
+    /// with a number if that is taken. Nothing in the folder is read. Fails as
+    /// [`Core::set_project_code`] does.
+    pub fn create_project_from(&self, folder: &Path) -> Result<notes::ProjectId, CoreError> {
+        let code = CodeFolder::find(folder)?;
+        self.change_projects(|store| store.create_project_from(&code))
     }
 
-    /// Deletes a folder. Its notes go to No Folder.
-    pub fn delete_folder(&self, id: notes::FolderId) -> Result<(), CoreError> {
-        self.arrange(|store| store.delete_folder(id))
+    /// As [`Core::create_project`], and [`ErrorCode::NotFound`], like everything below that names a
+    /// project.
+    pub fn rename_project(&self, id: notes::ProjectId, name: &str) -> Result<(), CoreError> {
+        self.change_projects(|store| store.rename_project(id, name))
     }
 
-    /// Files a note, also while it records. `None` is No Folder.
+    /// Deletes a project and leaves its code folder alone. Its notes go to No Project. If it was
+    /// chosen, none is.
+    pub fn delete_project(&self, id: notes::ProjectId) -> Result<(), CoreError> {
+        self.change_projects(|store| store.delete_project(id))
+    }
+
+    /// Sets the folder that answers read, or takes it away. Links are followed first. Fails with
+    /// [`ErrorCode::RequestInvalid`] if the path is not absolute or is no folder, and with
+    /// [`ErrorCode::CodeTaken`] if another project has the folder.
+    pub fn set_project_code(
+        &self,
+        id: notes::ProjectId,
+        folder: Option<&Path>,
+    ) -> Result<(), CoreError> {
+        let code = folder.map(CodeFolder::find).transpose()?;
+        self.change_projects(|store| store.set_project_code(id, code.as_ref()))
+    }
+
+    /// `None` is the style of the user, see [`Core::set_answer_style`].
+    pub fn set_project_style(
+        &self,
+        id: notes::ProjectId,
+        style: Option<SpeakingStyle>,
+    ) -> Result<(), CoreError> {
+        self.change_projects(|store| store.set_project_style(id, style))
+    }
+
+    /// Answers use this project from now on, and new meetings belong to it. So does the meeting that
+    /// prepares or records now, if there is one: its note moves, and the recording goes on. A meeting
+    /// that was stopped stays where it is. `None` is No Project.
+    pub fn choose_project(&self, id: Option<notes::ProjectId>) -> Result<(), CoreError> {
+        self.change_projects(|store| store.choose_project(id, self.is_meeting_live()))
+    }
+
+    /// Moves a note to a project. `None` is No Project. If the note is the one of the meeting that
+    /// prepares or records now, this also chooses the project, in one step. Otherwise the chosen one
+    /// stays.
     pub fn move_note(
         &self,
         note: &notes::NoteId,
-        folder: Option<notes::FolderId>,
+        project: Option<notes::ProjectId>,
     ) -> Result<(), CoreError> {
-        self.arrange(|store| store.move_note(note, folder))
+        self.change_projects(|store| store.move_note(note, project, self.is_meeting_live()))
     }
 
     /// Changes the stored title. A meeting that records keeps the one it started with in
@@ -422,6 +436,24 @@ impl Core {
     ) -> Result<T, CoreError> {
         let changed = change(&mut lock(&self.store))?;
         self.shared().library_changed();
+        Ok(changed)
+    }
+
+    fn is_meeting_live(&self) -> bool {
+        let phase = self.shared().state().meeting.phase;
+        matches!(phase, Phase::Preparing | Phase::Recording)
+    }
+
+    fn change_projects<T>(
+        &self,
+        change: impl FnOnce(&mut Store) -> Result<(T, Preferences), CoreError>,
+    ) -> Result<T, CoreError> {
+        let mut locked_until_published = lock(&self.store);
+        let (changed, preferences) = change(&mut locked_until_published)?;
+        self.shared().change(|state| {
+            state.preferences = preferences;
+            state.library_revision += 1;
+        });
         Ok(changed)
     }
 

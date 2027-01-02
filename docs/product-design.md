@@ -15,15 +15,17 @@ Each section says **Built**, **Partly built** or **Not built**. Built means that
 - If audio will be kept, the app says so before Start.
 - **Keep Audio** is Off by default. Settings also offers 7, 30 or 90 days, or Until Deleted. The choice applies to new recordings and never changes earlier ones. Off leaves no sound on the disk. Words stay until the meeting is deleted, whatever happens to the audio. The app has no player, so kept audio can only be stored and deleted.
 
-Not built: Start from the Library, from a calendar or from a notification, and choosing a project before Start. All are [deferred](deferred.md).
+Start is in the menu, and on the page of a project in the Library. A meeting belongs to the project that was chosen last. The item under Start names it and changes it, before or during a meeting. While the screen is shared its title says only “Project”. The list that it opens still has the names, because only the user opens it. Start on a page chooses that project first.
+
+Not built: Start from a calendar or from a notification. Both are [deferred](deferred.md).
 
 ## Speaking preferences
 
-**Partly built.** Personal, Folder and Space styles belonged to suggested replies and are [deferred](deferred.md). Settings today has the Hide shortcut, Keep Audio, the text size, the opacity of the panel, Show Vietnamese and Hide while sharing, and what belongs to [answers from a project](architecture/disclosure.md#answers-from-a-project):
+**Partly built.** Settings has the Hide shortcut, Keep Audio, the text size, the opacity of the panel, Show Vietnamese and Hide while sharing, and what belongs to [answers from a project](architecture/disclosure.md#answers-from-a-project):
 
-- **Projects.** The user adds a folder once. The one with the check mark is used for answers, and each has its own style: Simple & Natural, Professional or Casual. A menu on the row chooses a project or takes it off the list. Its folder stays. Adding a project sends nothing.
 - **Answers.** The switch “Answers with Claude Code”, off at first, and whether Claude Code is on this Mac. Settings only looks for its program and does not start it.
-- **Wording.** The style that a new project begins with, and one optional instruction of up to 200 characters.
+- **Wording.** The style of answers, which is Simple & Natural, Professional or Casual, and one optional instruction of up to 200 characters.
+- **Projects.** A button opens the Library, where the projects are.
 
 ### Language
 
@@ -105,7 +107,9 @@ Saved appears only when everything is stored. It leaves on Open Note or after 10
 
 **Built.**
 
-- The Library lists every meeting, in folders if the user makes some. The user can rename, move and delete meetings and folders.
+- The Library lists every meeting, in projects if the user makes some. The user can rename, move and delete meetings and projects. Deleting a project keeps its meetings, which move to No Project, and touches no file on the Mac.
+- A project starts with a name or with a code folder. Its page has two tabs. Meetings lists its meetings. Context has its code folder, which no other project can use, and its style, which is the one of Settings until the user picks another.
+- The note of a meeting that records shows its project. Moving it changes the project of the meeting, so the next answer reads the code of that project.
 - Search finds words in titles, English and Vietnamese, also without accents, and opens the note at the line.
 - A note has all sentences of both sides, named You and Others, with the time from the start of the recording. Clock times are only in the heading and at gaps. Vietnamese stands under each sentence that had it. What the user says has none.
 - Missing sound or words show as a gap in their place.
@@ -114,14 +118,14 @@ Saved appears only when everything is stored. It leaves on Open Note or after 10
 
 ## Answers from a project
 
-**Built.** Needs Claude Code on the Mac, and in Settings a project and the switch “Answers with Claude Code”. Without them the panel offers nothing.
+**Built.** Needs Claude Code on the Mac, the switch “Answers with Claude Code” in Settings, and a chosen project with a code folder. Without them the panel offers nothing.
 
-- **Asking.** Find Answer shows under the finished sentence at which the user points, also when he reads back. One click looks for the answer. Nothing is asked without it.
+- **Asking.** Find Answer shows under the finished sentence at which the user points, also when he reads back. One click looks for the answer. Nothing is asked without it. The name of the project stands beside it, and a click on the name changes the project. That takes an open answer away and moves the note of the meeting.
 - **Consent.** Given once with the switch in Settings, which says what goes to Claude. Nothing in the meeting asks for it again.
 - **Waiting.** The captions go on above the card. It counts the seconds and can be stopped. It then says whether the question may have been sent.
 - **The answer.** One to three English sentences to say, their Vietnamese, and the lines of the project that prove them. A line shows its file in the Finder. Copy takes the English.
 - **How far to trust it.** “Found in the code” means that every quoted line is really there, not that the answer is right. “Not certain” shows if something stayed open, or if the answer says that something does not exist, is the only one or is always so: no line can prove that. “Not found” comes with a polite sentence to say.
-- **Style.** Natural, Professional and Casual change the words, not the facts. It belongs to the project and is chosen in Settings.
+- **Style.** Natural, Professional and Casual change the words, not the facts. It is chosen in Settings, and a project can have its own.
 - The card leaves with the panel when the screen is shared, and for good at the end of the recording. Answers are not in the note.
 
 [Disclosure](architecture/disclosure.md#answers-from-a-project) has what is sent, [ADR-015](decisions/README.md#building-the-answers) the reasons and measurements.
@@ -148,7 +152,7 @@ The numbers stay the same, because tests, reports and the design use them. The m
 | --- | --- | --- |
 | UX-02 | Built | The panel survives a fullscreen call and a lost display, returns on the screen, and can be hidden without hiding the sign that it records. |
 | UX-04 | Partly built | A ready Start takes one click. Nothing starts without it. After Stop nothing late appears. Resume keeps the note and starts a new recording in it (in the core, without a button). |
-| UX-05 | Built | The Library opens the right note, also after a restart, a move to another folder and with two recordings in one note. |
+| UX-05 | Built | The Library opens the right note, also after a restart, a move to another project and with two recordings in one note. |
 | UX-07 | Built | The transcript keeps its reading position when new words come. Hide survives a lost display and the end of a share. |
 | UX-08 | Built | Without permission nothing records. A lost input shows a gap, and the other goes on. Losing the last one saves an incomplete meeting. |
 | UX-16 | Built | Saved never opens a note by itself. |

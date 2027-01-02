@@ -1,7 +1,7 @@
 use super::transcripts::{hear, segment, transcribing, words};
 use super::*;
 use crate::captions::{Part, WholeTranslation};
-use crate::notes::{FOLDER_NAME, Folder, FolderId, NOTE_TITLE, NoteId, Sentence};
+use crate::notes::{NOTE_TITLE, NoteId, PROJECT_NAME, Project, ProjectId, Sentence};
 use crate::session::Generation;
 use crate::transcript::SegmentId;
 
@@ -57,7 +57,7 @@ fn sentences(store: &Store) -> Vec<String> {
     note.sentences.iter().flatten().map(show).collect()
 }
 
-fn meeting(store: &mut Store, title: &str) -> NoteId {
+pub(super) fn meeting(store: &mut Store, title: &str) -> NoteId {
     let start = Origin::Start { title };
     let session = store.create_attempt(start, &BOTH, T0).unwrap().session;
     store.begin_recording(&session, &OPENED, true, T0).unwrap();
@@ -439,7 +439,7 @@ fn fill(conn: &Connection, has_vietnamese: bool) {
     conn.execute_batch("COMMIT").unwrap();
 }
 
-fn copy_of(profile: &TempDir) -> TempDir {
+pub(super) fn copy_of(profile: &TempDir) -> TempDir {
     let copy = TempDir::new().unwrap();
     for folder in ["", MEDIA_DIR] {
         let from = profile.path().join(folder);
@@ -584,22 +584,22 @@ fn a_rewrite_that_fails_keeps_nobody_from_the_notes() {
 }
 
 #[test]
-fn a_rewrite_keeps_the_order_of_notes_and_folders() {
+fn a_rewrite_keeps_the_order_of_notes_and_projects() {
     let profile = TempDir::new().unwrap();
     let mut store = Store::open(profile.path()).unwrap();
     for title in ["d", "x", "a", "y", "c", "b"] {
         meeting(&mut store, title);
-        store.create_folder(title).unwrap();
+        store.create_project(title).unwrap();
     }
     for title in ["x", "y"] {
         let notes = store.notes().unwrap();
         let note = notes.iter().find(|it| it.title.as_str() == title).unwrap();
         store.delete_note(&note.id).unwrap();
-        let folders = store.folders().unwrap();
-        let folder = folders.iter().find(|it| it.name.as_str() == title).unwrap();
-        store.delete_folder(folder.id).unwrap();
+        let mut projects = store.projects().unwrap().into_iter();
+        let project = projects.find(|it| it.name.as_str() == title).unwrap();
+        store.delete_project(project.id).unwrap();
     }
-    let before = (store.notes().unwrap(), store.folders().unwrap());
+    let before = (store.notes().unwrap(), store.projects().unwrap());
     let titles: Vec<_> = before.0.iter().map(|it| it.title.as_str()).collect();
     assert_eq!(titles, ["b", "c", "a", "d"]);
     let to_search = store.titles().unwrap();
@@ -611,7 +611,7 @@ fn a_rewrite_keeps_the_order_of_notes_and_folders() {
         .unwrap();
     drop(store);
     let store = Store::open(profile.path()).unwrap();
-    assert_eq!((store.notes().unwrap(), store.folders().unwrap()), before);
+    assert_eq!((store.notes().unwrap(), store.projects().unwrap()), before);
     drop(store);
     assert!(!is_due(profile.path()));
 }
@@ -653,17 +653,17 @@ fn only_backups_of_the_store_go_and_only_with_a_deleted_note() {
         fs::write(path(name), b"mine").unwrap();
     }
     fs::create_dir(path(".v3-backup-2")).unwrap();
-    for (name, version) in [(".v8-backup", 8), (".v4-backup", 5)] {
+    for (name, version) in [(".v9-backup", 9), (".v4-backup", 5)] {
         back_up(profile.path(), &format!("{DATABASE_FILE}{name}"), version);
     }
     let all_there = |names: &[&str]| names.iter().all(|name| path(name).exists());
     let ours = ours.map(|(name, _)| name);
 
     let mut store = Store::open(profile.path()).unwrap();
-    let folder = store.create_folder("Payments").unwrap();
-    store.move_note(&note, Some(folder)).unwrap();
+    let (project, _) = store.create_project("Payments").unwrap();
+    store.move_note(&note, Some(project), false).unwrap();
     store.rename_note(&note, "Rollout").unwrap();
-    store.delete_folder(folder).unwrap();
+    store.delete_project(project).unwrap();
     store.expire_media(T0).unwrap();
     drop(store);
     let mut store = Store::open(profile.path()).unwrap();
@@ -677,7 +677,7 @@ fn only_backups_of_the_store_go_and_only_with_a_deleted_note() {
         assert!(!path(name).exists(), "{name}");
     }
     assert!(all_there(&foreign));
-    assert!(all_there(&[".v3-backup-2", ".v8-backup", ".v4-backup"]));
+    assert!(all_there(&[".v3-backup-2", ".v9-backup", ".v4-backup"]));
     for name in foreign {
         assert_eq!(fs::read(path(name)).unwrap(), b"mine", "{name}");
     }
@@ -733,54 +733,59 @@ fn a_note_that_records_or_saves_is_not_deleted() {
 }
 
 #[test]
-fn folders_hold_notes_and_give_them_back() {
+fn projects_hold_notes_and_give_them_back() {
     let profile = TempDir::new().unwrap();
     let mut store = Store::open(profile.path()).unwrap();
     let note = meeting(&mut store, "Weekly");
-    let payments = store.create_folder("  Thanh Toán ").unwrap();
-    let mobile = store.create_folder("Mobile").unwrap();
-    let place = |store: &Store| store.notes().unwrap()[0].folder;
+    let (payments, _) = store.create_project("  Thanh Toán ").unwrap();
+    let (mobile, _) = store.create_project("Mobile").unwrap();
+    let place = |store: &Store| store.notes().unwrap()[0].project;
     assert_eq!(place(&store), None);
-    store.move_note(&note, Some(payments)).unwrap();
+    store.move_note(&note, Some(payments), false).unwrap();
     assert_eq!(place(&store), Some(payments));
-    for name in ["THANH TOÁN", "mobile"] {
-        assert_eq!(code(store.create_folder(name)), ErrorCode::NameTaken);
+    for name in ["THANH TOÁN", "Thanh Toa\u{301}n", "mobile"] {
+        assert_eq!(code(store.create_project(name)), ErrorCode::NameTaken);
     }
-    let taken = store.rename_folder(mobile, "thanh toán");
-    assert_eq!(code(taken), ErrorCode::NameTaken);
-    store.rename_folder(payments, "THANH TOÁN").unwrap();
-    let longest = "ổ".repeat(FOLDER_NAME);
-    store.rename_folder(mobile, &longest).unwrap();
+    for name in ["thanh toán", "thanh toa\u{301}n"] {
+        let taken = store.rename_project(mobile, name);
+        assert_eq!(code(taken), ErrorCode::NameTaken);
+    }
+    store.rename_project(payments, "THANH TOA\u{301}N").unwrap();
+    let longest = "ổ".repeat(PROJECT_NAME);
+    let decomposed = "o\u{302}\u{309}".repeat(PROJECT_NAME);
+    store.rename_project(mobile, &decomposed).unwrap();
     for name in ["", " \n ", "a\nb", &format!("{longest}x")] {
-        assert_eq!(code(store.create_folder(name)), ErrorCode::NameInvalid);
-        let renamed = store.rename_folder(mobile, name);
+        assert_eq!(code(store.create_project(name)), ErrorCode::NameInvalid);
+        let renamed = store.rename_project(mobile, name);
         assert_eq!(code(renamed), ErrorCode::NameInvalid);
     }
     drop(store);
     let mut store = Store::open(profile.path()).unwrap();
-    let folder = |id, name: &str| Folder {
+    let project = |id, name: &str| Project {
         id,
         name: name.into(),
+        code: None,
+        style: None,
     };
-    let expected = [folder(payments, "THANH TOÁN"), folder(mobile, &longest)];
-    assert_eq!(store.folders().unwrap(), expected);
+    let expected = [project(payments, "THANH TOÁN"), project(mobile, &longest)];
+    assert_eq!(store.projects().unwrap(), expected);
     assert_eq!(place(&store), Some(payments));
 
-    store.delete_folder(payments).unwrap();
-    assert_eq!(place(&store), None, "in No Folder");
+    store.delete_project(payments).unwrap();
+    assert_eq!(place(&store), None, "in No Project");
     assert_eq!(sentences(&store).len(), 1);
-    for gone in [payments, FolderId([7; 16])] {
+    for gone in [payments, ProjectId([7; 16])] {
         let results = [
-            store.delete_folder(gone),
-            store.rename_folder(gone, "New"),
-            store.move_note(&note, Some(gone)),
+            store.delete_project(gone).map(drop),
+            store.rename_project(gone, "New").map(drop),
+            store.move_note(&note, Some(gone), false).map(drop),
         ];
         for result in results {
             assert_eq!(code(result), ErrorCode::NotFound);
         }
     }
-    store.move_note(&note, Some(mobile)).unwrap();
-    store.move_note(&note, None).unwrap();
+    store.move_note(&note, Some(mobile), false).unwrap();
+    store.move_note(&note, None, false).unwrap();
     assert_eq!(place(&store), None);
 }
 

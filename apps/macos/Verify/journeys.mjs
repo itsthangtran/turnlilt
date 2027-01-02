@@ -21,9 +21,9 @@ const RECORDING = /^Recording · (?:under 1|\d+) min$/;
 const SAVED = /^Saved · (?:under 1|\d+) min$/;
 const KEPT_AUDIO = 'Audio of an earlier recording is still on this Mac without its meeting · under 1 MB.';
 const HIDDEN_FOR_SHARING = 'Captions are hidden while your screen is shared or recorded.';
-const FOLDER = 'No Folder';
+const NO_PROJECT = 'No Project';
 const LOADING = 'Getting the transcript ready…';
-const IDLE_MENU = [START, FOLDER, LIBRARY, SETTINGS, QUIT];
+const IDLE_MENU = [START, NO_PROJECT, LIBRARY, SETTINGS, QUIT];
 const NO_TRANSCRIPT = 'There is no transcript right now. Recording continues. What is said now won’t be kept, because Keep Audio is off.';
 const WORDS_MISSING = /^Saved · (?:under 1|\d+) min\. Some words are missing\. The audio wasn’t kept\.$/;
 // What sample_speech.rs says first, and who says it. The second sentence is whole after six seconds.
@@ -95,6 +95,8 @@ const callHasKeyboard = { do: 'keyboard' };
 const press = (window, title) => ({ do: 'press', window, title });
 const pick = (window, title, ...path) => ({ do: 'pick', window, title, path });
 const fromRow = (window, title, ...path) => ({ do: 'pickInRow', window, title, path });
+/** Chooses in the menu that a button of the panel opens. */
+const pickInPanel = (title, item) => ({ do: 'pickInPanel', title, path: [item] });
 /** Whether the menu of a row offers this item. */
 const offers = (window, title, item) => ({ do: 'offers', window, title, path: [item] });
 /** Writes into a field of the Library. */
@@ -134,7 +136,7 @@ const hitOf = (page, words) => page?.buttons.find((name) => name.includes(words)
 const recordingMenu = (items, toggle) => {
   const [header, recording, ...rest] = titles(items);
   return header === SAMPLE_HEADER && RECORDING.test(recording)
-    && same(rest, [STOP, 'Switch to Design Review…', toggle, NOTE, SAMPLE, LIBRARY, SETTINGS, QUIT]);
+    && same(rest, [NO_PROJECT, STOP, 'Switch to Design Review…', toggle, NOTE, SAMPLE, LIBRARY, SETTINGS, QUIT]);
 };
 /** Nothing records, and a meeting can start. */
 const canStart = (items) => titles(items).includes(START) && !titles(items).some((title) => title === STOP || RECORDING.test(title));
@@ -178,13 +180,21 @@ const has = (state, name) => state?.panel?.buttons?.includes(name) === true;
 /** No state looks for an answer or has one. */
 const asksNothing = ({ samples }) => samples.every(({ state }) => !has(state, LOOKS_FOR) && !has(state, COPY));
 
-/** A profile whose answers use a made-up project with one of the two files that the sample names. */
-async function profileWithProject(t, { isOn = true } = {}) {
-  const folder = t.profile('parcel-tracker');
-  t.makeDir(`${folder}/src`);
-  t.writeFile(`${folder}/src/notify.ts`, 'made up\n');
-  return plantedStore(t, `INSERT INTO projects (id, name, folder, style) VALUES (1, 'Parcel tracker', '${folder}', 'natural');
-    UPDATE preferences SET chosen_project = 1, answers_on = ${Number(isOn)};`);
+const [PARCEL_TRACKER, WEBSITE] = ['1', '2'].map((digit) => digit.repeat(32));
+
+/**
+ * A profile with two made-up projects. Answers use the first, which has one of the two files that the
+ * sample names. The second has none of them.
+ */
+async function profileWithProjects(t, { isOn = true } = {}) {
+  const [parcelTracker, website] = ['parcel-tracker', 'website'].map((name) => t.profile(name));
+  t.makeDir(`${parcelTracker}/src`);
+  t.writeFile(`${parcelTracker}/src/notify.ts`, 'made up\n');
+  t.makeDir(website);
+  const project = (id, name, code) => `INSERT INTO projects (id, space_id, name, code)
+    SELECT '${id}', id, '${name}', '${code}' FROM spaces;`;
+  return plantedStore(t, `${project(PARCEL_TRACKER, 'Parcel tracker', parcelTracker)} ${project(WEBSITE, 'Website', website)}
+    UPDATE preferences SET chosen_project = '${PARCEL_TRACKER}', answers_on = ${Number(isOn)};`);
 }
 
 /** A profile with one meeting, whose first sentence has its Vietnamese. */
@@ -229,7 +239,7 @@ export const JOURNEYS = {
       const app = t.launch(profile);
       const seen = await t.step(app, 'inspect');
       t.check('status-item', seen.statusTitle === 'Turnlilt', 'the menu bar shows Turnlilt');
-      t.check('menu-items', same(steady(seen.menu), IDLE_MENU), 'the menu has Start, its Folder, Open Turnlilt, Settings and Quit, and nothing else');
+      t.check('menu-items', same(steady(seen.menu), IDLE_MENU), 'the menu has Start, its project, Open Turnlilt, Settings and Quit, and nothing else');
       checkUsable(t, 'usable', seen);
       t.check('no-dock-icon', seen.dockIcon === false, 'Turnlilt has no Dock icon');
       checkWindows(t, seen, []);
@@ -313,7 +323,7 @@ export const JOURNEYS = {
       t.check('leaves-by-itself', settled && !gone.panel, 'the panel leaves without a click');
       const seconds = (samples.at(-1).at - shownAt) / 1000;
       t.check('time-to-read', seconds >= 9.5 && seconds < 20, 'it leaves after about ten seconds');
-      t.check('nothing-left', same(steady(gone.menu), [START, FOLDER, NOTE, SAMPLE, LIBRARY, SETTINGS, QUIT]), 'the menu only offers the note of the ended meeting');
+      t.check('nothing-left', same(steady(gone.menu), [START, NO_PROJECT, NOTE, SAMPLE, LIBRARY, SETTINGS, QUIT]), 'the menu only offers the note of the ended meeting');
       checkInactive(t, seen);
       await t.quit(app);
       const saved = t.query(profile, 'SELECT count(*) AS sessions FROM sessions');
@@ -587,9 +597,9 @@ export const JOURNEYS = {
       t.check('words-stored', same(segments(t, profile).slice(0, 2), TALK), 'the store holds the words of both sides in order');
       const again = t.launch(profile);
       const first = await t.step(again, 'firstMenu');
-      t.check('first-menu', same(steady(first.menu), [START, FOLDER, NOTE, LIBRARY, SETTINGS, QUIT]), 'the first menu after a launch has every row once and in its place');
+      t.check('first-menu', same(steady(first.menu), [START, NO_PROJECT, NOTE, LIBRARY, SETTINGS, QUIT]), 'the first menu after a launch has every row once and in its place');
       const later = await t.step(again, 'inspect');
-      t.check('offered-later', same(steady(later.menu), [START, FOLDER, NOTE, LIBRARY, SETTINGS, QUIT]), 'after a restart the menu offers the note');
+      t.check('offered-later', same(steady(later.menu), [START, NO_PROJECT, NOTE, LIBRARY, SETTINGS, QUIT]), 'after a restart the menu offers the note');
       await t.act(again, menu(NOTE));
       const open = await t.step(again, 'inspect');
       t.check('opens-later', open.windows.length === 1 && open.windows[0].layer === 0, 'the note opens after a restart');
@@ -705,26 +715,28 @@ export const JOURNEYS = {
     },
   },
 
-  'library-folders': {
-    summary: 'A new folder takes a meeting, keeps it after a restart, and gives it back to No Folder when it is deleted.',
+  'library-projects': {
+    summary: 'A new project takes a meeting, keeps it after a restart, and gives it back to No Project when it is deleted.',
     unlocked: true,
     async run(t) {
       const profile = await storedMeeting(t);
       const app = t.launch(profile);
       const name = 'Kế hoạch';
-      const made = await t.act(app, menu(LIBRARY), press(LIBRARY_WINDOW, 'New Folder'), write('Folder name', name), pressReturn, waitForWords(LIBRARY_WINDOW, name));
-      t.check('folder-made', made.now.library.buttons.includes(name), 'the new folder is in the sidebar');
-      t.check('keyboard-follows', made.now.library.focused === name, 'the new folder has the keyboard');
-      const moved = await t.act(app, press(LIBRARY_WINDOW, 'Home'), fromRow(LIBRARY_WINDOW, MEETING, 'Move to', name), press(LIBRARY_WINDOW, name), { do: 'captureLibrary', title: 'folder' });
-      t.check('moved', Boolean(rowOf(moved.now.library, MEETING)), 'the folder has the meeting');
+      const made = await t.act(app, menu(LIBRARY), pick(LIBRARY_WINDOW, 'Add Project', 'New Project'), write('Project name', name), pressReturn, waitForWords(LIBRARY_WINDOW, name));
+      t.check('project-made', made.now.library.buttons.includes(name), 'the new project is in the sidebar');
+      t.check('keyboard-follows', made.now.library.focused === name, 'the new project has the keyboard');
+      const moved = await t.act(app, press(LIBRARY_WINDOW, 'Home'), fromRow(LIBRARY_WINDOW, MEETING, 'Move to Project', name), press(LIBRARY_WINDOW, name), { do: 'captureLibrary', title: 'project' });
+      t.check('moved', Boolean(rowOf(moved.now.library, MEETING)), 'the project has the meeting');
+      const context = await t.act(app, press(LIBRARY_WINDOW, 'Context'), { do: 'captureLibrary', title: 'context' });
+      t.check('context', context.now.library.texts.includes('No code folder') && !rowOf(context.now.library, MEETING), 'Context shows that the project has no code, in place of the meetings');
       await t.quit(app);
       const again = t.launch(profile);
-      const kept = await t.act(again, menu(LIBRARY), press(LIBRARY_WINDOW, FOLDER));
-      t.check('left-the-rest', !rowOf(kept.now.library, MEETING), 'No Folder no longer has it after a restart');
-      const asked = await t.act(again, fromRow(LIBRARY_WINDOW, name, 'Delete Folder…'));
-      t.check('says-what-happens', asked.now.library.texts.includes(`Delete “${name}”?`) && asked.now.library.texts.includes('Its meeting moves to No Folder.'), 'the question says where the meeting goes');
-      const back = await t.act(again, press(LIBRARY_WINDOW, 'Delete'), press(LIBRARY_WINDOW, FOLDER));
-      t.check('meeting-stays', Boolean(rowOf(back.now.library, MEETING)) && !back.now.library.buttons.includes(name), 'the folder is gone and its meeting is in No Folder');
+      const kept = await t.act(again, menu(LIBRARY), press(LIBRARY_WINDOW, NO_PROJECT));
+      t.check('left-the-rest', !rowOf(kept.now.library, MEETING), 'No Project no longer has it after a restart');
+      const asked = await t.act(again, fromRow(LIBRARY_WINDOW, name, 'Delete Project…'));
+      t.check('says-what-happens', asked.now.library.texts.includes(`Delete “${name}”?`) && asked.now.library.texts.includes('Its meeting stays and moves to No Project. Files on your Mac are not touched.'), 'the question says where the meeting goes');
+      const back = await t.act(again, press(LIBRARY_WINDOW, 'Delete'), press(LIBRARY_WINDOW, NO_PROJECT));
+      t.check('meeting-stays', Boolean(rowOf(back.now.library, MEETING)) && !back.now.library.buttons.includes(name), 'the project is gone and its meeting is in No Project');
       await t.quit(again);
     },
   },
@@ -991,7 +1003,7 @@ export const JOURNEYS = {
     summary: 'Nothing can be asked until the user turns answers on in Settings. Then each click asks at once, and nothing else does.',
     unlocked: true,
     async run(t) {
-      const profile = await profileWithProject(t, { isOn: false });
+      const profile = await profileWithProjects(t, { isOn: false });
       const app = t.launch(profile, { sample: true });
       const seen = await t.act(app, waitForText(CAPTIONS[1][1]), watchFor(3), menu(SETTINGS), press(SETTINGS_WINDOW, SWITCH),
         { do: 'captureSettings', title: 'on' }, closeSettings, waitForButton(FIND), watchFor(3), button(FIND), waitForButton(COPY), picture('answer'),
@@ -1010,21 +1022,27 @@ export const JOURNEYS = {
   },
 
   'answer-card': {
-    summary: 'An answer names its sources, copies the English only, and closes.',
+    summary: 'An answer names its sources, copies the English only, and closes. Another project on the panel takes the note and the next question.',
     unlocked: true,
     async run(t) {
-      const app = t.launch(await profileWithProject(t), { sample: true });
-      // The made-up project has no src/config.ts, so this source opens no window of the Finder.
+      const profile = await profileWithProjects(t);
+      const app = t.launch(profile, { sample: true });
+      // Neither source that is pressed is in the project that is chosen then, so no window of the Finder opens.
       const seen = await t.act(app, waitForButton(FIND), button(FIND), waitForButton(COPY), picture('answer'), { do: 'copies', title: COPY },
-        button('config.ts, line 2'), button('Close'));
+        button('config.ts, line 2'), button('Close'), pickInPanel('Project, Parcel tracker', 'Website'), waitForButton('Project, Website'), picture('project'),
+        button(FIND), waitForButton(COPY), button('notify.ts, line 5'));
       const [, , answer, , , source, closed] = seen.after;
       t.check('answer', [ANSWER, ANSWER_MEANING, 'Found in the code'].every((text) => says(answer, text)), 'the card has the English, its meaning and what was checked');
       t.check('sources', ['notify.ts, line 5', 'config.ts, line 2'].every((name) => has(answer, name)), 'each source is a button with its file and line');
       t.check('copies-english', seen.actions[4].copied === ANSWER, 'Copy takes the English and nothing else');
       t.check('missing-source', says(source, 'This file isn’t in the project folder anymore.'), 'a source that is gone is told, and nothing opens');
       t.check('closes', Boolean(closed.panel) && !has(closed, COPY), 'Close takes the card away and leaves the captions');
+      t.check('changes-project', has(seen.after[8], 'Project, Website') && !has(seen.after[8], COPY), 'the panel names the project that was chosen on it, and asks nothing by itself');
+      t.check('asks-the-other', says(seen.now, ANSWER) && says(seen.now, 'This file isn’t in the project folder anymore.'), 'the next answer looks in the other project, which lacks a file that the first one has');
       checkInactive(t, seen);
       await t.quit(app);
+      t.check('note-moves', same(t.query(profile, 'SELECT (SELECT project_id FROM notes) AS note, (SELECT chosen_project FROM preferences) AS chosen'),
+        [{ note: WEBSITE, chosen: WEBSITE }]), 'the note of the meeting is in the project that was chosen, which the next meeting uses too');
     },
   },
 
@@ -1032,14 +1050,17 @@ export const JOURNEYS = {
     summary: 'The card leaves with the panel while the screen is shared, also when the answer comes then, and shows nowhere else.',
     unlocked: true,
     async run(t) {
-      const app = t.launch(await profileWithProject(t), { sample: true });
+      const app = t.launch(await profileWithProjects(t), { sample: true });
       const seen = await t.act(app, waitForButton(FIND), button(FIND), menu('Start Sharing'), watchFor(6), menu('End Sharing'),
         waitForButton(COPY), picture('back'));
       const shared = seen.actions.slice(2, 4);
+      const samples = shared.flatMap((action) => action.samples);
       t.check('looked-before', has(seen.after[1], LOOKS_FOR), 'the search runs when the sharing begins');
-      t.check('stays-away', hiddenOnceGone({ samples: shared.flatMap(({ samples }) => samples) }) && !seen.after[3].panel, 'the panel stays away, also when the answer comes');
-      const menus = shared.flatMap(({ samples }) => samples).flatMap(({ state }) => titles(state.menu));
-      t.check('not-in-the-menu', !menus.some((title) => [ANSWER, ANSWER_MEANING, 'Parcel tracker'].some((text) => title.includes(text))), 'the menu names neither the answer nor the project');
+      t.check('stays-away', hiddenOnceGone({ samples }) && !seen.after[3].panel, 'the panel stays away, also when the answer comes');
+      // A sample reads the menu before it looks for the panel, so the first one without a panel can hold the title from before the share.
+      const settled = samples.slice(samples.findIndex(({ state }) => !state.panel) + 1);
+      const names = (some, texts) => some.some(({ state }) => titles(state.menu).some((title) => texts.some((text) => title.includes(text))));
+      t.check('not-in-the-menu', !names(samples, [ANSWER, ANSWER_MEANING]) && !names(settled, ['Parcel tracker']), 'the menu never names the answer, and no title names the project once the panel is gone');
       t.check('comes-back', says(seen.now, ANSWER), 'the answer is there after the sharing');
       await t.quit(app);
     },
@@ -1113,5 +1134,6 @@ export const FAULTS = {
   'helper-outlives-quit': { journey: 'quit-during-load', check: 'none-after-quit' },
   'asks-while-off': { journey: 'answers-off', check: 'offers-nothing-while-off' },
   'copies-the-meaning': { journey: 'answer-card', check: 'copies-english' },
+  'change-leaves-the-note': { journey: 'answer-card', check: 'note-moves' },
   'answer-shows-while-shared': { journey: 'answer-hidden-while-sharing', check: 'stays-away' },
 };

@@ -1,4 +1,5 @@
 mod library;
+mod projects;
 mod transcripts;
 
 use std::cell::Cell;

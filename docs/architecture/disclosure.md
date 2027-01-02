@@ -8,7 +8,7 @@ The rules below hold for every feature that sends text. Answers from a project d
 
 - **Local access is no consent to send.** A setting for a provider, a chosen file or a started recording allows nothing.
 - The user first sees the destination, the purpose and the exact text, and then agrees. The core checks this again at each send and before it shows a result.
-- One consent covers one purpose in one recording. It is never used for another one, and a new destination needs a new one. It never passes to the next recording, also not through Resume, a Folder switch or Switch Meeting.
+- One consent covers one purpose in one recording. It is never used for another one, and a new destination needs a new one. It never passes to the next recording, also not through Resume or Switch Meeting.
 - Never send audio, unfinished words, whole files, code, names of the user's profile, or a text that a model made from any of them. Answers from a project are the only exception, for code and for facts that were found in it.
 - Leave out credentials, other projects and meetings outside the question entirely.
 - Never promise that a text is anonymous, or that a service deleted something.
@@ -26,7 +26,7 @@ The rules below hold for every feature that sends text. Answers from a project d
 | What goes | The chosen sentence, the finished sentences of both sides from the three minutes before it, and what the model reads in the chosen project. For the wording: the facts that were found, the style and the instruction of the user. |
 | What never goes | Sound, unfinished words, the rest of the meeting, other meetings, the title of the note, and other projects. |
 | When | Only after a click on Find Answer, and it goes at once. Never by itself. |
-| Consent | A switch in Settings, “Answers with Claude Code”, off at first. The text beside it names the destination, the question, the three minutes of talk, the code and documents, and that the talk holds words of the other people. Turning it on is the consent. It holds for all later recordings and for the project that is chosen. Turning it off takes it back: a request that runs ends, and Find Answer goes away. Another destination needs a consent of its own. |
+| Consent | A switch in Settings, “Answers with Claude Code”, off at first. The text beside it names the destination, the question, the three minutes of talk, the code and documents, and that the talk holds words of the other people. Turning it on is the consent. It holds for all later recordings and for the project that is chosen, also after the user changes it in the menu or on the panel. The panel names that project beside Find Answer. Turning it off takes it back: a request that runs ends, and Find Answer goes away. Another destination needs a consent of its own. |
 | The price | Nothing in the meeting reminds the user of what goes, and he does not see the exact text before. In a meeting whose words must not go out, he has to leave Find Answer alone or turn the switch off. |
 | What the model can read | A temporary copy, never the folder itself. It holds only files that Git tracks, of listed kinds, and none with a name or a line that looks like a key. Files over 1 MB are left out, and a project over 50,000 such files or 200 MB is refused. That check can miss a key that looks like ordinary text. |
 | What the model can do | Read and search in the copy. No command, no change, no web, no other tool. An answer after any other call, or after output that Turnlilt does not know, is thrown away. |
@@ -39,7 +39,7 @@ What the service keeps, and for how long, depends on the account of the user. Th
 Questions about meetings are [deferred](../deferred.md). When they come:
 
 - Ask runs only on a question by the user. Nothing searches old meetings by itself.
-- The page is the scope: this meeting or this Folder. A question never crosses Spaces.
+- The page is the scope: this meeting or this project. A question never crosses Spaces.
 - An answer names its sentences. Without a sentence it says that it does not know.
 - An answer changes no note and no decision.
 - If text may go to a service, each question needs its own consent, also a second one on the same topic.

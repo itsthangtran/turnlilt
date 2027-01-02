@@ -20,6 +20,11 @@ use crate::testing::{
     until,
 };
 
+fn choose_a_project(core: &Core, code: &std::path::Path) {
+    let project = core.create_project_from(code).unwrap();
+    core.choose_project(Some(project)).unwrap();
+}
+
 fn assert_ended_well(core: Arc<Core>, profile: &std::path::Path, route: &str) {
     let state = core.state();
     assert!(state.may_exit, "{route}: the core was told to quit");
@@ -675,6 +680,40 @@ fn a_shared_screen_hides_the_panel_from_the_first_moment_until_the_user_says_yes
     );
 }
 
+#[test]
+fn a_share_counts_when_the_user_hid_the_captions_and_when_they_stay() {
+    static CAPTURED: AtomicBool = AtomicBool::new(false);
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = app(Core::open(profile.path()).unwrap().into());
+    app.state.is_screen_captured = || Some(CAPTURED.load(Ordering::Relaxed));
+    let meeting = "a".to_owned();
+    app.update(|ui, tx| ui.panel_event(PanelEvent::MeetingStarted { meeting }, tx));
+    app.update(|ui, tx| ui.panel_event(PanelEvent::Hide, tx));
+    assert!(!app.state.is_shared());
+    CAPTURED.store(true, Ordering::Relaxed);
+    app.update(|ui, tx| ui.run(Command::ShareDue, tx));
+    assert_eq!(
+        app.state.panel.presentation,
+        Presentation::HiddenByUser,
+        "Hide wins"
+    );
+    assert!(app.state.is_shared());
+
+    CAPTURED.store(false, Ordering::Relaxed);
+    app.update(|ui, tx| ui.run(Command::ShareDue, tx));
+    assert!(!app.state.is_shared());
+    let core = app.state.core.as_ref().unwrap().share();
+    core.set_captions(CaptionStyle {
+        hides_while_shared: false,
+        ..CaptionStyle::default()
+    })
+    .unwrap();
+    app.update(Ui::refresh);
+    CAPTURED.store(true, Ordering::Relaxed);
+    app.update(|ui, tx| ui.run(Command::MenuOpens, tx));
+    assert!(app.state.is_shared(), "also without Hide while sharing");
+}
+
 #[derive(Default)]
 struct Forgets {
     times: AtomicU64,
@@ -698,7 +737,7 @@ impl turnlilt_core::answers::Answerer for Forgets {
 fn quit_forgets_the_project_of_the_answers() {
     let (profile, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let core = recording_core(profile.path());
-    core.add_project(project.path()).unwrap();
+    choose_a_project(&core, project.path());
     core.set_answers_on(true).unwrap();
     let answerer = Arc::new(Forgets::default());
     let forgotten = || answerer.times.load(Ordering::Relaxed);
@@ -719,7 +758,7 @@ fn a_change_that_the_app_has_not_heard_of_counts_before_anything_is_sent() {
     let opened =
         OpenCore::from(Core::open_with(profile.path(), Arc::new(Talks(Arc::default()))).unwrap());
     let core = opened.share();
-    core.add_project(folder.path()).unwrap();
+    choose_a_project(&core, folder.path());
     core.set_answers_on(true).unwrap();
     let answerer = Arc::new(Forgets::default());
     let asked = || answerer.asked.load(Ordering::Relaxed);
@@ -776,7 +815,7 @@ fn a_change_that_the_app_has_not_heard_of_counts_before_anything_is_sent() {
 fn off_ends_the_search_at_the_click_and_holds_when_it_is_not_saved() {
     let (profile, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let core = recording_core(profile.path());
-    core.add_project(folder.path()).unwrap();
+    choose_a_project(&core, folder.path());
     core.set_answers_on(true).unwrap();
     let answerer = Arc::new(Forgets::default());
     let asked = || answerer.asked.load(Ordering::Relaxed);

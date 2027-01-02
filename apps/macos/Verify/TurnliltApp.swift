@@ -373,20 +373,42 @@ struct TurnliltApp {
 
     // MARK: Actions
 
-    func pressPanelButton(_ wanted: String) throws {
+    private func panelButton(_ wanted: String) throws -> AXUIElement {
         guard let window = try window(Self.panelTitle), let button = try elements(in: window, role: kAXButtonRole)
             .first(where: { try name($0) == wanted }) else {
             throw StepError.failed("the panel has no button named \(wanted)")
         }
-        try perform(kAXPressAction, on: button, wanted)
+        return button
+    }
+
+    func pressPanelButton(_ wanted: String) throws {
+        try perform(kAXPressAction, on: panelButton(wanted), wanted)
+    }
+
+    /// Opens the menu of a button of the panel and chooses an item. The panel lists only its own parts, so
+    /// the menu is found by its place on the screen.
+    func pickInPanel(_ item: String, of wanted: String) throws {
+        let opened = try openMenu(of: panelButton(wanted))
+        let found = try poll(reaction) { () throws -> AXUIElement? in
+            guard let info = onScreen().first(where: { $0[kCGWindowNumber] as? CGWindowID == opened }) else { return nil }
+            let box = box(info)
+            var hit: AXUIElement?
+            AXUIElementCopyElementAtPosition(application, Float(box.x + box.width / 2), Float(box.y + box.height / 2), &hit)
+            guard var element = hit else { return nil }
+            while try text(element, kAXRoleAttribute) != kAXMenuRole {
+                guard let parent = try attribute(element, kAXParentAttribute) else { return nil }
+                element = parent as! AXUIElement // The attribute's only type is an element.
+            }
+            return try children(element).first { try title($0) == item }
+        }
+        guard let found else { throw StepError.failed("the menu of \(wanted) has no item named \(item)") }
+        try perform(kAXPressAction, on: found, item)
+        try waitUntilClosed(opened)
     }
 
     /// Gives the button the keyboard focus of assistive technology.
     func focusPanelButton(_ wanted: String) throws {
-        guard let window = try window(Self.panelTitle), let button = try elements(in: window, role: kAXButtonRole)
-            .first(where: { try name($0) == wanted }) else {
-            throw StepError.failed("the panel has no button named \(wanted)")
-        }
+        let button = try panelButton(wanted)
         let result = AXUIElementSetAttributeValue(button, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         guard result == .success else { throw StepError.failed("focusing \(wanted) returned \(result.rawValue)") }
     }

@@ -57,7 +57,7 @@ First accepted 2026-12-17, revised for v1.2. Use [the overview](canvas/Main.dc.h
 | --- | --- | --- |
 | D01 | One explicit Start from the notification, menu or Library avoids a setup window. Show the meeting, its Folder and at most one exception. | Drawn. |
 | D02 | Remote suggestions require a session grant. Remote Ask needs a separate grant per request. Provider settings authorize neither. | Not drawn. [Deferred](../product-design.md#deferred). |
-| D03 | Use the series or last Folder in the Space. Switching active project starts a new session to protect earlier evidence. | Drawn, except a missing Space. |
+| D03 | Use the series or last Folder in the Space. Switching active project starts a new session to protect earlier evidence. | Drawn, except a missing Space. The app has projects in place of folders, and a change of project [moves the note](../product-design.md#the-note-and-the-library) of the same session. |
 | D04 | Personal presets keep setup short. A Folder can choose another style. | Drawn. |
 | D05 | Share vocabulary without duplicating company terms in each project. | Folder hotwords drawn. Shared Space hotwords have no screen. |
 | D06 | A new turn alone cannot interrupt reading. Retire obsolete advice immediately. | Written in Decisions and the design system. |

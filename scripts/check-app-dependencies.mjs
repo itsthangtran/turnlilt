@@ -27,6 +27,7 @@ const REVIEWED = new Set([
   // the core, SQLite and what builds it
   'turnlilt-core', 'rusqlite', 'bitflags', 'fallible-iterator', 'fallible-streaming-iterator', 'hashlink', 'hashbrown',
   'foldhash', 'smallvec', 'libsqlite3-sys', 'cc', 'find-msvc-tools', 'shlex', 'pkg-config', 'vcpkg',
+  'unicode-normalization', 'tinyvec',
   // Rune, all from the one pinned commit
   'rune', 'rune-a11y', 'rune-alloc', 'rune-core', 'rune-deflate', 'rune-devtools', 'rune-edit', 'rune-el', 'rune-font',
   'rune-gpu', 'rune-host', 'rune-image', 'rune-justify', 'rune-layout', 'rune-motion', 'rune-objc', 'rune-paint',
@@ -60,7 +61,8 @@ const LICENSES = new Set([
   'MIT AND OFL-1.1', // rune-text-fonts. OFL covers only the fonts of the `embedded-fonts` feature, which is off.
   'MIT AND BSD-3-Clause', // rune-svg
   'BSD-3-Clause', // sonora, its text is in core/crates/turnlilt-speech/licenses
-  '(MIT OR Apache-2.0) AND Unicode-3.0', 'Unlicense OR MIT', // unicode-ident and memchr, used while building
+  '(MIT OR Apache-2.0) AND Unicode-3.0', // unicode-ident, used while building, and unicode-normalization in the core
+  'Unlicense OR MIT', // memchr, used while building
 ]);
 
 // Rune features that fetch, serve, play media, embed a browser or listen for commands.

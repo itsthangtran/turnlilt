@@ -85,7 +85,8 @@ pub struct MeetingSetup {
 pub enum SwitchKind {
     /// Another meeting, in a new note.
     Meeting,
-    /// Another Folder, in the note of the current meeting.
+    /// A new session in the note of the current meeting. Another project needs none, see
+    /// [`crate::Core::choose_project`].
     Folder,
 }
 
@@ -107,7 +108,7 @@ pub enum Blocker {
     },
     /// Nobody answered the permission prompt, or a check did not finish.
     CheckTimedOut,
-    /// The note, Space or Folder is gone or no longer matches what was displayed.
+    /// The note or Space is gone or no longer matches what was displayed.
     PlaceMissing,
     /// The store could not save the setup, so no input was opened.
     SetupNotSaved,
@@ -369,7 +370,7 @@ pub enum Effect {
         operation: OperationId,
         generation: Generation,
         note: NoteChoice,
-        /// The user switched here from another meeting or Folder.
+        /// The user switched here from another session.
         switched: bool,
         setup: MeetingSetup,
     },

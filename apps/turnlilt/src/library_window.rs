@@ -1,4 +1,4 @@
-//! The Library: every stored meeting, in folders or not, and a search over all of them.
+//! The Library: every stored meeting, in projects or not, and a search over all of them.
 //! docs/design/canvas/Library.dc.html, without what later parts bring.
 
 use std::ops::Range;
@@ -19,6 +19,8 @@ use crate::library::{Doomed, Hit, Library, Place, hex, note_menu, pick_for_note}
 use crate::meeting_text;
 use crate::naming::{self, Named};
 use crate::note::{self, Clock, epoch_ms, speaker};
+use crate::project_choice::NO_PROJECT;
+use crate::project_page;
 use crate::question::{self, Words};
 use crate::sidebar::{self, BAND, LIGHTS};
 use crate::theme::RADIUS;
@@ -29,6 +31,7 @@ pub const MIN_SIZE: (f32, f32) = (640.0, 400.0);
 const COLUMN: f32 = 600.0;
 const ROW_BLEED: f32 = 10.0;
 const ROW: f32 = 60.0;
+const FILES_STAY: &str = "Files on your Mac are not touched.";
 
 pub fn clock(ui: &Ui, cx: &mut Cx<Ui>) -> Clock {
     Clock {
@@ -68,7 +71,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let page = if library.is_searching() {
         found_page(library, clock, colors)
     } else {
-        place_page(library, clock, now, colors)
+        place_page(ui, clock, now, colors)
     };
     let problem = library.problem().map(|problem| {
         row()
@@ -162,7 +165,7 @@ fn search_field(ui: &Ui, colors: &Colors) -> El {
         .children(clear)
 }
 
-fn page(key: String, heading: El, rows: El) -> El {
+pub(crate) fn page(key: String, heading: El, rows: El) -> El {
     col()
         .key(key)
         .w_full()
@@ -182,7 +185,7 @@ fn page(key: String, heading: El, rows: El) -> El {
         )
 }
 
-fn title(words: &str, colors: &Colors) -> El {
+pub(crate) fn title(words: &str, colors: &Colors) -> El {
     text(words)
         .key("title")
         .role("heading")
@@ -191,7 +194,7 @@ fn title(words: &str, colors: &Colors) -> El {
         .wrap()
 }
 
-fn quiet(words: impl Into<String>, colors: &Colors) -> El {
+pub(crate) fn quiet(words: impl Into<String>, colors: &Colors) -> El {
     text(words.into())
         .key("empty")
         .role("status")
@@ -210,15 +213,25 @@ fn list(label: &'static str) -> El {
         .growth(GrowthSpec::default())
 }
 
-fn place_page(library: &Library, clock: Clock, now: i64, colors: Colors) -> El {
-    let (name, section, empty) = match library.place {
-        Place::Home => ("Home", "Recent", "Your meeting notes appear here."),
-        Place::Folder(id) => (
-            library.folder_name(id).unwrap_or_default(),
-            "Meetings",
-            "No meetings in this folder.",
+fn place_page(ui: &Ui, clock: Clock, now: i64, colors: Colors) -> El {
+    let library = &ui.library;
+    let (name, section, empty, key) = match library.place {
+        Place::Project(id) => {
+            let project = library.project(id);
+            return project.map_or_else(el, |it| project_page::view(ui, it, clock, now, colors));
+        }
+        Place::Home => (
+            "Home",
+            "Recent",
+            "Your meeting notes appear here.",
+            "home-page",
         ),
-        Place::NoFolder => ("No Folder", "Meetings", "Every meeting is in a folder."),
+        Place::NoProject => (
+            NO_PROJECT,
+            "Meetings",
+            "Every meeting is in a project.",
+            "no-project-page",
+        ),
     };
     let is_empty = library.shown.is_empty();
     let empty = if library.notes.is_empty() {
@@ -238,7 +251,12 @@ fn place_page(library: &Library, clock: Clock, now: i64, colors: Colors) -> El {
                 .mb(8.0)
         }))
         .children((is_empty && library.is_read).then(|| quiet(empty, &colors)));
-    let rows = list("Meetings").virtual_rows(
+    let rows = meetings(library, clock, now, colors);
+    page(key.to_owned(), heading, rows)
+}
+
+pub(crate) fn meetings(library: &Library, clock: Clock, now: i64, colors: Colors) -> El {
+    list("Meetings").virtual_rows(
         library.shown.len(),
         ROW,
         |ui: &Ui, index| note_key(&ui.library, index).into(),
@@ -247,13 +265,7 @@ fn place_page(library: &Library, clock: Clock, now: i64, colors: Colors) -> El {
             let note = &library.notes[library.shown[index]];
             note_row(ui, note, &clock, now, &colors)
         },
-    );
-    let key = match library.place {
-        Place::Home => "home-page".to_owned(),
-        Place::Folder(id) => format!("page-{}", hex(&id.0)),
-        Place::NoFolder => "no-folder-page".to_owned(),
-    };
-    page(key, heading, rows)
+    )
 }
 
 fn note_key(library: &Library, index: usize) -> String {
@@ -271,9 +283,9 @@ fn about(library: &Library, note: &NoteSummary, clock: &Clock, now: i64) -> Stri
         Some((SessionState::Stopping, _)) => "Saving…".to_owned(),
         _ => {
             let times = note::times(note, clock);
-            let folder = note.folder.filter(|_| library.place == Place::Home);
-            match folder.and_then(|id| library.folder_name(id)) {
-                Some(folder) => format!("{times} · {folder}"),
+            let project = note.project.filter(|_| library.place == Place::Home);
+            match project.and_then(|id| library.project_name(id)) {
+                Some(project) => format!("{times} · {project}"),
                 None => times,
             }
         }
@@ -286,7 +298,7 @@ fn note_row(ui: &Ui, note: &NoteSummary, clock: &Clock, now: i64, colors: &Color
     let started = note::started(note);
     let date = match library.place {
         Place::Home => clock.near_date(started, now),
-        Place::Folder(_) | Place::NoFolder => clock.short_date(started, now),
+        Place::Project(_) | Place::NoProject => clock.short_date(started, now),
     };
     let about = about(library, note, clock, now);
     let naming = ui.naming.as_ref();
@@ -419,9 +431,9 @@ fn found_note(library: &Library, note: &Found, clock: &Clock, colors: &Colors) -
     let known = library.note(note.note);
     let started = known.map_or(note.created_at, note::started);
     let date = clock.whole_date(started);
-    let folder = note.folder.and_then(|id| library.folder_name(id));
-    let about = match folder {
-        Some(folder) => format!("{date} · {folder}"),
+    let project = note.project.and_then(|id| library.project_name(id));
+    let about = match project {
+        Some(project) => format!("{date} · {project}"),
         None => date,
     };
     let title = note.title.as_str();
@@ -489,15 +501,16 @@ pub fn question(ui: &Ui, window: WindowId, colors: &Colors) -> Option<El> {
     let deleting = ui.deleting.filter(|it| it.window == window)?;
     let library = &ui.library;
     let (name, detail) = match deleting.what {
-        Doomed::Folder(id) => {
+        Doomed::Project(id) => {
             let here = library.notes.iter();
-            let count = here.filter(|it| it.folder == Some(id)).count();
-            let detail = match count {
+            let count = here.filter(|it| it.project == Some(id)).count();
+            let meetings = match count {
                 0 => "It has no meetings.".to_owned(),
-                1 => "Its meeting moves to No Folder.".to_owned(),
-                count => format!("Its {count} meetings move to No Folder."),
+                1 => "Its meeting stays and moves to No Project.".to_owned(),
+                count => format!("Its {count} meetings stay and move to No Project."),
             };
-            (library.folder_name(id).unwrap_or_default(), detail)
+            let detail = format!("{meetings} {FILES_STAY}");
+            (library.project_name(id).unwrap_or_default(), detail)
         }
         Doomed::Note(id) => {
             let title = library.note(id).map(|it| it.title.as_str());

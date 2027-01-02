@@ -163,8 +163,7 @@ fn voiceover_says_a_failed_save_once_and_again_after_a_save_that_worked() {
         (Request::KeepAudio, NOT_KEPT),
         (Request::Captions, messages::CAPTIONS_NOT_SAVED),
         (Request::AnswersOn, NOT_KEPT),
-        (Request::Projects, messages::PROJECTS_NOT_SAVED),
-        (Request::NewStyle, NOT_KEPT),
+        (Request::AnswerStyle, NOT_KEPT),
         (Request::Instruction, NOT_KEPT),
     ] {
         let mut live = Live::open();
@@ -225,7 +224,7 @@ fn every_menu_checks_the_saved_value_and_every_choice_is_valid() {
         ("Panel opacity", "100%", 3),
         ("Show Vietnamese", ON, 2),
         ("Hide while sharing", ON, 2),
-        ("Style for new projects", "Simple & Natural", 3),
+        ("Style", "Simple & Natural", 3),
     ] {
         let key = live.window.find_by_role("combobox", control).unwrap().key;
         live.window

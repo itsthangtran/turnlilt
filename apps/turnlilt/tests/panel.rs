@@ -16,8 +16,8 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSMenu, NSMenuDidBeginTrackingNotification,
-    NSMenuDidEndTrackingNotification, NSPanel, NSTextField, NSView, NSWindow,
+    NSApplication, NSControlStateValueOn, NSEvent, NSMenu, NSMenuDidBeginTrackingNotification,
+    NSMenuDidEndTrackingNotification, NSMenuItem, NSPanel, NSTextField, NSView, NSWindow,
     NSWindowAnimationBehavior, NSWorkspace,
 };
 use objc2_core_graphics::CGColor;
@@ -35,6 +35,7 @@ use turnlilt_app::panel_content::{
     AnswerAction, AnswerCard, Content, LISTENING, NO_VIETNAMESE, PREPARES, SIZES, WAITS,
 };
 use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem};
+use turnlilt_app::project_choice::ProjectChoice;
 use turnlilt_app::sample_translation::LINES;
 use turnlilt_core::UserText;
 use turnlilt_core::answers::{
@@ -42,11 +43,12 @@ use turnlilt_core::answers::{
 };
 use turnlilt_core::caption::TranslationEvent;
 use turnlilt_core::captions::{Caption, CaptionId, CaptionView, Captions, Vietnamese};
+use turnlilt_core::notes::ProjectId;
 use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 37] = [
+const TESTS: [(&str, fn()); 39] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -147,6 +149,14 @@ const TESTS: [(&str, fn()); 37] = [
     (
         "find_answer_covers_what_has_no_room",
         find_answer_covers_what_has_no_room,
+    ),
+    (
+        "the_project_beside_find_answer_opens_a_menu",
+        the_project_beside_find_answer_opens_a_menu,
+    ),
+    (
+        "the_menu_changes_the_project_and_names_none_while_shared",
+        the_menu_changes_the_project_and_names_none_while_shared,
     ),
     (
         "find_answer_works_while_the_user_reads_back",
@@ -1152,6 +1162,221 @@ fn find_answer_covers_what_has_no_room() {
     picture(&panel, "find-answer-covers");
 }
 
+const WEBSITE: ProjectId = ProjectId([2; 16]);
+
+fn projects(name: &str) -> ProjectChoice {
+    let chosen = ProjectId([1; 16]);
+    ProjectChoice {
+        projects: vec![(chosen, name.into()), (WEBSITE, "Website".into())],
+        chosen: Some(chosen),
+    }
+}
+
+type WhileOpen = Box<dyn Fn(&NSMenu)>;
+
+thread_local! {
+    static WHILE_OPEN: RefCell<Option<WhileOpen>> = const { RefCell::new(None) };
+    static ENDED_AT_ONCE: Cell<usize> = const { Cell::new(0) };
+}
+
+// Forced by AppKit: a real menu would wait for a click on the screen of whoever runs the tests.
+fn answer_menus_with(answer: impl Fn(&NSMenu) + 'static) {
+    type Open = extern "C-unwind" fn(&NSMenu, Sel, *mut NSMenuItem, NSPoint, *mut NSView) -> Bool;
+    type End = extern "C-unwind" fn(&NSMenu, Sel);
+    extern "C-unwind" fn open(
+        menu: &NSMenu,
+        _: Sel,
+        _: *mut NSMenuItem,
+        _: NSPoint,
+        _: *mut NSView,
+    ) -> Bool {
+        WHILE_OPEN.with_borrow(|answer| answer.as_ref().expect("an answer")(menu));
+        Bool::YES
+    }
+    extern "C-unwind" fn end(_: &NSMenu, _: Sel) {
+        ENDED_AT_ONCE.set(ENDED_AT_ONCE.get() + 1);
+    }
+    WHILE_OPEN.set(Some(Box::new(answer)));
+    let replace = |selector: Sel, with: Imp| {
+        let method = NSMenu::class()
+            .instance_method(selector)
+            .expect("of NSMenu");
+        // SAFETY: both functions have the signature of the method that they replace.
+        unsafe { method.set_implementation(with) };
+    };
+    // SAFETY: the runtime keeps every implementation under this type.
+    unsafe {
+        replace(
+            sel!(popUpMenuPositioningItem:atLocation:inView:),
+            std::mem::transmute::<Open, Imp>(open),
+        );
+        replace(
+            sel!(cancelTrackingWithoutAnimation),
+            std::mem::transmute::<End, Imp>(end),
+        );
+    }
+}
+
+fn offered(menu: &NSMenu) -> Vec<(String, bool)> {
+    let items = menu.itemArray();
+    let items = items.iter().filter(|it| !it.isSeparatorItem());
+    items
+        .map(|it| (it.title().to_string(), it.state() == NSControlStateValueOn))
+        .collect()
+}
+
+fn choose(menu: &NSMenu, title: &str) {
+    menu.performActionForItemAtIndex(menu.indexOfItemWithTitle(&NSString::from_str(title)));
+}
+
+fn the_project_beside_find_answer_opens_a_menu() {
+    let profile = tempfile::tempdir().unwrap();
+    let (panel, commands) = panel(profile.path());
+    let panel = Rc::new(panel);
+    keep_unseen(panel.window());
+    let lines = [0, 1].map(|index: usize| (LINES[index].0, whole(LINES[index].1)));
+    let asked = || answering(said(&lines, ""), AnswerView::Closed);
+    let with = |name: &str| Content {
+        projects: Arc::new(projects(name)),
+        ..asked()
+    };
+    panel.show(asked());
+    assert!(button(&panel, "Project").is_none(), "none is chosen");
+    panel.show(Content {
+        projects: Arc::new(projects(PROJECT)),
+        ..said(&lines, "")
+    });
+    assert!(button(&panel, "Project").is_none(), "nothing can be asked");
+
+    panel.render(Presentation::Visible, with(PROJECT), 1);
+    let project = || button(&panel, "Project, ").unwrap();
+    assert_eq!(project().alphaValue(), 0.0, "only for assistive technology");
+    let line = captions_of(&panel)[1].1;
+    point_at(&panel, Some(line + 5.0));
+    let find = button(&panel, "Find Answer").unwrap();
+    let (left, right) = (find.frame(), project().frame());
+    assert_eq!(project().alphaValue(), 1.0);
+    assert!(right.origin.x >= left.origin.x + left.size.width - 12.0);
+    assert!(is_hit_in_its_middle(&panel, &project()));
+    picture(&panel, "find-answer-project");
+
+    let seen: Rc<RefCell<Vec<(String, bool)>>> = Rc::default();
+    let keeps = Rc::new(Cell::new(false));
+    answer_menus_with({
+        let (seen, keeps) = (Rc::clone(&seen), Rc::clone(&keeps));
+        let panel = Rc::downgrade(&panel);
+        move |menu| {
+            let panel = panel.upgrade().unwrap();
+            point_at(&panel, None);
+            let project = button(&panel, "Project, ").unwrap();
+            keeps.set(panel.has_attention() && project.alphaValue() == 1.0);
+            seen.replace(offered(menu));
+            choose(menu, "Website");
+        }
+    });
+    commands.take();
+    press(&panel, "Project, ");
+    let expected = [("No Project", false), (PROJECT, true), ("Website", false)];
+    assert_eq!(*seen.borrow(), expected.map(|it| (it.0.to_owned(), it.1)));
+    assert!(keeps.get(), "nothing moves below an open menu");
+    let chosen = Command::ChooseProject(Some(WEBSITE));
+    assert!(commands.take().contains(&chosen));
+
+    let long = "The shipping platform with its warehouse and its returns desk";
+    panel.show(with(long));
+    let room = panel.window().contentView().unwrap().bounds().size.width;
+    for (name, content) in [
+        ("find-answer-long-project", with(long)),
+        ("find-answer-covers-project", {
+            let endless = "This never ends and ".repeat(60);
+            let lines = [("Yes.", whole("Vâng.")), (&*endless, whole(&endless))];
+            Content {
+                projects: Arc::new(projects(long)),
+                ..answering(said(&lines, ""), AnswerView::Closed)
+            }
+        }),
+    ] {
+        point_at(&panel, None);
+        panel.show(content);
+        let line = captions_of(&panel)[1].1;
+        point_at(&panel, Some(line + 5.0));
+        let button = project();
+        let frame = button.frame();
+        assert!(frame.size.width > 60.0 && frame.origin.x + frame.size.width <= room);
+        assert_eq!(text(&button, "label"), format!("Project, {long}"));
+        assert_eq!(button.toolTip().unwrap().to_string(), long);
+        picture(&panel, name);
+    }
+
+    let hides = Rc::downgrade(&panel);
+    answer_menus_with(move |_| {
+        let panel = hides.upgrade().unwrap();
+        panel.render(Presentation::HiddenForSharing, Content::default(), 1);
+    });
+    let before = ENDED_AT_ONCE.get();
+    press(&panel, "Project, ");
+    assert_eq!(ENDED_AT_ONCE.get(), before + 1, "the menu names projects");
+    assert!(!panel.has_attention());
+}
+
+fn the_menu_changes_the_project_and_names_none_while_shared() {
+    let (item, commands) = status_item();
+    let choice = projects(PROJECT);
+    let show = |meeting: &Menu, presentation, is_shared| {
+        item.render(&MenuState {
+            meeting,
+            revision: 1,
+            glyph: &Glyph::default(),
+            next: None,
+            projects: &choice,
+            has_note: false,
+            earlier: &Default::default(),
+            presentation,
+            is_shared,
+            shortcut: None,
+            fix_path: None,
+            problem: None,
+            is_open: true,
+        });
+    };
+    let rows = || menu_rows(&item).into_iter().map(|it| it.0);
+    show(&idle(None), Presentation::NoMeeting, false);
+    let named = format!("Project: {PROJECT}");
+    let first: Vec<_> = rows().take(2).collect();
+    assert_eq!(first, ["Start Meeting", &named]);
+    let projects = {
+        let items = item.menu().itemArray();
+        let row = items.iter().find(|it| it.title().to_string() == named);
+        row.unwrap().submenu().unwrap()
+    };
+    choose(&projects, "Website");
+    choose(&projects, "No Project");
+    let chosen = [Some(WEBSITE), None].map(Command::ChooseProject);
+    assert_eq!(commands.take(), chosen);
+
+    for presentation in [
+        Presentation::HiddenForSharing,
+        Presentation::HiddenByUser,
+        Presentation::Visible,
+    ] {
+        show(&recording(), presentation, false);
+        assert!(rows().any(|it| it == named), "a meeting can change it too");
+        show(&recording(), presentation, true);
+        assert!(rows().all(|it| !it.contains(PROJECT)), "{presentation:?}");
+        assert!(rows().any(|it| it == "Project"));
+    }
+    show(&recording(), Presentation::Visible, false);
+    open_menu(&item);
+    show(&recording(), Presentation::HiddenForSharing, true);
+    assert!(rows().all(|it| !it.contains(PROJECT)), "also an open menu");
+    close_menu(&item);
+    show(&Menu::default(), Presentation::NoMeeting, false);
+    assert!(
+        rows().all(|it| !it.contains("Project")),
+        "nothing to choose for"
+    );
+}
+
 fn find_answer_works_while_the_user_reads_back() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, commands) = panel(profile.path());
@@ -1927,9 +2152,11 @@ fn show_ending(item: &StatusItem, revision: u64, outcome: Option<&str>, offers_d
         revision,
         glyph: &Glyph::default(),
         next: None,
+        projects: &ProjectChoice::default(),
         has_note: false,
         earlier: &Default::default(),
         presentation: Presentation::NoMeeting,
+        is_shared: false,
         shortcut: None,
         fix_path: None,
         problem: None,
@@ -1960,9 +2187,11 @@ fn the_menu_says_why_the_captions_are_hidden() {
             revision: 1,
             glyph: &Glyph::default(),
             next: None,
+            projects: &ProjectChoice::default(),
             has_note: false,
             earlier: &Default::default(),
             presentation,
+            is_shared: false,
             shortcut: None,
             fix_path: None,
             problem: None,
@@ -2036,9 +2265,11 @@ fn show_menu(item: &StatusItem, meeting: &Menu, problem: Option<&str>) {
         revision: 1,
         glyph: &Glyph::default(),
         next: None,
+        projects: &ProjectChoice::default(),
         has_note: false,
         earlier: &Default::default(),
         presentation,
+        is_shared: false,
         shortcut: None,
         fix_path: None,
         problem,

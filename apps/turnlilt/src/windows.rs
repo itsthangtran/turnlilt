@@ -46,7 +46,7 @@ impl WindowId {
         }
     }
 
-    const fn window(self, ui: &mut Ui) -> &mut Option<WindowHandle> {
+    pub(crate) const fn window(self, ui: &mut Ui) -> &mut Option<WindowHandle> {
         match self {
             Self::Library => &mut ui.library_window,
             Self::Settings => &mut ui.settings_window,
