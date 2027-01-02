@@ -1,5 +1,5 @@
-//! Made-up answers for the sample meeting. Nothing is read, started or sent. Each question since the
-//! consent gets the next of [`Kind`], so that a try can see every state.
+//! Made-up answers for the sample meeting. Nothing is read, started or sent. Each question of a
+//! recording gets the next of [`Kind`], so that a try can see every state.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,12 +8,11 @@ use std::time::Duration;
 
 use turnlilt_core::answers::{
     AnswerEvent, AnswerId, AnswerProblem, AnswerSink, Answerer, Certainty, Facts, Proof, Question,
-    Rewording, SpeakingStyle, Wording,
+    SpeakingStyle, Wording,
 };
 
 const DELAY: Duration = Duration::from_millis(2500);
 const SLOW: Duration = Duration::from_secs(90);
-const REWORD_DELAY: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -193,17 +192,6 @@ impl Answerer for SampleAnswerer {
             AnswerEvent::Worded(question.id, lines.wording(question.style)),
         ];
         self.answer(question.id, delay, events);
-    }
-
-    fn reword(&self, rewording: Rewording) {
-        let meant = rewording.facts.meant.as_str();
-        let known = [&RETRIES, &PHOTOS, &CITY];
-        let known = known.into_iter().find(|it| it.meant == meant);
-        let event = known.map_or(
-            AnswerEvent::Failed(rewording.id, AnswerProblem::NotWorking),
-            |it| AnswerEvent::Worded(rewording.id, it.wording(rewording.style)),
-        );
-        self.answer(rewording.id, REWORD_DELAY, vec![event]);
     }
 
     fn stop(&self) {

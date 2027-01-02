@@ -1,6 +1,6 @@
 --- a/apps/turnlilt/src/answers.rs
 +++ b/apps/turnlilt/src/answers.rs
-@@ -95,7 +95,7 @@
+@@ -96,7 +96,7 @@ impl Answering {
              }
              AnswerAction::Copy => {
                  if let AnswerView::Ready { wording, .. } = self.answers.view() {

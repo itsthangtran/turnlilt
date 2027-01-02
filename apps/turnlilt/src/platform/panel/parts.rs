@@ -21,12 +21,6 @@ use crate::theme::TypeSize;
 
 // Forced by AppKit: a text field insets its text by this much on each side.
 pub(super) const TEXT_FIELD_INSET: f64 = 2.0;
-pub(super) const PROMINENT: rune::Color = rune::Color {
-    r: 46.0 / 255.0,
-    g: 125.0 / 255.0,
-    b: 100.0 / 255.0,
-    a: 1.0,
-};
 
 pub(super) struct ButtonTitle {
     words: Retained<NSString>,
@@ -34,28 +28,9 @@ pub(super) struct ButtonTitle {
 }
 
 impl ButtonTitle {
-    pub(super) fn plain(words: &str, size: TypeSize, ink: rune::Color) -> Self {
-        Self::new(words, &font(size), ink, false)
-    }
-
     pub(super) fn link(words: &str, size: TypeSize, ink: rune::Color) -> Self {
-        Self::new(words, &font(size), ink, true)
-    }
-
-    pub(super) fn prominent(words: &str) -> Self {
-        let white = rune::Color {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: 1.0,
-        };
-        let font = NSFont::systemFontOfSize(NSFont::systemFontSize());
-        Self::new(words, &font, white, false)
-    }
-
-    fn new(words: &str, font: &NSFont, ink: rune::Color, underlined: bool) -> Self {
         let words = NSString::from_str(words);
-        let line = NSNumber::new_isize(isize::from(underlined));
+        let (font, line) = (font(size), NSNumber::new_isize(1));
         // SAFETY: the types that AppKit documents for these attributes.
         let styled = unsafe {
             let attributes = NSDictionary::from_slices::<NSString>(
@@ -65,7 +40,7 @@ impl ButtonTitle {
                     NSUnderlineStyleAttributeName,
                 ],
                 &[
-                    font as &AnyObject,
+                    &font as &AnyObject,
                     &color(ink) as &AnyObject,
                     &line as &AnyObject,
                 ],

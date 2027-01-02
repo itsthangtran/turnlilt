@@ -6,9 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use turnlilt_core::answers::{
-    AnswerEvent, AnswerSink, AnswerView, Answerer, Answers, Request, talk_before,
-};
+use turnlilt_core::answers::{AnswerEvent, AnswerSink, AnswerView, Answerer, Answers, talk_before};
 use turnlilt_core::captions::{Caption, CaptionId};
 use turnlilt_core::session::Phase;
 use turnlilt_core::{State, UserText};
@@ -60,7 +58,7 @@ impl Answering {
         }
         let meeting = &state.meeting;
         let recording = (meeting.phase == Phase::Recording).then_some(meeting.generation);
-        let project = state.preferences.answers.project();
+        let project = state.preferences.answers.project_to_ask();
         if self.answers.follow(recording, project) {
             answerer.forget();
             self.source_missing = false;
@@ -68,8 +66,7 @@ impl Answering {
         self.folder = project.map(|it| it.folder.clone());
     }
 
-    /// The user wants an answer to this sentence. Without his consent it is only shown what would be
-    /// sent.
+    /// The user wants an answer to this sentence.
     pub fn find(&mut self, caption: &Caption, state: &State, now: Instant) {
         let transcript = state.transcript.as_deref();
         let talk = transcript.map(|it| talk_before(it, caption.id.segment, &caption.english));
@@ -77,28 +74,22 @@ impl Answering {
         self.source_missing = false;
         let sentence = caption.english.clone();
         let talk = talk.unwrap_or_default();
-        let request = self.answers.find(sentence, talk, instruction, now);
-        self.request(request);
+        let question = self.answers.find(sentence, talk, instruction, now);
+        if let (Some(answerer), Some(question)) = (&self.answerer, question) {
+            answerer.ask(question);
+        }
     }
 
     /// A button of the card. Returns what is left to do for it.
-    pub fn press(&mut self, action: AnswerAction, now: Instant) -> Option<Outside> {
+    pub fn press(&mut self, action: AnswerAction) -> Option<Outside> {
         self.source_missing = false;
         match action {
-            AnswerAction::Send => {
-                let request = self.answers.agree(now);
-                self.request(request);
-            }
-            AnswerAction::Style(style) => {
-                let request = self.answers.reword(style);
-                self.request(request);
-            }
             AnswerAction::Stop => {
                 if self.answers.stop() {
                     self.stop_request();
                 }
             }
-            AnswerAction::NotNow | AnswerAction::Close => {
+            AnswerAction::Close => {
                 if self.answers.close() {
                     self.stop_request();
                 }
@@ -158,14 +149,6 @@ impl Answering {
         *self = Self::default();
     }
 
-    fn request(&self, request: Option<Request>) {
-        match (&self.answerer, request) {
-            (Some(answerer), Some(Request::Ask(question))) => answerer.ask(question),
-            (Some(answerer), Some(Request::Reword(rewording))) => answerer.reword(rewording),
-            _ => {}
-        }
-    }
-
     fn stop_request(&self) {
         if let Some(answerer) = &self.answerer {
             answerer.stop();
@@ -185,7 +168,7 @@ mod tests {
 
     use turnlilt_core::Core;
     use turnlilt_core::answers::{
-        AnswerId, AnswerProblem, Certainty, Facts, Project, ProjectId, Proof, Question, Rewording,
+        AnswerId, AnswerProblem, Certainty, Facts, Project, ProjectId, Proof, Question,
         SpeakingStyle, Wording,
     };
     use turnlilt_core::captions::Vietnamese;
@@ -198,7 +181,6 @@ mod tests {
     enum Call {
         Listen,
         Ask(Question),
-        Reword(Rewording),
         Stop,
         Forget,
     }
@@ -223,10 +205,6 @@ mod tests {
 
         fn ask(&self, question: Question) {
             self.note(Call::Ask(question));
-        }
-
-        fn reword(&self, rewording: Rewording) {
-            self.note(Call::Reword(rewording));
         }
 
         fn stop(&self) {
@@ -278,6 +256,7 @@ mod tests {
             folder: "/made-up/parcel".into(),
             style: SpeakingStyle::Professional,
         }];
+        answers.is_on = true;
         answers.chosen = Some(ProjectId(1));
         answers.instruction = "Say pickup, not delivery.".into();
         state
@@ -324,23 +303,11 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_asked_before_the_user_agreed_in_this_meeting() {
+    fn a_click_asks_at_once_and_the_switch_ends_it() {
         let now = Instant::now();
         let first = recording(1);
         let (mut answering, recorder) = started(&first);
         answering.find(&question(), &first, now);
-        assert!(matches!(
-            answering.card(now).view,
-            AnswerView::Consent { .. }
-        ));
-        answering.press(AnswerAction::NotNow, now);
-        answering.press(AnswerAction::Send, now);
-        answering.press(AnswerAction::Style(SpeakingStyle::Casual), now);
-        assert_eq!(answering.card(now).view, AnswerView::Closed);
-        assert_eq!(recorder.take(), [], "nothing was asked");
-
-        answering.find(&question(), &first, now);
-        answering.press(AnswerAction::Send, now);
         let [Call::Ask(asked)] = &recorder.take()[..] else {
             panic!("no question");
         };
@@ -350,14 +317,27 @@ mod tests {
         assert_eq!(asked.folder, PathBuf::from("/made-up/parcel"));
         assert_eq!(asked.style, SpeakingStyle::Professional);
         assert_eq!(asked.instruction.as_str(), "Say pickup, not delivery.");
-        answering.find(&question(), &first, now);
-        assert!(matches!(recorder.take()[..], [Call::Ask(_)]), "no consent");
+        assert!(matches!(
+            answering.card(now).view,
+            AnswerView::Looking { .. }
+        ));
+
+        let mut off = recording(1);
+        off.preferences.answers.is_on = false;
+        answering.follow(&off, || unreachable!("it listens already"));
+        assert_eq!(recorder.take(), [Call::Forget], "the request ends");
+        let card = answering.card(now);
+        assert!(!card.is_possible && card.view == AnswerView::Closed);
+        answering.find(&question(), &off, now);
+        assert_eq!(recorder.take(), [], "nothing is asked while it is off");
+        answering.follow(&first, || unreachable!());
+        assert!(answering.card(now).is_possible);
+        assert_eq!(recorder.take(), [Call::Forget]);
 
         let next = recording(2);
         answering.follow(&next, || unreachable!("it listens already"));
         assert_eq!(recorder.take(), [Call::Forget]);
-        answering.find(&question(), &next, now);
-        assert_eq!(recorder.take(), [], "a new meeting asks again");
+        assert_eq!(answering.card(now).view, AnswerView::Closed);
 
         let mut stopped = recording(2);
         stopped.meeting.phase = Phase::Stopping;
@@ -373,7 +353,6 @@ mod tests {
         let state = recording(1);
         let (mut answering, recorder) = started(&state);
         answering.find(&question(), &state, now);
-        answering.press(AnswerAction::Send, now);
         let later = now + Duration::from_millis(8300);
         assert_eq!(answering.card(later).seconds, 8);
         let left = answering.until_next_second(later);
@@ -382,9 +361,9 @@ mod tests {
         assert_eq!(answering.until_next_second(later), None);
         recorder.take();
 
-        let copied = answering.press(AnswerAction::Copy, now);
+        let copied = answering.press(AnswerAction::Copy);
         assert_eq!(copied, Some(Outside::Copy("Three times.".into())));
-        let shown = answering.press(AnswerAction::Source(0), now);
+        let shown = answering.press(AnswerAction::Source(0));
         let file = Outside::ShowFile {
             folder: "/made-up/parcel".into(),
             file: "src/notify.ts".into(),
@@ -392,17 +371,16 @@ mod tests {
         assert_eq!(shown, Some(file));
         let printed = format!("{shown:?}");
         assert!(!printed.contains("parcel") && !printed.contains("notify"));
-        assert_eq!(answering.press(AnswerAction::Source(1), now), None);
+        assert_eq!(answering.press(AnswerAction::Source(1)), None);
         answering.source_is_missing();
         assert!(answering.card(now).source_missing);
-        answering.press(AnswerAction::Style(SpeakingStyle::Casual), now);
+        answering.press(AnswerAction::Copy);
         assert!(!answering.card(now).source_missing);
-        assert!(matches!(recorder.take()[..], [Call::Reword(_)]));
-        answering.press(AnswerAction::Close, now);
-        assert_eq!(recorder.take(), [Call::Stop], "the new style is not wanted");
+        answering.press(AnswerAction::Close);
+        assert_eq!(recorder.take(), [], "nothing runs");
 
         answering.find(&question(), &state, now);
-        answering.press(AnswerAction::Stop, now);
+        answering.press(AnswerAction::Stop);
         assert!(matches!(recorder.take()[..], [Call::Ask(_), Call::Stop]));
         answering.hear(AnswerEvent::Failed(AnswerId(2), AnswerProblem::NotWorking));
         let view = answering.card(now).view;

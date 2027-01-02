@@ -432,12 +432,13 @@ struct TurnliltApp {
         try perform(kAXPressAction, on: button as! AXUIElement, "the close button")
     }
 
-    /// A button of an ordinary window by its name, or by the name up to a comma: a meeting in a list
+    /// A button, a pop-up button or a switch of an ordinary window by its name, or by the name up to a comma: a meeting in a list
     /// also says when it was.
     private func control(_ wanted: String, in title: String) throws -> (window: AXUIElement, button: AXUIElement) {
         guard let window = try window(title) else { throw StepError.failed("the window \(title) is not open") }
         let button = try poll(reaction) {
-            try elements(in: window, role: kAXButtonRole).first {
+            try whole { try tree(window) }.first {
+                guard [kAXButtonRole, kAXPopUpButtonRole, kAXCheckBoxRole].contains(try text($0, kAXRoleAttribute)) else { return false }
                 let name = try name($0)
                 return name == wanted || name.hasPrefix(wanted + ",")
             }

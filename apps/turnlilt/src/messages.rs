@@ -16,7 +16,6 @@ pub const HIDDEN_FOR_SHARING: &str = "Captions are hidden while your screen is s
 pub const SHARING_UNKNOWN: &str =
     "This version of macOS doesn’t say when the screen is shared. Hide the captions yourself.";
 
-pub const STYLE_NOT_CHANGED: &str = "Couldn’t say it in that style. Try again.";
 pub const SOURCE_MISSING: &str = "This file isn’t in the project folder anymore.";
 
 /// Why there is no answer.
