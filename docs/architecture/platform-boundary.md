@@ -13,16 +13,17 @@ Below, “native app” means that app and its adapters. The core depends on no 
 | Location | Responsibility |
 | --- | --- |
 | `core/crates/turnlilt-core` | Shared domain and application logic, persistence and platform-neutral requests. Builds and tests without a UI runtime, device or production provider. |
-| `core/crates/turnlilt-helper` | Starts, limits and ends the helper processes of the two crates below. Takes only the standard library. Knows no message and no retry rule. |
+| `core/crates/turnlilt-helper` | Starts, limits and ends the helper processes of the speech and caption crates below. Takes only the standard library. Knows no message and no retry rule. |
 | `core/crates/turnlilt-speech` | Local speech recognition behind the core's `Speech` operation. The model runs in a helper process, `turnlilt-speech-engine`, so that native code cannot crash the app. Depend on the core, never the reverse. No policy or storage. |
 | `core/crates/turnlilt-caption` | Local translation of one line behind the core's `Translate` operation. llama.cpp runs in a helper process, `turnlilt-caption-engine`, written in C++ and reached only through its pipes. Depend on the core, never the reverse. No policy or storage. |
+| `core/crates/turnlilt-answer` | Answers from a project behind the core's `Answerer` operation. Asks the installed Claude Code in its own process and keeps to the [disclosure rules](disclosure.md#answers-from-a-project). Opens no connection itself. Depend on the core, never the reverse. No storage. |
 | `apps/turnlilt` | The Mac app. Rune windows, and in `src/platform` the live panel, the menu bar item, the shortcut and every other call to macOS. No session rules or storage. |
 | `apps/macos/capture` | Rust adapter for the microphone and system audio, see [recording](recording.md). It writes frames straight into the core's audio ring. |
 | `apps/macos` | Scripts and Turnlilt Verify, the small Swift app that drives the Mac app from outside for the [journeys](../../.claude/skills/verify-turnlilt/SKILL.md). It is never shipped. |
 
 Hand-written `unsafe` is allowed only in `apps/turnlilt/src/platform` and `apps/macos/capture`, each time with its reason.
 
-Keep one Cargo workspace and lockfile at the repository root. The core, its speech and caption crates and the helper crate under them are the only shared crates. The capture adapter belongs to the Mac application. The core depends on no bindings, GUI toolkits, native clients or platform implementations, even transitively. Native adapters implement operations defined by the core. A future client in another language goes through bindings and gets the same admission, authorization and ordering rules. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
+Keep one Cargo workspace and lockfile at the repository root. The core, its speech, caption and answer crates and the helper crate under them are the only shared crates. The capture adapter belongs to the Mac application. The core depends on no bindings, GUI toolkits, native clients or platform implementations, even transitively. Native adapters implement operations defined by the core. A future client in another language goes through bindings and gets the same admission, authorization and ordering rules. Keep domain modules inside the core. Add a platform operation only when a feature consumes it. No empty client directories, plugin registry or per-domain crates. A future client implements the same operations and reuses the core tests rather than porting session rules.
 
 ## Application lifetime
 

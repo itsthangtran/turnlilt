@@ -3,7 +3,7 @@
 // transitive normal and build edges plus the core's own dev edges, for the host and each
 // supported target under every feature set. Fails closed: any package outside the reviewed
 // list, any forbidden package and any output it cannot parse fails, reporting the path.
-// The speech and caption crates and the capture ship with the app, so network crates are rejected there too. The crate
+// The speech, caption and answer crates and the capture ship with the app, so network crates are rejected there too. The crate
 // that starts and ends the helper processes takes nothing but the standard library. The app has its own gate:
 // scripts/check-app-dependencies.mjs.
 //
@@ -15,6 +15,7 @@ const CAPTURE = 'turnlilt-capture-macos';
 const HELPER = 'turnlilt-helper';
 const SPEECH = 'turnlilt-speech';
 const CAPTION = 'turnlilt-caption';
+const ANSWER = 'turnlilt-answer';
 // The three CI runner targets. `null` is the host default, i.e. no --target.
 const TARGETS = [null, 'aarch64-apple-darwin', 'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'];
 const FEATURE_SETS = { default: [], 'no-default-features': ['--no-default-features'], 'all-features': ['--all-features'] };
@@ -110,7 +111,7 @@ function inspect(pkg, out) {
 }
 
 let failed = false;
-for (const pkg of [CORE, HELPER, SPEECH, CAPTION, CAPTURE]) {
+for (const pkg of [CORE, HELPER, SPEECH, CAPTION, ANSWER, CAPTURE]) {
   for (const target of TARGETS) {
     for (const [features, featureArgs] of Object.entries(FEATURE_SETS)) {
       const label = `${pkg} target=${target ?? 'host'} features=${features}`;
@@ -148,7 +149,7 @@ try {
 
 // Negative control: a network crate below a reviewed one must be rejected in every graph, with
 // the manifest, the rule and its path.
-const missed = NETWORK_SAMPLES.filter((name) => [CORE, SPEECH, CAPTION, CAPTURE].some((pkg) => {
+const missed = NETWORK_SAMPLES.filter((name) => [CORE, SPEECH, CAPTION, ANSWER, CAPTURE].some((pkg) => {
   const { violations } = inspect(pkg, `0${pkg} v0.1.0\n1rusqlite v0.1.0\n2${name} v0.1.0\n`);
   return violations.length !== 1
     || !describe(violations[0]).startsWith(`${manifestOf(pkg)}: network-crate: ${pkg} -> rusqlite -> ${name}. Instead: M1`);

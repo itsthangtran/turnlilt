@@ -31,6 +31,7 @@ flowchart LR
 | `core/crates/turnlilt-helper` | Starts, limits and ends the two helper processes of the next rows |
 | `core/crates/turnlilt-speech` | Sound to English words, in a helper process |
 | `core/crates/turnlilt-caption` | English to Vietnamese, in a second helper process |
+| `core/crates/turnlilt-answer` | Asks the installed Claude Code about a project. The app does not use it yet. |
 | `apps/macos/capture` | The microphone and the sound of the Mac |
 | `apps/turnlilt` | The app. The panel and the menu are AppKit, the other windows are Rune. All in Rust. |
 | `apps/macos` (the rest) | Scripts, and Turnlilt Verify, which drives the app for the tests |
