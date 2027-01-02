@@ -1,11 +1,11 @@
 # Turnlilt
 
-Turnlilt helps people who work in English as a second language with online meetings on a Mac. It has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. English comes first, and Vietnamese supports it. Everything runs on this Mac, and nothing is sent anywhere.
+Turnlilt helps people who work in English as a second language with online meetings on a Mac. It has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. English comes first, and Vietnamese supports it. Recording, captions and notes run on this Mac and are sent nowhere. One thing can leave it, and only when you ask for it in a meeting: a question about your project, which goes to Claude.
 
 | Part | Today |
 | --- | --- |
 | Understand the call | **Built.** Captions of what the others say: each finished sentence in large Vietnamese, with its English smaller below it. |
-| Say what you mean | **Not built.** There is no help with speaking yet. |
+| Say what you mean | **Partly built.** Point at a question in the captions and get a few sentences to say from your own project, with the lines that prove them. A short input for your own thoughts is not built. |
 | Keep hold of the meeting | **Partly built.** The Library keeps every meeting as a note in both languages, with search, folders, copy and export. There is no summary. |
 
 **The captions leave by themselves when you share or record your screen,** but others can see them for a moment, and a share can be missed. To be sure, hide them with Control-Shift-Command-H before you share. Captions that you hid come back with each new meeting.
@@ -27,6 +27,7 @@ It was tried with made-up voices, with recorded meetings and with one video on a
 3. **Choose Turnlilt > Start Meeting** in the menu bar, and allow the microphone and system audio when macOS asks. Tell the others in the call that you record.
 4. **Read the panel.** On an M1 Max, Vietnamese comes about 1.5 seconds after a sentence ends, and after more than 2 seconds for about one sentence in seven. A MacBook Air is slower. Scroll up over the panel to read from the start of the meeting, and choose **Back to now** to return. Point at the panel to change the text size, the opacity or **Show Vietnamese**.
 5. **Choose Stop Meeting.** **Open Note** shows the newest meeting. **Open Turnlilt** shows the Library with all of them. Right-click a meeting or folder, or press Control-Return on it, to rename, move or delete it.
+6. **If you want answers from a project,** install Claude Code, sign in there, and add the folder in **Settings… > Projects**. It must be tracked by Git. In a meeting, point at a question in the captions and choose **Find Answer**. The first time in each meeting Turnlilt shows what goes to Claude: the question, the three minutes of talk before it and the code that Claude reads. Ask yourself whether your company and the others in the call allow that. An answer took 14 to 38 seconds. It can be wrong, also with “Found in the code”, so look at its lines. Claude gets code and documents of these kinds only: TypeScript, JavaScript, SQL, GraphQL, Prisma, Kotlin, Swift and Markdown.
 
 The words and their Vietnamese stay in the profile until you delete the meeting. The sound is not kept unless you turn on Keep Audio in Settings. The app has no player for it.
 

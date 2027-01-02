@@ -339,13 +339,13 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 
 ## ADR-015: English meetings, and answers from a project on request
 
-**Accepted as a direction by owner decision of 2027-01-02. Built is only that speech is always read as English. Answers from a project are approved only as a trial outside the app. Today nothing leaves the Mac.**
+**Accepted as a direction by owner decision of 2027-01-02. Both are built.**
 
 - **The meetings are in English,** Indian English above all. Meetings in Vietnamese are no longer a goal. The Vietnamese captions stay, because they help to read English.
 - **No choice of a meeting language.** The app reads speech always as English, because that was [no worse than detecting the language](#result-for-indian-english). This replaces the two language settings of [ADR-014](#adr-014-three-equal-parts).
 - **No summary.** Four [trials](#adr-004-try-the-bundled-model-first-for-the-summary) failed, and the owner wants no larger model for it.
 - **Answers from a project, on request.** The user points at a question in the captions and asks for an answer. An outside model reads the project that he chose and returns one to three sentences to say, their meaning in Vietnamese and the sources. Nothing runs without that click. This brings back the purpose of [project sources](../deferred.md), not the unrequested replies of ADR-002.
-- **What would be sent:** the question, about three minutes of finished sentences before it, and the passages that the model reads. Never sound. The user agrees once in each meeting. The present [disclosure rules](../architecture/disclosure.md) forbid sending code, so they must change before anything is built.
+- **What would be sent:** the question, about three minutes of finished sentences before it, and the passages that the model reads. Never sound. The user agrees once in each meeting. The [disclosure rules](../architecture/disclosure.md#answers-from-a-project) have the details.
 - **How it speaks:** Simple & Natural (default), Professional or Casual, one optional instruction, and a style for each project. A style changes the wording, never a number, a “not”, a term or how sure the answer is.
 
 ### Building the answers
@@ -369,6 +369,8 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 | Time to the answer | At most 30 seconds for most |
 
 “Found in the code” promises only that the quoted lines are real. So the third mark is no longer “none”, as it was for “sure”. This is a weaker promise, not a better model.
+
+**First run, 2027-01-02:** 17 of 18 right, 18 of 18 sayable, 14 of 18 within 30 seconds, median 25 and longest 38, all 10 planted errors caught, no read outside and nothing left behind. Of the 15 answers with facts, 5 showed “Found in the code” and 10 “Not certain”. One wrong answer showed “Found in the code”: it claimed more than the code shows. **One mark failed:** one answer said that something is the only one, which also says that nothing else exists, and it showed “Found in the code”. Since then “only”, “always” and “never” count like a claim that something is missing, in the request and in plain code. A repeat with 18 new questions and the same limits tests that.
 
 ### Trial of the answers and of Indian English
 

@@ -19,7 +19,7 @@ Not built: Start from the Library, from a calendar or from a notification, and c
 
 ## Speaking preferences
 
-**Not built.** Personal, Folder and Space styles belonged to suggested replies and are [deferred](deferred.md). Settings today has the Hide shortcut, Keep Audio, the text size, the opacity of the panel, Show Vietnamese and Hide while sharing, and what belongs to [answers from a project](architecture/disclosure.md#answers-from-a-project):
+**Partly built.** Personal, Folder and Space styles belonged to suggested replies and are [deferred](deferred.md). Settings today has the Hide shortcut, Keep Audio, the text size, the opacity of the panel, Show Vietnamese and Hide while sharing, and what belongs to [answers from a project](architecture/disclosure.md#answers-from-a-project):
 
 - **Projects.** The user adds a folder once. The one with the check mark is used for answers, and each has its own style: Simple & Natural, Professional or Casual. A menu on the row chooses a project or takes it off the list. Its folder stays. Adding a project sends nothing.
 - **Answers.** The style that a new project begins with, one optional instruction of up to 200 characters, and whether Claude Code is on this Mac. Settings only looks for its program and does not start it.
@@ -113,7 +113,17 @@ Saved appears only when everything is stored. It leaves on Open Note or after 10
 
 ## Answers from a project
 
-**Not built, and not approved to build.** The user points at a question in the captions and asks for an answer. An outside model reads the project that he chose and returns one to three sentences to say, their Vietnamese, and the sources. [ADR-015](decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) has the rules, the trial and its result.
+**Built.** Needs a project in Settings and Claude Code on the Mac. Without a project the panel looks as before.
+
+- **Asking.** Find Answer shows under the finished sentence at which the user points, also when he reads back. Nothing is asked without it.
+- **Consent.** At the first question of a recording the panel says what goes to Claude and can show the exact talk. Send agrees for this recording, Not Now sends nothing.
+- **Waiting.** The captions go on above the card. It counts the seconds and can be stopped. It then says whether the question may have been sent.
+- **The answer.** One to three English sentences to say, their Vietnamese, and the lines of the project that prove them. A line shows its file in the Finder. Copy takes the English.
+- **How far to trust it.** “Found in the code” means that every quoted line is really there, not that the answer is right. “Not certain” shows if something stayed open, or if the answer says that something does not exist, is the only one or is always so: no line can prove that. “Not found” comes with a polite sentence to say.
+- **Style.** Natural, Professional and Casual change the words, not the facts.
+- The card leaves with the panel when the screen is shared, and for good at the end of the recording. Answers are not in the note.
+
+[Disclosure](architecture/disclosure.md#answers-from-a-project) has what is sent, [ADR-015](decisions/README.md#building-the-answers) the reasons and measurements.
 
 ## Where the design differs
 
@@ -123,11 +133,11 @@ The [design snapshot](design/README.md) is older than these decisions. Until the
 | --- | --- |
 | A note begins with a summary and its evidence. | There is no summary. The note is the transcript. |
 | Lines name people, such as “Marco · 8:20”. | The app knows two sides: “Others · 8:20” or “You · 8:20”. |
-| All screens center on suggested replies. | Captions and three equal parts. Answers come only when the user asks, and must be drawn before they are built. |
+| All screens center on suggested replies. | Captions and three equal parts. Answers come only when the user asks. |
 
 ## Deferred
 
-Suggested replies, the calendar, project sources, playback, questions about meetings and everything that sends text are [deferred](deferred.md). They are not promises.
+Suggested replies, the calendar, project sources, playback and questions about meetings are [deferred](deferred.md). They are not promises.
 
 ## Acceptance scenarios
 
@@ -149,6 +159,7 @@ The numbers stay the same, because tests, reports and the design use them. The m
 | UX-29 | Built | A finished sentence shows whole. Every one can be read again during the meeting, and nothing moves while the user reads back. Without a translator, English and the recording go on. |
 | UX-30 | Not built | The shortcut, a short thought and Enter give a sentence to say within 2 seconds. The keys go back to the call. Nothing is spoken, sent or stored. |
 | UX-31, UX-32 | Dropped | They described the summary and the choice of a language ([old text](https://github.com/itsthangtran/turnlilt/blob/3459e49/docs/product-design.md#acceptance-scenarios)). |
+| UX-33 | Built | A question in the captions gets an answer from the chosen project, with its lines, after a click. Nothing is sent before the consent in this recording, and nothing of it stays after the recording. |
 
 ## Non-goals
 

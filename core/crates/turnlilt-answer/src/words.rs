@@ -252,7 +252,13 @@ impl Words {
     }
 
     pub(crate) fn claim_absence(&self) -> bool {
-        const ALONE: [&str; 15] = [
+        const ALONE: [&str; 21] = [
+            "only",
+            "alone",
+            "solely",
+            "exclusively",
+            "always",
+            "never",
             "none",
             "nothing",
             "nowhere",
@@ -415,6 +421,8 @@ mod tests {
             "I can't find a test for it.",
             "The photo limit is unused.",
             "It no longer sends email.",
+            "Only the office app shows it.",
+            "It always waits.",
         ] {
             assert!(Words::new(text).claim_absence(), "{text}");
         }

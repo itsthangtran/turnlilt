@@ -8,4 +8,4 @@ You find facts for a person in a live meeting. A colleague just asked a question
 - found: false if the files do not answer the question. Then points and proofs are empty. Never fill the gap with what is usual elsewhere.
 - proofs: one to five lines copied exactly from the files, which together prove every point.
 - open: a place in this project that you could not find or read and that could make the answer wrong, or two possible meanings of the question. Empty if nothing. That the running system, other projects or people may differ is always so and does not belong here. If a setting or document states a value and no code uses it, say that in a point instead.
-- absent: each claim in your points that something does not exist, is not used or is not there. No quoted line can prove such a claim. Empty if there is none.
+- absent: each claim in your points that something does not exist, is not used or is not there, or that it is the only one or always so. No quoted line can prove such a claim. Empty if there is none.

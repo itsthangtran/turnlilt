@@ -2,7 +2,7 @@
 
 Turnlilt is one Mac app around a portable Rust core. The core decides everything about a meeting and owns the data. The app draws its state and talks to macOS. Speech recognition and translation run in two helper processes, so they can fail without harm to a recording.
 
-**Built,** except for the input for the user's own words, answers from a project and everything in [deferred](deferred.md).
+**Built,** except for the input for the user's own words and everything in [deferred](deferred.md).
 
 ```mermaid
 flowchart TD
@@ -37,7 +37,7 @@ The app drives the translation, because only what shows needs it.
 
 ## Boundaries
 
-- Nothing leaves the Mac. There is no account, server, plugin system or process that always runs. [Disclosure](architecture/disclosure.md) says what would have to be true before that changes.
+- Nothing leaves the Mac, except a question about a project that the user sends himself ([disclosure](architecture/disclosure.md#answers-from-a-project)). Turnlilt has no account, server, plugin system or process that always runs.
 - Disk, models and windows never run on the thread of the audio callback.
 - A helper opens no device and no connection, and writes no words to a file.
 - The app ships its models and never downloads one.

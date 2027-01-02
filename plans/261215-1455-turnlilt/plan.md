@@ -20,7 +20,7 @@ This file has the direction and its reasons. The state is on GitHub: the owner a
 | Part | Built | Open |
 | --- | --- | --- |
 | Understand the call | Recording of both sides, English captions, Vietnamese for each sentence, scroll back, size, opacity, Hide, also by itself when the screen is shared | Vietnamese that waits while the speaker goes on without a clause or a full stop ([#93](https://github.com/itsthangtran/turnlilt/issues/93)), sentences cut by a pause (no repair known, tried in [#52](https://github.com/itsthangtran/turnlilt/issues/52)) |
-| Say what you mean | Nothing in the app | Everything. [Answers from a project](../../docs/decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) had a trial outside the app. A [trial](../reports/261227-2348-research-live-help-directions.md#test-on-this-mac) of typed thoughts narrowly missed its bar. |
+| Say what you mean | [Answers from a project](../../docs/decisions/README.md#building-the-answers) | The input for the user's own words. A [trial](../reports/261227-2348-research-live-help-directions.md#test-on-this-mac) of typed thoughts narrowly missed its bar. |
 | Keep hold of the meeting | Notes in both languages, Library, folders, search that opens the line, Copy and Export | Questions about a meeting. The summary is [dropped](../../docs/deferred.md#dropped). |
 
 These limits are not met and stay recorded. The first two come from made-up speech:
@@ -41,7 +41,7 @@ These limits are not met and stay recorded. The first two come from made-up spee
 | 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66), done) | |
 | 2 | Afterwards | [Trial of the summary model](https://github.com/itsthangtran/turnlilt/issues/89), done: [both models failed](../../docs/decisions/README.md#result-of-the-trial). The [second trial](https://github.com/itsthangtran/turnlilt/issues/120), with notes by topic, [failed too](../../docs/decisions/README.md#result-of-the-second-trial). The [third](https://github.com/itsthangtran/turnlilt/issues/123), with the whole meeting at once, [stopped early](../../docs/decisions/README.md#result-of-the-third-trial). The [fourth](https://github.com/itsthangtran/turnlilt/issues/125), with cards checked by code, [failed at its first step](../../docs/decisions/README.md#result-of-the-fourth-trial) | |
 | 3 | Speak | [Trial of answers from a project, and of Indian English](https://github.com/itsthangtran/turnlilt/issues/127), [done](../../docs/decisions/README.md#result-of-the-answers-trial). The [second trial](../../docs/decisions/README.md#result-of-the-second-trial-1) passed five of six marks | |
-| 4 | Speak | [Build answers from a project](https://github.com/itsthangtran/turnlilt/issues/130) | The owner's approval of the pictures and new [disclosure rules](../../docs/architecture/disclosure.md) |
+| 4 | Speak | [Build answers from a project](https://github.com/itsthangtran/turnlilt/issues/130), done | |
 | 5 | Speak | [Type a thought, get a sentence to say](https://github.com/itsthangtran/turnlilt/issues/92) | The owner's own try |
 | 6 | Understand | [Hiding when the screen is shared](https://github.com/itsthangtran/turnlilt/issues/112), done. The captions of the recorded meeting are [better, with two marks missed](https://github.com/itsthangtran/turnlilt/issues/93) | |
 
