@@ -27,6 +27,7 @@ erDiagram
 | Place | A segment and a range of bytes in its text. It is stable, because the text is. A sentence has one place, or several if pauses cut it. |
 | Translation | Vietnamese for the words from one place to another in one session. |
 | Kept audio | One file for each source, with its state and when it expires. It never stands in for the file of another meeting. |
+| Project | A folder of the user, its name and its style for [answers](architecture/disclosure.md#answers-from-a-project). One folder is there once, and one project is the chosen one. Adding it reads nothing in it and allows nothing to be sent. |
 
 ### Showing a transcript
 
