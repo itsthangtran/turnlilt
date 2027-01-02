@@ -31,14 +31,14 @@ flowchart LR
 | `core/crates/turnlilt-helper` | Starts, limits and ends the two helper processes of the next rows |
 | `core/crates/turnlilt-speech` | Sound to English words, in a helper process |
 | `core/crates/turnlilt-caption` | English to Vietnamese, in a second helper process |
-| `core/crates/turnlilt-answer` | Asks the installed Claude Code about a project, after a click and with the consent of the user |
+| `core/crates/turnlilt-answer` | Asks the installed Claude Code about a project, after a click and while the user has it turned on |
 | `apps/macos/capture` | The microphone and the sound of the Mac |
 | `apps/turnlilt` | The app. The panel and the menu are AppKit, the other windows are Rune. All in Rust. |
 | `apps/macos` (the rest) | Scripts, and Turnlilt Verify, which drives the app for the tests |
 
 ## Rules that every change keeps
 
-- **Nothing leaves the Mac, with one exception.** A question about a project goes to Claude after a click and a consent in that meeting ([rules](architecture/disclosure.md#answers-from-a-project)). There is no network code in the app, the core or the helpers.
+- **Nothing leaves the Mac, with one exception.** A question about a project goes to Claude after a click, while the user has answers turned on in Settings ([rules](architecture/disclosure.md#answers-from-a-project)). There is no network code in the app, the core or the helpers.
 - **Recording comes first.** Speech or translation may fail or be slow. They never stop, delay or lose a recording.
 - **Never hide a loss.** If sound or words are missing, the app says so. It never says Saved when something is missing.
 - **Stored words never change.** The user can delete a meeting, and then its words are really gone.

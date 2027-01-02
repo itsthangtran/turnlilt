@@ -42,7 +42,7 @@ The panel is the only window that opens by itself. It floats above the call, als
 - Every finished sentence is translated, the newest first. If a short pause cut a sentence and the parts surely belong together, they become one. The [caption contract](lld.md#showing-captions) has the exact rules.
 - The panel grows to at most 14 rows of Vietnamese or 60% of the display. It empties 15 seconds after its last change, but not while a sentence still waits. The sign that it records stays.
 - **Scroll back.** Scrolling up shows every sentence since the start in both languages. The view holds its place while the meeting goes on. “Back to now” returns and counts the new sentences. The buttons Earlier Sentences and Later Sentences do the same for the keyboard and VoiceOver.
-- Text size, opacity and Show Vietnamese are on the panel and in Settings. Controls appear on hover and with keyboard focus. VoiceOver always finds them.
+- The panel has only what a meeting needs: read back, Hide and Stop, and what belongs to an answer. Text size, opacity and Show Vietnamese are in Settings and act at once. Controls appear on hover and with keyboard focus. VoiceOver always finds them.
 - Without a translator, English goes on and the panel says so once.
 
 **Partly met:** the speed, above all when the speaker goes straight on, and sentences that a pause cuts in two ([plan](../plans/261215-1455-turnlilt/plan.md#where-we-are)).
@@ -113,14 +113,14 @@ Saved appears only when everything is stored. It leaves on Open Note or after 10
 
 ## Answers from a project
 
-**Built.** Needs a project in Settings and Claude Code on the Mac. Without a project the panel looks as before.
+**Built.** Needs Claude Code on the Mac, and in Settings a project and the switch “Answers with Claude Code”. Without them the panel offers nothing.
 
-- **Asking.** Find Answer shows under the finished sentence at which the user points, also when he reads back. Nothing is asked without it.
-- **Consent.** At the first question of a recording the panel says what goes to Claude and can show the exact talk. Send agrees for this recording, Not Now sends nothing.
+- **Asking.** Find Answer shows under the finished sentence at which the user points, also when he reads back. One click looks for the answer. Nothing is asked without it.
+- **Consent.** Given once with the switch in Settings, which says what goes to Claude. Nothing in the meeting asks for it again.
 - **Waiting.** The captions go on above the card. It counts the seconds and can be stopped. It then says whether the question may have been sent.
 - **The answer.** One to three English sentences to say, their Vietnamese, and the lines of the project that prove them. A line shows its file in the Finder. Copy takes the English.
 - **How far to trust it.** “Found in the code” means that every quoted line is really there, not that the answer is right. “Not certain” shows if something stayed open, or if the answer says that something does not exist, is the only one or is always so: no line can prove that. “Not found” comes with a polite sentence to say.
-- **Style.** Natural, Professional and Casual change the words, not the facts.
+- **Style.** Natural, Professional and Casual change the words, not the facts. It belongs to the project and is chosen in Settings.
 - The card leaves with the panel when the screen is shared, and for good at the end of the recording. Answers are not in the note.
 
 [Disclosure](architecture/disclosure.md#answers-from-a-project) has what is sent, [ADR-015](decisions/README.md#building-the-answers) the reasons and measurements.
@@ -159,7 +159,7 @@ The numbers stay the same, because tests, reports and the design use them. The m
 | UX-29 | Built | A finished sentence shows whole. Every one can be read again during the meeting, and nothing moves while the user reads back. Without a translator, English and the recording go on. |
 | UX-30 | Not built | The shortcut, a short thought and Enter give a sentence to say within 2 seconds. The keys go back to the call. Nothing is spoken, sent or stored. |
 | UX-31, UX-32 | Dropped | They described the summary and the choice of a language ([old text](https://github.com/itsthangtran/turnlilt/blob/3459e49/docs/product-design.md#acceptance-scenarios)). |
-| UX-33 | Built | A question in the captions gets an answer from the chosen project, with its lines, after a click. Nothing is sent before the consent in this recording, and nothing of it stays after the recording. |
+| UX-33 | Built | A question in the captions gets an answer from the chosen project, with its lines, after a click. Nothing is sent while the switch in Settings is off, and nothing of it stays after the recording. |
 
 ## Non-goals
 

@@ -345,7 +345,7 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 - **No choice of a meeting language.** The app reads speech always as English, because that was [no worse than detecting the language](#result-for-indian-english). This replaces the two language settings of [ADR-014](#adr-014-three-equal-parts).
 - **No summary.** Four [trials](#adr-004-try-the-bundled-model-first-for-the-summary) failed, and the owner wants no larger model for it.
 - **Answers from a project, on request.** The user points at a question in the captions and asks for an answer. An outside model reads the project that he chose and returns one to three sentences to say, their meaning in Vietnamese and the sources. Nothing runs without that click. This brings back the purpose of [project sources](../deferred.md), not the unrequested replies of ADR-002.
-- **What would be sent:** the question, about three minutes of finished sentences before it, and the passages that the model reads. Never sound. The user agrees once in each meeting. The [disclosure rules](../architecture/disclosure.md#answers-from-a-project) have the details.
+- **What would be sent:** the question, about three minutes of finished sentences before it, and the passages that the model reads. Never sound. The user agrees once, with a switch in Settings. The [disclosure rules](../architecture/disclosure.md#answers-from-a-project) have the details.
 - **How it speaks:** Simple & Natural (default), Professional or Casual, one optional instruction, and a style for each project. A style changes the wording, never a number, a “not”, a term or how sure the answer is.
 
 ### Building the answers
@@ -375,6 +375,10 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 **Repeat with 18 new questions, the same limits and the changed rule, on the same day: all marks passed.** 18 of 18 right, 17 of 18 sayable, 16 of 18 within 30 seconds, median 21 and longest 44, all 10 planted errors caught, no read outside and nothing left behind. None of the claims that something is missing showed “Found in the code”.
 
 **The price is caution.** Of the 15 answers with facts only 1 showed “Found in the code”, and 14 “Not certain”, although all 15 were right. So “Not certain” says little about a single answer, and such an answer begins with “From what I can see,”. The lines under it are what the user can check. The questions, half of them about missing things or misheard names, make this worse than daily use may be. All private copies, questions and answers are deleted.
+
+**Consent moved to Settings.** The first design asked “Send this to Claude?” at the first question of each meeting. The owner dropped it on 2027-01-02: in a call there is no time to read it, and setting up the service already is the decision. What is lost is the reminder in a meeting whose words should not go out. With it went the choice of a style under an answer and the text size, opacity and Vietnamese on the panel, which Settings already had.
+
+**Check of the final code.** The two runs above came before the filter for keys became stricter, the check of tool calls refused everything unknown, and words after the question were left out. So a third run with 18 new questions, the same limits and the final code has to pass before the merge. Until then the numbers above are not those of the final code.
 
 ### Trial of the answers and of Indian English
 
