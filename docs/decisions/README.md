@@ -157,9 +157,9 @@ The product design and the contract still describe a summary with decisions. The
 
 **Failed on 2027-01-02. It stopped early, after 26 minutes, and no new meetings were written.** All numbers come from three known made-up meetings, 1.8 hours in all, that were also used for tuning. They are not a score on new meetings, which could be worse.
 
-Two judges that had not seen the program read two of the designs in full:
+Two judges that had not seen the program read the notes of two designs in full. Both designs give the model the whole meeting at once. The second one reasons first and has no list of next steps.
 
-| Errors that both judges see (either judge) | One request | One request, the model reasons first | Stop early above |
+| Errors that both judges see (either judge) | First design | Second design | Stop early above |
 | --- | --- | --- | --- |
 | Lines | 71 | 63 | |
 | Wrong lines | 15.5% (18.3%) | 20.6% (27.0%) | 10% |
@@ -169,13 +169,13 @@ Two judges that had not seen the program read two of the designs in full:
 | 60 minutes of talk, on an M1 Max | 75 s | 110 s | |
 | Growth of the memory of the whole Mac | 4.5 GB | 4.3 GB | |
 
-- **Better than before:** most main topics are there. The second trial missed 72%, on other meetings.
-- **The list of next steps was the weakest part.** In the first design, 6 of its 11 wrong lines were there, mostly the wrong person or the wrong task. Without that list, 8.3% of the lines are wrong, with 2.2 serious errors for each hour. That is still above the limit, although the list was left out after the scores were known.
-- **The other errors** mostly give an early state that was changed later in the meeting, or call something agreed that was not.
-- **The model cannot check itself.** Writing each line again from its passages, or only the lines that the model itself called wrong, turned right lines into wrong ones. Writing topic by topic mixed the topics up. The author rejected these designs by reading, without judges.
+- **Better than before:** most main topics are there. On the same three meetings the second trial missed 72%, but there they were new, and here they were used for tuning.
+- **The list of next steps was the weakest part of the first design.** 6 of its 11 wrong lines were there, mostly the wrong person or the wrong task. Without the list, 8.3% of the lines are wrong, with 2.2 serious errors for each hour: still just over the limit of 2, and over both limits for a pass. This was worked out after the scores were known, so it does not count. The second design had no such list and was worse.
+- **The other errors:** in the first design, 3 of the other 5 give an early state that was changed later, or an agreement that nobody made. The other 2 have a wrong date or interval. In the second design, 6 of 13 wrong lines have a wrong number or date.
+- **The model cannot check itself.** Writing each line again from its passages, or only the lines that the model itself called wrong, turned right lines into wrong ones. Writing topic by topic mixed the topics up. The author rejected these designs by reading, without judges, the last one after only a brief look. Of eight tuning runs two were judged, and one repeated another by mistake.
 - **Departures:** the scoring rules for the judges were written after the first tuning runs, and before the first score. The steps in “How it works” that write lines again were dropped while tuning.
 
-Nothing is built. Whether a draft with this many errors is useful next to its source sentences is for the owner to decide.
+Length and time were within the limits, and memory only just. Nothing is built. Whether a draft with this many errors is useful next to its source sentences is for the owner to decide.
 
 ## ADR-005: Separate note identity from capture authority
 
