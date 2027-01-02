@@ -39,7 +39,7 @@ These limits are not met and stay recorded. The first two come from made-up spee
 | Step | Part | Work | Needs |
 | --- | --- | --- | --- |
 | 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66), done) | |
-| 2 | Afterwards | [Trial of the summary model](https://github.com/itsthangtran/turnlilt/issues/89), done: [both models failed](../../docs/decisions/README.md#result-of-the-trial). The [second trial](https://github.com/itsthangtran/turnlilt/issues/120), with notes by topic, [failed too](../../docs/decisions/README.md#result-of-the-second-trial) | |
+| 2 | Afterwards | [Trial of the summary model](https://github.com/itsthangtran/turnlilt/issues/89), done: [both models failed](../../docs/decisions/README.md#result-of-the-trial). The [second trial](https://github.com/itsthangtran/turnlilt/issues/120), with notes by topic, [failed too](../../docs/decisions/README.md#result-of-the-second-trial). The [third](https://github.com/itsthangtran/turnlilt/issues/123), with the whole meeting at once, [stopped early](../../docs/decisions/README.md#result-of-the-third-trial) | |
 | 3 | Afterwards | [Summary and decisions with evidence](https://github.com/itsthangtran/turnlilt/issues/90) | A model that passes. Waits for the owner |
 | 4 | Understand, afterwards | [Language of the meeting and of the summary](https://github.com/itsthangtran/turnlilt/issues/91) | Step 3, for the summary |
 | 5 | Speak | [Type a thought, get a sentence to say](https://github.com/itsthangtran/turnlilt/issues/92) | The owner's own try |

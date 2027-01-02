@@ -153,6 +153,30 @@ The product design and the contract still describe a summary with decisions. The
 - **One run** on the held-back meetings, without a change after it. 90 minutes at most, from the first model run to the last score sheet.
 - Made-up text may go to AI writers and judges for this trial. Nothing is downloaded. A Mac with 16 GB and real calls stay unverified.
 
+### Result of the third trial
+
+**Failed on 2027-01-02. It stopped early, after 26 minutes, and no new meetings were written.** All numbers come from three known made-up meetings, 1.8 hours in all, that were also used for tuning. They are not a score on new meetings, which could be worse.
+
+Two judges that had not seen the program read two of the designs in full:
+
+| Errors that both judges see (either judge) | One request | One request, the model reasons first | Stop early above |
+| --- | --- | --- | --- |
+| Lines | 71 | 63 | |
+| Wrong lines | 15.5% (18.3%) | 20.6% (27.0%) | 10% |
+| 95% interval for wrong lines | 8.9 to 25.7% | 12.5 to 32.2% | |
+| Serious errors for each hour | 4.4 (6.0) | 6.0 (6.6) | 2 |
+| Missing main topics, of 18 | 16.7% (22.2%) | 16.7% (22.2%) | 30% |
+| 60 minutes of talk, on an M1 Max | 75 s | 110 s | |
+| Growth of the memory of the whole Mac | 4.5 GB | 4.3 GB | |
+
+- **Better than before:** most main topics are there. The second trial missed 72%, on other meetings.
+- **The list of next steps was the weakest part.** In the first design, 6 of its 11 wrong lines were there, mostly the wrong person or the wrong task. Without that list, 8.3% of the lines are wrong, with 2.2 serious errors for each hour. That is still above the limit, although the list was left out after the scores were known.
+- **The other errors** mostly give an early state that was changed later in the meeting, or call something agreed that was not.
+- **The model cannot check itself.** Writing each line again from its passages, or only the lines that the model itself called wrong, turned right lines into wrong ones. Writing topic by topic mixed the topics up. The author rejected these designs by reading, without judges.
+- **Departures:** the scoring rules for the judges were written after the first tuning runs, and before the first score. The steps in “How it works” that write lines again were dropped while tuning.
+
+Nothing is built. Whether a draft with this many errors is useful next to its source sentences is for the owner to decide.
+
 ## ADR-005: Separate note identity from capture authority
 
 **Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../architecture/disclosure.md#ask-and-note-review) on every read.
