@@ -18,6 +18,7 @@ pub(super) struct Heard {
     fed: Vec<(Source, u64, u64, Duration)>,
     ended: Vec<Cutoff>,
     pub(super) stop: Option<(Vec<Cutoff>, Duration)>,
+    language: Option<String>,
 }
 
 #[derive(Default)]
@@ -166,11 +167,12 @@ impl Speech for Engine {
         &self,
         generation: Generation,
         _: &[(Source, u32)],
-        _: Option<&str>,
+        language: Option<&str>,
         sink: SpeechSink,
     ) {
         lock(&self.sessions).push(Heard {
             generation,
+            language: language.map(str::to_owned),
             sink: Some(sink),
             fed: Vec::new(),
             ended: Vec::new(),
@@ -296,6 +298,17 @@ fn words_show_while_they_are_spoken_and_reopen_as_the_same_segments() {
     let (state, mut words) = reopened(&rig);
     words.sort_by_key(|(id, ..)| [0, 0, 1, 2][*id as usize]);
     assert_eq!((state, words), (SessionState::Saved, all));
+}
+
+#[test]
+fn every_meeting_is_heard_as_english() {
+    let profile = TempDir::new().unwrap();
+    let (rig, engine) = listening(&profile);
+    rig.record(Inputs::Both);
+    let language = engine.with(Generation(1), |heard| heard.language.clone());
+    assert_eq!(language.as_deref(), Some("en"));
+    engine.busy.store(false, Ordering::SeqCst);
+    rig.stop();
 }
 
 #[test]

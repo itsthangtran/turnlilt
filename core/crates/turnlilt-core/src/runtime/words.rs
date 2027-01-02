@@ -27,6 +27,8 @@ struct Input {
     open: Option<(u32, SegmentId)>,
 }
 
+const MEETING_LANGUAGE: &str = "en";
+
 impl Words {
     pub(super) fn begin(
         speech: Option<Arc<dyn Speech>>,
@@ -58,7 +60,7 @@ impl Words {
             words.gap(*source, (0, 0), None, GapReason::NotOpened);
         }
         match &words.speech {
-            Some(speech) => speech.begin(generation, opened, None, sink),
+            Some(speech) => speech.begin(generation, opened, Some(MEETING_LANGUAGE), sink),
             None => {
                 for (source, _) in opened {
                     words.gap(*source, (0, 0), None, GapReason::NoEngine);

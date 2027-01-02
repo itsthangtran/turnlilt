@@ -2,7 +2,7 @@
 
 Turnlilt is one Mac app around a portable Rust core. The core decides everything about a meeting and owns the data. The app draws its state and talks to macOS. Speech recognition and translation run in two helper processes, so they can fail without harm to a recording.
 
-**Built,** except for the input for the user's own words, answers from a project, reading everything as English and everything in [deferred](deferred.md).
+**Built,** except for the input for the user's own words, answers from a project and everything in [deferred](deferred.md).
 
 ```mermaid
 flowchart TD
