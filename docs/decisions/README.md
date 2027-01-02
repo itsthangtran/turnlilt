@@ -382,7 +382,7 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 
 ### Result of the answers trial
 
-**Measured on 2027-01-02. Three of the five marks passed, two narrowly failed, so the trial as a whole did not pass.** The lock held on the made-up project first.
+**Measured on 2027-01-02. Three of the five marks passed, two narrowly failed, so the trial as a whole did not pass.** The four conditions of the lock held on the made-up project first. A stricter check, of every single read, was added later.
 
 | Mark | Limit | Result |
 | --- | --- | --- |
