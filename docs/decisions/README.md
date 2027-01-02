@@ -208,6 +208,27 @@ The model never checks itself, and there is no vote over several runs.
 - **If every step passes,** the whole flow is scored on the same meetings. Only a pass there allows new meetings: 9 hours and at least 300 lines as in the third trial, run once, without a change after it. A good score on known meetings alone is not a pass.
 - **90 minutes at most,** from the first model run to the last score sheet. Nothing is downloaded. Only made-up text goes to AI writers and judges.
 
+### Result of the fourth trial
+
+**Failed on 2027-01-02 at the first step, the cards. It stopped there, after 16 minutes.** The model got the right episodes from a key, normally 8 to 60 lines on one subject, and still misread almost one card in four. The ledger, the episodes, the sentences and the whole flow were not run.
+
+| Cards alone, on the three known meetings | Limit | First run | After the one change |
+| --- | --- | --- | --- |
+| Cards shown | | 152 | 225 |
+| Wrong, seen by both judges | 5% | 36 (23.7%) | 53 (23.6%) |
+| 95% interval | | 17.6 to 31.0% | 18.5 to 29.5% |
+| Wrong, seen by either judge | | 39 (25.7%) | 60 (26.7%) |
+| Missing cards of the key, of 190, by both judges | 20% | 83 (43.7%) | 61 (32.1%) |
+| Missing, by either judge | | 91 (47.9%) | 65 (34.2%) |
+
+- **The model misreads what the talk means.** Of the 53 wrong cards after the change, 34 say something that the meeting does not. Examples of the kind: a loss told as income, a wish told as a fact, two people or two things exchanged. The words are often in the episode, so plain code sees nothing wrong.
+- **The rule for agreement mostly worked.** Of 24 cards in both runs that said “accepted”, both judges found one where the state was wrong. The price is that many accepted things only say “proposed”.
+- **A share of wrong cards is not a share of wrong lines.** The third trial counted the lines of finished notes, which choose the main things. The two cannot be compared directly.
+- **The one change** let the model mark a card as an idea, a joke or dropped, allowed more cards, and let code remove cards that contradict themselves. Two other forms, with one request for each card, repeated themselves and mixed things up on the older meeting, so the author rejected them there, without judges.
+- **What this does not show:** whether a stronger model would pass with the same rules. Nobody ran one. The meetings are made up, and the judges and the keys come from AI models of one provider.
+
+More rules around this model are not worth another trial: a step that is wrong this often cannot feed a ledger. Nothing is built. What comes next is for the owner to decide.
+
 ## ADR-005: Separate note identity from capture authority
 
 **Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../architecture/disclosure.md#ask-and-note-review) on every read.
