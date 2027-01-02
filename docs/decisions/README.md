@@ -339,7 +339,7 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 
 ## ADR-015: English meetings, and answers from a project on request
 
-**Accepted as a direction by owner decision of 2027-01-02. Approved is only the trial below, outside the app. Nothing is built, and today nothing leaves the Mac.**
+**Accepted as a direction by owner decision of 2027-01-02. Built is only that speech is always read as English. Answers from a project are approved only as a trial outside the app. Today nothing leaves the Mac.**
 
 - **The meetings are in English,** Indian English above all. Meetings in Vietnamese are no longer a goal. The Vietnamese captions stay, because they help to read English.
 - **No choice of a meeting language.** The app reads speech always as English, because that was [no worse than detecting the language](#result-for-indian-english). This replaces the two language settings of [ADR-014](#adr-014-three-equal-parts).

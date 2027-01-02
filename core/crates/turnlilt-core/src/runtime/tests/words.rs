@@ -301,7 +301,7 @@ fn words_show_while_they_are_spoken_and_reopen_as_the_same_segments() {
 }
 
 #[test]
-fn every_meeting_is_heard_as_english() {
+fn a_meeting_is_heard_as_english() {
     let profile = TempDir::new().unwrap();
     let (rig, engine) = listening(&profile);
     rig.record(Inputs::Both);

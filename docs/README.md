@@ -29,7 +29,7 @@ flowchart LR
 | --- | --- |
 | `core/crates/turnlilt-core` | All rules: when a meeting records, stops and is saved, which captions show, what is stored. It knows nothing about macOS. |
 | `core/crates/turnlilt-helper` | Starts, limits and ends the two helper processes of the next rows |
-| `core/crates/turnlilt-speech` | Sound to English or Vietnamese words, in a helper process |
+| `core/crates/turnlilt-speech` | Sound to English words, in a helper process |
 | `core/crates/turnlilt-caption` | English to Vietnamese, in a second helper process |
 | `apps/macos/capture` | The microphone and the sound of the Mac |
 | `apps/turnlilt` | The app. The panel and the menu are AppKit, the other windows are Rune. All in Rust. |
