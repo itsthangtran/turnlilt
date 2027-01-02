@@ -365,7 +365,10 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 | Time to the answer | At most 30 seconds for most |
 
 - The wording of the request is settled on the made-up project and not changed afterwards.
-- Two AI sessions score, and the owner scores about ten answers himself. An answer is wrong if either AI session says so. Where the owner disagrees, he counts. Each repository is reported apart.
+- **The repository is the truth, and nobody checks his own work.** The owner does not score, by his decision of 2027-01-02, before any run. A separate session writes each question and its key from the code first, with the passages that prove it. The session that answers never sees the key. Each answer quotes its passages, and plain code checks that they are in the files. Two more sessions check each statement against the code, and an answer is wrong if either says so.
+- **The judges are tested too.** Answers that were made wrong on purpose, with a changed number, a lost “not” or a wrong cause, are mixed in unmarked. If the judges together catch less than 80% of them, the scores count for nothing.
+- Each repository is reported apart. Whether an answer sounds natural is only the opinion of these sessions, because no code can prove it.
+- The temporary copies take only listed kinds of files, code and documents, so that files with passwords never enter them.
 - Private code goes only to the owner's own account. Questions, answers and notes stay outside this repository, and the author of the trial sees only numbers. So nobody else can check this part, and the result says so.
 
 **Indian English,** with six public conversations of real speakers (AppTek Call-Center Dialogues, CC BY-SA 4.0), through the speech engine and the captions of the app, once with the language detected and once fixed to English.
