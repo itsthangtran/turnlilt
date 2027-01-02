@@ -126,6 +126,26 @@ Actions are part of the trial. Whether the note shows them is not decided. Repor
 
 The product design and the contract still describe a summary with decisions. They change when a design passes. Trying a larger model needs a new approval, because it is a new download.
 
+### Third and last trial: two models, and a gate
+
+**Approved by the owner on 2027-01-02, for the trial only** ([#123](https://github.com/itsthangtran/turnlilt/issues/123)). In the second trial, limits of the program also cut content. This trial removes them and tries two models with the same program: the bundled Gemma 4 E4B, and Gemma 4 26B A4B in Google's 4-bit file (14.4 GB, one more download, for Macs with 24 GB or more).
+
+**How it works now.** The model reads windows of about 1,200 tokens and writes as many lines as it needs, in the same fixed form. It names the topics and picks all lines that belong to each. Then it gets the real sentences behind those lines and writes the 2 to 6 lines that the note shows. The same plain checks follow.
+
+**Gate, before any new meeting is written.** The keyed meetings of the second trial are known now and serve for tuning. A model goes on only if on them:
+
+- no window ends because of a limit on lines
+- the lines that it wrote reach at least 90% of the 18 main topics, and the lines that the note shows at least 80%
+
+A topic counts as reached if the lines name at least 3 of its main sentences, or sentences next to them. This is a rough count, not a proof that the topic is covered. A model that does not pass the gate stops there.
+
+**Limits, fixed before the first run.** They are those of the second trial, with its definitions and two judges: at most 5% wrong lines, at most 20% missing main topics, at most 5 minutes for 60 minutes of talk on an M1 Max. Memory of the whole Mac may grow by 4.5 GB with the E4B and by 17 GB with the 26B. The new held-back meetings are again three made-up ones (60 minutes in English, 30 mixed, 20 without a result), written after the program is frozen, and one unused AMI meeting.
+
+- An error counts if both judges see it. If the disputed points can turn the result, the owner decides them.
+- Each model runs once on the held-back meetings. There is no change and no second run after that.
+- One hour at most, from the first model run to the last score sheet, without the time of the download.
+- If both fail, no more models are tried. The owner decides whether to drop the summary.
+
 ## ADR-005: Separate note identity from capture authority
 
 **Accepted.** A MeetingNote groups ordered sessions within one Space. Stop remains terminal. Resume and a live Folder switch each create a session with fresh permissions. Reopening a session could revive stale requests. Creating a separate note for every interruption would fragment review. Grouping sessions instead requires session-relative playback, scoped summaries and [source checks](../architecture/disclosure.md#ask-and-note-review) on every read.
