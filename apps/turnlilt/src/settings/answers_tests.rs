@@ -270,8 +270,13 @@ fn the_groups_show_the_folder_from_home_and_whether_claude_code_is_there() {
     const PLACE: (f32, f32) = (SIZE.0, 460.0);
     type Case = (&'static str, fn() -> Ui, &'static str, &'static str);
     let states: [Case; 2] = [
-        ("ready", two_projects, "Ready", "Not installed"),
-        ("problems", without_claude_code, "Not installed", "Ready"),
+        ("ready", two_projects, "Installed", "Not installed"),
+        (
+            "problems",
+            without_claude_code,
+            "Not installed",
+            "Installed",
+        ),
     ];
     for (name, make, said, not_said) in states {
         for look in LOOKS {
@@ -293,14 +298,14 @@ fn the_groups_show_the_folder_from_home_and_whether_claude_code_is_there() {
 
 #[test]
 fn only_what_is_below_home_gets_the_short_form() {
-    let home = Path::new("/Users/me");
+    let home = Path::new("/homes/me");
     for (folder, expected) in [
-        ("/Users/me/Projects/web", "~/Projects/web"),
-        ("/Users/me", "~"),
-        ("/Users/melanie/web", "/Users/melanie/web"),
-        ("/Volumes/Work", "/Volumes/Work"),
+        ("/homes/me/Projects/web", "~/Projects/web"),
+        ("/homes/me", "~"),
+        ("/homes/melanie/web", "/homes/melanie/web"),
+        ("/work", "/work"),
     ] {
-        assert_eq!(shown(Path::new(folder), Some(home)), expected);
+        assert_eq!(with_tilde_for_home(Path::new(folder), Some(home)), expected);
     }
 }
 

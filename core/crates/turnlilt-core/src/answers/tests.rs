@@ -224,3 +224,19 @@ fn the_talk_is_finished_words_of_both_sides_from_the_three_minutes_before() {
     assert_eq!(talk[1].source, Source::Microphone);
     assert!(talk_before(&transcript, SegmentId(9)).is_empty());
 }
+
+#[test]
+fn debug_output_has_no_path_and_no_words() {
+    let mut answers = following(1, 1);
+    find(&mut answers);
+    let request = answers.agree(Instant::now());
+    let proof = Proof {
+        file: "secret/file.rs".into(),
+        line: 7,
+        quote: "secret".into(),
+    };
+    let output = format!("{answers:?} {request:?} {proof:?}");
+    for private in ["/projects", "Parcel", "How often", "secret"] {
+        assert!(!output.contains(private), "{private} in {output}");
+    }
+}

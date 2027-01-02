@@ -1,6 +1,3 @@
-//! Projects and Answers in Settings. Nothing here reads a project, sends anything or starts Claude
-//! Code.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -24,8 +21,6 @@ use crate::platform;
 pub struct AnswerControls {
     pub projects: Saves,
     pub new_style: Saves,
-    /// The instruction as it is typed, until the store has it and the keyboard is elsewhere. Rune
-    /// keeps in it whether the field has the keyboard.
     draft: Option<TextEdit>,
     instruction_problem: Option<&'static str>,
     has_claude_code: bool,
@@ -84,8 +79,7 @@ fn one_line(typed: &str) -> String {
     typed.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The folder with `~` for the home folder, as the Finder's users know it.
-fn shown(folder: &Path, home: Option<&Path>) -> String {
+fn with_tilde_for_home(folder: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| folder.strip_prefix(home).ok()) {
         Some(below) if below.as_os_str().is_empty() => "~".to_owned(),
         Some(below) => format!("~/{}", below.display()),
@@ -209,7 +203,6 @@ impl Ui {
         draft.take_if(|it| !failed && !it.focused && one_line(&it.text) == saved);
     }
 
-    /// Returns whether there was something else in the field.
     fn restore_instruction(&mut self) -> bool {
         let saved = self.saved_instruction().to_owned();
         let controls = &mut self.settings.answers;
@@ -291,7 +284,6 @@ fn group_row() -> El {
         .justify_between()
 }
 
-/// A row with its problem below it, which may be under the edge of the window when it appears.
 fn with_problem(row: El, key: &'static str, problem: Option<&str>, colors: &Colors) -> El {
     let problem = problem.map(|problem| {
         el().key(key)
@@ -356,7 +348,7 @@ fn project_row(
     let id = project.id;
     let key = format!("project-{}", id.0);
     let name = project.name.as_str();
-    let folder = shown(&project.folder, home);
+    let folder = with_tilde_for_home(&project.folder, home);
     let check = if is_chosen {
         symbol(Symbol::Check, 14.0, colors.base.accent)
     } else {
@@ -473,7 +465,7 @@ fn instruction_row(ui: &Ui, colors: &Colors) -> El {
 
 fn claude_code_row(ui: &Ui, colors: &Colors) -> El {
     let (state, color) = if ui.settings.answers.has_claude_code {
-        ("Ready", colors.base.accent)
+        ("Installed", colors.base.accent)
     } else {
         ("Not installed", colors.base.text_secondary)
     };

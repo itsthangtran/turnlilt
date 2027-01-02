@@ -3,6 +3,7 @@
 //!
 //! [`Answers`] has no clock and does no I/O. Nothing in it is stored.
 
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -25,13 +26,23 @@ pub enum SpeakingStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProjectId(pub i64);
 
-/// A folder that the user added in Settings. Adding it allows nothing to be sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A folder that the user added in Settings. Adding it allows nothing to be sent. Its `Debug` output
+/// leaves the folder out, because a path has the name of the user.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Project {
     pub id: ProjectId,
     pub name: UserText,
     pub folder: PathBuf,
     pub style: SpeakingStyle,
+}
+
+impl fmt::Debug for Project {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Project")
+            .field("id", &self.id)
+            .field("style", &self.style)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the user chose in Settings.
@@ -64,8 +75,9 @@ pub struct Spoken {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AnswerId(pub u64);
 
-/// Everything that is sent, except what the model reads in the copy of `folder`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Everything that is sent, except what the model reads in the copy of `folder`. Its `Debug` output
+/// has only the number.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Question {
     pub id: AnswerId,
     pub folder: PathBuf,
@@ -74,6 +86,14 @@ pub struct Question {
     pub talk: Vec<Spoken>,
     pub style: SpeakingStyle,
     pub instruction: UserText,
+}
+
+impl fmt::Debug for Question {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Question")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Says facts that are already there in another style. Reads no project.
@@ -95,13 +115,21 @@ pub enum Certainty {
     NotFound,
 }
 
-/// A line of the project that proves the answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A line of the project that proves the answer. Its `Debug` output has only the number of the line.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Proof {
     /// Below the folder of the project.
     pub file: PathBuf,
     pub line: u32,
     pub quote: UserText,
+}
+
+impl fmt::Debug for Proof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Proof")
+            .field("line", &self.line)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
