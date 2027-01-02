@@ -1054,10 +1054,13 @@ export const JOURNEYS = {
       const seen = await t.act(app, waitForButton(FIND), button(FIND), menu('Start Sharing'), watchFor(6), menu('End Sharing'),
         waitForButton(COPY), picture('back'));
       const shared = seen.actions.slice(2, 4);
+      const samples = shared.flatMap((action) => action.samples);
       t.check('looked-before', has(seen.after[1], LOOKS_FOR), 'the search runs when the sharing begins');
-      t.check('stays-away', hiddenOnceGone({ samples: shared.flatMap(({ samples }) => samples) }) && !seen.after[3].panel, 'the panel stays away, also when the answer comes');
-      const menus = shared[1].samples.flatMap(({ state }) => titles(state.menu));
-      t.check('not-in-the-menu', !menus.some((title) => [ANSWER, ANSWER_MEANING, 'Parcel tracker'].some((text) => title.includes(text))), 'the menu names neither the answer nor the project');
+      t.check('stays-away', hiddenOnceGone({ samples }) && !seen.after[3].panel, 'the panel stays away, also when the answer comes');
+      // A sample reads the menu before it looks for the panel, so the first one without a panel can hold the title from before the share.
+      const settled = samples.slice(samples.findIndex(({ state }) => !state.panel) + 1);
+      const names = (some, texts) => some.some(({ state }) => titles(state.menu).some((title) => texts.some((text) => title.includes(text))));
+      t.check('not-in-the-menu', !names(samples, [ANSWER, ANSWER_MEANING]) && !names(settled, ['Parcel tracker']), 'the menu never names the answer, and no title names the project once the panel is gone');
       t.check('comes-back', says(seen.now, ANSWER), 'the answer is there after the sharing');
       await t.quit(app);
     },

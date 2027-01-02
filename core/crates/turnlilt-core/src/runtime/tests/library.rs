@@ -335,6 +335,12 @@ fn the_meeting_follows_the_chosen_project_until_stop() {
         rig.core.choose_project(next).unwrap();
         assert_eq!(places(), [next]);
     }
+    let chosen = || rig.core.state().preferences.answers.chosen;
+    let note = rig.core.notes().unwrap()[0].id;
+    for next in [b, a] {
+        rig.core.move_note(&note, next).unwrap();
+        assert_eq!((places(), chosen()), (vec![next], next));
+    }
     let state = rig.core.state();
     assert_eq!(state.meeting.generation, generation);
     assert_eq!(state.meeting.phase, Phase::Recording);
@@ -344,6 +350,9 @@ fn the_meeting_follows_the_chosen_project_until_stop() {
     rig.core.stop_meeting();
     rig.core.choose_project(b).unwrap();
     assert_eq!(places(), [a], "the store has not heard of Stop yet");
+    rig.core.move_note(&note, c).unwrap();
+    assert_eq!((places(), chosen()), (vec![c], b));
+    rig.core.move_note(&note, a).unwrap();
     drop(held);
     rig.finished();
     rig.core.choose_project(c).unwrap();

@@ -105,6 +105,7 @@ pub struct Ui {
     /// Whether the program of Claude Code is on this Mac. Tests answer for the disk.
     pub has_claude_code: fn() -> bool,
     share: ScreenShare,
+    is_captured: bool,
     native: Option<Native>,
 }
 
@@ -320,6 +321,7 @@ impl Ui {
             show_in_finder: platform::show_in_finder,
             has_claude_code,
             share: ScreenShare::default(),
+            is_captured: false,
             native: None,
         }
     }
@@ -537,6 +539,7 @@ impl Ui {
         let problem = self.problem();
         let sample = self.options.is_sample();
         let next = sample.then(|| self.next_meeting().setup.title);
+        let is_shared = self.is_shared();
         let Some(native) = &mut self.native else {
             return;
         };
@@ -586,6 +589,7 @@ impl Ui {
             has_note: self.note.has_note(),
             earlier: &earlier.unwrap_or_default(),
             presentation,
+            is_shared,
             shortcut: native.shortcut.shortcut.filter(|_| active),
             fix_path: refused.map(Fix::path),
             problem: problem.as_deref(),
@@ -611,22 +615,31 @@ impl Ui {
     }
 
     fn follow_share(&mut self) -> bool {
-        let Some(core) = &self.core else { return false };
+        let captured = (self.is_screen_captured)() == Some(true);
+        let changed = std::mem::replace(&mut self.is_captured, captured) != captured;
+        let Some(core) = &self.core else {
+            return changed;
+        };
         let hides = self
             .preferences()
             .is_none_or(|it| it.captions.hides_while_shared);
-        let captured = hides && (self.is_screen_captured)() == Some(true);
+        let captured = hides && captured;
         let ends_after = match self.panel.presentation {
             Presentation::NoMeeting => Duration::ZERO,
             _ => ENDS_AFTER,
         };
         let core = core.share();
         let events = self.share.follow(captured, ends_after, Instant::now());
-        let is_new = !events.is_empty();
+        let is_new = changed || !events.is_empty();
         for event in events {
             core.panel_event(event);
         }
         is_new
+    }
+
+    /// Others may see the screen now, whether or not the captions are hidden for it.
+    pub fn is_shared(&self) -> bool {
+        self.is_captured || self.sample.is_sharing()
     }
 
     fn wait_for_share(&mut self) {
@@ -725,6 +738,9 @@ impl Ui {
                 }
                 if let Some(core) = &self.core {
                     core.meeting_offered();
+                }
+                if self.follow_share() {
+                    self.refresh(tx);
                 }
             }
             Command::MenuCloses => {

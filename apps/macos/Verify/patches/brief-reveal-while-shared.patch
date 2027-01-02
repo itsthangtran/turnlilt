@@ -3,7 +3,7 @@
 @@ -547,6 +547,20 @@ impl Ui {
          let core = core.share();
          let events = self.share.follow(captured, ends_after, Instant::now());
-         let is_new = !events.is_empty();
+         let is_new = changed || !events.is_empty();
 +        if let (true, Some(app)) = (is_new && captured, self.app.clone()) {
 +            std::thread::spawn(move || {
 +                for _ in 0..8 {

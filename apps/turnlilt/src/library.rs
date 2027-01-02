@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::{PopupItem, PopupMenu, TextEdit, Tx};
 use turnlilt_core::notes::{Found, NoteId, NoteSummary, Project, ProjectId};
-use turnlilt_core::session::Phase;
 use turnlilt_core::{Core, CoreError};
 
 use crate::app::Ui;
@@ -346,8 +345,6 @@ impl Ui {
         );
     }
 
-    /// The note of a meeting that runs goes with the project of the meeting, so that its questions and
-    /// its note never belong to two projects.
     pub fn move_note(
         &mut self,
         window: WindowId,
@@ -364,17 +361,7 @@ impl Ui {
         }
         self.change(
             tx,
-            move |core| {
-                let state = core.state();
-                let meeting = state.meeting.meeting.as_ref();
-                let is_live = meeting.is_some_and(|it| it.saved.is_some_and(|it| it.note == id))
-                    && matches!(state.meeting.phase, Phase::Preparing | Phase::Recording);
-                if is_live {
-                    core.choose_project(project)
-                } else {
-                    core.move_note(&id, project)
-                }
-            },
+            move |core| core.move_note(&id, project),
             move |ui, moved, _| ui.show_problem(window, moved.err().map(|_| NOT_MOVED)),
         );
     }

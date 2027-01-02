@@ -124,6 +124,8 @@ pub struct MenuState<'a> {
     /// What an earlier launch left behind.
     pub earlier: &'a [Option<String>; EARLIER],
     pub presentation: Presentation,
+    /// Something captures the screen, so the title names no project, also while the menu is open.
+    pub is_shared: bool,
     /// The active Hide shortcut.
     pub shortcut: Option<Shortcut>,
     /// Where the user finds the setting that macOS did not open.
@@ -302,6 +304,7 @@ impl StatusItem {
             has_note: false,
             earlier: &Default::default(),
             presentation: Presentation::NoMeeting,
+            is_shared: false,
             shortcut: None,
             fix_path: None,
             problem: None,
@@ -339,6 +342,12 @@ impl StatusItem {
 
     pub fn render(&self, state: &MenuState) {
         self.render_button(state.glyph);
+        let title = match state.projects.name() {
+            Some(_) if state.is_shared => "Project",
+            Some(name) => &format!("Project: {name}"),
+            None => NO_PROJECT,
+        };
+        self.project.setTitle(&NSString::from_str(title));
         let meeting = state.meeting;
         let target = self.target.ivars();
         let speech = meeting.speech.as_ref();
@@ -391,14 +400,7 @@ impl StatusItem {
         if let Some(title) = state.next {
             switch.setTitle(&NSString::from_str(&format!("Switch to {title}…")));
         }
-        let for_sharing = state.presentation == Presentation::HiddenForSharing;
         self.projects.show(state.projects);
-        let title = match state.projects.name() {
-            Some(_) if for_sharing => "Project",
-            Some(name) => &format!("Project: {name}"),
-            None => NO_PROJECT,
-        };
-        self.project.setTitle(&NSString::from_str(title));
         self.project.setEnabled(state.is_open);
         library.setEnabled(state.is_open);
         settings.setEnabled(state.is_open);
@@ -432,6 +434,7 @@ impl StatusItem {
         self.say(&lines.lost, meeting.lost, warning);
         self.say(&lines.silence, meeting.silence.as_deref(), None);
         self.say(&lines.notice, notice, warning);
+        let for_sharing = state.presentation == Presentation::HiddenForSharing;
         let hidden = for_sharing.then_some(messages::HIDDEN_FOR_SHARING);
         self.say(&lines.hidden, hidden, None);
         for (line, words) in lines.earlier.iter().zip(state.earlier) {

@@ -371,21 +371,18 @@ impl Core {
     /// prepares or records now, if there is one: its note moves, and the recording goes on. A meeting
     /// that was stopped stays where it is. `None` is No Project.
     pub fn choose_project(&self, id: Option<notes::ProjectId>) -> Result<(), CoreError> {
-        self.change_projects(|store| {
-            let phase = self.shared().state().meeting.phase;
-            let is_meeting_live = matches!(phase, Phase::Preparing | Phase::Recording);
-            store.choose_project(id, is_meeting_live)
-        })
+        self.change_projects(|store| store.choose_project(id, self.is_meeting_live()))
     }
 
-    /// Moves a note to a project, also while it records. `None` is No Project. The chosen project
-    /// stays the same.
+    /// Moves a note to a project. `None` is No Project. If the note is the one of the meeting that
+    /// prepares or records now, this also chooses the project, in one step. Otherwise the chosen one
+    /// stays.
     pub fn move_note(
         &self,
         note: &notes::NoteId,
         project: Option<notes::ProjectId>,
     ) -> Result<(), CoreError> {
-        self.arrange(|store| store.move_note(note, project))
+        self.change_projects(|store| store.move_note(note, project, self.is_meeting_live()))
     }
 
     /// Changes the stored title. A meeting that records keeps the one it started with in
@@ -440,6 +437,11 @@ impl Core {
         let changed = change(&mut lock(&self.store))?;
         self.shared().library_changed();
         Ok(changed)
+    }
+
+    fn is_meeting_live(&self) -> bool {
+        let phase = self.shared().state().meeting.phase;
+        matches!(phase, Phase::Preparing | Phase::Recording)
     }
 
     fn change_projects<T>(

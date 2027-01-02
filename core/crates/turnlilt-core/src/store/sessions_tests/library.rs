@@ -661,7 +661,7 @@ fn only_backups_of_the_store_go_and_only_with_a_deleted_note() {
 
     let mut store = Store::open(profile.path()).unwrap();
     let (project, _) = store.create_project("Payments").unwrap();
-    store.move_note(&note, Some(project)).unwrap();
+    store.move_note(&note, Some(project), false).unwrap();
     store.rename_note(&note, "Rollout").unwrap();
     store.delete_project(project).unwrap();
     store.expire_media(T0).unwrap();
@@ -741,16 +741,19 @@ fn projects_hold_notes_and_give_them_back() {
     let (mobile, _) = store.create_project("Mobile").unwrap();
     let place = |store: &Store| store.notes().unwrap()[0].project;
     assert_eq!(place(&store), None);
-    store.move_note(&note, Some(payments)).unwrap();
+    store.move_note(&note, Some(payments), false).unwrap();
     assert_eq!(place(&store), Some(payments));
-    for name in ["THANH TOÁN", "mobile"] {
+    for name in ["THANH TOÁN", "Thanh Toa\u{301}n", "mobile"] {
         assert_eq!(code(store.create_project(name)), ErrorCode::NameTaken);
     }
-    let taken = store.rename_project(mobile, "thanh toán");
-    assert_eq!(code(taken), ErrorCode::NameTaken);
-    store.rename_project(payments, "THANH TOÁN").unwrap();
+    for name in ["thanh toán", "thanh toa\u{301}n"] {
+        let taken = store.rename_project(mobile, name);
+        assert_eq!(code(taken), ErrorCode::NameTaken);
+    }
+    store.rename_project(payments, "THANH TOA\u{301}N").unwrap();
     let longest = "ổ".repeat(PROJECT_NAME);
-    store.rename_project(mobile, &longest).unwrap();
+    let decomposed = "o\u{302}\u{309}".repeat(PROJECT_NAME);
+    store.rename_project(mobile, &decomposed).unwrap();
     for name in ["", " \n ", "a\nb", &format!("{longest}x")] {
         assert_eq!(code(store.create_project(name)), ErrorCode::NameInvalid);
         let renamed = store.rename_project(mobile, name);
@@ -775,14 +778,14 @@ fn projects_hold_notes_and_give_them_back() {
         let results = [
             store.delete_project(gone).map(drop),
             store.rename_project(gone, "New").map(drop),
-            store.move_note(&note, Some(gone)),
+            store.move_note(&note, Some(gone), false).map(drop),
         ];
         for result in results {
             assert_eq!(code(result), ErrorCode::NotFound);
         }
     }
-    store.move_note(&note, Some(mobile)).unwrap();
-    store.move_note(&note, None).unwrap();
+    store.move_note(&note, Some(mobile), false).unwrap();
+    store.move_note(&note, None, false).unwrap();
     assert_eq!(place(&store), None);
 }
 

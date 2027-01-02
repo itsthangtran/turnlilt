@@ -449,6 +449,8 @@ fn a_project_from_a_folder_gets_a_name_that_is_free() {
         ("4", &format!("{longest}ổ"), &shortened),
         ("5", "a\nb", "a b"),
         ("6", " ", "Project"),
+        ("7", "Thanh toa\u{301}n", "Thanh to\u{e1}n"),
+        ("8", "THANH TO\u{c1}N", "THANH TO\u{c1}N 2"),
     ] {
         let path = projects.paths[0].join(place).join(folder);
         std::fs::create_dir_all(&path).unwrap();
@@ -457,6 +459,8 @@ fn a_project_from_a_folder_gets_a_name_that_is_free() {
         let last = all.last().unwrap();
         assert_eq!((last.id, last.name.as_str()), (id, name));
     }
+    let taken = core.create_project("Thanh to\u{e1}n").unwrap_err();
+    assert_eq!(taken.code(), ErrorCode::NameTaken);
 }
 
 #[test]

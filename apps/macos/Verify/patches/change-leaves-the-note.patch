@@ -1,11 +1,11 @@
 --- a/core/crates/turnlilt-core/src/store/projects.rs
 +++ b/core/crates/turnlilt-core/src/store/projects.rs
-@@ -132,7 +132,7 @@ impl Store {
+@@ -139,7 +139,7 @@ impl Store {
                   WHERE ?1 IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
                  [id],
              )?)?;
 -            if is_meeting_live {
 +            if is_meeting_live && id.is_none() {
                  tx.execute(
-                     "UPDATE notes SET project_id = ?1 WHERE id = (
-                          SELECT note_id FROM sessions
+                     &format!("UPDATE notes SET project_id = ?1 WHERE id = ({LIVE_NOTE})"),
+                     [id],

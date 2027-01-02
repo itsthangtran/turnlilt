@@ -15,7 +15,7 @@ Each section says **Built**, **Partly built** or **Not built**. Built means that
 - If audio will be kept, the app says so before Start.
 - **Keep Audio** is Off by default. Settings also offers 7, 30 or 90 days, or Until Deleted. The choice applies to new recordings and never changes earlier ones. Off leaves no sound on the disk. Words stay until the meeting is deleted, whatever happens to the audio. The app has no player, so kept audio can only be stored and deleted.
 
-Start is in the menu, and on the page of a project in the Library. A meeting belongs to the project that was chosen last. The item under Start names it and changes it, before or during a meeting. Start on a page chooses that project first.
+Start is in the menu, and on the page of a project in the Library. A meeting belongs to the project that was chosen last. The item under Start names it and changes it, before or during a meeting. While the screen is shared its title says only “Project”. The list that it opens still has the names, because only the user opens it. Start on a page chooses that project first.
 
 Not built: Start from a calendar or from a notification. Both are [deferred](deferred.md).
 

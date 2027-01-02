@@ -110,6 +110,50 @@ fn a_failure_at_every_step_of_joining_them_changes_nothing() {
 }
 
 #[test]
+fn names_that_look_the_same_are_one_and_the_chosen_project_takes_the_meetings() {
+    const PAY: &str = "Thanh toa\u{301}n";
+    for (chosen, codes) in [
+        ("6", ["/code/second", "/code/first"]),
+        ("5", ["/code/first", "/code/second"]),
+        ("NULL", ["/code/first", "/code/second"]),
+    ] {
+        let profile = old_store(8);
+        Connection::open(profile.path().join(DATABASE_FILE))
+            .unwrap()
+            .execute_batch(&format!(
+                "INSERT INTO folders VALUES
+                     ('{PAYMENTS:032x}', 'space', 'Thanh To\u{e1}n'),
+                     ('{FILED:032x}', 'space', '{PAY}');
+                 UPDATE notes SET folder_id = '{PAYMENTS:032x}';
+                 UPDATE preferences SET chosen_project = NULL;
+                 DELETE FROM projects;
+                 INSERT INTO projects VALUES
+                     (5, '{PAY}', '/code/first', 'natural'),
+                     (6, 'THANH TOA\u{301}N', '/code/second', 'natural');
+                 UPDATE preferences SET chosen_project = {chosen};"
+            ))
+            .unwrap();
+        let store = Store::open(profile.path()).unwrap();
+        let answers = store.preferences().unwrap().answers;
+        let [_, filed, second_folder, other] = &answers.projects[..] else {
+            panic!("{:?}", answers.projects)
+        };
+        assert_eq!(filed.id, ProjectId(PAYMENTS.to_be_bytes()));
+        assert_eq!(filed.name.as_str(), "Thanh To\u{e1}n");
+        assert_eq!(second_folder.name.as_str(), "Thanh to\u{e1}n 2");
+        assert_eq!(second_folder.code, None);
+        assert!(other.name.as_str().ends_with(" 3"));
+        let found = [filed, other].map(|it| it.code.as_ref().unwrap().to_str().unwrap());
+        assert_eq!(found, codes, "{chosen}");
+        let expected = (chosen != "NULL").then_some(filed.id);
+        assert_eq!(answers.chosen, expected);
+        drop(store);
+        let place = text(profile.path(), "SELECT project_id FROM notes");
+        assert_eq!(place, format!("{PAYMENTS:032x}"));
+    }
+}
+
+#[test]
 fn a_damaged_reference_stops_the_upgrade() {
     let old = old_store(8);
     Connection::open(old.path().join(DATABASE_FILE))
@@ -137,6 +181,33 @@ fn a_new_meeting_goes_to_the_chosen_project_and_a_resumed_one_stays() {
     let resume = Origin::Resume { note: &note };
     store.create_attempt(resume, &BOTH, T0).unwrap();
     assert_eq!(place(&store), Some(first));
+}
+
+#[test]
+fn moving_the_live_note_chooses_its_project_and_moving_another_does_not() {
+    let (_profile, mut store, session) = recording(KeepAudio::Off);
+    let live = store.notes().unwrap()[0].id;
+    let (project, _) = store.create_project("Payments").unwrap();
+    let chosen = |store: &Store| store.preferences().unwrap().answers.chosen;
+    PLAN.set(Some((1, Mode::Fail)));
+    let failed = code(store.move_note(&live, Some(project), true));
+    assert_eq!(failed, ErrorCode::StoreWriteFailed);
+    let place = store.notes().unwrap()[0].project;
+    assert_eq!((place, chosen(&store)), (None, None));
+    store.move_note(&live, Some(project), true).unwrap();
+    assert_eq!(chosen(&store), Some(project));
+    store.move_note(&live, None, true).unwrap();
+    assert_eq!(chosen(&store), None);
+    store
+        .finalize(
+            &session,
+            &end(&[(Source::Mic, 0), (Source::System, 0)]),
+            false,
+        )
+        .unwrap();
+    begin(&mut store);
+    store.move_note(&live, Some(project), true).unwrap();
+    assert_eq!(chosen(&store), None, "another meeting records");
 }
 
 #[test]

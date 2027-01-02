@@ -16,6 +16,7 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
 tempfile = "3.27"
 loom = "0.7"
+unicode-normalization = { version = "0.1.26", default-features = false }
 
 # Tests cancel minutes of echo.
 [profile.dev.package.sonora-aec3]

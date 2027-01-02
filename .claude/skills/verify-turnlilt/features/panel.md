@@ -42,7 +42,8 @@ Unlocked screen:
   told, that Copy takes the English only, and that Close leaves the captions. It then chooses another project on the panel, and proves that
   the next answer looks in that one and that the note of the meeting moves to it.
 - `answer-hidden-while-sharing` proves that the card leaves with the panel while the screen is shared, also when the answer comes
-  then, that the menu names neither the answer nor the project, and that the answer is there afterwards.
+  then, that the menu never names the answer, that the title of its project item says only “Project” once the panel is gone, and
+  that the answer is there afterwards. The list that this item opens still names the projects, and no journey reads it.
 - `focus` proves that a fullscreen call stays active and keeps the keyboard while Turnlilt starts and its panel changes,
   moves, hides, shows and stops.
 - `focus-returns` proves that the call gets the keyboard back when Settings closes, also when Settings was

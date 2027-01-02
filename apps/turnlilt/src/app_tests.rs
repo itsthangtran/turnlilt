@@ -680,6 +680,40 @@ fn a_shared_screen_hides_the_panel_from_the_first_moment_until_the_user_says_yes
     );
 }
 
+#[test]
+fn a_share_counts_when_the_user_hid_the_captions_and_when_they_stay() {
+    static CAPTURED: AtomicBool = AtomicBool::new(false);
+    let profile = tempfile::tempdir().unwrap();
+    let mut app = app(Core::open(profile.path()).unwrap().into());
+    app.state.is_screen_captured = || Some(CAPTURED.load(Ordering::Relaxed));
+    let meeting = "a".to_owned();
+    app.update(|ui, tx| ui.panel_event(PanelEvent::MeetingStarted { meeting }, tx));
+    app.update(|ui, tx| ui.panel_event(PanelEvent::Hide, tx));
+    assert!(!app.state.is_shared());
+    CAPTURED.store(true, Ordering::Relaxed);
+    app.update(|ui, tx| ui.run(Command::ShareDue, tx));
+    assert_eq!(
+        app.state.panel.presentation,
+        Presentation::HiddenByUser,
+        "Hide wins"
+    );
+    assert!(app.state.is_shared());
+
+    CAPTURED.store(false, Ordering::Relaxed);
+    app.update(|ui, tx| ui.run(Command::ShareDue, tx));
+    assert!(!app.state.is_shared());
+    let core = app.state.core.as_ref().unwrap().share();
+    core.set_captions(CaptionStyle {
+        hides_while_shared: false,
+        ..CaptionStyle::default()
+    })
+    .unwrap();
+    app.update(Ui::refresh);
+    CAPTURED.store(true, Ordering::Relaxed);
+    app.update(|ui, tx| ui.run(Command::MenuOpens, tx));
+    assert!(app.state.is_shared(), "also without Hide while sharing");
+}
+
 #[derive(Default)]
 struct Forgets {
     times: AtomicU64,

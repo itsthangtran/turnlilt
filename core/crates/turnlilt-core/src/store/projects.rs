@@ -1,8 +1,10 @@
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{Connection, Transaction, params};
+use unicode_normalization::UnicodeNormalization;
 
 use super::library::{found, trimmed_name};
 use super::notes::read_error;
@@ -27,6 +29,9 @@ const FOLDERS_BECOME_PROJECTS: [&str; 8] = [
 ];
 
 const TABLES_WITH_NEW_REFERENCES: [&str; 3] = ["projects", "notes", "preferences"];
+
+const LIVE_NOTE: &str = "SELECT note_id FROM sessions
+    WHERE rowid = (SELECT max(rowid) FROM sessions) AND state IN ('preparing', 'recording')";
 
 impl ToSql for ProjectId {
     fn to_sql(&self, target: Assign<'_>) -> rusqlite::Result<()> {
@@ -68,7 +73,8 @@ impl Store {
 
     pub(crate) fn create_project(&mut self, name: &str) -> Changed<ProjectId> {
         self.change_projects(|tx| {
-            let name = trimmed_name(name, PROJECT_NAME)?;
+            let name = composed(name);
+            let name = trimmed_name(&name, PROJECT_NAME)?;
             is_free_in_the_only_space(tx, name, None)?;
             add(tx, name)
         })
@@ -84,7 +90,8 @@ impl Store {
 
     pub(crate) fn rename_project(&mut self, id: ProjectId, name: &str) -> Changed<()> {
         self.change_projects(|tx| {
-            let name = trimmed_name(name, PROJECT_NAME)?;
+            let name = composed(name);
+            let name = trimmed_name(&name, PROJECT_NAME)?;
             is_free_in_the_only_space(tx, name, Some(id))?;
             found(tx.execute(
                 "UPDATE projects SET name = ?2 WHERE id = ?1",
@@ -134,10 +141,7 @@ impl Store {
             )?)?;
             if is_meeting_live {
                 tx.execute(
-                    "UPDATE notes SET project_id = ?1 WHERE id = (
-                         SELECT note_id FROM sessions
-                         WHERE rowid = (SELECT max(rowid) FROM sessions)
-                             AND state IN ('preparing', 'recording'))",
+                    &format!("UPDATE notes SET project_id = ?1 WHERE id = ({LIVE_NOTE})"),
                     [id],
                 )?;
             }
@@ -149,14 +153,23 @@ impl Store {
         &mut self,
         note: &NoteId,
         project: Option<ProjectId>,
-    ) -> Result<(), CoreError> {
-        self.change(|tx, _| {
+        is_meeting_live: bool,
+    ) -> Changed<()> {
+        let note = sessions::NoteId::from(*note).0;
+        self.change_projects(|tx| {
             found(tx.execute(
                 "UPDATE notes SET project_id = ?2 WHERE id = ?1 AND (?2 IS NULL OR EXISTS (
                      SELECT 1 FROM projects
                      WHERE projects.id = ?2 AND projects.space_id = notes.space_id))",
-                params![sessions::NoteId::from(*note).0, project],
-            )?)
+                params![note, project],
+            )?)?;
+            if is_meeting_live {
+                tx.execute(
+                    &format!("UPDATE preferences SET chosen_project = ?2 WHERE ?1 = ({LIVE_NOTE})"),
+                    params![note, project],
+                )?;
+            }
+            Ok(())
         })
     }
 
@@ -211,13 +224,18 @@ fn set_code(tx: &Transaction<'_>, id: ProjectId, code: &CodeFolder) -> Result<()
     )?)
 }
 
-fn names_in_lower_case(
-    tx: &Transaction<'_>,
-    except: Option<ProjectId>,
-) -> Result<HashSet<String>, Fault> {
+fn composed(name: &str) -> String {
+    name.nfc().collect()
+}
+
+fn key(name: &str) -> String {
+    composed(&composed(name.trim()).to_lowercase())
+}
+
+fn keys(tx: &Transaction<'_>, except: Option<ProjectId>) -> Result<HashSet<String>, Fault> {
     Ok(tx
         .prepare_cached("SELECT name FROM projects WHERE id IS NOT ?1")?
-        .query_map([except], |row| Ok(row.get_ref(0)?.as_str()?.to_lowercase()))?
+        .query_map([except], |row| Ok(key(row.get_ref(0)?.as_str()?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -226,15 +244,15 @@ fn is_free_in_the_only_space(
     name: &str,
     except: Option<ProjectId>,
 ) -> Result<(), Fault> {
-    if names_in_lower_case(tx, except)?.contains(&name.to_lowercase()) {
+    if keys(tx, except)?.contains(&key(name)) {
         return Err(Fault::Is(ErrorCode::NameTaken));
     }
     Ok(())
 }
 
 fn free_name(tx: &Transaction<'_>, folder: &str) -> Result<String, Fault> {
-    let taken = names_in_lower_case(tx, None)?;
-    let plain = folder.replace(char::is_control, " ");
+    let taken = keys(tx, None)?;
+    let plain = composed(folder).replace(char::is_control, " ");
     let base = match plain.trim() {
         "" => NAMELESS,
         name => name,
@@ -247,7 +265,7 @@ fn free_name(tx: &Transaction<'_>, folder: &str) -> Result<String, Fault> {
         };
         let start: String = base.chars().take(PROJECT_NAME - end.len()).collect();
         let name = format!("{}{end}", start.trim_end());
-        if !taken.contains(&name.to_lowercase()) {
+        if !taken.contains(&key(&name)) {
             return Ok(name);
         }
         number += 1;
@@ -267,20 +285,37 @@ pub(super) fn join_folders_and_projects(tx: &Transaction<'_>) -> Result<(), Faul
     for statement in FOLDERS_BECOME_PROJECTS {
         run(statement)?;
     }
-    let mut from_folders: HashMap<String, ProjectId> = read(tx)?
-        .into_iter()
-        .map(|it| (it.name.as_str().to_lowercase(), it.id))
-        .collect();
+    let mut from_folders = HashMap::new();
+    for folder in read(tx)? {
+        let name = folder.name.as_str();
+        match from_folders.entry(key(name)) {
+            Entry::Vacant(place) => {
+                place.insert(folder.id);
+            }
+            Entry::Occupied(_) => {
+                fault_point(tx)?;
+                one(tx.execute(
+                    "UPDATE projects SET name = ?2 WHERE id = ?1",
+                    params![folder.id, free_name(tx, name)?],
+                )?)?;
+            }
+        }
+    }
     let with_code = tx
         .prepare("SELECT id, name, folder, style FROM code_folders ORDER BY id")?
         .query_map([], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .collect::<rusqlite::Result<Vec<(i64, String, String, SpeakingStyle)>>>()?;
+    let chosen_key = (with_code.iter())
+        .find(|it| Some(it.0) == chosen)
+        .map(|it| key(&it.1));
     for (old, name, code, style) in with_code {
-        let id = match from_folders.remove(&name.trim().to_lowercase()) {
-            Some(id) => id,
-            None => {
+        let key = key(&name);
+        let is_for_the_chosen = chosen != Some(old) && chosen_key.as_ref() == Some(&key);
+        let id = match from_folders.entry(key) {
+            Entry::Occupied(folder) if !is_for_the_chosen => folder.remove(),
+            _ => {
                 fault_point(tx)?;
                 add(tx, &free_name(tx, &name)?)?
             }

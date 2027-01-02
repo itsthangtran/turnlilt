@@ -26,6 +26,8 @@ const REVIEWED = new Set([
   // rusqlite with bundled SQLite
   'rusqlite', 'bitflags', 'fallible-iterator', 'fallible-streaming-iterator', 'hashlink', 'hashbrown',
   'foldhash', 'smallvec', 'libsqlite3-sys',
+  // one form for names of projects that look the same. Tables and small vectors, no I/O
+  'unicode-normalization', 'tinyvec',
   // libsqlite3-sys build script
   'cc', 'find-msvc-tools', 'shlex', 'pkg-config', 'vcpkg',
   // tempfile, dev only, and its OS syscall layers

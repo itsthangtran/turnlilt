@@ -598,7 +598,7 @@ fn messages() -> Vec<(MeetingState, Icon, String)> {
         (
             long_title,
             warning,
-            "Couldn’t switch. CUT is still recording. The folder for this meeting is missing.",
+            "Couldn’t switch. CUT is still recording. The note for this meeting is missing.",
         ),
         (
             next_failed("Design Review", Blocker::SetupNotSaved, Saved, 2520),
@@ -648,7 +648,7 @@ const BLOCKERS: [(Blocker, &str, Option<Fix>); 12] = [
     ),
     (
         Blocker::PlaceMissing,
-        "The folder for this meeting is missing.",
+        "The note for this meeting is missing.",
         None,
     ),
     (

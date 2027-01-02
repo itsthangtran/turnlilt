@@ -64,6 +64,10 @@ impl SampleMeeting {
         PanelEvent::SharingStarted { share }
     }
 
+    pub fn is_sharing(&self) -> bool {
+        !self.shares.is_empty()
+    }
+
     pub fn end_sharing(&mut self) -> Option<PanelEvent> {
         let share = self.shares.pop()?;
         Some(PanelEvent::SharingEnded { share })

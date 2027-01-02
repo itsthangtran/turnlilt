@@ -1322,7 +1322,7 @@ fn the_project_beside_find_answer_opens_a_menu() {
 fn the_menu_changes_the_project_and_names_none_while_shared() {
     let (item, commands) = status_item();
     let choice = projects(PROJECT);
-    let show = |meeting: &Menu, presentation| {
+    let show = |meeting: &Menu, presentation, is_shared| {
         item.render(&MenuState {
             meeting,
             revision: 1,
@@ -1332,6 +1332,7 @@ fn the_menu_changes_the_project_and_names_none_while_shared() {
             has_note: false,
             earlier: &Default::default(),
             presentation,
+            is_shared,
             shortcut: None,
             fix_path: None,
             problem: None,
@@ -1339,7 +1340,7 @@ fn the_menu_changes_the_project_and_names_none_while_shared() {
         });
     };
     let rows = || menu_rows(&item).into_iter().map(|it| it.0);
-    show(&idle(None), Presentation::NoMeeting);
+    show(&idle(None), Presentation::NoMeeting, false);
     let named = format!("Project: {PROJECT}");
     let first: Vec<_> = rows().take(2).collect();
     assert_eq!(first, ["Start Meeting", &named]);
@@ -1353,12 +1354,23 @@ fn the_menu_changes_the_project_and_names_none_while_shared() {
     let chosen = [Some(WEBSITE), None].map(Command::ChooseProject);
     assert_eq!(commands.take(), chosen);
 
-    show(&recording(), Presentation::Visible);
-    assert!(rows().any(|it| it == named), "a meeting can change it too");
-    show(&recording(), Presentation::HiddenForSharing);
-    assert!(rows().all(|it| !it.contains(PROJECT)));
-    assert!(rows().any(|it| it == "Project"));
-    show(&Menu::default(), Presentation::NoMeeting);
+    for presentation in [
+        Presentation::HiddenForSharing,
+        Presentation::HiddenByUser,
+        Presentation::Visible,
+    ] {
+        show(&recording(), presentation, false);
+        assert!(rows().any(|it| it == named), "a meeting can change it too");
+        show(&recording(), presentation, true);
+        assert!(rows().all(|it| !it.contains(PROJECT)), "{presentation:?}");
+        assert!(rows().any(|it| it == "Project"));
+    }
+    show(&recording(), Presentation::Visible, false);
+    open_menu(&item);
+    show(&recording(), Presentation::HiddenForSharing, true);
+    assert!(rows().all(|it| !it.contains(PROJECT)), "also an open menu");
+    close_menu(&item);
+    show(&Menu::default(), Presentation::NoMeeting, false);
     assert!(
         rows().all(|it| !it.contains("Project")),
         "nothing to choose for"
@@ -2144,6 +2156,7 @@ fn show_ending(item: &StatusItem, revision: u64, outcome: Option<&str>, offers_d
         has_note: false,
         earlier: &Default::default(),
         presentation: Presentation::NoMeeting,
+        is_shared: false,
         shortcut: None,
         fix_path: None,
         problem: None,
@@ -2178,6 +2191,7 @@ fn the_menu_says_why_the_captions_are_hidden() {
             has_note: false,
             earlier: &Default::default(),
             presentation,
+            is_shared: false,
             shortcut: None,
             fix_path: None,
             problem: None,
@@ -2255,6 +2269,7 @@ fn show_menu(item: &StatusItem, meeting: &Menu, problem: Option<&str>) {
         has_note: false,
         earlier: &Default::default(),
         presentation,
+        is_shared: false,
         shortcut: None,
         fix_path: None,
         problem,
