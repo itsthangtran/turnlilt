@@ -7,10 +7,12 @@
 //!
 //! The example `ask_project` asks real questions. It sends text to Claude.
 
+mod audit;
 mod claude;
 mod copy;
 mod facts;
 mod folder;
+mod keys;
 mod process;
 mod words;
 mod worker;

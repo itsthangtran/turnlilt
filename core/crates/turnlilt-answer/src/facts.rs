@@ -6,7 +6,8 @@ use turnlilt_core::answers::{AnswerProblem, Certainty, Facts, Proof, Question};
 use turnlilt_core::session::Source;
 use turnlilt_helper::Limit;
 
-use crate::claude::{Claude, Prompt, TOOLS_THAT_READ, resolved};
+use crate::audit::resolved;
+use crate::claude::{Claude, Prompt, TOOLS_THAT_READ};
 use crate::folder::Folder;
 use crate::words::Words;
 
