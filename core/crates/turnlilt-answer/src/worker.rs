@@ -1,14 +1,11 @@
-use std::cell::Cell;
 use std::io;
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use turnlilt_core::UserText;
 use turnlilt_core::answers::{
-    AnswerEvent, AnswerId, AnswerProblem, AnswerSink, Answerer, Facts, Question, Request,
-    Rewording, SpeakingStyle,
+    AnswerEvent, AnswerId, AnswerProblem, AnswerSink, Answerer, Facts, Question,
 };
 use turnlilt_helper::{Deadline, Limit, WorkerThread};
 
@@ -35,7 +32,7 @@ struct Shared {
 #[derive(Default)]
 struct State {
     sink: Option<AnswerSink>,
-    waiting: Option<Request>,
+    waiting: Option<Question>,
     forget: bool,
     closing: bool,
     turn: u64,
@@ -74,13 +71,7 @@ impl Answerer for AnswerWorker {
 
     fn ask(&self, question: Question) {
         self.shared.change(|state| {
-            state.waiting = Some(Request::Ask(question));
-        });
-    }
-
-    fn reword(&self, rewording: Rewording) {
-        self.shared.change(|state| {
-            state.waiting = Some(Request::Reword(rewording));
+            state.waiting = Some(question);
         });
     }
 
@@ -119,7 +110,6 @@ struct Turn<'a> {
     number: u64,
     id: AnswerId,
     end: Deadline,
-    sent: Cell<bool>,
 }
 
 impl Turn<'_> {
@@ -132,11 +122,8 @@ impl Turn<'_> {
         runs
     }
 
-    fn may_send(&self) -> bool {
-        if self.sent.replace(true) {
-            return self.shared.lock().turn == self.number;
-        }
-        self.say(AnswerEvent::Sending(self.id))
+    fn runs(&self) -> bool {
+        self.shared.lock().turn == self.number
     }
 
     fn limit(&self, time: Duration) -> Limit {
@@ -154,7 +141,7 @@ struct Asker {
 impl Asker {
     fn run(&mut self, shared: &Shared) {
         loop {
-            let (forget, request, number, end) = {
+            let (forget, question, number, end) = {
                 let mut state = shared.lock();
                 while !state.closing && !state.forget && state.waiting.is_none() {
                     let woken = shared.wake.wait(state);
@@ -171,25 +158,17 @@ impl Asker {
             if forget {
                 self.copy = None;
             }
-            let Some(request) = request else {
+            let Some(question) = question else {
                 continue;
             };
-            let id = match &request {
-                Request::Ask(question) => question.id,
-                Request::Reword(rewording) => rewording.id,
-            };
+            let id = question.id;
             let turn = Turn {
                 shared,
                 number,
                 id,
                 end,
-                sent: Cell::new(false),
             };
-            let answered = match request {
-                Request::Ask(question) => self.ask(&turn, &question),
-                Request::Reword(it) => self.word(&turn, &it.facts, it.style, &it.instruction),
-            };
-            if let Err(problem) = answered {
+            if let Err(problem) = self.ask(&turn, &question) {
                 turn.say(AnswerEvent::Failed(id, problem));
             }
         }
@@ -208,10 +187,11 @@ impl Asker {
             None => copy(&question.folder, &own, &self.surroundings, &limit)?,
         };
         let (_, project) = self.copy.insert((question.folder.clone(), project));
-        let facts = facts::find(&claude, project, question, &limit, || turn.may_send())?;
+        let may_send = || turn.say(AnswerEvent::Sending(question.id));
+        let facts = facts::find(&claude, project, question, &limit, may_send)?;
         let facts = Arc::new(facts);
         turn.say(AnswerEvent::Found(question.id, Arc::clone(&facts)));
-        self.word(turn, &facts, question.style, &question.instruction)
+        self.word(turn, &claude, &own, &facts, question)
     }
 
     fn own_folder(&mut self, limit: &Limit) -> Result<PathBuf, AnswerProblem> {
@@ -226,19 +206,18 @@ impl Asker {
     }
 
     fn word(
-        &mut self,
+        &self,
         turn: &Turn,
+        claude: &Claude,
+        own: &Path,
         facts: &Facts,
-        style: SpeakingStyle,
-        instruction: &UserText,
+        question: &Question,
     ) -> Result<(), AnswerProblem> {
         let limit = turn.limit(self.surroundings.wording);
-        let own = self.own_folder(&limit)?;
         let empty =
-            Folder::create(&own, &self.surroundings.home).map_err(|_| AnswerProblem::NotWorking)?;
-        let claude = Claude::find(&self.surroundings)?;
-        let may_send = || turn.may_send();
-        let wording = words::say(&claude, &empty, facts, style, instruction, &limit, may_send)?;
+            Folder::create(own, &self.surroundings.home).map_err(|_| AnswerProblem::NotWorking)?;
+        let (style, wish) = (question.style, &question.instruction);
+        let wording = words::say(claude, &empty, facts, style, wish, &limit, || turn.runs())?;
         drop(empty);
         turn.say(AnswerEvent::Worded(turn.id, wording));
         Ok(())

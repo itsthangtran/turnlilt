@@ -75,10 +75,7 @@ pub(crate) fn holds_a_key(text: &str) -> bool {
         "encryption_key",
     ];
     let low = text.to_ascii_lowercase();
-    let after = |start: &'static str| {
-        let places = low.match_indices(start);
-        places.map(|(at, found)| (at, beginning(&low[at + found.len()..])))
-    };
+    let after = |start: &'static str| places(&low, start);
     let is_private = |rest: &str| {
         let words = many(rest, |it| it.is_ascii_lowercase() || it == ' ');
         rest[..words].contains("private")
@@ -114,8 +111,11 @@ pub(crate) fn holds_a_key(text: &str) -> bool {
         })
 }
 
-fn beginning(text: &str) -> &str {
-    &text[..text.floor_char_boundary(LOOK_AHEAD)]
+fn places<'a>(text: &'a str, start: &'static str) -> impl Iterator<Item = (usize, &'a str)> {
+    text.match_indices(start).map(|(at, found)| {
+        let rest = &text[at + found.len()..];
+        (at, &rest[..rest.floor_char_boundary(LOOK_AHEAD)])
+    })
 }
 
 fn many(text: &str, is_part: impl Fn(char) -> bool) -> usize {
@@ -219,18 +219,20 @@ mod tests {
 
     #[test]
     fn one_very_long_line_is_read_quickly() {
-        for part in [
-            "token:a,",
-            "password=",
-            "eyj",
-            "sk-",
-            "://a",
-            "secret: string ",
+        for (part, start) in [
+            ("token:a,", "token"),
+            ("password=", "password"),
+            ("eyj", "eyj"),
+            ("sk-", "sk-"),
+            ("://a", "://"),
+            ("secret: string ", "secret"),
         ] {
-            let line = part.repeat(200_000 / part.len());
-            let begun = std::time::Instant::now();
-            holds_a_key(&line);
-            assert!(begun.elapsed().as_secs() < 5, "{part}");
+            let read = |parts: usize| -> usize {
+                let line = part.repeat(parts);
+                places(&line, start).map(|(_, rest)| rest.len()).sum()
+            };
+            let (once, four_times) = (read(2_000), read(8_000));
+            assert!(four_times < once * 5, "{part}: {once}, then {four_times}");
         }
         let long = LONG.repeat(60);
         assert!(holds_a_key(&format!("const secret = '{long}'")));

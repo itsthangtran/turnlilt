@@ -9,8 +9,8 @@ use std::{env, fs, thread};
 
 use turnlilt_answer::{AnswerWorker, Surroundings};
 use turnlilt_core::answers::{
-    AnswerEvent, AnswerId, AnswerProblem, Answerer, Certainty, Facts, Question, Rewording,
-    SpeakingStyle, Spoken, Wording,
+    AnswerEvent, AnswerId, AnswerProblem, Answerer, Certainty, Facts, Question, SpeakingStyle,
+    Spoken, Wording,
 };
 use turnlilt_core::session::Source;
 use turnlilt_helper::LONGEST_QUIT;
@@ -208,17 +208,6 @@ fn a_question_gets_facts_with_their_real_line_and_then_words() {
     assert_eq!(facts.proofs[0].line, 2);
     assert_eq!(wording.style, SpeakingStyle::Casual);
     assert_eq!(wording.english.as_str(), "We try three times.");
-    asking.worker.reword(Rewording {
-        id: AnswerId(1),
-        facts,
-        style: SpeakingStyle::Professional,
-        instruction: "".into(),
-    });
-    asking.expect_sending(1);
-    match asking.next() {
-        Worded(AnswerId(1), wording) => assert_eq!(wording.style, SpeakingStyle::Professional),
-        other => panic!("no words: {other:?}"),
-    }
     asking.nothing_more();
     assert!(mac.kept_by_claude().is_empty());
     mac.assert_all_processes_end();
@@ -536,21 +525,13 @@ fn a_folder_that_was_deleted_is_made_again() {
     let mac = Mac::new();
     let asking = mac.start();
     asking.ask(1, "how often");
-    let (facts, _) = asking.expect_answer(1);
+    asking.expect_answer(1);
     fs::remove_dir_all(mac.folder()).unwrap();
-    asking.worker.reword(Rewording {
-        id: AnswerId(2),
-        facts,
-        style: SpeakingStyle::Natural,
-        instruction: "".into(),
-    });
-    asking.expect_sending(2);
-    assert!(matches!(asking.next(), Worded(AnswerId(2), _)));
+    asking.ask(2, "how often");
+    asking.expect_answer(2);
+    fs::remove_dir_all(&mac.copies()[0]).unwrap();
     asking.ask(3, "how often");
     asking.expect_answer(3);
-    fs::remove_dir_all(&mac.copies()[0]).unwrap();
-    asking.ask(4, "how often");
-    asking.expect_answer(4);
 }
 
 #[test]
