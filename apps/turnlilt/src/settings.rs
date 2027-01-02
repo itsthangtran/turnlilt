@@ -27,8 +27,9 @@ pub struct Settings {
     pub saving_keep_audio: bool,
     /// Stays until a save works. Choosing again is the only way to retry.
     pub keep_audio_not_saved: bool,
-    /// The captions as the newest change wants them, while the core saves.
-    pub saving_captions: Option<CaptionStyle>,
+    /// A change of the captions waits for the core.
+    pub saving_captions: bool,
+    pub captions_not_saved: bool,
     key: Option<char>,
 }
 
@@ -298,9 +299,9 @@ fn sharing_menu(ui: &Ui) -> PopupMenu {
 }
 
 fn caption_settings(ui: &Ui, colors: &Colors) -> [El; 4] {
-    let ready = ui.preferences().is_some() && ui.settings.saving_captions.is_none();
+    let ready = ui.preferences().is_some() && !ui.settings.saving_captions;
     let captions = ui.captions();
-    let failed = ui.problems.captions_not_saved;
+    let failed = ui.settings.captions_not_saved;
     let problem = failed.then_some(messages::CAPTIONS_NOT_SAVED);
     let button = |key, name, title| pop_up_button(key, name, title, ready, colors);
     let size = menu(
@@ -414,7 +415,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     )
     .w(140.0)
     .self_start();
-    let problem = ui.problems.beside_captions();
+    let problem = ui.problem();
     focus_first(col(), "modifiers")
         .key("settings")
         .w_full()

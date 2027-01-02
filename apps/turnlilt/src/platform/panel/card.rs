@@ -13,15 +13,11 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
 use turnlilt_core::TextSize;
-use turnlilt_core::answers::{
-    AnswerProblem, AnswerView, Certainty, Delivery, Facts, SpeakingStyle, Spoken, Wording,
-};
-use turnlilt_core::session::Source;
+use turnlilt_core::answers::{AnswerProblem, AnswerView, Certainty, Delivery, Facts, Wording};
 
 use super::parts::{
-    ButtonTitle, Callback, ClipView, PROMINENT, PanelButton, TEXT_FIELD_INSET, cell,
-    frame_with_margin, height, hide_cell_from_accessibility, natural_width, reduces_motion, styled,
-    text_field,
+    ButtonTitle, ClipView, PanelButton, TEXT_FIELD_INSET, cell, frame_with_margin, height,
+    hide_cell_from_accessibility, natural_width, reduces_motion, styled, text_field,
 };
 use crate::app::Command;
 use crate::messages;
@@ -34,13 +30,7 @@ const EDGE: f64 = 14.0;
 const ROW_GAP: f64 = 6.0;
 const SECTION_GAP: f64 = 12.0;
 const SIGN_ROOM: f64 = 23.0;
-const MOST_TALK_ROWS: f64 = 6.0;
 const MOST_HEADER_ROWS: u8 = 2;
-const STYLES: [(SpeakingStyle, &str); 3] = [
-    (SpeakingStyle::Natural, "Natural"),
-    (SpeakingStyle::Professional, "Professional"),
-    (SpeakingStyle::Casual, "Casual"),
-];
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Look {
@@ -57,24 +47,15 @@ pub(super) struct Card {
     footer: Retained<ClipView>,
     header_height: Cell<f64>,
     footer_height: Cell<f64>,
-    talk: Retained<NSScrollView>,
-    talk_page: Retained<ClipView>,
-    styles_box: Retained<ClipView>,
     spinner: Retained<NSProgressIndicator>,
-    show_text: Retained<PanelButton>,
-    not_now: Retained<PanelButton>,
-    send: Retained<PanelButton>,
     stop: Retained<PanelButton>,
     corner_close: Retained<PanelButton>,
     close: Retained<PanelButton>,
-    styles: [Retained<PanelButton>; 3],
     copy: Retained<PanelButton>,
     sources: RefCell<Vec<Retained<PanelButton>>>,
     press: Rc<dyn Fn(Command)>,
     drawn: RefCell<Vec<Retained<NSView>>>,
     seconds: RefCell<Option<Retained<NSTextField>>>,
-    shows_text: Rc<Cell<bool>>,
-    drawn_text: Cell<bool>,
     shown: RefCell<Option<(AnswerCard, Look)>>,
     natural_height: Cell<f64>,
     focus_changed: RefCell<Option<Rc<dyn Fn()>>>,
@@ -83,20 +64,11 @@ pub(super) struct Card {
 }
 
 impl Card {
-    /// `resized` is called when the user opens or closes the text that would be sent.
-    pub fn new(main: MainThreadMarker, run: Rc<dyn Fn(Command)>, resized: Callback) -> Self {
+    pub fn new(main: MainThreadMarker, run: Rc<dyn Fn(Command)>) -> Self {
         let button = |title: &str, label: &str, action| {
             let run = Rc::clone(&run);
             let pressed = Box::new(move || run(Command::Answer(action)));
             PanelButton::new(main, title, label, pressed)
-        };
-        let shows_text = Rc::new(Cell::new(false));
-        let toggle = {
-            let shows_text = Rc::clone(&shows_text);
-            Box::new(move || {
-                shows_text.set(!shows_text.get());
-                resized();
-            })
         };
         let corner_close = button("", "Close", AnswerAction::Close);
         corner_close.setImagePosition(NSCellImagePosition::ImageOnly);
@@ -110,24 +82,15 @@ impl Card {
             footer: ClipView::new(main),
             header_height: Cell::new(0.0),
             footer_height: Cell::new(0.0),
-            talk: scroll_view(main),
-            talk_page: ClipView::new(main),
-            styles_box: ClipView::new(main),
             spinner: spinner(main),
-            show_text: PanelButton::new(main, "", "", toggle),
-            not_now: button("Not Now", "Not Now", AnswerAction::NotNow),
-            send: button("Send", "Send", AnswerAction::Send),
             stop: button("Stop", "Stop Looking", AnswerAction::Stop),
             corner_close,
             close: button("Close", "Close", AnswerAction::Close),
-            styles: STYLES.map(|(style, name)| button(name, name, AnswerAction::Style(style))),
             copy: button("Copy", "Copy Answer", AnswerAction::Copy),
             sources: RefCell::default(),
             press: run,
             drawn: RefCell::default(),
             seconds: RefCell::default(),
-            shows_text,
-            drawn_text: Cell::new(false),
             shown: RefCell::default(),
             natural_height: Cell::new(0.0),
             focus_changed: RefCell::default(),
@@ -139,23 +102,10 @@ impl Card {
             card.view.addSubview(part);
         }
         card.scroll.setDocumentView(Some(&card.page));
-        card.talk.setDocumentView(Some(&card.talk_page));
-        let parts: [&NSView; 2] = [&card.talk, &card.spinner];
-        for part in parts {
-            card.page.addSubview(part);
-        }
-        card.footer.addSubview(&card.styles_box);
-        card.show_text.setBordered(false);
-        for button in card.styles.iter().chain([&card.send]) {
-            button.setBordered(false);
-            button.round(6.0);
-        }
+        card.page.addSubview(&card.spinner);
         card.header.addSubview(&card.corner_close);
-        for button in [&card.show_text, &card.stop] {
-            card.page.addSubview(button);
-        }
-        let below = [&card.not_now, &card.send, &card.close, &card.copy];
-        for button in below.into_iter().chain(&card.styles) {
+        card.page.addSubview(&card.stop);
+        for button in [&card.close, &card.copy] {
             card.footer.addSubview(button);
         }
         // SAFETY: plain setters with the types that AppKit documents.
@@ -170,16 +120,7 @@ impl Card {
     }
 
     fn fixed_buttons(&self) -> impl Iterator<Item = &Retained<PanelButton>> {
-        let others = [
-            &self.show_text,
-            &self.not_now,
-            &self.send,
-            &self.stop,
-            &self.corner_close,
-            &self.close,
-            &self.copy,
-        ];
-        others.into_iter().chain(&self.styles)
+        [&self.stop, &self.corner_close, &self.close, &self.copy].into_iter()
     }
 
     pub fn on_focus(&self, changed: Rc<dyn Fn()>) {
@@ -219,14 +160,12 @@ impl Card {
         let old = self.shown.replace(Some((card.clone(), look)));
         let (is_same_view, is_same) = old.map_or((false, false), |(old, old_look)| {
             let is_same_view = old.view == card.view;
-            let is_same_text = self.drawn_text.get() == self.shows_text.get();
             let is_same_note = old.source_missing == card.source_missing;
-            let is_same_look = old_look == look && is_same_text;
-            (is_same_view, is_same_view && is_same_note && is_same_look)
+            (
+                is_same_view,
+                is_same_view && is_same_note && old_look == look,
+            )
         });
-        if !is_same_view {
-            self.shows_text.set(false);
-        }
         if is_same {
             if let (Some(label), AnswerView::Looking { project, .. }) =
                 (&*self.seconds.borrow(), &card.view)
@@ -237,7 +176,6 @@ impl Card {
             }
             return self.natural_height.get();
         }
-        self.drawn_text.set(self.shows_text.get());
         for old in self.drawn.take() {
             old.removeFromSuperview();
         }
@@ -257,17 +195,8 @@ impl Card {
         for button in self.fixed_buttons().chain(&*sources) {
             button.setHidden(!used.iter().any(|it| std::ptr::eq(&**it, &**button)));
         }
-        let parts: [&NSView; 3] = [&self.styles_box, &self.talk, &self.spinner];
-        let is_ready = matches!(card.view, AnswerView::Ready { .. });
         let looks = matches!(card.view, AnswerView::Looking { .. });
-        let shown = [
-            is_ready,
-            self.shows_text.get() && is_open,
-            looks && !reduces_motion(),
-        ];
-        for (part, shown) in parts.into_iter().zip(shown) {
-            part.setHidden(!shown);
-        }
+        self.spinner.setHidden(!looks || reduces_motion());
         // SAFETY: a plain method that takes any sender.
         unsafe {
             if looks {
@@ -375,18 +304,6 @@ impl<'a> Page<'a> {
     fn draw(&mut self, card: &AnswerCard) -> f64 {
         match &card.view {
             AnswerView::Closed => {}
-            AnswerView::Consent {
-                sentence,
-                project,
-                talk,
-                instruction,
-            } => {
-                let question = [
-                    ("Question", sentence.as_str()),
-                    ("Your instruction", instruction.as_str()),
-                ];
-                self.consent(project.as_str(), talk, &question);
-            }
             AnswerView::Looking { project, .. } => {
                 self.looking(project.as_str(), card.seconds);
                 self.y += EDGE;
@@ -395,20 +312,15 @@ impl<'a> Page<'a> {
                 project,
                 facts,
                 wording,
-                next,
-                style_failed,
                 ..
             } => {
-                self.answer(facts, wording, next.is_some());
+                self.answer(facts, wording);
                 self.certainty(facts.certainty, project.as_str());
                 self.sources(facts);
                 if card.source_missing {
                     self.warning(messages::SOURCE_MISSING);
                 }
-                if *style_failed {
-                    self.warning(messages::STYLE_NOT_CHANGED);
-                }
-                self.styles(next.unwrap_or(wording.style));
+                self.copy();
             }
             AnswerView::Stopped { delivery, .. } => self.ended(None, *delivery),
             AnswerView::Failed {
@@ -478,119 +390,6 @@ impl<'a> Page<'a> {
         self.y += self.words(words, size, ink, SIGN_ROOM, self.width - SIGN_ROOM);
     }
 
-    fn consent(&mut self, project: &str, talk: &[Spoken], question: &[(&str, &str)]) {
-        let Palette {
-            text_primary,
-            text_secondary,
-            text_tertiary,
-            ..
-        } = self.palette;
-        let body = self.text.body;
-        self.line("Send this to Claude?", self.text.title, text_primary);
-        self.y += 2.0;
-        let column = (body.size * 5.0).round();
-        let rest = self.width - column;
-        let reads = format!(
-            "{project}. Claude reads the files it needs. Files that look like passwords are left out."
-        );
-        for (name, words) in [
-            ("Question", "The sentence you chose"),
-            ("Talk", "The last 3 minutes, as text."),
-            ("Project", &reads),
-            ("Never", "Sound, or the rest of the meeting"),
-        ] {
-            self.y += ROW_GAP;
-            self.words(name, body, text_tertiary, 0.0, column - 4.0);
-            let height = self.words(words, body, text_secondary, column, rest);
-            if name == "Talk" {
-                self.show_text(words, column, rest, height);
-                self.talk(talk, question);
-            } else {
-                self.y += height;
-            }
-        }
-        self.y += 8.0;
-        let applies = "Applies until this meeting ends. Each answer still needs your click.";
-        self.line(applies, self.text.small, text_tertiary);
-        let card = self.card;
-        let not_now = card.not_now.intrinsicContentSize();
-        let title = ButtonTitle::prominent("Send");
-        card.send.show(&title);
-        // Forced by AppKit: it draws no bezel color in a window that never becomes key.
-        card.send.paint(Some(PROMINENT));
-        let send = NSSize::new(title.width() + 24.0, not_now.height);
-        let x = self.width - send.width;
-        self.put(
-            &card.not_now,
-            x - ROW_GAP - not_now.width,
-            SECTION_GAP,
-            not_now,
-        );
-        self.put(&card.send, x, SECTION_GAP, send);
-        self.footer = SECTION_GAP + not_now.height + EDGE;
-    }
-
-    fn show_text(&mut self, words: &str, column: f64, rest: f64, height: f64) {
-        let (card, body) = (self.card, self.text.body);
-        let title = if card.shows_text.get() {
-            "Hide text"
-        } else {
-            "Show text"
-        };
-        let link = ButtonTitle::link(title, body, self.palette.text_secondary);
-        card.show_text.show(&link);
-        let size = NSSize::new(link.width(), body.line_height);
-        let after = natural_width(&styled(words, body, &NSColor::blackColor())) + 4.0;
-        if after + size.width <= rest && height <= body.line_height + 1.0 {
-            self.put(&card.show_text, column + after, self.y, size);
-            self.y += height;
-        } else {
-            self.y += height;
-            self.put(&card.show_text, column, self.y, size);
-            self.y += size.height;
-        }
-    }
-
-    fn talk(&mut self, talk: &[Spoken], question: &[(&str, &str)]) {
-        let card = self.card;
-        if !card.shows_text.get() {
-            return;
-        }
-        self.y += ROW_GAP;
-        let (body, small) = (self.text.body, self.text.small);
-        let (inset, width) = (10.0, self.width - 20.0);
-        let mut y = 8.0;
-        let said = talk.iter().map(|it| {
-            let who = match it.source {
-                Source::Microphone => "You",
-                Source::SystemAudio => "Others",
-            };
-            (who, it.text.as_str())
-        });
-        let question = question.iter().copied().filter(|it| !it.1.is_empty());
-        for (who, words) in said.chain(question) {
-            for (words, size, ink) in [
-                (who, small, self.palette.text_tertiary),
-                (words, body, self.palette.text_secondary),
-            ] {
-                let at = NSRect::new(NSPoint::new(inset, y), NSSize::new(width, 0.0));
-                let label = self.label_in(&card.talk_page, words, size, ink, at);
-                y += label.frame().size.height;
-            }
-            y += ROW_GAP;
-        }
-        let whole = y + 2.0;
-        let shown = whole.min(MOST_TALK_ROWS * body.line_height);
-        card.talk_page.paint(self.palette.bg_panel, 0.0);
-        let size = NSSize::new(self.width, whole);
-        card.talk_page.setFrame(NSRect::new(NSPoint::ZERO, size));
-        let origin = NSPoint::new(SIDE, self.y);
-        let size = NSSize::new(self.width, shown);
-        card.talk.setFrame(NSRect::new(origin, size));
-        card.talk_page.scrollPoint(NSPoint::ZERO);
-        self.y += shown;
-    }
-
     fn looking(&mut self, project: &str, seconds: u64) {
         let card = self.card;
         let (body, ink) = (self.text.body, self.palette.text_secondary);
@@ -617,7 +416,7 @@ impl<'a> Page<'a> {
         self.y = text_bottom.max(top + stop.height);
     }
 
-    fn answer(&mut self, facts: &Arc<Facts>, wording: &Wording, changes: bool) {
+    fn answer(&mut self, facts: &Arc<Facts>, wording: &Wording) {
         let card = self.card;
         let small = self.text.small;
         let size = NSSize::new(18.0, 18.0);
@@ -642,11 +441,7 @@ impl<'a> Page<'a> {
         self.put(&card.corner_close, self.width - size.width, middle, size);
         self.header = EDGE + all.height.min(most) + 8.0;
         self.y = 0.0;
-        let ink = if changes {
-            self.palette.text_tertiary
-        } else {
-            self.palette.text_primary
-        };
+        let ink = self.palette.text_primary;
         self.line(wording.english.as_str(), self.text.say, ink);
         self.y += 8.0;
         let (meaning, ink) = (self.text.meaning, self.palette.text_secondary);
@@ -701,46 +496,11 @@ impl<'a> Page<'a> {
         self.signed("exclamationmark.triangle", words, self.palette.warning);
     }
 
-    fn styles(&mut self, chosen: SpeakingStyle) {
-        let (card, small) = (self.card, self.text.small);
-        let row = small.line_height + 8.0;
+    fn copy(&mut self) {
+        let card = self.card;
         let copy = card.copy.intrinsicContentSize();
-        let mut x = 2.0;
-        for ((style, name), button) in STYLES.into_iter().zip(&card.styles) {
-            let is_chosen = style == chosen;
-            let ink = if is_chosen {
-                self.palette.text_primary
-            } else {
-                self.palette.text_tertiary
-            };
-            let title = ButtonTitle::plain(name, small, ink);
-            button.show(&title);
-            button.paint(is_chosen.then_some(rune::Color {
-                a: 0.14,
-                ..self.palette.text_primary
-            }));
-            // SAFETY: a plain setter.
-            unsafe {
-                let () = msg_send![&**button, setAccessibilitySelected: is_chosen];
-            }
-            let width = title.width() + 18.0;
-            self.put(button, x, SECTION_GAP + 2.0, NSSize::new(width, row - 4.0));
-            x += width;
-        }
-        let whole = x + 2.0;
-        let origin = NSPoint::new(SIDE, SECTION_GAP);
-        let size = NSSize::new(whole, row);
-        card.styles_box.setFrame(NSRect::new(origin, size));
-        card.styles_box.paint(self.palette.bg_panel, 8.0);
-        let fits_beside = whole + 8.0 + copy.width <= self.width;
-        let (y, bottom) = if fits_beside {
-            ((row - copy.height) / 2.0, row)
-        } else {
-            let y = row + ROW_GAP;
-            (y, y + copy.height)
-        };
-        self.put(&card.copy, self.width - copy.width, SECTION_GAP + y, copy);
-        self.footer = SECTION_GAP + bottom + EDGE;
+        self.put(&card.copy, self.width - copy.width, SECTION_GAP, copy);
+        self.footer = SECTION_GAP + copy.height + EDGE;
     }
 
     fn ended(&mut self, problem: Option<AnswerProblem>, delivery: Delivery) {

@@ -685,7 +685,6 @@ impl turnlilt_core::answers::Answerer for Forgets {
         self.asked.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn reword(&self, _: turnlilt_core::answers::Rewording) {}
     fn stop(&self) {}
 
     fn forget(&self) {
@@ -698,6 +697,7 @@ fn quit_forgets_the_project_of_the_answers() {
     let (profile, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let core = recording_core(profile.path());
     core.add_project(project.path()).unwrap();
+    core.set_answers_on(true).unwrap();
     let answerer = Arc::new(Forgets::default());
     let forgotten = || answerer.times.load(Ordering::Relaxed);
     let mut app = app(core);
@@ -717,7 +717,8 @@ fn a_change_that_the_app_has_not_heard_of_counts_before_anything_is_sent() {
     let opened =
         OpenCore::from(Core::open_with(profile.path(), Arc::new(Talks(Arc::default()))).unwrap());
     let core = opened.share();
-    let project = core.add_project(folder.path()).unwrap().answers.projects[0].id;
+    core.add_project(folder.path()).unwrap();
+    core.set_answers_on(true).unwrap();
     let answerer = Arc::new(Forgets::default());
     let asked = || answerer.asked.load(Ordering::Relaxed);
     let mut app = app(opened);
@@ -737,17 +738,22 @@ fn a_change_that_the_app_has_not_heard_of_counts_before_anything_is_sent() {
     let sentence = captions.0.sentences[0].id;
     let first = core.state().meeting.generation;
 
+    core.set_answers_on(false).unwrap();
     app.update(|ui, _| ui.find_answer(sentence));
-    assert!(matches!(view(&app.state), AnswerView::Consent { .. }));
-    core.remove_project(project).unwrap();
-    app.update(|ui, _| ui.press_answer(AnswerAction::Send));
     assert_eq!((asked(), view(&app.state)), (0, AnswerView::Closed));
 
-    core.add_project(folder.path()).unwrap();
-    app.update(Ui::refresh);
+    core.set_answers_on(true).unwrap();
     app.update(|ui, _| ui.find_answer(sentence));
-    app.update(|ui, _| ui.press_answer(AnswerAction::Send));
     assert_eq!(asked(), 1);
+    assert!(matches!(view(&app.state), AnswerView::Looking { .. }));
+
+    let forgotten = || answerer.times.load(Ordering::Relaxed);
+    let before = forgotten();
+    core.set_answers_on(false).unwrap();
+    app.update(Ui::refresh);
+    assert_eq!(forgotten(), before + 1, "the switch ends what runs");
+    assert!(!app.state.answering.card(Instant::now()).is_possible);
+    core.set_answers_on(true).unwrap();
 
     core.stop_meeting();
     until(&core, |state| state.meeting.outcome.is_some());

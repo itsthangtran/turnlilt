@@ -195,7 +195,6 @@ const fn text_size(size: f64, line_height: f64, medium: bool) -> TypeSize {
 /// The text of the card in the panel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CardText {
-    pub title: TypeSize,
     /// What the user can say.
     pub say: TypeSize,
     pub meaning: TypeSize,
@@ -204,14 +203,13 @@ pub struct CardText {
 }
 
 pub const fn card_text(size: TextSize) -> CardText {
-    let (title, say, meaning, body, small) = match size {
-        TextSize::S => ((16.0, 22.0), (18.0, 25.0), (14.0, 20.0), (13.0, 18.0), 12.0),
-        TextSize::M => ((17.0, 23.0), (20.0, 28.0), (15.0, 21.0), (14.0, 20.0), 13.0),
-        TextSize::L => ((19.0, 25.0), (23.0, 31.0), (16.0, 22.0), (15.0, 21.0), 13.0),
-        TextSize::XL => ((21.0, 28.0), (27.0, 36.0), (19.0, 26.0), (17.0, 24.0), 15.0),
+    let (say, meaning, body, small) = match size {
+        TextSize::S => ((18.0, 25.0), (14.0, 20.0), (13.0, 18.0), 12.0),
+        TextSize::M => ((20.0, 28.0), (15.0, 21.0), (14.0, 20.0), 13.0),
+        TextSize::L => ((23.0, 31.0), (16.0, 22.0), (15.0, 21.0), 13.0),
+        TextSize::XL => ((27.0, 36.0), (19.0, 26.0), (17.0, 24.0), 15.0),
     };
     CardText {
-        title: text_size(title.0, title.1, true),
         say: text_size(say.0, say.1, true),
         meaning: text_size(meaning.0, meaning.1, false),
         body: text_size(body.0, body.1, false),

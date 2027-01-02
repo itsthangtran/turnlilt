@@ -9,7 +9,7 @@ use turnlilt_core::answers::{AnswerSettings, Project, ProjectId, SpeakingStyle};
 use crate::app::{Request, Ui};
 use crate::controls::{
     Colors, HELP, LABEL, STRONG, Symbol, button, field_problem, name_field, pop_up_button, symbol,
-    with_menu,
+    toggle, with_menu,
 };
 use crate::messages;
 use crate::platform;
@@ -18,6 +18,7 @@ use crate::platform;
 /// instruction is private.
 #[derive(Default)]
 pub struct AnswerControls {
+    pub switch: Saves,
     pub projects: Saves,
     pub new_style: Saves,
     draft: Option<TextEdit>,
@@ -48,6 +49,9 @@ const STYLES: [(SpeakingStyle, &str); 3] = [
     (SpeakingStyle::Casual, "Casual"),
 ];
 const STYLE_WIDTH: f32 = 150.0;
+const SWITCH: &str = "Answers with Claude Code";
+const WHAT_IS_SENT: &str = "Find Answer sends the question, the last 3 minutes of talk and the code it reads to your Claude account. Never sound. Nothing is sent without your click.";
+const OTHERS_TOO: &str = "This includes the words of the other people in the call.";
 const USE: &str = "use";
 const REMOVE: &str = "remove";
 const TOO_LONG: &str = "Use at most 200 characters.";
@@ -102,6 +106,14 @@ impl Ui {
     /// Looks again whether Claude Code is there, because the user may have installed it since.
     pub fn look_for_claude_code(&mut self) {
         self.settings.answers.has_claude_code = (self.has_claude_code)();
+    }
+
+    fn turn_answers(&mut self, is_on: bool) {
+        let switch = &mut self.settings.answers.switch;
+        if self.state.is_some() && switch.waiting == 0 {
+            switch.waiting += 1;
+            self.save(Request::AnswersOn, move |core| core.set_answers_on(is_on));
+        }
     }
 
     fn ask_for_project(&mut self) {
@@ -216,8 +228,8 @@ impl Ui {
     }
 }
 
-/// The two groups below the other settings.
-pub fn view(ui: &Ui, colors: &Colors) -> [El; 2] {
+/// The groups below the other settings.
+pub fn view(ui: &Ui, colors: &Colors) -> [El; 3] {
     let home = std::env::home_dir();
     let answers = ui.answers();
     let projects = answers.into_iter().flat_map(|answers| {
@@ -229,14 +241,11 @@ pub fn view(ui: &Ui, colors: &Colors) -> [El; 2] {
             .map(move |it| project_row(ui, it, chosen == Some(it.id), home, colors))
     });
     let rows = projects.chain([add_row(ui, colors)]).collect();
-    let rest = vec![
-        new_style_row(ui, colors),
-        instruction_row(ui, colors),
-        claude_code_row(ui, colors),
-    ];
+    let wording = vec![new_style_row(ui, colors), instruction_row(ui, colors)];
     [
+        group("Answers", vec![switch_row(ui, colors)], colors),
         group("Projects", rows, colors),
-        group("Answers", rest, colors),
+        group("Wording", wording, colors),
     ]
 }
 
@@ -396,12 +405,7 @@ fn add_row(ui: &Ui, colors: &Colors) -> El {
         .disabled(!ready)
         .focusable(ready)
         .on_press(|ui: &mut Ui, _: &mut Tx| ui.ask_for_project());
-    let row = group_row().child(add).child(
-        text("Nothing is sent until you ask in a meeting.")
-            .font(HELP)
-            .color(colors.base.text_tertiary)
-            .wrap(),
-    );
+    let row = group_row().child(add);
     let failed = ui.settings.answers.projects.failed;
     let problem = failed.then_some(messages::PROJECTS_NOT_SAVED);
     with_problem(row, "projects-problem", problem, colors)
@@ -456,20 +460,45 @@ fn instruction_row(ui: &Ui, colors: &Colors) -> El {
     )
 }
 
-fn claude_code_row(ui: &Ui, colors: &Colors) -> El {
-    let (state, color) = if ui.settings.answers.has_claude_code {
+fn switch_row(ui: &Ui, colors: &Colors) -> El {
+    let controls = &ui.settings.answers;
+    let (state, color) = if controls.has_claude_code {
         ("Installed", colors.base.accent)
     } else {
         ("Not installed", colors.base.text_secondary)
     };
-    group_row()
-        .key("claude-code")
-        .child(label(
-            "Claude Code on this Mac",
-            "Uses the account you are signed in with",
-            colors,
-        ))
-        .child(text(state).font(LABEL).color(color))
+    let ready = ui.preferences().is_some() && controls.switch.waiting == 0;
+    let is_on = ui.answers().is_some_and(|it| it.is_on);
+    let switch = toggle("answers-on", SWITCH, is_on, ready, colors)
+        .on_press(move |ui: &mut Ui, _: &mut Tx| ui.turn_answers(!is_on));
+    let title = text(SWITCH).font(LABEL).color(colors.base.text_primary);
+    let help = |words| {
+        text(words)
+            .font(HELP)
+            .color(colors.base.text_secondary)
+            .wrap()
+            .w_full()
+    };
+    let first = row()
+        .w_full()
+        .gap(12.0)
+        .items_center()
+        .child(title.grow(1.0))
+        .child(text(state).font(HELP).color(color))
+        .child(switch);
+    let row = col()
+        .w_full()
+        .px(12.0)
+        .py(9.0)
+        .gap(6.0)
+        .child(first)
+        .child(help(WHAT_IS_SENT))
+        .child(help(OTHERS_TOO));
+    let problem = controls
+        .switch
+        .failed
+        .then_some(messages::SETTING_NOT_SAVED);
+    with_problem(row, "answers-on-problem", problem, colors)
 }
 
 #[cfg(test)]

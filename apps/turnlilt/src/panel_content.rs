@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use turnlilt_core::answers::{AnswerView, SpeakingStyle};
+use turnlilt_core::answers::AnswerView;
 use turnlilt_core::captions::CaptionView;
 use turnlilt_core::{CaptionStyle, Opacity, TextSize};
 
@@ -20,11 +20,8 @@ pub const WAITS: &str = "Waiting for Vietnamese…";
 /// A button in the card of an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnswerAction {
-    Send,
-    NotNow,
     Stop,
     Close,
-    Style(SpeakingStyle),
     Copy,
     /// The source with this number.
     Source(usize),
@@ -46,35 +43,24 @@ impl AnswerCard {
     /// What VoiceOver announces when this takes the place of `old`: an answer that is there now, or
     /// why there is none.
     pub fn news(&self, old: &Self) -> Option<String> {
-        match (&self.view, &old.view) {
-            (AnswerView::Ready { wording: new, .. }, AnswerView::Ready { wording: old, .. })
-                if new == old =>
-            {
-                None
-            }
-            (
-                AnswerView::Ready {
-                    wording,
-                    facts,
-                    project,
-                    ..
-                },
-                _,
-            ) => {
+        if self.view == old.view {
+            return None;
+        }
+        match &self.view {
+            AnswerView::Ready {
+                wording,
+                facts,
+                project,
+                ..
+            } => {
                 let state = messages::certainty(facts.certainty, project.as_str());
                 Some(format!("{} {state}", wording.english.as_str()))
             }
-            (
-                AnswerView::Failed {
-                    problem, delivery, ..
-                },
-                old,
-            ) if self.view != *old => {
-                let (why, sent) = (
-                    messages::answer_problem(*problem),
-                    messages::delivery(*delivery),
-                );
-                Some(format!("{why} {sent}"))
+            AnswerView::Failed {
+                problem, delivery, ..
+            } => {
+                let why = messages::answer_problem(*problem);
+                Some(format!("{why} {}", messages::delivery(*delivery)))
             }
             _ => None,
         }
@@ -168,26 +154,8 @@ impl Content {
     }
 }
 
-/// A change of one part of the style, from a button in the panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StyleChange {
-    Smaller,
-    Larger,
-    /// 100, 90, 80 and 100 percent again.
-    NextOpacity,
-    Vietnamese,
-}
-
 pub const SIZES: [TextSize; 4] = [TextSize::S, TextSize::M, TextSize::L, TextSize::XL];
 pub const OPACITIES: [Opacity; 3] = [Opacity::Full, Opacity::Percent90, Opacity::Percent80];
-
-pub fn smaller(size: TextSize) -> Option<TextSize> {
-    SIZES.into_iter().rev().find(|other| *other < size)
-}
-
-pub fn larger(size: TextSize) -> Option<TextSize> {
-    SIZES.into_iter().find(|other| *other > size)
-}
 
 /// "90%".
 pub const fn percent(opacity: Opacity) -> &'static str {
@@ -198,35 +166,13 @@ pub const fn percent(opacity: Opacity) -> &'static str {
     }
 }
 
-pub fn changed(style: CaptionStyle, change: StyleChange) -> CaptionStyle {
-    match change {
-        StyleChange::Smaller => CaptionStyle {
-            size: smaller(style.size).unwrap_or(style.size),
-            ..style
-        },
-        StyleChange::Larger => CaptionStyle {
-            size: larger(style.size).unwrap_or(style.size),
-            ..style
-        },
-        StyleChange::NextOpacity => {
-            let at = OPACITIES.iter().position(|it| *it == style.opacity);
-            CaptionStyle {
-                opacity: OPACITIES[at.map_or(0, |at| (at + 1) % OPACITIES.len())],
-                ..style
-            }
-        }
-        StyleChange::Vietnamese => CaptionStyle {
-            vietnamese: !style.vietnamese,
-            ..style
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use turnlilt_core::answers::{AnswerProblem, Certainty, Delivery, Facts, Wording};
+    use turnlilt_core::answers::{
+        AnswerProblem, Certainty, Delivery, Facts, SpeakingStyle, Wording,
+    };
     use turnlilt_core::captions::{Caption, CaptionId, Vietnamese};
     use turnlilt_core::transcript::SegmentId;
 
@@ -322,7 +268,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_announced_once() {
-        let ready = |english: &str, next| AnswerCard {
+        let ready = |english: &str| AnswerCard {
             view: AnswerView::Ready {
                 sentence: "How many?".into(),
                 project: "Parcel tracker".into(),
@@ -337,17 +283,14 @@ mod tests {
                     english: english.into(),
                     vietnamese: "Ba.".into(),
                 },
-                next,
-                style_failed: false,
             },
             ..AnswerCard::default()
         };
-        let (none, three) = (AnswerCard::default(), ready("Three.", None));
+        let (none, three) = (AnswerCard::default(), ready("Three."));
         let said = Some("Three. Not found in Parcel tracker".to_owned());
         assert_eq!(three.news(&none), said);
-        let changes = ready("Three.", Some(SpeakingStyle::Casual));
-        assert_eq!(changes.news(&three), None, "the same words");
-        assert!(ready("Just three.", None).news(&changes).is_some());
+        assert_eq!(ready("Three.").news(&three), None, "the same words");
+        assert!(ready("Just three.").news(&three).is_some());
         assert_eq!(none.news(&three), None);
         let failed = AnswerCard {
             view: AnswerView::Failed {
@@ -361,26 +304,5 @@ mod tests {
             "Claude Code is signed out. Sign in there, then try again. This request wasn’t sent.";
         assert_eq!(failed.news(&none).as_deref(), Some(why));
         assert_eq!(failed.news(&failed), None);
-    }
-
-    #[test]
-    fn each_button_changes_one_part_of_the_style() {
-        let start = CaptionStyle::default();
-        let mut style = start;
-        for expected in [TextSize::L, TextSize::XL, TextSize::XL] {
-            style = changed(style, StyleChange::Larger);
-            assert_eq!(style.size, expected);
-        }
-        for expected in [TextSize::L, TextSize::M, TextSize::S, TextSize::S] {
-            style = changed(style, StyleChange::Smaller);
-            assert_eq!(style.size, expected);
-        }
-        style = start;
-        for expected in ["90%", "80%", "100%"] {
-            style = changed(style, StyleChange::NextOpacity);
-            assert_eq!(percent(style.opacity), expected);
-        }
-        assert_eq!(style, start);
-        assert!(!changed(start, StyleChange::Vietnamese).vietnamese);
     }
 }

@@ -412,6 +412,38 @@ pub fn pop_up_button(
         .child(drawing(arrows, 16.0, 14.0, 1.4, color))
 }
 
+/// A switch. It shows the value that it was given, never the one the user just asked for.
+pub fn toggle(
+    key: &'static str,
+    name: &'static str,
+    is_on: bool,
+    enabled: bool,
+    colors: &Colors,
+) -> El {
+    let (track, edge, knob) = if is_on {
+        (colors.accent_fill, colors.accent_fill, colors.on_accent)
+    } else {
+        (colors.window, colors.border, colors.base.text_secondary)
+    };
+    let place = row()
+        .key(key)
+        .role("switch")
+        .label_static(name)
+        .checked(is_on)
+        .disabled(!enabled)
+        .focusable(enabled)
+        .size(34.0, 20.0)
+        .px(3.0)
+        .items_center()
+        .radius(10.0)
+        .fill(track)
+        .border(1.0, edge)
+        .hover(colors.hover)
+        .focus_ring(3.0, 1.0, colors.base.accent);
+    let place = if is_on { place.justify_end() } else { place };
+    place.child(el().size(14.0, 14.0).radius(7.0).fill(knob))
+}
+
 pub fn button(key: &'static str, title: &'static str, colors: &Colors) -> El {
     titled_button(key, title, colors.base.text_primary, colors)
 }

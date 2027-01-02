@@ -75,6 +75,52 @@ fn wait_until_stored(live: &mut Live, text: &str) {
     live.wait(|_| core.preferences().unwrap().answers.instruction.as_str() == text);
 }
 
+fn press_switch(live: &mut Live) {
+    reveal(live, "answers-on");
+    live.window.click_by_role("switch", SWITCH);
+    live.draw();
+}
+
+fn is_switch_on(live: &Live) -> bool {
+    let tree = live.window.accessibility_tree();
+    let mut nodes = tree.nodes.iter().map(|(_, node)| node);
+    let node = nodes.find(|node| node.label() == Some(SWITCH)).unwrap();
+    node.toggled() == Some(rune::rune_a11y::Toggled::True)
+}
+
+#[test]
+fn answers_are_off_until_the_user_turns_them_on_and_off_again() {
+    let mut live = Live::open();
+    assert!(!is_switch_on(&live) && !stored(&live).is_on);
+    assert!(live.says(WHAT_IS_SENT) && live.says(OTHERS_TOO));
+    live.window.state.settings.answers.has_claude_code = false;
+    for expected in [true, false] {
+        press_switch(&mut live);
+        live.wait(|ui| ui.settings.answers.switch.waiting == 0);
+        assert_eq!(
+            (is_switch_on(&live), stored(&live).is_on),
+            (expected, expected)
+        );
+        assert!(live.says("Not installed"));
+    }
+}
+
+#[test]
+fn a_switch_that_could_not_be_saved_goes_back() {
+    let mut live = Live::open();
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    let saver = live.window.state.saver.as_ref().unwrap();
+    saver.save(move |_| wait.recv(), |_| {});
+    press_switch(&mut live);
+    let switch = live.window.find_by_role("switch", SWITCH).unwrap();
+    assert!(switch.disabled && !is_switch_on(&live), "it waits");
+    live.window
+        .update(|ui, tx| ui.saved(Request::AnswersOn, true, tx));
+    live.draw();
+    assert!(!is_switch_on(&live) && live.says(messages::SETTING_NOT_SAVED));
+    drop(go_on);
+}
+
 #[test]
 fn the_menu_of_a_project_chooses_and_removes_it() {
     let folders = Folders::new();
@@ -244,6 +290,7 @@ fn two_projects() -> Ui {
         style,
     };
     state(&mut ui).preferences.answers = AnswerSettings {
+        is_on: true,
         projects: vec![
             project(1, "parcel-tracker", SpeakingStyle::Professional),
             project(2, "website", SpeakingStyle::Natural),
@@ -255,21 +302,29 @@ fn two_projects() -> Ui {
     ui
 }
 
+fn turned_off() -> Ui {
+    let mut ui = two_projects();
+    state(&mut ui).preferences.answers.is_on = false;
+    ui
+}
+
 fn without_claude_code() -> Ui {
     let mut ui = two_projects();
     ui.has_claude_code = || false;
     ui.look_for_claude_code();
     ui.settings.answers.projects.failed = true;
     ui.settings.answers.new_style.failed = true;
+    ui.settings.answers.switch.failed = true;
     ui.settings.answers.instruction_problem = Some(TOO_LONG);
     ui
 }
 
 #[test]
 fn the_groups_show_the_folder_from_home_and_whether_claude_code_is_there() {
-    const PLACE: (f32, f32) = (SIZE.0, 460.0);
+    const PLACE: (f32, f32) = (SIZE.0, 560.0);
     type Case = (&'static str, fn() -> Ui, &'static str, &'static str);
-    let states: [Case; 2] = [
+    let states: [Case; 3] = [
+        ("off", turned_off, "Installed", "Not installed"),
         ("ready", two_projects, "Installed", "Not installed"),
         (
             "problems",

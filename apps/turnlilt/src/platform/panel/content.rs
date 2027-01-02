@@ -26,7 +26,7 @@ use crate::app::Command;
 use crate::caption_scroll::{GAP, Scroll, back_title, total};
 use crate::controls::Icon;
 use crate::meeting_text::Controls;
-use crate::panel_content::{Content, StyleChange, WAITS, larger, percent, smaller};
+use crate::panel_content::{Content, WAITS};
 use crate::platform::observe::Observation;
 use crate::platform::{color, symbol};
 use crate::theme::{self, Palette, Reading, TypeSize};
@@ -85,7 +85,6 @@ fn entry_height(main: f64, small: f64) -> f64 {
 }
 
 pub struct ViewState {
-    style_buttons: [Retained<PanelButton>; 4],
     hide_and_stop: [Retained<PanelButton>; 2],
     dismiss: Retained<PanelButton>,
     earlier: Retained<PanelButton>,
@@ -242,27 +241,7 @@ impl PanelView {
             button.show_symbol(name, label);
             button
         };
-        let style = |name, label, change| {
-            let button = PanelButton::new(main, "", label, press(Command::ChangeStyle(change)));
-            button.setImagePosition(NSCellImagePosition::ImageOnly);
-            button.show_symbol(name, label);
-            button
-        };
         let ivars = ViewState {
-            style_buttons: [
-                style(
-                    "textformat.size.smaller",
-                    "Smaller Text",
-                    StyleChange::Smaller,
-                ),
-                style("textformat.size.larger", "Larger Text", StyleChange::Larger),
-                style(
-                    "circle.lefthalf.filled",
-                    "Opacity",
-                    StyleChange::NextOpacity,
-                ),
-                style("character.bubble", "", StyleChange::Vietnamese),
-            ],
             hide_and_stop: [
                 PanelButton::new(main, "Hide", "Hide Captions", press(Command::Hide)),
                 PanelButton::new(main, "Stop", "Stop Meeting", press(Command::Stop)),
@@ -277,7 +256,7 @@ impl PanelView {
             back: PanelButton::new(main, "", "", here(Self::back_to_now)),
             revision,
             asking: Asking::new(main, Rc::clone(&run)),
-            card: Card::new(main, Rc::clone(&run), here(Self::lay_out_again)),
+            card: Card::new(main, Rc::clone(&run)),
             card_height: Cell::new(0.0),
             laying_out: Cell::new(false),
             icon: NSImageView::new(main),
@@ -510,31 +489,25 @@ impl PanelView {
     fn buttons(&self) -> impl Iterator<Item = &Retained<PanelButton>> {
         let state = self.ivars();
         let history = [&state.earlier, &state.later, &state.back, &state.dismiss];
-        history
-            .into_iter()
-            .chain(&state.style_buttons)
-            .chain(&state.hide_and_stop)
+        history.into_iter().chain(&state.hide_and_stop)
     }
 
     fn offered(&self) -> impl DoubleEndedIterator<Item = &Retained<PanelButton>> {
         let state = self.ivars();
         let reads_back = self.reads_back();
-        let (has_history, styles, others) = {
+        let (has_history, others) = {
             let shown = state.shown.borrow();
-            let has_history = !shown.captions.sentences.is_empty();
-            let (styles, others) = match shown.controls {
-                Controls::Meeting if shown.icon.is_none() && !reads_back => {
-                    (4, &state.hide_and_stop[..])
-                }
-                Controls::Meeting => (0, &state.hide_and_stop[..]),
-                Controls::Saving => (0, &state.hide_and_stop[..1]),
-                Controls::Outcome => (0, std::slice::from_ref(&state.dismiss)),
+            let others = match shown.controls {
+                Controls::Meeting => &state.hide_and_stop[..],
+                Controls::Saving => &state.hide_and_stop[..1],
+                Controls::Outcome => std::slice::from_ref(&state.dismiss),
             };
-            (has_history, styles, others)
+            (!shown.captions.sentences.is_empty(), others)
         };
         let earlier = has_history.then_some(&state.earlier).into_iter();
-        let history = earlier.chain(reads_back.then_some(&state.later));
-        history.chain(&state.style_buttons[..styles]).chain(others)
+        earlier
+            .chain(reads_back.then_some(&state.later))
+            .chain(others)
     }
 
     fn reading(&self) -> Reading {
@@ -663,7 +636,6 @@ impl PanelView {
         }
         state.microphone.setHidden(!shown.microphone);
         state.microphone.setContentTintColor(Some(&faint));
-        self.name_style_buttons(&shown);
         for button in self.buttons() {
             let offered = self.offered().any(|it| std::ptr::eq(&**it, &**button));
             button.setHidden(!offered);
@@ -1113,19 +1085,6 @@ impl PanelView {
     pub fn set_display_height(&self, height: f64) {
         if self.ivars().display_height.replace(height) != height {
             self.replace();
-        }
-    }
-
-    fn name_style_buttons(&self, shown: &Content) {
-        let [down, up, opacity, vietnamese] = &self.ivars().style_buttons;
-        down.setEnabled(smaller(shown.style.size).is_some());
-        up.setEnabled(larger(shown.style.size).is_some());
-        let percent = percent(shown.style.opacity);
-        opacity.show_symbol("circle.lefthalf.filled", &format!("Opacity, {percent}"));
-        if shown.style.vietnamese {
-            vietnamese.show_symbol("character.bubble.fill", "Hide Vietnamese");
-        } else {
-            vietnamese.show_symbol("character.bubble", "Show Vietnamese");
         }
     }
 

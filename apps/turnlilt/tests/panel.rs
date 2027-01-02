@@ -18,8 +18,9 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSEvent, NSMenu, NSMenuDidBeginTrackingNotification,
     NSMenuDidEndTrackingNotification, NSPanel, NSTextField, NSView, NSWindow,
-    NSWindowAnimationBehavior,
+    NSWindowAnimationBehavior, NSWorkspace,
 };
+use objc2_core_graphics::CGColor;
 use objc2_foundation::{
     NSArray, NSDate, NSDistributedNotificationCenter, NSNotificationCenter, NSPoint, NSRect,
     NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
@@ -31,14 +32,13 @@ use turnlilt_app::launch::LaunchOptions;
 use turnlilt_app::meeting_text::{Controls, Glyph, Menu, Panel, Speech};
 use turnlilt_app::messages::HIDDEN_FOR_SHARING;
 use turnlilt_app::panel_content::{
-    AnswerAction, AnswerCard, Content, LISTENING, NO_VIETNAMESE, PREPARES, SIZES, StyleChange,
-    WAITS,
+    AnswerAction, AnswerCard, Content, LISTENING, NO_VIETNAMESE, PREPARES, SIZES, WAITS,
 };
 use turnlilt_app::platform::{LivePanel, MenuState, Observation, StatusItem};
 use turnlilt_app::sample_translation::LINES;
 use turnlilt_core::UserText;
 use turnlilt_core::answers::{
-    AnswerProblem, AnswerView, Certainty, Delivery, Facts, Proof, SpeakingStyle, Spoken, Wording,
+    AnswerProblem, AnswerView, Certainty, Delivery, Facts, Proof, SpeakingStyle, Wording,
 };
 use turnlilt_core::caption::TranslationEvent;
 use turnlilt_core::captions::{Caption, CaptionId, CaptionView, Captions, Vietnamese};
@@ -46,7 +46,7 @@ use turnlilt_core::session::{Generation, Source};
 use turnlilt_core::transcript::{Segment, SegmentId, TranscriptView};
 use turnlilt_core::{CaptionStyle, Core, Opacity, Presentation, TextSize};
 
-const TESTS: [(&str, fn()); 38] = [
+const TESTS: [(&str, fn()); 37] = [
     (
         "the_panel_says_and_does_what_the_state_allows",
         the_panel_says_and_does_what_the_state_allows,
@@ -88,8 +88,8 @@ const TESTS: [(&str, fn()); 38] = [
         the_panel_grows_with_the_text_size,
     ),
     (
-        "the_buttons_for_the_captions_say_what_they_do",
-        the_buttons_for_the_captions_say_what_they_do,
+        "a_changed_setting_shows_on_a_visible_panel_at_once",
+        a_changed_setting_shows_on_a_visible_panel_at_once,
     ),
     (
         "only_the_user_focuses_a_button_of_the_panel",
@@ -171,10 +171,6 @@ const TESTS: [(&str, fn()); 38] = [
     (
         "the_buttons_of_the_card_never_scroll_away",
         the_buttons_of_the_card_never_scroll_away,
-    ),
-    (
-        "the_question_shows_exactly_what_would_be_sent",
-        the_question_shows_exactly_what_would_be_sent,
     ),
     (
         "an_answer_says_what_was_found_and_where",
@@ -283,15 +279,7 @@ fn sized(size: TextSize, content: Content) -> Content {
 }
 
 const HIDE_AND_STOP: [&str; 2] = ["Hide Captions", "Stop Meeting"];
-const ALL_BUTTONS: [&str; 7] = [
-    "Earlier Sentences",
-    "Smaller Text",
-    "Larger Text",
-    "Opacity, 100%",
-    "Hide Vietnamese",
-    HIDE_AND_STOP[0],
-    HIDE_AND_STOP[1],
-];
+const ALL_BUTTONS: [&str; 3] = ["Earlier Sentences", HIDE_AND_STOP[0], HIDE_AND_STOP[1]];
 
 fn the_panel_says_and_does_what_the_state_allows() {
     let profile = tempfile::tempdir().unwrap();
@@ -389,11 +377,7 @@ fn the_panel_says_and_does_what_the_state_allows() {
     let children = self::children(&view);
     let texts = ["Lost.", LINES[0].1];
     assert_eq!(names(&children, "AXStaticText"), texts);
-    let buttons = names(&children, "AXButton");
-    assert_eq!(
-        (buttons[0].as_str(), &buttons[1..]),
-        (ALL_BUTTONS[0], &HIDE_AND_STOP.map(str::to_owned)[..])
-    );
+    assert_eq!(names(&children, "AXButton"), ALL_BUTTONS);
     assert!(!window.isVisible(), "a caption never reveals the panel");
 }
 
@@ -690,7 +674,6 @@ fn scrolling_up_shows_the_meeting_and_nothing_moves_meanwhile() {
     assert_eq!(panel.height(), live_height, "not the way back");
     wheel(&panel, 60, false);
     assert!(panel.height() > live_height);
-    assert_eq!(button(&panel, "Smaller Text"), None);
     let shown = on_screen(&panel);
     assert!(
         shown
@@ -1193,12 +1176,12 @@ fn find_answer_works_while_the_user_reads_back() {
     point_at(&panel, None);
     assert_eq!((captions_of(&panel), panel.height()), (before, height));
 
-    panel.show(answering(talk(9), consent()));
+    panel.show(answering(talk(9), found(Certainty::FoundInCode, &PROOFS)));
     let button_back = 34.0;
     let most = 50.0 + 8.0 + 14.0 * 29.0 + button_back;
     assert!(panel.height() <= most, "{}", panel.height());
     assert!(button(&panel, "Back to now").is_some());
-    picture(&panel, "history-consent");
+    picture(&panel, "history-answer");
 }
 
 fn live_part(all: &Content, sentences: std::ops::Range<usize>) -> Content {
@@ -1334,15 +1317,20 @@ fn the_buttons_of_the_card_never_scroll_away() {
         wording.english = endless.as_str().into();
         Arc::make_mut(facts).meant = endless.as_str().into();
     }
-    let changes = ["Natural", "Professional", "Casual", "Copy Answer", "Close"];
-    for (view, buttons) in [(consent(), &["Not Now", "Send"][..]), (long, &changes[..])] {
+    let failed = AnswerView::Failed {
+        sentence: QUESTION.into(),
+        problem: AnswerProblem::SignedOut,
+        delivery: Delivery::NotSent,
+    };
+    let views = [
+        (long, &["Copy Answer", "Close"][..]),
+        (failed, &["Close"]),
+        (looks(), &["Stop Looking"]),
+    ];
+    for (view, buttons) in views {
         for size in SIZES {
             for captions in [asks(), talk(2)] {
                 panel.show(sized(size, answering(captions, view.clone())));
-                let is_consent = matches!(view, AnswerView::Consent { .. });
-                if is_consent && card_offers(&panel).contains(&"Show text".to_owned()) {
-                    press_in_card(&panel, "Show text");
-                }
                 let card = card(&panel).unwrap();
                 card.layoutSubtreeIfNeeded();
                 let bounds = card.bounds().size;
@@ -1354,7 +1342,8 @@ fn the_buttons_of_the_card_never_scroll_away() {
                         origin.y >= 0.0 && origin.y + own.height <= bounds.height,
                         "{name} in {size:?}: {origin:?} {own:?} of {bounds:?}"
                     );
-                    assert!(button.enclosingScrollView().is_none(), "{name} scrolls");
+                    let scrolls = button.enclosingScrollView().is_some();
+                    assert!(!scrolls || *name == "Stop Looking", "{name} scrolls");
                     assert!(is_hit_in_its_middle(&panel, &button), "{name} in {size:?}");
                 }
             }
@@ -1369,88 +1358,12 @@ fn asks() -> Content {
     said(&[(QUESTION, line)], "")
 }
 
-const INSTRUCTION: &str = "Say pickup, not delivery.";
-
-fn consent() -> AnswerView {
-    consent_with(INSTRUCTION)
-}
-
-fn consent_with(instruction: &str) -> AnswerView {
-    let spoken = |source, text: &str| Spoken {
-        source,
-        text: text.into(),
-    };
-    AnswerView::Consent {
+fn looks() -> AnswerView {
+    AnswerView::Looking {
         sentence: QUESTION.into(),
         project: PROJECT.into(),
-        talk: vec![
-            spoken(Source::SystemAudio, "Okay, next one, the parcel tracker."),
-            spoken(Source::Microphone, "Sure, go ahead."),
-        ],
-        instruction: instruction.into(),
+        since: Instant::now(),
     }
-}
-
-fn the_question_shows_exactly_what_would_be_sent() {
-    let profile = tempfile::tempdir().unwrap();
-    let (panel, commands) = panel(profile.path());
-    let content = answering(asks(), consent());
-    pictures_in_every_size(&panel, "answer-consent", &content);
-    let told = [
-        "Send this to Claude?",
-        "Question",
-        "The sentence you chose",
-        "Talk",
-        "The last 3 minutes, as text.",
-        "Project",
-        "Parcel tracker. Claude reads the files it needs. Files that look like passwords are left out.",
-        "Never",
-        "Sound, or the rest of the meeting",
-        "Applies until this meeting ends. Each answer still needs your click.",
-    ];
-    assert_eq!(card_says(&panel), told);
-    assert_eq!(card_offers(&panel), ["Show text", "Not Now", "Send"]);
-    let height = panel.height();
-
-    press_in_card(&panel, "Show text");
-    let sent = [
-        "Others",
-        "Okay, next one, the parcel tracker.",
-        "You",
-        "Sure, go ahead.",
-        "Question",
-        QUESTION,
-        "Your instruction",
-        INSTRUCTION,
-    ];
-    let all = card_says(&panel);
-    assert_eq!(all[5..13], sent);
-    assert_eq!(all.len(), told.len() + sent.len(), "nothing else is sent");
-    assert!(panel.height() > height);
-    pictures_in_every_size(&panel, "answer-consent-text", &content);
-    panel.show(answering(asks(), consent_with("")));
-    press_in_card(&panel, "Show text");
-    assert_eq!(card_says(&panel)[5..11], sent[..6]);
-    assert!(!card_says(&panel).contains(&"Your instruction".to_owned()));
-    panel.show(content.clone());
-    press_in_card(&panel, "Show text");
-    press_in_card(&panel, "Hide text");
-    assert_eq!(
-        (card_says(&panel).len(), panel.height()),
-        (told.len(), height)
-    );
-    assert_eq!(*commands.borrow(), [], "reading it sends nothing");
-
-    for name in ["Not Now", "Send"] {
-        let button = card_button(&panel, name);
-        // SAFETY: a plain getter of NSButton.
-        let key: Retained<NSString> = unsafe { msg_send![&*button, keyEquivalent] };
-        assert!(key.is_empty(), "no key presses {name}");
-        press_in_card(&panel, name);
-    }
-    assert!(!panel.window().canBecomeKeyWindow());
-    let pressed = [AnswerAction::NotNow, AnswerAction::Send].map(Command::Answer);
-    assert_eq!(*commands.borrow(), pressed);
 }
 
 const SAY: &str = "We try twice more, so three times in total. That’s only for timeouts. Any other error isn’t retried.";
@@ -1476,8 +1389,6 @@ fn found(certainty: Certainty, proofs: &[(&str, u32, &str)]) -> AnswerView {
             english: SAY.into(),
             vietnamese: MEANS.into(),
         },
-        next: None,
-        style_failed: false,
     }
 }
 
@@ -1521,66 +1432,40 @@ fn an_answer_says_what_was_found_and_where() {
         "Close",
         "notify.ts, line 5",
         "config.ts, line 2",
-        "Natural",
-        "Professional",
-        "Casual",
         "Copy Answer",
     ];
     assert_eq!(card_offers(&panel), offered);
     let quote = card_button(&panel, "config.ts, line 2").toolTip();
     assert_eq!(quote.unwrap().to_string(), "retries: 2");
     for name in offered {
+        // SAFETY: a plain getter of NSButton.
+        let key: Retained<NSString> =
+            unsafe { msg_send![&*card_button(&panel, name), keyEquivalent] };
+        assert!(key.is_empty(), "no key presses {name}");
         press_in_card(&panel, name);
     }
     let pressed = [
         AnswerAction::Close,
         AnswerAction::Source(0),
         AnswerAction::Source(1),
-        AnswerAction::Style(SpeakingStyle::Natural),
-        AnswerAction::Style(SpeakingStyle::Professional),
-        AnswerAction::Style(SpeakingStyle::Casual),
         AnswerAction::Copy,
     ];
     assert_eq!(*commands.borrow(), pressed.map(Command::Answer));
 
-    let is_chosen = |name: &str| -> bool {
-        // SAFETY: a plain getter.
-        unsafe { msg_send![&*card_button(&panel, name), isAccessibilitySelected] }
-    };
-    assert!(is_chosen("Natural") && !is_chosen("Casual"));
-    let mut changing = found(Certainty::FoundInCode, &PROOFS);
-    if let AnswerView::Ready { next, .. } = &mut changing {
-        *next = Some(SpeakingStyle::Casual);
-    }
-    panel.show(answering(asks(), changing));
-    assert!(!is_chosen("Natural") && is_chosen("Casual"));
-    picture(&panel, "answer-changes-style");
-    let mut failed = found(Certainty::FoundInCode, &PROOFS);
-    if let AnswerView::Ready { style_failed, .. } = &mut failed {
-        *style_failed = true;
-    }
-    let mut failed = answering(asks(), failed);
+    let mut failed = answering(asks(), found(Certainty::FoundInCode, &PROOFS));
     failed.answer.source_missing = true;
     panel.show(failed);
     let said = card_says(&panel);
-    assert!(said.contains(&"Couldn’t say it in that style. Try again.".to_owned()));
     assert!(said.contains(&"This file isn’t in the project folder anymore.".to_owned()));
     assert!(said.contains(&SAY.to_owned()), "the answer stays");
-    picture(&panel, "answer-with-problems");
+    picture(&panel, "answer-source-missing");
 }
 
 fn an_end_without_an_answer_says_what_is_known() {
     let profile = tempfile::tempdir().unwrap();
     let (panel, commands) = panel(profile.path());
     let sentence = || UserText::from(QUESTION);
-    let mut looks = answering(
-        asks(),
-        AnswerView::Looking {
-            sentence: sentence(),
-            project: PROJECT.into(),
-            since: Instant::now(),
-        },
-    );
+    let mut looks = answering(asks(), looks());
     looks.answer.seconds = 8;
     pictures_in_every_size(&panel, "answer-looking", &looks);
     assert_eq!(card_says(&panel), ["Looking in Parcel tracker… 8 s"]);
@@ -1660,22 +1545,20 @@ fn a_card_leaves_room_for_the_newest_caption() {
         let highest = sized(size, said(&[(&endless, whole(&endless))], "Newest words."));
         panel.show(highest);
         let most = panel.height();
-        for view in [consent(), answer.clone()] {
-            panel.show(sized(size, answering(long(), view)));
-            assert!(panel.height() <= most, "{size:?}: {}", panel.height());
-            let card = card(&panel).unwrap().frame();
-            let bottom = card.origin.y + card.size.height;
-            assert!(bottom < panel.height() && card.size.height > 100.0);
-            let shown = text_fields(&panel);
-            let newest = shown
-                .iter()
-                .find(|it| it.stringValue().to_string() == "Newest words.");
-            let clip = stage_of(newest.unwrap());
-            let stage = stage_of_view(&clip);
-            let end = clip.frame().origin.y + clip.frame().size.height;
-            assert_eq!(end, stage.bounds().size.height, "{size:?}");
-            assert!(stage.frame().origin.y + stage.frame().size.height < card.origin.y);
-        }
+        panel.show(sized(size, answering(long(), answer.clone())));
+        assert!(panel.height() <= most, "{size:?}: {}", panel.height());
+        let card = card(&panel).unwrap().frame();
+        let bottom = card.origin.y + card.size.height;
+        assert!(bottom < panel.height() && card.size.height > 100.0);
+        let shown = text_fields(&panel);
+        let newest = shown
+            .iter()
+            .find(|it| it.stringValue().to_string() == "Newest words.");
+        let clip = stage_of(newest.unwrap());
+        let stage = stage_of_view(&clip);
+        let end = clip.frame().origin.y + clip.frame().size.height;
+        assert_eq!(end, stage.bounds().size.height, "{size:?}");
+        assert!(stage.frame().origin.y + stage.frame().size.height < card.origin.y);
         picture(&panel, &format!("answer-long-{size:?}"));
     }
 }
@@ -1691,30 +1574,28 @@ fn the_card_keeps_the_focus_and_hides_for_sharing() {
     let window = panel.window();
     keep_unseen(window);
     let show = |content: Content| panel.render(Presentation::Visible, content, 1);
-    show(answering(asks(), consent()));
+    show(answering(asks(), looks()));
     assert!(window.isVisible());
     assert!(
         !panel.has_attention(),
         "no button takes the focus by itself"
     );
     run_loop(1.2);
-    let send = card_button(&panel, "Send");
-    assert!(send.acceptsFirstMouse(None));
-    assert!(window.makeFirstResponder(Some(&send)) && panel.has_attention());
+    let stop = card_button(&panel, "Stop Looking");
+    assert!(stop.acceptsFirstMouse(None));
+    assert!(window.makeFirstResponder(Some(&stop)) && panel.has_attention());
     show(answering(asks(), found(Certainty::FoundInCode, &PROOFS)));
     assert!(
         panel.has_attention(),
         "the focus goes to a button that is there"
     );
-    let casual = card_button(&panel, "Casual");
-    assert!(window.makeFirstResponder(Some(&casual)));
-    let mut again = found(Certainty::FoundInCode, &PROOFS);
-    if let AnswerView::Ready { next, .. } = &mut again {
-        *next = Some(SpeakingStyle::Casual);
-    }
-    show(answering(asks(), again));
+    let copy = card_button(&panel, "Copy Answer");
+    assert!(window.makeFirstResponder(Some(&copy)));
+    let mut again = answering(asks(), found(Certainty::FoundInCode, &PROOFS));
+    again.answer.source_missing = true;
+    show(again);
     let focused: Option<Retained<AnyObject>> = window.firstResponder().map(Into::into);
-    assert!(ptr::eq(&*focused.unwrap(), &****casual), "it stays there");
+    assert!(ptr::eq(&*focused.unwrap(), &****copy), "it stays there");
 
     let answer = || answering(asks(), found(Certainty::FoundInCode, &PROOFS));
     panel.render(Presentation::HiddenForSharing, answer(), 1);
@@ -1749,60 +1630,52 @@ fn the_panel_grows_with_the_text_size() {
     assert_eq!(sizes, expected);
 }
 
-fn the_buttons_for_the_captions_say_what_they_do() {
+fn a_changed_setting_shows_on_a_visible_panel_at_once() {
     let profile = tempfile::tempdir().unwrap();
-    let (panel, commands) = panel(profile.path());
-    let view = panel.window().contentView().unwrap();
-    panel.show(sample_line(0));
-    view.setFrameSize(NSSize::new(440.0, panel.height()));
-    view.layoutSubtreeIfNeeded();
+    let (panel, _) = panel(profile.path());
+    let window = panel.window();
+    keep_unseen(window);
+    let view = window.contentView().unwrap();
+    let show = |style: CaptionStyle| {
+        let content = Content {
+            style,
+            ..sample_line(0)
+        };
+        panel.render(Presentation::Visible, content, 1);
+        assert!(window.isVisible());
+        run_loop(0.1);
+        let background = view.layer().unwrap().backgroundColor().unwrap();
+        let alpha = CGColor::alpha(Some(&background));
+        let words = names(&children(&view), "AXStaticText");
+        (window.frame().size.width, (alpha * 100.0).round(), words)
+    };
+    let (english, vietnamese) = LINES[0];
+    let usual = CaptionStyle::default();
+    let words = |text: &str| vec![text.to_owned()];
+    assert_eq!(show(usual), (440.0, 100.0, words(vietnamese)));
     picture(&panel, "line");
-    panel.show(loading());
-    picture(&panel, "loading");
-    panel.show(sample_line(0));
-    let buttons = || {
-        let all = children(&view).into_iter();
-        let buttons = all.filter(|child| text(child, "role") == "AXButton");
-        let buttons = buttons.map(|it| it.downcast::<NSView>().unwrap());
-        buttons.collect::<Vec<_>>()
-    };
-    for button in &buttons()[1..5] {
-        // SAFETY: a button takes a press.
-        assert!(unsafe { msg_send![&**button, accessibilityPerformPress] });
-    }
-    let changes = [
-        StyleChange::Smaller,
-        StyleChange::Larger,
-        StyleChange::NextOpacity,
-        StyleChange::Vietnamese,
-    ];
-    assert_eq!(*commands.borrow(), changes.map(Command::ChangeStyle));
-    let narrowest = CaptionStyle {
-        size: TextSize::S,
-        opacity: Opacity::Percent80,
-        vietnamese: false,
-        hides_while_shared: true,
-    };
-    panel.show(Content {
-        style: narrowest,
-        microphone: true,
-        ..said(&[("Hello.", Vietnamese::None)], "")
-    });
-    view.setFrameSize(NSSize::new(380.0, panel.height()));
-    view.layoutSubtreeIfNeeded();
-    let shown = buttons();
-    let names = names(&children(&view), "AXButton");
-    assert_eq!(names[3..5], ["Opacity, 80%", "Show Vietnamese"]);
-    let left = shown.first().unwrap().frame().origin.x;
-    assert!(left >= 18.0, "the first one starts at {left}");
-    for pair in shown.windows(2) {
-        let end = pair[0].frame().origin.x + pair[0].frame().size.width;
-        let margins_of_appkit = 14.0;
-        assert!(end <= pair[1].frame().origin.x + margins_of_appkit);
-    }
-    // SAFETY: a plain getter of NSControl.
-    let enabled = |view: &NSView| -> bool { unsafe { msg_send![view, isEnabled] } };
-    assert!(!enabled(&shown[1]) && enabled(&shown[2]));
+    let size = TextSize::XL;
+    assert_eq!(
+        show(CaptionStyle { size, ..usual }),
+        (560.0, 100.0, words(vietnamese))
+    );
+    let workspace = NSWorkspace::sharedWorkspace();
+    let solid = workspace.accessibilityDisplayShouldReduceTransparency()
+        || workspace.accessibilityDisplayShouldIncreaseContrast();
+    let seen = if solid { 100.0 } else { 80.0 };
+    let opacity = Opacity::Percent80;
+    assert_eq!(
+        show(CaptionStyle { opacity, ..usual }),
+        (440.0, seen, words(vietnamese))
+    );
+    let vietnamese = false;
+    assert_eq!(
+        show(CaptionStyle {
+            vietnamese,
+            ..usual
+        }),
+        (440.0, 100.0, words(english))
+    );
 }
 
 // Forced by macOS: no process can turn these settings on for itself alone. This test gives a button

@@ -7,9 +7,8 @@ use rune::{App, AppSpec, Env, Runtime};
 use turnlilt_core::Core;
 
 use super::*;
-use crate::app::{Command, Request};
+use crate::app::Request;
 use crate::capture::OpenCore;
-use crate::panel_content::StyleChange;
 use crate::testing::{
     LIGHT, LOOKS, VoiceOver, assert_nothing_is_cut, element, focused, picture, saved_ui, state, ui,
     window, words,
@@ -109,7 +108,7 @@ impl Live {
 }
 
 fn is_saving(ui: &Ui) -> bool {
-    ui.saving_shortcut || ui.settings.saving_keep_audio || ui.settings.saving_captions.is_some()
+    ui.saving_shortcut || ui.settings.saving_keep_audio || ui.settings.saving_captions
 }
 
 const FAILED: &str = "Couldn’t save the shortcut. Try again.";
@@ -163,6 +162,7 @@ fn voiceover_says_a_failed_save_once_and_again_after_a_save_that_worked() {
         (Request::Shortcut, FAILED),
         (Request::KeepAudio, NOT_KEPT),
         (Request::Captions, messages::CAPTIONS_NOT_SAVED),
+        (Request::AnswersOn, NOT_KEPT),
         (Request::Projects, messages::PROJECTS_NOT_SAVED),
         (Request::NewStyle, NOT_KEPT),
         (Request::Instruction, NOT_KEPT),
@@ -227,6 +227,10 @@ fn every_menu_checks_the_saved_value_and_every_choice_is_valid() {
         ("Hide while sharing", ON, 2),
         ("Style for new projects", "Simple & Natural", 3),
     ] {
+        let key = live.window.find_by_role("combobox", control).unwrap().key;
+        live.window
+            .update(|_, tx| tx.scroll_into_view(key.unwrap().as_str()));
+        live.draw();
         live.window.click_by_role("combobox", control);
         let menu = live.window.popup_menu().unwrap();
         assert_eq!(menu.selected.as_deref(), Some(checked), "{control}");
@@ -322,18 +326,6 @@ fn a_failed_save_of_the_captions_shows_beside_other_problems() {
 }
 
 #[test]
-fn a_second_press_while_the_first_one_is_saved_is_not_lost() {
-    let mut live = Live::open();
-    live.window.update(|ui, tx| {
-        for _ in 0..2 {
-            ui.run(Command::ChangeStyle(StyleChange::Larger), tx);
-        }
-    });
-    live.answer();
-    assert_eq!(live.core.preferences().unwrap().captions.size, TextSize::XL);
-}
-
-#[test]
 fn changes_accepted_before_quit_are_saved() {
     let mut live = Live::open();
     live.pick("Shortcut key", Some("J"));
@@ -362,7 +354,7 @@ const STATES: [Case; 6] = [
         let mut ui = saved_ui();
         ui.saving_shortcut = true;
         ui.settings.saving_keep_audio = true;
-        ui.settings.saving_captions = Some(CaptionStyle::default());
+        ui.settings.saving_captions = true;
         ui
     }),
     ("failed", || {

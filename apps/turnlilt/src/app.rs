@@ -29,7 +29,7 @@ use crate::messages;
 use crate::naming::Naming;
 use crate::note::Clock;
 use crate::note_window::NotePane;
-use crate::panel_content::{AnswerAction, Content, StyleChange, changed};
+use crate::panel_content::{AnswerAction, Content};
 use crate::platform::{
     self, HideShortcut, LivePanel, MenuState, Observation, ShortcutStatus, StatusItem, Timer,
 };
@@ -131,7 +131,6 @@ pub(crate) struct Problems {
     pub no_inputs: bool,
     pub shortcut_not_saved: bool,
     pub placement_not_saved: bool,
-    pub captions_not_saved: bool,
     pub shortcut_taken: Option<Shortcut>,
 }
 
@@ -145,21 +144,8 @@ impl Problems {
             .or(self
                 .placement_not_saved
                 .then_some(messages::PLACEMENT_NOT_SAVED))
-            .or(self
-                .captions_not_saved
-                .then_some(messages::CAPTIONS_NOT_SAVED))
             .map(str::to_owned)
             .or_else(|| self.shortcut_taken.map(messages::shortcut_taken))
-    }
-
-    /// For Settings, where the captions have a row of their own.
-    pub fn beside_captions(&self) -> Option<String> {
-        let captions_not_saved = false;
-        Self {
-            captions_not_saved,
-            ..*self
-        }
-        .first()
     }
 }
 
@@ -172,7 +158,6 @@ pub enum Command {
     Stop,
     Start,
     /// A button in the panel changes how the captions look.
-    ChangeStyle(StyleChange),
     /// Opens the page of System Settings that can remove the problem.
     Fix,
     /// The user has read the state of the meeting with this revision.
@@ -461,21 +446,15 @@ impl Ui {
         self.answering.follow(state, sink);
     }
 
-    fn newest_for_answers(&mut self) -> Option<Arc<State>> {
-        let state = self.core.as_ref()?.state();
-        self.follow_answers(&state);
-        Some(state)
-    }
-
     pub(crate) fn answered(&mut self, event: AnswerEvent) {
         self.answering.hear(event);
         self.render();
     }
 
     fn find_answer(&mut self, sentence: CaptionId) {
-        let Some(state) = self.newest_for_answers() else {
-            return;
-        };
+        let Some(core) = &self.core else { return };
+        let state = core.state();
+        self.follow_answers(&state);
         let generation = |it: &State| it.meeting.generation;
         let is_of_this_meeting = self.state.as_deref().map(generation) == Some(generation(&state));
         let now = Instant::now();
@@ -488,10 +467,7 @@ impl Ui {
     }
 
     fn press_answer(&mut self, action: AnswerAction) {
-        if matches!(action, AnswerAction::Send | AnswerAction::Style(_)) {
-            self.newest_for_answers();
-        }
-        match self.answering.press(action, Instant::now()) {
+        match self.answering.press(action) {
             Some(Outside::Copy(text)) => (self.copy_text)(text.as_str()),
             Some(Outside::ShowFile { folder, file }) if !(self.show_in_finder)(&folder, &file) => {
                 self.answering.source_is_missing();
@@ -729,12 +705,6 @@ impl Ui {
             Command::Hide => self.panel_event(PanelEvent::Hide, tx),
             Command::Show => self.panel_event(PanelEvent::Show, tx),
             Command::Stop => self.meeting(tx, Core::stop_meeting),
-            Command::ChangeStyle(change) => {
-                let saved = self.preferences().map(|saved| saved.captions);
-                if let Some(style) = self.settings.saving_captions.or(saved) {
-                    self.set_captions(changed(style, change));
-                }
-            }
             Command::PanelMoved => self.save(Request::Placement, Core::save_panel_placement),
             Command::MenuOpens => {
                 if self.shortcut_taken {
@@ -862,9 +832,10 @@ impl Ui {
         }
     }
 
-    /// Saves how the captions look. One change at a time, and the newest one follows.
+    /// Saves how the captions look. One change at a time.
     pub fn set_captions(&mut self, captions: CaptionStyle) {
-        if self.state.is_some() && self.settings.saving_captions.replace(captions).is_none() {
+        if !self.settings.saving_captions && self.state.is_some() {
+            self.settings.saving_captions = true;
             self.save(Request::Captions, move |core| core.set_captions(captions));
         }
     }
@@ -914,7 +885,6 @@ impl Ui {
     }
 
     pub fn saved(&mut self, request: Request, failed: bool, tx: &mut Tx) {
-        let mut wanted = None;
         match request {
             Request::Shortcut => {
                 self.saving_shortcut = false;
@@ -926,9 +896,10 @@ impl Ui {
                 self.settings.keep_audio_not_saved = failed;
             }
             Request::Captions => {
-                wanted = self.settings.saving_captions.take();
-                self.problems.captions_not_saved = failed;
+                self.settings.saving_captions = false;
+                self.settings.captions_not_saved = failed;
             }
+            Request::AnswersOn => self.settings.answers.switch.finished(failed),
             Request::Projects => self.settings.answers.projects.finished(failed),
             Request::NewStyle => self.settings.answers.new_style.finished(failed),
             Request::Instruction => {}
@@ -936,10 +907,6 @@ impl Ui {
         self.refresh(tx);
         if matches!(request, Request::Instruction) {
             self.instruction_saved(failed);
-        }
-        let saved = self.preferences().map(|it| it.captions);
-        if let Some(wanted) = wanted.filter(|it| !failed && Some(*it) != saved) {
-            self.set_captions(wanted);
         }
     }
 
@@ -973,6 +940,7 @@ pub enum Request {
     KeepAudio,
     Captions,
     Placement,
+    AnswersOn,
     Projects,
     NewStyle,
     Instruction,
