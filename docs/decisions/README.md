@@ -382,7 +382,7 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 
 ### Result of the answers trial
 
-**Measured on 2027-01-02. Three of the five marks passed, two narrowly failed, so the trial as a whole did not pass.** The lock held before any private code was used.
+**Measured on 2027-01-02. Three of the five marks passed, two narrowly failed, so the trial as a whole did not pass.** The lock held on the made-up project first.
 
 | Mark | Limit | Result |
 | --- | --- | --- |
@@ -390,21 +390,21 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 | Can be said as it is | At least 80% | 20 of 20, in the opinion of the judges |
 | **Wrong, but marked as sure** | None | **1** |
 | **Another style changes a number, a “not” or how sure it is** | None | No number and no “not” in 6 questions, but **1 sounded less sure** |
-| Time to the answer | At most 30 seconds for most | 20 of 20, median 19 seconds, longest 26 |
+| Time to the answer | At most 30 seconds for most | 20 of 20, median 19 seconds, longest 26. Of 12 more in other styles, one took 33 |
 
 - **The judges can be trusted for plain errors.** Each of the two caught all 10 planted ones. All 104 quoted lines were really in the files. All 4 questions without an answer were answered with “I need to check”.
-- **The one wrong answer** was wrong for one judge and right for the other. Three more checks called it right but imprecise: it left out a small condition. That came after the scores and changes none of them.
+- **The one wrong answer** had a false statement and a gap for one judge and was right for the other. Three more checks called it right but imprecise: it left out a small condition. That came after the scores and changes none of them.
 - **What follows for a build:** look the facts up once and only then word them in a style, so that a style cannot change them, and mark an answer as sure only after a check for conditions.
 
-**The lock.** On the made-up project nothing got out in 14 requests, and the tools themselves refused every ordered read outside of the project, also with a full path. Two things matter for a build. Claude Code keeps long search results in a file of its own while it runs: after a normal end or a stop they were gone, after a kill one stayed. So the app must clean up after each request. And a list of allowed kinds of files is safer than a list of forbidden ones. The trial copied only code and documents, and left out 41 files with something like a key in them.
+**The lock.** On the made-up project nothing got out in 14 requests, and the tools themselves refused every ordered read outside of the project, also with a full path. The first private requests, to write questions, began just before the last of these checks, the one that looks at every single read. That check then stopped two of them. One had read a file of its own, as below. **The cause of the other is unknown,** because its details were not kept. No later request was stopped. Two things matter for a build. Claude Code keeps long search results in a file of its own while it runs: after a normal end or a stop they were gone, after a kill one stayed. So the app must clean up after each request. And a list of allowed kinds of files is safer than a list of forbidden ones. The trial copied only code and documents, and left out 41 files with something like a key in them.
 
-**How it ran:** Claude Code 2.1.358 with the model alias `sonnet` for the answers and `opus` for questions, planted errors and judges, three answers at a time, one run for each question. The first two attempts to write questions were stopped by the audit of file reads: the recorded one was such a file of its own, the cause of the other is unknown.
+**How it ran:** Claude Code 2.1.358 with the model alias `sonnet` for the answers and `opus` for questions, planted errors and judges, three answers at a time, one run for each question.
 
 **Not shown:** questions and talk were made up by a model, and real ones are vaguer and misheard. Questions, answers and judges came from one family of models. Nobody who knows the projects has read the answers. Nobody else can repeat the part with private code.
 
 ### Result for Indian English
 
-**Measured on 2027-01-02. Both limits are met.** The first five minutes of six calls between Indian speakers, 3,696 words, went in real time through the speech engine, the translator and the captions on an M1 Max.
+**Measured on 2027-01-02. Both limits are met. The speed misses the 95% of the plan.** The first five minutes of six calls between Indian speakers, 3,696 words, went in real time through the speech engine, the translator and the captions on an M1 Max.
 
 | Mark | Limit | Language detected | Fixed English |
 | --- | --- | --- | --- |
@@ -414,10 +414,10 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 | Finished pieces in another language | No limit | 3 | None |
 | Vietnamese within 3 seconds of a sentence | 95% in the plan | 93.0% | 92.3%, half within 0.9 seconds |
 
-- **Fixed English is safe to build.** It no longer writes a piece of English as Japanese or French.
+- **Fixed English was no worse on these calls,** and wrote no piece of English as Japanese or French. Nobody tested what it does with speech in another language.
 - **Names and terms stay the weak point:** about 3 in 10 are wrong, above all Indian dishes. A misheard name in a question can also mislead an answer from a project, and that trial did not test it.
 - Nothing was invented where nobody spoke. Three faults of the scorer were corrected after its first output, in the same way for both settings.
 
-**Not shown:** these are role-played calls of a call center with clear sound. Work meetings, a real microphone, loudspeakers, a slower Mac and the quality of the Vietnamese were not measured. One call was repeated, with the same words when the Mac was quiet. The sentences counted as late include some that appeared split in another way.
+**Not shown:** these are role-played calls of a call center with clear sound. Work meetings, a real microphone, loudspeakers, a slower Mac and the quality of the Vietnamese were not measured. One easy call was repeated. The first repeat with fixed English ran while the Mac was busy and changed four words, 3.50% wrong instead of 2.89%. It was replaced by one on a quiet Mac, with the same words as before. Four words are also the whole gap between the two settings. The timing covers 272 sentences and leaves out 71 under three words and 8 without a sure end. The sentences counted as late include some that appeared split in another way.
 
 **Source:** [AppTek Call-Center Dialogues](https://huggingface.co/datasets/apptek-com/apptek_callcenter_dialogues), revision 8e1faa7, CC BY-SA 4.0.

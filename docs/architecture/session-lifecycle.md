@@ -64,7 +64,7 @@ sequenceDiagram
   Session-->>UI: Saved, incomplete or failed
 ```
 
-Cancel pending work at the cutoff and reject late completions by session ID and generation. Local drain may finish the transcript. Saving waits for the [last words](#last-words), no longer than speech needs and only up to a limit. Stop is idempotent. After a crash, reopen a recoverable saved prefix and mark the session incomplete. Never resume capture automatically or hide a gap. Post-meeting summary is a separate cancellable job over saved data.
+Cancel pending work at the cutoff and reject late completions by session ID and generation. Local drain may finish the transcript. Saving waits for the [last words](#last-words), no longer than speech needs and only up to a limit. Stop is idempotent. After a crash, reopen a recoverable saved prefix and mark the session incomplete. Never resume capture automatically or hide a gap.
 
 ### Last words
 

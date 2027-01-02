@@ -9,7 +9,7 @@ Everything below is **not built**. These rules hold from the first feature that 
 - **Local access is no consent to send.** A setting for a provider, a chosen file or a started recording allows nothing.
 - The user first sees the destination, the purpose and the exact text, and then agrees. The core checks this again at each send and before it shows a result.
 - One consent covers one purpose in one recording. It is never used for another one, and a new destination needs a new one. It never passes to the next recording, also not through Resume, a Folder switch or Switch Meeting.
-- **Open:** [answers from a project](../decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) need code and one consent for a meeting. The next rule still forbids the code. It changes only with the approval to build them.
+- **Open:** [answers from a project](../decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) need two changes here: to send passages of code, and to agree once for a meeting without seeing each text first. Until the owner approves building them, both are forbidden.
 - Never send audio, unfinished words, whole files, code, names of the user's profile, or a text that a model made from any of them.
 - Leave out credentials, other projects and meetings outside the question entirely.
 - Never promise that a text is anonymous, or that a service deleted something.

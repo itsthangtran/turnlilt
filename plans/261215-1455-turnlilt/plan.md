@@ -47,6 +47,7 @@ These limits are not met and stay recorded. The first two come from made-up spee
 
 - **Before step 5** the owner tries 5 to 10 real thoughts with the script that exists. The pass mark is fixed before that. If it fails, the input is not built. The next candidate is answers prepared before the call.
 - **Step 6** waits for no call by the owner. A recorded meeting can be repeated and measured, a call cannot. What only a call can show stays unverified.
+- **Reading everything as English** is measured and small. It waits for the owner's approval, like step 4.
 - **The summary of step 2 is dropped,** together with its step to build it ([#90](https://github.com/itsthangtran/turnlilt/issues/90)) and the choice of a language ([#91](https://github.com/itsthangtran/turnlilt/issues/91)).
 
 What comes after these steps is in [deferred](../../docs/deferred.md), without an order.

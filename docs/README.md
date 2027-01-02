@@ -52,7 +52,7 @@ Open these when your change touches them. You do not need them to start.
 | Question | Document |
 | --- | --- |
 | What should the user see, and what is built? | [Product](product-design.md) |
-| What is stored, and what are the rules for transcripts, captions, the Library and the summary? | [Contracts](lld.md) |
+| What is stored, and what are the rules for transcripts, captions and the Library? | [Contracts](lld.md) |
 | Who owns what in the code? | [Architecture](hla.md) and [platform boundary](architecture/platform-boundary.md) |
 | When do the inputs open and close, and when is a meeting saved? | [Session lifecycle](architecture/session-lifecycle.md) |
 | How does sound become words? | [Recording](architecture/recording.md) and [speech](architecture/speech.md) |
