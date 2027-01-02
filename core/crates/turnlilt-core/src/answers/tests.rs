@@ -148,10 +148,24 @@ fn a_stop_says_whether_something_may_have_gone() {
             answers.hear(AnswerEvent::Sending(id));
         }
         assert!(answers.stop());
-        answer(&mut answers, id);
+        let late = wording(SpeakingStyle::Professional);
+        answers.hear(AnswerEvent::Found(id, facts()));
+        answers.hear(AnswerEvent::Worded(id, late));
         let sentence = "How often?".into();
         assert_eq!(answers.view(), &AnswerView::Stopped { sentence, delivery });
     }
+}
+
+#[test]
+fn a_sending_that_was_on_its_way_at_the_stop_still_counts() {
+    let mut answers = following(1, 1);
+    find(&mut answers);
+    let id = sent_id(answers.agree(Instant::now()));
+    assert!(answers.stop());
+    answer(&mut answers, id);
+    let (sentence, delivery) = ("How often?".into(), Delivery::MaySent);
+    assert_eq!(answers.view(), &AnswerView::Stopped { sentence, delivery });
+    assert!(!answers.stop());
 }
 
 #[test]

@@ -351,12 +351,12 @@ impl Answers {
         if !matches!(self.view, AnswerView::Looking { .. }) {
             return false;
         }
-        let Some(asked) = self.asked.take() else {
+        let Some(asked) = &self.asked else {
             return false;
         };
         self.view = AnswerView::Stopped {
             delivery: asked.delivery(),
-            sentence: asked.question.sentence,
+            sentence: asked.question.sentence.clone(),
         };
         true
     }
@@ -381,7 +381,8 @@ impl Answers {
         self.close()
     }
 
-    /// A result for any question but the open one is dropped.
+    /// A result for any question but the open one is dropped. After a stop only
+    /// [`AnswerEvent::Sending`] counts: it was on its way, so the text may have gone.
     pub fn hear(&mut self, event: AnswerEvent) {
         let id = match &event {
             AnswerEvent::Sending(id)
@@ -393,6 +394,12 @@ impl Answers {
         let Some(asked) = asked.filter(|it| it.question.id == id) else {
             return;
         };
+        if let AnswerView::Stopped { delivery, .. } = &mut self.view {
+            if matches!(event, AnswerEvent::Sending(_)) {
+                *delivery = Delivery::MaySent;
+            }
+            return;
+        }
         match event {
             AnswerEvent::Sending(_) => asked.sent = true,
             AnswerEvent::Found(_, facts) => asked.facts = Some(facts),
