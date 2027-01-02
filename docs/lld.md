@@ -20,7 +20,7 @@ erDiagram
 | --- | --- |
 | Space, Folder | Stable IDs. There is one Space, and nothing shows it. A Folder only says where a note is filed. |
 | Note | A stable ID, a title, one Space, an optional Folder and its sessions in order. |
-| Session | One recording: its note, its number in it, its state, Keep Audio at Start, and its start and end. It has its own clock, which begins at 0. Every session is heard as English. |
+| Session | One recording: its note, its number in it, its state, Keep Audio at Start, and its start and end. It has its own clock, which begins at 0. Every new session is heard as English. |
 | Input of a session | Microphone or system audio, the last accepted frame and how much is stored. A source is not a person. |
 | Gap | Where sound or words are missing, and why. Never filled with silence. |
 | Segment | Session, source, number, start and end, and the text. Numbers begin again in each session. While it is open, a newer revision replaces an older one. **Only the final text is stored, and it never changes.** |

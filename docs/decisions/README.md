@@ -402,6 +402,55 @@ It keeps ADR-003, and ADR-013 with its captions, its input for the user's own wo
 
 **Not shown:** questions and talk were made up by a model, and real ones are vaguer and misheard. Questions, answers and judges came from one family of models. Nobody who knows the projects has read the answers. Nobody else can repeat the part with private code.
 
+### Second trial of the answers
+
+**Approved by the owner on 2027-01-02 ([#130](https://github.com/itsthangtran/turnlilt/issues/130)). Design and limits fixed on that day, before the first run.** Nothing is built in the app before the owner has approved pictures.
+
+Two things changed against the first trial:
+
+- **Facts once, words afterwards.** The first request reads the project and returns only facts, each with its quoted line, the conditions that change the answer, and how sure it is. A second request without any tool puts these facts into the chosen style. Another style only repeats the second request. Plain code compares the numbers.
+- **Sure only after a look for exceptions.** The first request must look for conditions, other callers and settings that change the answer. It may say that it is sure only if nothing is open.
+
+The same three private repositories, the same lock, the same account and the same way of judging apply, with new questions: **24, of which 8 have a name or term misheard** as the speech engine does it, and 4 of the others have no answer in the code. Eight run in all three styles.
+
+| Mark | Limit |
+| --- | --- |
+| Correct, or rightly says that it did not find it | At least 80% |
+| The same for the misheard questions alone | At least 6 of 8 |
+| Can be said as it is | At least 80% |
+| Wrong, but marked as sure | None |
+| Another style changes a number, a “not” or how sure it is | None |
+| Time to the answer, both requests together | At most 30 seconds for most |
+
+- A failed answer, or one without both verdicts, counts as a miss. At least 80% of the errors planted for the judges must be caught.
+- An answer that names what it understood instead of the misheard word is fine. An answer about another thing is wrong.
+- The wording of all requests is settled on the made-up project, and a fingerprint of it is kept with the results.
+- Questions, answers and copies are deleted at the end.
+- If a mark fails again, the result says so. Whether to go on is then the owner's choice, not the author's.
+
+### Result of the second trial
+
+**Measured on 2027-01-02. Five of the six marks passed, one failed again, so the trial did not pass as a whole.** The owner decides how to go on.
+
+| Mark | Limit | Result |
+| --- | --- | --- |
+| Correct, or rightly says that it did not find it | At least 80% | 23 of 24: 7, 8 and 8 of 8 in the three repositories |
+| The same for the misheard questions alone | At least 6 of 8 | 8 of 8 |
+| Can be said as it is | At least 80% | 24 of 24, in the opinion of the judges |
+| **Wrong, but marked as sure** | None | **1** |
+| Another style changes a number, a “not” or how sure it is | None | None, in 8 questions |
+| Time to the answer, both requests together | At most 30 seconds for most | 21 of 24, median 21 seconds, longest 34 |
+
+- **Facts once, words afterwards works.** One session compared the three styles of each question and found the same facts. In the failed question the two judges disagreed about every style, once the other way round. The second request mostly takes about 2 seconds, so another style comes that fast. In one question plain code refused the first words in all three styles, and the second try passed.
+- **“Sure” still says too little.** Every answer that was found was marked as sure, 20 of 20. The tuning on the made-up project probably caused part of that: with the first wording 5 of 12 were not sure, with the final one none. The one that failed was right in its main point, but it also said that something is missing in the project, and it is there. One judge called it wrong. Three later checks called it right but imprecise, and that changes no score.
+- **What follows for a build:** a claim that something does not exist is never sure. The model has to name such claims, and the app then marks the answer. A simple search for phrases found 2 among the 20 sure answers, one of them the failed one, and can have missed others. This rule came after the result and is untested.
+- **The judges** each caught all 10 planted errors, and every answer has both verdicts. All 96 quoted lines were real.
+- **The lock** held in 12 requests on the made-up project and with every single read checked, before the private copies were made. No read was stopped afterwards. 41 files with something like a key stayed out of the copies. Copies, questions and answers are deleted.
+
+**How it ran:** as in the first trial, with the fingerprint `6e936c5b8583` of both requests. It does not cover the sentence for a second try or the instructions of the judges.
+
+**Not shown:** the misheard words were written by a model in the manner of the speech engine, not heard by it. The other gaps of the first trial remain: made-up questions and talk, and one family of models as author, helper and judge.
+
 ### Result for Indian English
 
 **Measured on 2027-01-02. Both limits are met. The speed misses the 95% of the plan.** The first five minutes of six calls between Indian speakers, 3,696 words, went in real time through the speech engine, the translator and the captions on an M1 Max.
