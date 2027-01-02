@@ -873,7 +873,7 @@ export const JOURNEYS = {
   },
 
   'captions-look': {
-    summary: 'The size, opacity and languages that Settings has act on the visible panel, and a relaunch keeps them.',
+    summary: 'The size and languages that Settings has act on the visible panel, the opacity is stored, and a relaunch keeps them.',
     unlocked: true,
     async run(t) {
       const profile = t.profile('profile');

@@ -31,7 +31,7 @@ Unlocked screen:
   sentence, that nothing moves while the call goes on, that the button counts and goes back, and that Hide and Stop end it.
 - `captions-without-vietnamese` proves that the panel says when translation fails, that English and the recording go on,
   and that Vietnamese returns, also for what was said meanwhile.
-- `captions-look` proves that text size, opacity and Show Vietnamese in Settings act on the visible panel and stay after a relaunch.
+- `captions-look` proves that text size and Show Vietnamese in Settings act on the visible panel, that the opacity is stored, and that all stay after a relaunch. A test of the panel holds that the opacity shows at once.
 - `drag-and-relaunch` proves that a moved panel stays, is saved, comes back after a relaunch and never ends up off the
   screen.
 - `position-write-failure` proves the message for a position that cannot be saved, and that the next move saves it.
