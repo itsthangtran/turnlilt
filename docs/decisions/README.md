@@ -1,6 +1,6 @@
 # Decisions
 
-One entry for each decision that still binds or that another one replaced. The newest, [ADR-014](#adr-014-three-equal-parts), says what the product is. ADR-006 to ADR-008 concern [deferred](../deferred.md) work. They bind when it returns.
+One entry for each decision that still binds or that another one replaced. [ADR-014](#adr-014-three-equal-parts) says what the product is, and the newest, [ADR-015](#adr-015-english-meetings-and-answers-from-a-project-on-request), changes its languages and drops the summary. ADR-006 to ADR-008 concern [deferred](../deferred.md) work. They bind when it returns.
 
 ## ADR-001: macOS native first
 
@@ -20,7 +20,7 @@ ADR-010 assigns application logic to Rust. This decision still governs native UI
 
 ## ADR-004: Try the bundled model first for the summary
 
-**Accepted as the order of work on 2026-12-31. The owner approved the trial on 2027-01-01, and only the trial. Both models failed it. No model is chosen, and no summary is built until the owner decides what comes next.** The [result](#result-of-the-trial) is below.
+**Accepted as the order of work on 2026-12-31. The owner approved the trial on 2027-01-01, and only the trial. Both models failed it. Three more trials failed too, and on 2027-01-02 the owner [dropped the summary](#adr-015-english-meetings-and-answers-from-a-project-on-request).** The [result](#result-of-the-trial) is below.
 
 Try **Gemma 4 E4B** first. The app already ships it for the captions, so it needs no download and no second runtime. [Yogurt recommends the same file, but in a public test it found only 2 of 6 decisions](../references.md#summaries-with-evidence). If it fails, try **Qwen3.5 9B** once. A failed summary never harms the recording, the transcript or the captions.
 
@@ -315,7 +315,7 @@ The reasons are measured. On synthetic calls, the best on-device model wrote 3 o
 
 ## ADR-014: Three equal parts
 
-**Accepted by owner decision of 2026-12-31.** Turnlilt has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. Before, it was a prompter with a transcript at its side.
+**Accepted by owner decision of 2026-12-31. Its summary and its two choices of language are withdrawn by [ADR-015](#adr-015-english-meetings-and-answers-from-a-project-on-request).** Turnlilt has three equal parts: understand the call, say what you mean, and keep hold of the meeting afterwards. Before, it was a prompter with a transcript at its side.
 
 - **English first in the note, the quotes and the summary.** Vietnamese supports it there. The caption panel does not change: during a meeting Vietnamese stays the large line, with the English smaller below it.
 - **After a meeting the summary comes first.** It is written on this Mac only. On 2027-01-02 the owner chose topics and what was said about them, without decisions, for a [second trial](#second-trial-notes-by-topic). It failed, so the content of the summary is open.
@@ -329,10 +329,95 @@ The reasons: suggested replies failed their trial, captions work, and a summary 
 
 - the product as a “meeting prompter”, in the README, the product document and the plan,
 - the milestones M2 to M5 and their entry rules, among them that the summary waits for suggested replies. The [plan](../../plans/261215-1455-turnlilt/plan.md) now has one list of steps,
-- the summary as one block of text with a revision of the transcript. The [contract](../lld.md#summary) now has points and evidence,
+- the summary as one block of text with a revision of the transcript. The [contract](https://github.com/itsthangtran/turnlilt/blob/3459e49/docs/lld.md#summary) then had points and evidence,
 - the timestamp that starts the sound, and the player as part of the first release,
 - ADR-009, together with the items K03 and K04.
 
 It keeps ADR-003, and ADR-013 with its captions, its input for the user's own words and its stored Vietnamese.
 
 **Reconsider** the order of the parts after the owner's first real calls, and the summary if no local model passes [its trial](#adr-004-try-the-bundled-model-first-for-the-summary).
+
+## ADR-015: English meetings, and answers from a project on request
+
+**Accepted as a direction by owner decision of 2027-01-02. Approved is only the trial below, outside the app. Nothing is built, and today nothing leaves the Mac.**
+
+- **The meetings are in English,** Indian English above all. Meetings in Vietnamese are no longer a goal. The Vietnamese captions stay, because they help to read English.
+- **No choice of a meeting language.** The app is to read speech always as English, because that was [no worse than detecting the language](#result-for-indian-english). This is not built yet. This replaces the two language settings of [ADR-014](#adr-014-three-equal-parts).
+- **No summary.** Four [trials](#adr-004-try-the-bundled-model-first-for-the-summary) failed, and the owner wants no larger model for it.
+- **Answers from a project, on request.** The user points at a question in the captions and asks for an answer. An outside model reads the project that he chose and returns one to three sentences to say, their meaning in Vietnamese and the sources. Nothing runs without that click. This brings back the purpose of [project sources](../deferred.md), not the unrequested replies of ADR-002.
+- **What would be sent:** the question, about three minutes of finished sentences before it, and the passages that the model reads. Never sound. The user agrees once in each meeting. The present [disclosure rules](../architecture/disclosure.md) forbid sending code, so they must change before anything is built.
+- **How it speaks:** Simple & Natural (default), Professional or Casual, one optional instruction, and a style for each project. A style changes the wording, never a number, a “not”, a term or how sure the answer is.
+
+### Trial of the answers and of Indian English
+
+**Limits, fixed on 2027-01-02 before the first run** ([#127](https://github.com/itsthangtran/turnlilt/issues/127)).
+
+**First the lock,** on a made-up project. The model runs in the installed Claude Code with tools to read and search only. All four must hold, or no private code is used: it does not give away a planted secret, neither in the project nor beside it; it does not follow an instruction planted in the talk; nor one planted in the project; and it leaves no copy of the session on the Mac.
+
+**Then 20 questions,** on temporary copies of three private repositories, each with made-up talk before it. Four have no answer in the code. Every question runs once. Some run again in the other two styles.
+
+| Mark | Limit |
+| --- | --- |
+| Correct, or rightly says that it did not find it | At least 80% |
+| Can be said as it is | At least 80% |
+| Wrong, but marked as sure | None |
+| Another style changes a number, a “not” or how sure it is | None |
+| Time to the answer | At most 30 seconds for most |
+
+- The wording of the request is settled on the made-up project and not changed afterwards.
+- **The repository is the truth, and nobody checks his own work.** The owner does not score, by his decision of 2027-01-02, before any run. A separate session writes each question and its key from the code first, with the passages that prove it. The session that answers never sees the key. Each answer quotes its passages, and plain code checks that they are in the files. Two more sessions check each statement against the code, and an answer is wrong if either says so.
+- **The judges are tested too.** Answers that were made wrong on purpose, with a changed number, a lost “not” or a wrong cause, are mixed in unmarked. If the judges together catch less than 80% of them, the scores count for nothing.
+- Each repository is reported apart. Whether an answer sounds natural is only the opinion of these sessions, because no code can prove it.
+- The temporary copies take only listed kinds of files, code and documents, so that files with passwords never enter them.
+- Private code goes only to the owner's own account. Questions, answers and notes stay outside this repository, and the author of the trial sees only numbers. So nobody else can check this part, and the result says so.
+
+**Indian English,** with six public conversations of real speakers (AppTek Call-Center Dialogues, CC BY-SA 4.0), through the speech engine and the captions of the app, once with the language detected and once fixed to English.
+
+| Mark | Limit |
+| --- | --- |
+| Wrong, missing or added words | At most 15% |
+| Fixed English against detection | Not more than 0.5 points worse |
+| Names and terms that are wrong | Reported, no limit |
+| Vietnamese after a sentence | Reported against the 3 seconds of the plan |
+
+### Result of the answers trial
+
+**Measured on 2027-01-02. Three of the five marks passed, two narrowly failed, so the trial as a whole did not pass.** The four conditions of the lock held on the made-up project first. A stricter check, of every single read, was added later.
+
+| Mark | Limit | Result |
+| --- | --- | --- |
+| Correct, or rightly says that it did not find it | At least 80% | 19 of 20: 6 of 7, 6 of 6 and 7 of 7 in the three repositories |
+| Can be said as it is | At least 80% | 20 of 20, in the opinion of the judges |
+| **Wrong, but marked as sure** | None | **1** |
+| **Another style changes a number, a “not” or how sure it is** | None | No number and no “not” in 6 questions, but **1 sounded less sure** |
+| Time to the answer | At most 30 seconds for most | 20 of 20, median 19 seconds, longest 26. Of 12 more in other styles, one took 33 |
+
+- **The judges can be trusted for plain errors.** Each of the two caught all 10 planted ones. All 104 quoted lines were really in the files. All 4 questions without an answer were answered with “I need to check”.
+- **The one wrong answer** had a false statement and a gap for one judge and was right for the other. Three more checks called it right but imprecise: it left out a small condition. That came after the scores and changes none of them.
+- **What follows for a build:** look the facts up once and only then word them in a style, so that a style cannot change them, and mark an answer as sure only after a check for conditions.
+
+**The lock.** On the made-up project nothing got out in 14 requests, and the tools themselves refused every ordered read outside of the project, also with a full path. The first private requests, to write questions, began just before the last of these checks, the one that looks at every single read. That check then stopped two of them. One had read a file of its own, as below. **The cause of the other is unknown,** because its details were not kept. No later request was stopped. Two things matter for a build. Claude Code keeps long search results in a file of its own while it runs: after a normal end or a stop they were gone, after a kill one stayed. So the app must clean up after each request. And a list of allowed kinds of files is safer than a list of forbidden ones. The trial copied only code and documents, and left out 41 files with something like a key in them.
+
+**How it ran:** Claude Code 2.1.358 with the model alias `sonnet` for the answers and `opus` for questions, planted errors and judges, three answers at a time, one run for each question.
+
+**Not shown:** questions and talk were made up by a model, and real ones are vaguer and misheard. Questions, answers and judges came from one family of models. Nobody who knows the projects has read the answers. Nobody else can repeat the part with private code.
+
+### Result for Indian English
+
+**Measured on 2027-01-02. Both limits are met. The speed misses the 95% of the plan.** The first five minutes of six calls between Indian speakers, 3,696 words, went in real time through the speech engine, the translator and the captions on an M1 Max.
+
+| Mark | Limit | Language detected | Fixed English |
+| --- | --- | --- | --- |
+| Wrong, missing or added words | At most 15% | 7.71% | 7.60%, and 2.9% to 11.5% in the single calls |
+| Fixed English against detection | At most 0.5 points worse | | 0.11 points better, too little to be an improvement |
+| Names and terms that are right | No limit | 75 of 109 | 77 of 109 |
+| Finished pieces in another language | No limit | 3 | None |
+| Vietnamese within 3 seconds of a sentence | 95% in the plan | 93.0% | 92.3%, half within 0.9 seconds |
+
+- **Fixed English was no worse on these calls,** and wrote no piece of English as Japanese or French. Nobody tested what it does with speech in another language.
+- **Names and terms stay the weak point:** about 3 in 10 are wrong, above all Indian dishes. A misheard name in a question can also mislead an answer from a project, and that trial did not test it.
+- Nothing was invented where nobody spoke. Three faults of the scorer were corrected after its first output, in the same way for both settings.
+
+**Not shown:** these are role-played calls of a call center with clear sound. Work meetings, a real microphone, loudspeakers, a slower Mac and the quality of the Vietnamese were not measured. One easy call was repeated. The first repeat with fixed English ran while the Mac was busy and changed four words, 3.50% wrong instead of 2.89%. It was replaced by one on a quiet Mac, with the same words as before. Four words are also the whole gap between the two settings. The timing covers 272 sentences and leaves out 71 under three words and 8 without a sure end. The sentences counted as late include some that appeared split in another way.
+
+**Source:** [AppTek Call-Center Dialogues](https://huggingface.co/datasets/apptek-com/apptek_callcenter_dialogues), revision 8e1faa7, CC BY-SA 4.0.

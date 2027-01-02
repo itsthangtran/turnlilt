@@ -14,9 +14,6 @@ erDiagram
   NOTE ||--o{ SESSION : groups
   SESSION ||--o{ SEGMENT : has
   SEGMENT ||--o{ TRANSLATION : "begins"
-  SESSION ||--o| SUMMARY : "not built"
-  SUMMARY ||--|{ POINT : "not built"
-  POINT ||--|{ EVIDENCE : "not built"
 ```
 
 | Record | What it holds, and what is always true |
@@ -30,31 +27,6 @@ erDiagram
 | Place | A segment and a range of bytes in its text. It is stable, because the text is. A sentence has one place, or several if pauses cut it. |
 | Translation | Vietnamese for the words from one place to another in one session. |
 | Kept audio | One file for each source, with its state and when it expires. It never stands in for the file of another meeting. |
-
-### Summary
-
-**Not built.** Both models failed the [trial](decisions/README.md#result-of-the-trial), so this waits for the owner.
-
-| Record | What it holds | Rule |
-| --- | --- | --- |
-| Summary | Session, language, version of the model and the instructions, time | At most one for each session. Only a complete one is stored. |
-| Point | Summary, order, kind (sentence of the summary, or decision), text | Text belongs to a point, never to one block. |
-| Evidence | Point, order, first place and end place | At least one for each point. Both places are in the session of the summary and in one source. The first is before the end. |
-
-1. **The model never writes a place.** The app numbers the sentences in its request and the model answers with numbers. The app turns them into places and drops a number it did not give. A point without a valid number is dropped.
-2. **Evidence is a range of words, not a sentence number and not a whole segment.** Vietnamese that comes after Stop can join two sentences, so their numbers move. A segment never changes, but it can hold 15 seconds and several sentences, so on its own it would mark words that nobody meant. A place has both advantages. Translations are stored the same way, and a search result already opens the note at a place, also after late Vietnamese has joined its sentence to the one before.
-3. **The words are read from the transcript when they show,** in both languages, with You or Others and the time. No copy is stored, and no model runs.
-4. **A click opens the transcript at the first place.** The note marks a row. A passage without Vietnamese can be one row of up to 15 seconds, so more than the sentence can be marked.
-5. **Each session has its own summary.** A note with two recordings shows two, each under its own time.
-6. **It is written whole or not at all.** Summary, points and evidence go into the store in one transaction and replace the old ones there. A failed, cancelled or late job changes nothing. Whether one is being written or has failed is state in memory, not in the store. After a restart a missing summary can be asked for again.
-7. **It starts after the save and after the last Vietnamese,** which takes up to 30 seconds. It never delays a save. Start of a meeting ends the job, because captions need the model, and it begins again later.
-8. **It says when words are missing.** That comes from the state and the gaps of the session. A session without any words gets none.
-9. **Deleting a note deletes it too,** in the same transaction. The rules for [backups and overwritten words](#the-library) cover the new tables.
-10. **Copy and Export** contain the summary. Search does not, for now.
-
-No revision of the transcript is stored, because nothing can change a finished one. If transcripts can be edited one day, or the audio is read again, evidence must also say which version it means. An old link must never point into new words.
-
-**What must change in the helper.** `turnlilt-caption` answers with at most 200 tokens within 8 seconds and keeps one waiting line. Its context of 8,192 tokens does not hold an hour of talk. A summary needs a second kind of job with its own limits. Captions always go first, and their answers must stay the same.
 
 ### Showing a transcript
 
@@ -141,7 +113,7 @@ Texts of the call never appear in debug output or logs.
 
 The core owns all writes, also the place of the panel. The app reports moves and visible bounds, and applies what the core allows. It may hide the panel for safety, but never shows it on its own.
 
-Only the store writes meetings. Put SQLite and audio under the new app identity. Foreign keys and session-scoped queries prevent accidental cross-session joins. Use transactions for session state with related persisted rows. Close or safely finalize media before marking it playable. Reconcile interrupted writes at restart. An audio-free session must not leave retained raw audio behind. Delete audio only when the user asked for it, or when its own row says that it expired or was deleted. Never shorten or overwrite a recording. A file without a row, such as after an older copy of the store was restored, never expires. A file with more audio than its row says expires as a whole with its row, after the time chosen for its session. Show the user every file without a row, every file with audio of which nothing was committed, and every file with over 10 seconds more than its row says. A crash can leave a shorter uncommitted end, which needs no report. Playback stops at the committed audio. A file without any audio may go. Preserve stable session and evidence IDs across summary regeneration.
+Only the store writes meetings. Put SQLite and audio under the new app identity. Foreign keys and session-scoped queries prevent accidental cross-session joins. Use transactions for session state with related persisted rows. Close or safely finalize media before marking it playable. Reconcile interrupted writes at restart. An audio-free session must not leave retained raw audio behind. Delete audio only when the user asked for it, or when its own row says that it expired or was deleted. Never shorten or overwrite a recording. A file without a row, such as after an older copy of the store was restored, never expires. A file with more audio than its row says expires as a whole with its row, after the time chosen for its session. Show the user every file without a row, every file with audio of which nothing was committed, and every file with over 10 seconds more than its row says. A crash can leave a shorter uncommitted end, which needs no report. Playback stops at the committed audio. A file without any audio may go. Preserve stable session and evidence IDs.
 
 Use the [first place](product-design.md#during-the-meeting) only without a user preference. Store the chosen display and relative bounds per display on explicit drag. Recompute visible bounds on display changes. Return from temporary fallback on reconnect. Keep status and Stop independent of the panel.
 

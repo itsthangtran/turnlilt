@@ -12,7 +12,7 @@ Turnlilt helps a person who knows the subject but works in English as a second l
 | 1 | No meeting is lost | Planted faults, recovery tests and the journeys `cut-off-meeting` and `migration` | Checked with made-up sound only |
 | 2 | Nothing leaves the Mac, and Hide hides | Network checks in CI, journeys `hide-and-show`, `shortcut-restored`, `no-surprise-reveal` and `hidden-while-shared` | Checked. Shares from Zoom and Teams are unverified. |
 | 3 | The call goes on undisturbed | Focus and panel journeys, memory of the whole Mac | No run beside a real call yet |
-| 4 | The words can be trusted | Meaning kept on held-back lines. For the summary, the marks of [ADR-004](../../../docs/decisions/README.md#adr-004-try-the-bundled-model-first-for-the-summary). | Made-up lines, judged by models |
+| 4 | The words can be trusted | Meaning kept on held-back lines. For answers from a project, the marks of [ADR-015](../../../docs/decisions/README.md#trial-of-the-answers-and-of-indian-english). | Made-up lines, judged by models |
 | 5 | The words come in time to follow | Vietnamese within 2 seconds after a sentence, for 95% of sentences. 3 seconds on a MacBook Air. | [Not met](../../../plans/261215-1455-turnlilt/plan.md#where-we-are) |
 | 6 | It is quick and pleasant to use | Pictures from the journeys, and the owner | No measure |
 

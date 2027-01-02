@@ -9,7 +9,7 @@ The [working agreement](../../../AGENTS.md) comes first: it says when the owner 
 
 ## Never give these up
 
-1. **The recording outlives everything else.** Speech, translation and the summary may fail. The recording goes on, and what is stored stays. A model runs in a process of its own, because a crash inside the app would end the recording too. ([ADR-013](../../../docs/decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies))
+1. **The recording outlives everything else.** Speech and translation may fail. The recording goes on, and what is stored stays. A model runs in a process of its own, because a crash inside the app would end the recording too. ([ADR-013](../../../docs/decisions/README.md#adr-013-translated-captions-instead-of-unrequested-replies))
 2. **Say only what is true.** Saved means that everything is stored. A gap, a missing word or a late translation is shown, never smoothed over. ([After the meeting](../../../docs/product-design.md#after-the-meeting))
 3. **Rather nothing than something invented.** Without a sentence behind it, a point is not shown. Without the right source, the answer is that we do not know. ([ADR-014](../../../docs/decisions/README.md#adr-014-three-equal-parts), [ADR-008](../../../docs/decisions/README.md#adr-008-retrieve-evidence-by-scope-and-revision))
 4. **The meeting stays on this Mac.** A local part that fails is never replaced by a service. ([Disclosure](../../../docs/architecture/disclosure.md#rules))

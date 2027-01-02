@@ -2,7 +2,7 @@
 
 Turnlilt is one Mac app around a portable Rust core. The core decides everything about a meeting and owns the data. The app draws its state and talks to macOS. Speech recognition and translation run in two helper processes, so they can fail without harm to a recording.
 
-**Built,** except for the summary, the input for the user's own words and everything in [deferred](deferred.md).
+**Built,** except for the input for the user's own words, answers from a project, reading everything as English and everything in [deferred](deferred.md).
 
 ```mermaid
 flowchart TD
@@ -18,8 +18,6 @@ flowchart TD
   Caption -->|Vietnamese| App
   App -->|Whole translations| Store
   Store -->|Notes and search| App
-  Store -.->|Not built| Summary[Core: summary job]
-  Summary -.->|Not built| Caption
 ```
 
 ## Who owns what
@@ -34,9 +32,8 @@ flowchart TD
 | `Captioner` in the app | Loads the translator and hands sentences back and forth | The panel says that Vietnamese is not available. |
 | Visibility in the core | Whether the panel may show. Hide wins over everything. | When unsure, hidden. |
 | App | Windows, menu, permissions, shortcut | Moving or closing a window never changes a recording. |
-| Summary job in the core (not built) | Reads a saved session, asks the model, checks the places and stores the result | The note stays as it is. |
 
-The app drives the translation, because only what shows needs it. The summary belongs in the core, because it reads and writes the store. It uses the same helper as the captions, so that the model is in memory only once. Captions go first.
+The app drives the translation, because only what shows needs it.
 
 ## Boundaries
 

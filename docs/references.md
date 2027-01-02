@@ -40,7 +40,7 @@ Turnlilt owns its behavior. These are source observations from pinned local chec
 
 ## Summaries with evidence
 
-Read on 2026-12-31 and 2027-01-01 for the [summary](lld.md#summary). No larger meeting app was found that checks a point against its lines: [Cicada](https://github.com/wquguru/cicada/blob/dbf1b4f47416719f3a30f1d6c0d79c08f5f943da/Sources/Cicada/Notes.swift#L576-L760) asks for line IDs, but without a quote a wrong ID passes. Established projects outside of meetings do parts of it. Take the ideas, not the code or a dependency. The [trial](decisions/README.md#result-of-the-trial) used them.
+Read on 2026-12-31 and 2027-01-01 for the summary, which was dropped on 2027-01-02. No larger meeting app was found that checks a point against its lines: [Cicada](https://github.com/wquguru/cicada/blob/dbf1b4f47416719f3a30f1d6c0d79c08f5f943da/Sources/Cicada/Notes.swift#L576-L760) asks for line IDs, but without a quote a wrong ID passes. Established projects outside of meetings do parts of it. Take the ideas, not the code or a dependency. The [trial](decisions/README.md#result-of-the-trial) used them.
 
 | Project | License | Idea |
 | --- | --- | --- |

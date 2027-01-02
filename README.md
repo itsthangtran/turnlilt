@@ -6,7 +6,7 @@ Turnlilt helps people who work in English as a second language with online meeti
 | --- | --- |
 | Understand the call | **Built.** Captions of what the others say: each finished sentence in large Vietnamese, with its English smaller below it. |
 | Say what you mean | **Not built.** There is no help with speaking yet. |
-| Keep hold of the meeting | **Partly built.** The Library keeps every meeting as a note in both languages, with search, folders, copy and export. There is no summary yet. |
+| Keep hold of the meeting | **Partly built.** The Library keeps every meeting as a note in both languages, with search, folders, copy and export. There is no summary. |
 
 **The captions leave by themselves when you share or record your screen,** but others can see them for a moment, and a share can be missed. To be sure, hide them with Control-Shift-Command-H before you share. Captions that you hid come back with each new meeting.
 

@@ -19,9 +19,9 @@ This file has the direction and its reasons. The state is on GitHub: the owner a
 
 | Part | Built | Open |
 | --- | --- | --- |
-| Understand the call | Recording of both sides, English captions, Vietnamese for each sentence, scroll back, size, opacity, Hide, also by itself when the screen is shared | Vietnamese that waits while the speaker goes on without a clause or a full stop ([#93](https://github.com/itsthangtran/turnlilt/issues/93)), sentences cut by a pause (no repair known, tried in [#52](https://github.com/itsthangtran/turnlilt/issues/52)), a choice of the meeting language |
-| Say what you mean | Nothing in the app | Everything. A [trial](../reports/261227-2348-research-live-help-directions.md#test-on-this-mac) of typed thoughts narrowly missed its bar. |
-| Keep hold of the meeting | Notes in both languages, Library, folders, search that opens the line, Copy and Export | Summary, decisions, evidence, language of the summary, questions. No model on this Mac has passed the [trial](../../docs/decisions/README.md#result-of-the-trial). |
+| Understand the call | Recording of both sides, English captions, Vietnamese for each sentence, scroll back, size, opacity, Hide, also by itself when the screen is shared | Vietnamese that waits while the speaker goes on without a clause or a full stop ([#93](https://github.com/itsthangtran/turnlilt/issues/93)), sentences cut by a pause (no repair known, tried in [#52](https://github.com/itsthangtran/turnlilt/issues/52)), always reading English instead of detecting the language |
+| Say what you mean | Nothing in the app | Everything. [Answers from a project](../../docs/decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) had a trial outside the app. A [trial](../reports/261227-2348-research-live-help-directions.md#test-on-this-mac) of typed thoughts narrowly missed its bar. |
+| Keep hold of the meeting | Notes in both languages, Library, folders, search that opens the line, Copy and Export | Questions about a meeting. The summary is [dropped](../../docs/deferred.md#dropped). |
 
 These limits are not met and stay recorded. The first two come from made-up speech:
 
@@ -32,7 +32,7 @@ These limits are not met and stay recorded. The first two come from made-up spee
 
 **The recorded meeting** is 15 minutes of ES2002c from the public [AMI corpus](https://groups.inf.ed.ac.uk/ami/corpus/) (CC BY 4.0), played from a file through the speech engine, the translator and the captions on an M1 Max, twice with nearly the same result ([numbers](https://github.com/itsthangtran/turnlilt/issues/93)). Its stored words were 10.7% wrong, missing or added, within the limit of 25%.
 
-**Unverified:** real calls, a share from Zoom or Teams, a real microphone or headset, system audio from macOS, other voices and accents, whether captions help in a meeting, sleep, and permission prompts in daily use.
+**Unverified:** real calls, a share from Zoom or Teams, a real microphone or headset, system audio from macOS, other accents than the [Indian English of six recorded calls](../../docs/decisions/README.md#result-for-indian-english), whether captions help in a meeting, sleep, and permission prompts in daily use.
 
 ## Order
 
@@ -40,14 +40,15 @@ These limits are not met and stay recorded. The first two come from made-up spee
 | --- | --- | --- | --- |
 | 1 | All | Tidy the checks, the documents and the code ([#66](https://github.com/itsthangtran/turnlilt/issues/66), done) | |
 | 2 | Afterwards | [Trial of the summary model](https://github.com/itsthangtran/turnlilt/issues/89), done: [both models failed](../../docs/decisions/README.md#result-of-the-trial). The [second trial](https://github.com/itsthangtran/turnlilt/issues/120), with notes by topic, [failed too](../../docs/decisions/README.md#result-of-the-second-trial). The [third](https://github.com/itsthangtran/turnlilt/issues/123), with the whole meeting at once, [stopped early](../../docs/decisions/README.md#result-of-the-third-trial). The [fourth](https://github.com/itsthangtran/turnlilt/issues/125), with cards checked by code, [failed at its first step](../../docs/decisions/README.md#result-of-the-fourth-trial) | |
-| 3 | Afterwards | [Summary and decisions with evidence](https://github.com/itsthangtran/turnlilt/issues/90) | A model that passes. Waits for the owner |
-| 4 | Understand, afterwards | [Language of the meeting and of the summary](https://github.com/itsthangtran/turnlilt/issues/91) | Step 3, for the summary |
+| 3 | Speak | [Trial of answers from a project, and of Indian English](https://github.com/itsthangtran/turnlilt/issues/127), [done](../../docs/decisions/README.md#result-of-the-answers-trial) | |
+| 4 | Speak | Build answers from a project | The owner's approval, pictures first, and new [disclosure rules](../../docs/architecture/disclosure.md) |
 | 5 | Speak | [Type a thought, get a sentence to say](https://github.com/itsthangtran/turnlilt/issues/92) | The owner's own try |
 | 6 | Understand | [Hiding when the screen is shared](https://github.com/itsthangtran/turnlilt/issues/112), done. The captions of the recorded meeting are [better, with two marks missed](https://github.com/itsthangtran/turnlilt/issues/93) | |
 
 - **Before step 5** the owner tries 5 to 10 real thoughts with the script that exists. The pass mark is fixed before that. If it fails, the input is not built. The next candidate is answers prepared before the call.
 - **Step 6** waits for no call by the owner. A recorded meeting can be repeated and measured, a call cannot. What only a call can show stays unverified.
-- **The trial in step 2 failed.** Go on with step 4, for the language of the meeting, or with step 5. Never ship points without evidence instead.
+- **Reading everything as English** is measured and small. It waits for the owner's approval, like step 4.
+- **The summary of step 2 is dropped,** together with its step to build it ([#90](https://github.com/itsthangtran/turnlilt/issues/90)) and the choice of a language ([#91](https://github.com/itsthangtran/turnlilt/issues/91)).
 
 What comes after these steps is in [deferred](../../docs/deferred.md), without an order.
 
@@ -69,7 +70,7 @@ Issues, reports, code and the design index use the item IDs of the earlier plan 
 | S00 to S03 | Built. Records: [native meeting](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-native-meeting.md), [recording](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-recording.md), [speech engine](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-speech-engine-comparison.md) |
 | S04 | Captions are built ([record](https://github.com/itsthangtran/turnlilt/blob/efc15f80ed829057491ade86cc1a0598d8f7af8e/plans/reports/261231-1932-history-captions.md)). Part D is step 5. |
 | S10 | Part 1, the Library, is built ([#61](https://github.com/itsthangtran/turnlilt/issues/61)). Start in the Library and playback are deferred. |
-| S11, S12 | Step 3. Confirming decisions and using them in the next call is deferred. |
+| S11, S12 | [Dropped](../../docs/deferred.md#dropped) with the summary. Confirming decisions and using them in the next call is deferred. |
 | S05 to S09, CAL, K01, K02, RES, ASK1, ASK2 | [Deferred](../../docs/deferred.md) |
 | S13, S14 | Dropped as items. Each step ends with its own checks, and step 6 begins with the recorded meeting. |
 | K03, K04 | [Dropped](../../docs/deferred.md#dropped) |
