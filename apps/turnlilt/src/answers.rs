@@ -36,6 +36,7 @@ pub struct Answering {
     listens: bool,
     folder: Option<PathBuf>,
     source_missing: bool,
+    is_turned_off: bool,
 }
 
 impl Answering {
@@ -45,6 +46,21 @@ impl Answering {
             answerer,
             ..Self::default()
         }
+    }
+
+    /// The user turned answers off. That holds from now on, whatever the store says, until
+    /// [`Self::allow`].
+    pub const fn turn_off(&mut self) {
+        self.is_turned_off = true;
+    }
+
+    /// The store has what the user chose last, so that it decides again.
+    pub const fn allow(&mut self) {
+        self.is_turned_off = false;
+    }
+
+    pub const fn is_turned_off(&self) -> bool {
+        self.is_turned_off
     }
 
     /// Follows the newest state. `sink` is what the answerer answers to.
@@ -59,6 +75,7 @@ impl Answering {
         let meeting = &state.meeting;
         let recording = (meeting.phase == Phase::Recording).then_some(meeting.generation);
         let project = state.preferences.answers.project_to_ask();
+        let project = project.filter(|_| !self.is_turned_off);
         if self.answers.follow(recording, project) {
             answerer.forget();
             self.source_missing = false;

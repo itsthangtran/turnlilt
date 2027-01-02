@@ -50,7 +50,7 @@ const STYLES: [(SpeakingStyle, &str); 3] = [
 ];
 const STYLE_WIDTH: f32 = 150.0;
 const SWITCH: &str = "Answers with Claude Code";
-const WHAT_IS_SENT: &str = "Find Answer sends the question, the last 3 minutes of talk and the code it reads to your Claude account. Never sound. Nothing is sent without your click.";
+const WHAT_IS_SENT: &str = "Find Answer sends the question, the last 3 minutes of talk, and the code and documents it reads to your Claude account. Never sound. Nothing is sent without your click.";
 const OTHERS_TOO: &str = "This includes the words of the other people in the call.";
 const USE: &str = "use";
 const REMOVE: &str = "remove";
@@ -108,12 +108,21 @@ impl Ui {
         self.settings.answers.has_claude_code = (self.has_claude_code)();
     }
 
-    fn turn_answers(&mut self, is_on: bool) {
-        let switch = &mut self.settings.answers.switch;
-        if self.state.is_some() && switch.waiting == 0 {
-            switch.waiting += 1;
-            self.save(Request::AnswersOn, move |core| core.set_answers_on(is_on));
+    /// Off holds at once, and on only after it is saved.
+    pub fn turn_answers(&mut self, is_on: bool) {
+        let Some(state) = self.state.clone() else {
+            return;
+        };
+        if self.settings.answers.switch.waiting > 0 {
+            return;
         }
+        self.settings.answers.switch.waiting += 1;
+        if !is_on {
+            self.answering.turn_off();
+            self.follow_answers(&state);
+            self.render();
+        }
+        self.save(Request::AnswersOn, move |core| core.set_answers_on(is_on));
     }
 
     fn ask_for_project(&mut self) {
@@ -450,7 +459,11 @@ fn instruction_row(ui: &Ui, colors: &Colors) -> El {
         })
         .on_focus_lost(|ui: &mut Ui, _: &mut Tx| ui.save_instruction());
     let row = group_row()
-        .child(label("Your instruction", "Optional", colors))
+        .child(label(
+            "Your instruction",
+            "Optional. Goes to Claude too.",
+            colors,
+        ))
         .child(field.max_w(330.0));
     with_problem(
         row,
@@ -468,7 +481,8 @@ fn switch_row(ui: &Ui, colors: &Colors) -> El {
         ("Not installed", colors.base.text_secondary)
     };
     let ready = ui.preferences().is_some() && controls.switch.waiting == 0;
-    let is_on = ui.answers().is_some_and(|it| it.is_on);
+    let is_turned_off = ui.answering.is_turned_off();
+    let is_on = !is_turned_off && ui.answers().is_some_and(|it| it.is_on);
     let switch = toggle("answers-on", SWITCH, is_on, ready, colors)
         .on_press(move |ui: &mut Ui, _: &mut Tx| ui.turn_answers(!is_on));
     let title = text(SWITCH).font(LABEL).color(colors.base.text_primary);
@@ -494,10 +508,12 @@ fn switch_row(ui: &Ui, colors: &Colors) -> El {
         .child(first)
         .child(help(WHAT_IS_SENT))
         .child(help(OTHERS_TOO));
-    let problem = controls
-        .switch
-        .failed
-        .then_some(messages::SETTING_NOT_SAVED);
+    let problem = if is_turned_off {
+        messages::OFF_NOT_SAVED
+    } else {
+        messages::SETTING_NOT_SAVED
+    };
+    let problem = controls.switch.failed.then_some(problem);
     with_problem(row, "answers-on-problem", problem, colors)
 }
 

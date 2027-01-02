@@ -122,6 +122,25 @@ fn a_switch_that_could_not_be_saved_goes_back() {
 }
 
 #[test]
+fn off_shows_at_once_and_says_when_it_could_not_be_saved() {
+    let mut live = Live::open();
+    press_switch(&mut live);
+    live.wait(|ui| ui.settings.answers.switch.waiting == 0);
+    let handle = live.window.state.app.take();
+    press_switch(&mut live);
+    assert!(!is_switch_on(&live) && stored(&live).is_on, "it waits");
+    live.window
+        .update(|ui, tx| ui.saved(Request::AnswersOn, true, tx));
+    live.draw();
+    assert!(!is_switch_on(&live) && live.says(messages::OFF_NOT_SAVED));
+
+    live.window.state.app = handle;
+    press_switch(&mut live);
+    live.wait(|ui| ui.settings.answers.switch.waiting == 0);
+    assert!(is_switch_on(&live) && !live.says(messages::OFF_NOT_SAVED));
+}
+
+#[test]
 fn the_menu_of_a_project_chooses_and_removes_it() {
     let folders = Folders::new();
     let mut live = Live::open();

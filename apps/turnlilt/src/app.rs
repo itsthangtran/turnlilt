@@ -157,7 +157,6 @@ pub enum Command {
     Show,
     Stop,
     Start,
-    /// A button in the panel changes how the captions look.
     /// Opens the page of System Settings that can remove the problem.
     Fix,
     /// The user has read the state of the meeting with this revision.
@@ -440,7 +439,7 @@ impl Ui {
         })
     }
 
-    fn follow_answers(&mut self, state: &State) {
+    pub(crate) fn follow_answers(&mut self, state: &State) {
         let app = self.app.clone();
         let sink = || Self::answers_to_main_thread(app);
         self.answering.follow(state, sink);
@@ -522,7 +521,7 @@ impl Ui {
         self.problems.shortcut_taken = saved.filter(|_| self.shortcut_taken);
     }
 
-    fn render(&mut self) {
+    pub(crate) fn render(&mut self) {
         let problem = self.problem();
         let sample = self.options.is_sample();
         let next = sample.then(|| self.next_meeting().setup.title);
@@ -899,7 +898,12 @@ impl Ui {
                 self.settings.saving_captions = false;
                 self.settings.captions_not_saved = failed;
             }
-            Request::AnswersOn => self.settings.answers.switch.finished(failed),
+            Request::AnswersOn => {
+                self.settings.answers.switch.finished(failed);
+                if !failed {
+                    self.answering.allow();
+                }
+            }
             Request::Projects => self.settings.answers.projects.finished(failed),
             Request::NewStyle => self.settings.answers.new_style.finished(failed),
             Request::Instruction => {}
