@@ -308,3 +308,18 @@ fn only_what_is_below_home_gets_the_short_form() {
         assert_eq!(with_tilde_for_home(Path::new(folder), Some(home)), expected);
     }
 }
+
+#[test]
+fn a_failure_stays_while_changes_that_were_made_before_it_work() {
+    let mut saves = Saves {
+        waiting: 3,
+        ..Saves::default()
+    };
+    for failed in [true, false, false] {
+        saves.finished(failed);
+        assert!(saves.failed);
+    }
+    saves.waiting += 1;
+    saves.finished(false);
+    assert!(!saves.failed, "a try after it worked");
+}

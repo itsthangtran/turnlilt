@@ -31,7 +31,7 @@ Each file has a title, one paragraph on what the user sees, and four sections in
 
 ## Features
 
-- [Captions panel](panel.md) covers captions, recording, placement, size, Hide, Show, Stop and the keyboard focus of a call.
+- [Captions panel](panel.md) covers captions, recording, placement, size, Hide, Show, Stop, the keyboard focus of a call, and answers from a project.
 - [Meeting note](note.md) covers the live and saved transcript, missing words and the speech engine.
 - [Library](library.md) covers the list of meetings, folders, search, deletion and export.
 - [Preferences](preferences.md) covers the Hide shortcut, conflicts, failed saves and profiles from an older version.

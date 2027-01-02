@@ -448,18 +448,37 @@ impl PanelView {
             return;
         }
         let asking = &state.asking;
-        let is_drawn = asking.button.alphaValue() > 0.0;
+        let is_drawn = asking.button.is_seen();
         let gave_room_back = !self.has_attention() && asking.close();
         if gave_room_back && self.reads_back() {
-            self.scroll(0.0);
-        } else if gave_room_back || asking.shown().is_some() != is_drawn {
+            self.end_without_room();
+        }
+        if gave_room_back || asking.shown().is_some() != is_drawn {
             self.lay_out_again();
+        }
+    }
+
+    fn end_without_room(&self) {
+        let state = self.ivars();
+        let shown = state.shown.borrow();
+        let sentences = &shown.captions.sentences;
+        let reading = theme::reading(shown.style.size);
+        let top = state.history_top.get();
+        let mut heights = |index| self.entry_height(&shown, index);
+        let height = state.history_height.get();
+        let height = total(sentences.len(), height, &mut heights);
+        state.history_height.set(height);
+        state.card_height.set(state.card.natural_height());
+        let room = self.share_history(&reading, top).0;
+        if let Some(scroll) = state.scroll.borrow_mut().as_mut() {
+            scroll.scroll(sentences, 0.0, room, &mut heights);
         }
     }
 
     /// The panel leaves the screen, and the pointer with it.
     pub fn leave(&self) {
-        if self.ivars().asking.close() {
+        let asking = &self.ivars().asking;
+        if asking.close() || asking.button.is_seen() {
             self.lay_out_again();
         }
         self.back_to_now();

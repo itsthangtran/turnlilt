@@ -86,6 +86,8 @@ pub(super) struct ButtonState {
     pub(super) pressed: Callback,
     pub(super) focused: Cell<bool>,
     pub(super) focus_changed: OnceCell<Callback>,
+    pub(super) unseen: Cell<bool>,
+    pub(super) held: OnceCell<Box<dyn Fn(bool)>>,
 }
 
 define_class!(
@@ -107,6 +109,32 @@ define_class!(
             // SAFETY: the button itself is a valid sender.
             unsafe { self.performClick(None) };
             true
+        }
+
+        // Forced by AppKit: a button with no opacity still takes clicks.
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
+            if self.ivars().unseen.get() {
+                None
+            } else {
+                // SAFETY: the same method of the superclass.
+                unsafe { msg_send![super(self), hitTest: point] }
+            }
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let held = self.ivars().held.get();
+            if let Some(held) = held {
+                held(true);
+            }
+            // SAFETY: the same method of the superclass. It returns when the mouse is released.
+            unsafe {
+                let () = msg_send![super(self), mouseDown: event];
+            }
+            if let Some(held) = held {
+                held(false);
+            }
         }
 
         #[unsafe(method(acceptsFirstMouse:))]
@@ -142,6 +170,8 @@ impl PanelButton {
             pressed,
             focused: Cell::new(false),
             focus_changed: OnceCell::new(),
+            unseen: Cell::new(false),
+            held: OnceCell::new(),
         });
         // SAFETY: the designated initializer of NSView.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
@@ -200,6 +230,15 @@ impl PanelButton {
             let background = background.map(color);
             layer.setBackgroundColor(background.map(|it| it.CGColor()).as_deref());
         }
+    }
+
+    pub(super) fn set_seen(&self, seen: bool) {
+        self.ivars().unseen.set(!seen);
+        self.setAlphaValue(if seen { 1.0 } else { 0.0 });
+    }
+
+    pub(super) fn is_seen(&self) -> bool {
+        !self.ivars().unseen.get()
     }
 
     fn set_focused(&self, focused: bool) {

@@ -35,6 +35,7 @@ const ROW_GAP: f64 = 6.0;
 const SECTION_GAP: f64 = 12.0;
 const SIGN_ROOM: f64 = 23.0;
 const MOST_TALK_ROWS: f64 = 6.0;
+const MOST_HEADER_ROWS: u8 = 2;
 const STYLES: [(SpeakingStyle, &str); 3] = [
     (SpeakingStyle::Natural, "Natural"),
     (SpeakingStyle::Professional, "Professional"),
@@ -52,6 +53,10 @@ pub(super) struct Card {
     pub view: Retained<ClipView>,
     scroll: Retained<NSScrollView>,
     page: Retained<ClipView>,
+    header: Retained<ClipView>,
+    footer: Retained<ClipView>,
+    header_height: Cell<f64>,
+    footer_height: Cell<f64>,
     talk: Retained<NSScrollView>,
     talk_page: Retained<ClipView>,
     styles_box: Retained<ClipView>,
@@ -101,6 +106,10 @@ impl Card {
             view: ClipView::new(main),
             scroll: scroll_view(main),
             page: ClipView::new(main),
+            header: ClipView::new(main),
+            footer: ClipView::new(main),
+            header_height: Cell::new(0.0),
+            footer_height: Cell::new(0.0),
             talk: scroll_view(main),
             talk_page: ClipView::new(main),
             styles_box: ClipView::new(main),
@@ -125,20 +134,29 @@ impl Card {
             focusable: Cell::new(true),
             main,
         };
-        card.view.addSubview(&card.scroll);
+        let parts: [&NSView; 3] = [&card.scroll, &card.header, &card.footer];
+        for part in parts {
+            card.view.addSubview(part);
+        }
         card.scroll.setDocumentView(Some(&card.page));
         card.talk.setDocumentView(Some(&card.talk_page));
-        let parts: [&NSView; 3] = [&card.styles_box, &card.talk, &card.spinner];
+        let parts: [&NSView; 2] = [&card.talk, &card.spinner];
         for part in parts {
             card.page.addSubview(part);
         }
+        card.footer.addSubview(&card.styles_box);
         card.show_text.setBordered(false);
         for button in card.styles.iter().chain([&card.send]) {
             button.setBordered(false);
             button.round(6.0);
         }
-        for button in card.fixed_buttons() {
+        card.header.addSubview(&card.corner_close);
+        for button in [&card.show_text, &card.stop] {
             card.page.addSubview(button);
+        }
+        let below = [&card.not_now, &card.send, &card.close, &card.copy];
+        for button in below.into_iter().chain(&card.styles) {
+            card.footer.addSubview(button);
         }
         // SAFETY: plain setters with the types that AppKit documents.
         unsafe {
@@ -225,8 +243,16 @@ impl Card {
         }
         self.seconds.take();
         let mut page = Page::new(self, look);
-        let height = if is_open { page.draw(card) + EDGE } else { 0.0 };
-        let Page { used, children, .. } = page;
+        let height = if is_open { page.draw(card) } else { 0.0 };
+        let Page {
+            used,
+            children,
+            header,
+            footer,
+            ..
+        } = page;
+        self.header_height.set(header);
+        self.footer_height.set(footer);
         let sources = self.sources.borrow();
         for button in self.fixed_buttons().chain(&*sources) {
             button.setHidden(!used.iter().any(|it| std::ptr::eq(&**it, &**button)));
@@ -268,6 +294,7 @@ impl Card {
         if !is_same_view {
             self.page.scrollPoint(NSPoint::ZERO);
         }
+        let height = header + height + footer;
         self.natural_height.set(height);
         height
     }
@@ -277,10 +304,15 @@ impl Card {
         self.natural_height.get()
     }
 
-    /// A lower card than its content scrolls.
+    /// A lower card than its content scrolls. Its buttons stay where they can be seen.
     pub fn place(&self, frame: NSRect) {
         self.view.setFrame(frame);
-        let inside = NSRect::new(NSPoint::ZERO, frame.size);
+        let NSSize { width, height } = frame.size;
+        let (header, footer) = (self.header_height.get(), self.footer_height.get());
+        let part = |y, height| NSRect::new(NSPoint::new(0.0, y), NSSize::new(width, height));
+        self.header.setFrame(part(0.0, header));
+        self.footer.setFrame(part(height - footer, footer));
+        let inside = part(header, (height - header - footer).max(0.0));
         if self.scroll.frame() != inside {
             self.scroll.setFrame(inside);
             if frame.size.height < self.natural_height.get() {
@@ -319,6 +351,8 @@ struct Page<'a> {
     text: CardText,
     width: f64,
     y: f64,
+    header: f64,
+    footer: f64,
     used: Vec<Retained<PanelButton>>,
     children: Vec<Retained<AnyObject>>,
 }
@@ -331,6 +365,8 @@ impl<'a> Page<'a> {
             text: card_text(look.size),
             width: look.width - 2.0 * SIDE,
             y: EDGE,
+            header: 0.0,
+            footer: 0.0,
             used: Vec::new(),
             children: Vec::new(),
         }
@@ -343,8 +379,18 @@ impl<'a> Page<'a> {
                 sentence,
                 project,
                 talk,
-            } => self.consent(sentence.as_str(), project.as_str(), talk),
-            AnswerView::Looking { project, .. } => self.looking(project.as_str(), card.seconds),
+                instruction,
+            } => {
+                let question = [
+                    ("Question", sentence.as_str()),
+                    ("Your instruction", instruction.as_str()),
+                ];
+                self.consent(project.as_str(), talk, &question);
+            }
+            AnswerView::Looking { project, .. } => {
+                self.looking(project.as_str(), card.seconds);
+                self.y += EDGE;
+            }
             AnswerView::Ready {
                 project,
                 facts,
@@ -432,7 +478,7 @@ impl<'a> Page<'a> {
         self.y += self.words(words, size, ink, SIGN_ROOM, self.width - SIGN_ROOM);
     }
 
-    fn consent(&mut self, sentence: &str, project: &str, talk: &[Spoken]) {
+    fn consent(&mut self, project: &str, talk: &[Spoken], question: &[(&str, &str)]) {
         let Palette {
             text_primary,
             text_secondary,
@@ -444,7 +490,9 @@ impl<'a> Page<'a> {
         self.y += 2.0;
         let column = (body.size * 5.0).round();
         let rest = self.width - column;
-        let reads = format!("{project}. Claude reads the files it needs, never password files.");
+        let reads = format!(
+            "{project}. Claude reads the files it needs. Files that look like passwords are left out."
+        );
         for (name, words) in [
             ("Question", "The sentence you chose"),
             ("Talk", "The last 3 minutes, as text."),
@@ -456,7 +504,7 @@ impl<'a> Page<'a> {
             let height = self.words(words, body, text_secondary, column, rest);
             if name == "Talk" {
                 self.show_text(words, column, rest, height);
-                self.talk(sentence, talk);
+                self.talk(talk, question);
             } else {
                 self.y += height;
             }
@@ -464,7 +512,6 @@ impl<'a> Page<'a> {
         self.y += 8.0;
         let applies = "Applies until this meeting ends. Each answer still needs your click.";
         self.line(applies, self.text.small, text_tertiary);
-        self.y += SECTION_GAP;
         let card = self.card;
         let not_now = card.not_now.intrinsicContentSize();
         let title = ButtonTitle::prominent("Send");
@@ -473,9 +520,14 @@ impl<'a> Page<'a> {
         card.send.paint(Some(PROMINENT));
         let send = NSSize::new(title.width() + 24.0, not_now.height);
         let x = self.width - send.width;
-        self.put(&card.not_now, x - ROW_GAP - not_now.width, self.y, not_now);
-        self.put(&card.send, x, self.y, send);
-        self.y += not_now.height;
+        self.put(
+            &card.not_now,
+            x - ROW_GAP - not_now.width,
+            SECTION_GAP,
+            not_now,
+        );
+        self.put(&card.send, x, SECTION_GAP, send);
+        self.footer = SECTION_GAP + not_now.height + EDGE;
     }
 
     fn show_text(&mut self, words: &str, column: f64, rest: f64, height: f64) {
@@ -499,7 +551,7 @@ impl<'a> Page<'a> {
         }
     }
 
-    fn talk(&mut self, sentence: &str, talk: &[Spoken]) {
+    fn talk(&mut self, talk: &[Spoken], question: &[(&str, &str)]) {
         let card = self.card;
         if !card.shows_text.get() {
             return;
@@ -515,7 +567,8 @@ impl<'a> Page<'a> {
             };
             (who, it.text.as_str())
         });
-        for (who, words) in said.chain([("Question", sentence)]) {
+        let question = question.iter().copied().filter(|it| !it.1.is_empty());
+        for (who, words) in said.chain(question) {
             for (words, size, ink) in [
                 (who, small, self.palette.text_tertiary),
                 (words, body, self.palette.text_secondary),
@@ -568,20 +621,27 @@ impl<'a> Page<'a> {
         let card = self.card;
         let small = self.text.small;
         let size = NSSize::new(18.0, 18.0);
-        let top = self.y;
-        let meant = facts.meant.as_str();
-        let height = self.words(
-            meant,
-            small,
-            self.palette.text_tertiary,
-            0.0,
-            self.width - 28.0,
+        let (meant, ink) = (facts.meant.as_str(), self.palette.text_tertiary);
+        let at = NSRect::new(
+            NSPoint::new(SIDE, EDGE),
+            NSSize::new(self.width - 28.0, 0.0),
         );
-        let middle = top + (small.line_height - size.height) / 2.0;
-        card.corner_close
-            .setContentTintColor(Some(&color(self.palette.text_tertiary)));
+        let label = self.label_in(&card.header, meant, small, ink, at);
+        let most = f64::from(MOST_HEADER_ROWS) * small.line_height;
+        let NSRect { origin, size: all } = label.frame();
+        if all.height > most {
+            label.setMaximumNumberOfLines(MOST_HEADER_ROWS.into());
+            if let Some(cell) = label.cell() {
+                cell.setTruncatesLastVisibleLine(true);
+            }
+            label.setToolTip(Some(&NSString::from_str(meant)));
+            label.setFrame(NSRect::new(origin, NSSize::new(all.width, most)));
+        }
+        let middle = EDGE + (small.line_height - size.height) / 2.0;
+        card.corner_close.setContentTintColor(Some(&color(ink)));
         self.put(&card.corner_close, self.width - size.width, middle, size);
-        self.y += height + 8.0;
+        self.header = EDGE + all.height.min(most) + 8.0;
+        self.y = 0.0;
         let ink = if changes {
             self.palette.text_tertiary
         } else {
@@ -643,7 +703,6 @@ impl<'a> Page<'a> {
 
     fn styles(&mut self, chosen: SpeakingStyle) {
         let (card, small) = (self.card, self.text.small);
-        self.y += SECTION_GAP;
         let row = small.line_height + 8.0;
         let copy = card.copy.intrinsicContentSize();
         let mut x = 2.0;
@@ -665,23 +724,23 @@ impl<'a> Page<'a> {
                 let () = msg_send![&**button, setAccessibilitySelected: is_chosen];
             }
             let width = title.width() + 18.0;
-            self.put(button, x, self.y + 2.0, NSSize::new(width, row - 4.0));
+            self.put(button, x, SECTION_GAP + 2.0, NSSize::new(width, row - 4.0));
             x += width;
         }
         let whole = x + 2.0;
-        let origin = NSPoint::new(SIDE, self.y);
+        let origin = NSPoint::new(SIDE, SECTION_GAP);
         let size = NSSize::new(whole, row);
         card.styles_box.setFrame(NSRect::new(origin, size));
         card.styles_box.paint(self.palette.bg_panel, 8.0);
         let fits_beside = whole + 8.0 + copy.width <= self.width;
-        let y = if fits_beside {
-            self.y + (row - copy.height) / 2.0
+        let (y, bottom) = if fits_beside {
+            ((row - copy.height) / 2.0, row)
         } else {
-            self.y += row + ROW_GAP;
-            self.y
+            let y = row + ROW_GAP;
+            (y, y + copy.height)
         };
-        self.put(&card.copy, self.width - copy.width, y, copy);
-        self.y += if fits_beside { row } else { copy.height };
+        self.put(&card.copy, self.width - copy.width, SECTION_GAP + y, copy);
+        self.footer = SECTION_GAP + bottom + EDGE;
     }
 
     fn ended(&mut self, problem: Option<AnswerProblem>, delivery: Delivery) {
@@ -696,11 +755,10 @@ impl<'a> Page<'a> {
             self.y += 4.0;
         }
         self.line(messages::delivery(delivery), body, text_secondary);
-        self.y += SECTION_GAP;
         let card = self.card;
         let close = card.close.intrinsicContentSize();
-        self.put(&card.close, self.width - close.width, self.y, close);
-        self.y += close.height;
+        self.put(&card.close, self.width - close.width, SECTION_GAP, close);
+        self.footer = SECTION_GAP + close.height + EDGE;
     }
 }
 
