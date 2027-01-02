@@ -1,6 +1,9 @@
 #![allow(unsafe_code)]
 
+mod asking;
+mod card;
 mod content;
+mod parts;
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
@@ -219,6 +222,11 @@ impl LivePanel {
         if let Some(news) = news {
             announce(window, news);
         }
+        if window.isVisible()
+            && let Some(answer) = content.answer.news(&old.answer)
+        {
+            announce(window, &answer);
+        }
         news.is_some()
     }
 }
@@ -240,9 +248,13 @@ impl Inner {
                     let (width, height) = (self.view.width(), self.view.fitting_height());
                     self.core.panel_frame(&displays, width, height)
                 };
-                let display = height_of_display_with(&displays, frame()?);
-                self.view.set_display_height(display);
-                frame()
+                let display = area_with(&displays, frame()?);
+                let height = display.map_or(f64::INFINITY, |it| it.height);
+                self.view.set_display_height(height);
+                let frame = frame()?;
+                let bottom = display.map_or(f64::INFINITY, |it| it.y + it.height);
+                self.view.set_room_below(bottom - frame.y);
+                Some(frame)
             })
             .flatten();
         let Some(frame) = frame else {
@@ -253,7 +265,7 @@ impl Inner {
                 window.setAnimationBehavior(NSWindowAnimationBehavior::None);
             }
             window.orderOut(None);
-            self.view.back_to_now();
+            self.view.leave();
             // Forced by Core Animation: else it leaves at the end of this turn of the event loop.
             if self.presentation.get() == Presentation::HiddenForSharing {
                 CATransaction::flush();
@@ -324,14 +336,14 @@ impl Inner {
     }
 }
 
-fn height_of_display_with(displays: &[Display], panel: Rect) -> f64 {
+fn area_with(displays: &[Display], panel: Rect) -> Option<Rect> {
     let (x, y) = (panel.x + panel.width / 2.0, panel.y + panel.height / 2.0);
     let has = |it: &&Display| {
         let area = it.visible;
         (area.x..area.x + area.width).contains(&x) && (area.y..area.y + area.height).contains(&y)
     };
     let display = displays.iter().find(has).or(displays.first());
-    display.map_or(f64::INFINITY, |it| it.visible.height)
+    display.map(|it| it.visible)
 }
 
 fn is_mouse_down() -> bool {

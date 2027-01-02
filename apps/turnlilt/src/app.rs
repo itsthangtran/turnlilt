@@ -1,12 +1,15 @@
 //! The state behind every window, and the life of the app.
 
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use objc2::MainThreadMarker;
 use rune::{App, AppHandle, AppSpec, QuitResponse, Tx, WindowHandle, el};
+use turnlilt_core::answers::{AnswerEvent, AnswerSink};
 use turnlilt_core::caption::{TranslateSink, TranslationEvent};
+use turnlilt_core::captions::CaptionId;
 use turnlilt_core::notes::Note;
 use turnlilt_core::session::{Destination, Generation, Inputs, MeetingSetup, NoteId, Phase};
 use turnlilt_core::{
@@ -15,6 +18,7 @@ use turnlilt_core::{
 };
 
 use crate::announce::Unsaid;
+use crate::answers::{self, Answering, Outside};
 use crate::captioner::Captioner;
 use crate::capture::{OpenCore, open_core};
 use crate::countdown::Countdown;
@@ -25,7 +29,7 @@ use crate::messages;
 use crate::naming::Naming;
 use crate::note::Clock;
 use crate::note_window::NotePane;
-use crate::panel_content::{Content, StyleChange, changed};
+use crate::panel_content::{AnswerAction, Content, StyleChange, changed};
 use crate::platform::{
     self, HideShortcut, LivePanel, MenuState, Observation, ShortcutStatus, StatusItem, Timer,
 };
@@ -76,6 +80,7 @@ pub struct Ui {
     translations: u64,
     opening: Option<Worker>,
     pub captioner: Captioner,
+    pub answering: Answering,
     countdown: Countdown,
     refused: Option<Fix>,
     /// The question whether to leave a meeting.
@@ -91,6 +96,10 @@ pub struct Ui {
     pub open_settings_page: fn(Fix) -> bool,
     /// Whether the screen is shared or recorded now, if macOS can say. Tests answer for macOS.
     pub is_screen_captured: fn() -> Option<bool>,
+    /// Puts text on the clipboard. Tests have one of their own.
+    pub copy_text: fn(&str),
+    /// Shows a file of a project in the Finder, if it is there. Tests answer for the Finder.
+    pub show_in_finder: fn(&Path, &Path) -> bool,
     share: ScreenShare,
     native: Option<Native>,
 }
@@ -106,6 +115,7 @@ struct Native {
     countdown_timer: Option<Timer>,
     caption_timer: Option<Timer>,
     line_timer: Option<Timer>,
+    answer_timer: Option<Timer>,
     share_timer: Option<Timer>,
     menu_timer: Option<Timer>,
     _keyboard: Observation,
@@ -178,6 +188,12 @@ pub enum Command {
     ShareDue,
     /// The caption changes or leaves by itself.
     CaptionsDue,
+    /// The user wants an answer to this sentence.
+    FindAnswer(CaptionId),
+    /// A button in the card of the answer.
+    Answer(AnswerAction),
+    /// Another second of looking for an answer went by.
+    AnswerDue,
     /// The saved meeting showed for long enough.
     CountdownOver,
     /// The user put the panel somewhere else.
@@ -250,6 +266,7 @@ impl Native {
             countdown_timer: None,
             caption_timer: None,
             line_timer: None,
+            answer_timer: None,
             share_timer: None,
             menu_timer: None,
             _sleep: None,
@@ -294,6 +311,7 @@ impl Ui {
             translations: 0,
             opening: None,
             captioner: Captioner::default(),
+            answering: Answering::default(),
             countdown: Countdown::default(),
             refused: None,
             leaving: None,
@@ -303,6 +321,8 @@ impl Ui {
             keyboard_navigation: platform::keyboard_navigation,
             open_settings_page: platform::open_settings_page,
             is_screen_captured: platform::is_screen_captured,
+            copy_text: platform::copy_text,
+            show_in_finder: platform::show_in_finder,
             share: ScreenShare::default(),
             native: None,
         }
@@ -349,6 +369,7 @@ impl Ui {
         };
         (self.saver, self.reader) = (Some(saver), Some(reader));
         self.captioner = Captioner::new(core.translator());
+        self.answering = Answering::new(core.answerer());
         if let Some(native) = &mut self.native {
             let run = Rc::new(sender(&native.app));
             native.panel = Some(LivePanel::new(native.main, core.share(), run));
@@ -400,6 +421,9 @@ impl Ui {
         let app = self.app.clone();
         let sink = || Self::translations_to_main_thread(app);
         self.captioner.follow(&state, sink, Instant::now());
+        let app = self.app.clone();
+        let sink = || Self::answers_to_main_thread(app);
+        self.answering.follow(&state, sink);
         self.keep_translations();
         self.state = Some(state);
         switch_question::follow(self);
@@ -420,6 +444,40 @@ impl Ui {
                 app.update(move |ui, _| ui.translated(event));
             }
         })
+    }
+
+    fn answers_to_main_thread(app: Option<AppHandle<Self>>) -> AnswerSink {
+        Box::new(move |event| {
+            if let Some(app) = &app {
+                app.update(move |ui, _| ui.answered(event));
+            }
+        })
+    }
+
+    pub(crate) fn answered(&mut self, event: AnswerEvent) {
+        self.answering.hear(event);
+        self.render();
+    }
+
+    fn find_answer(&mut self, sentence: CaptionId) {
+        let now = Instant::now();
+        let captions = self.captioner.view(self.panel.presentation, now).0;
+        let caption = answers::caption(&captions.sentences, sentence);
+        if let (Some(caption), Some(state)) = (caption, &self.state) {
+            self.answering.find(caption, state, now);
+        }
+        self.render();
+    }
+
+    fn press_answer(&mut self, action: AnswerAction) {
+        match self.answering.press(action, Instant::now()) {
+            Some(Outside::Copy(text)) => (self.copy_text)(text.as_str()),
+            Some(Outside::ShowFile { folder, file }) if !(self.show_in_finder)(&folder, &file) => {
+                self.answering.source_is_missing();
+            }
+            _ => {}
+        }
+        self.render();
     }
 
     fn keep_translations(&mut self) {
@@ -493,7 +551,15 @@ impl Ui {
                 let left = due.saturating_duration_since(now);
                 Timer::after(native.main, left, move || run(Command::CaptionsDue))
             });
-            let content = Content::new(captions, state.preferences.captions, panel);
+            let content = Content {
+                answer: self.answering.card(now),
+                ..Content::new(captions, state.preferences.captions, panel)
+            };
+            let next = self.answering.until_next_second(now);
+            native.answer_timer = next.map(|left| {
+                let run = sender(&native.app);
+                Timer::after(native.main, left, move || run(Command::AnswerDue))
+            });
             let message = content.spoken().to_owned();
             if view.render(presentation, content, revision) {
                 self.note.panel_said(message);
@@ -703,7 +769,9 @@ impl Ui {
             }
             Command::OpenLibrary => windows::open(self, tx, WindowId::Library),
             Command::Attention => self.count_down(),
-            Command::LineDue | Command::CaptionsDue => self.render(),
+            Command::LineDue | Command::CaptionsDue | Command::AnswerDue => self.render(),
+            Command::FindAnswer(sentence) => self.find_answer(sentence),
+            Command::Answer(action) => self.press_answer(action),
             Command::ShareDue => {
                 if let Some(native) = &mut self.native {
                     native.share_timer = None;
@@ -855,6 +923,7 @@ impl Ui {
         let _sign_until_the_inputs_close = self.native.take().map(|native| native.status);
         platform::take_windows_off();
         self.app = None;
+        self.answering.release();
         if let Some(core) = &self.core {
             core.quit();
         }

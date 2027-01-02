@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::answers::Answerer;
 use crate::audio::{CaptureInput, Gate, InputEvent, InputProblem, Report};
 use crate::caption::Translate;
 use crate::captions::WholeTranslation;
@@ -42,6 +43,10 @@ pub trait Platform: Send + Sync {
     }
     /// Translates finished lines. `None` when there is no translator.
     fn translator(&self) -> Option<Arc<dyn Translate>> {
+        None
+    }
+    /// Answers questions about a project. `None` when nothing here can.
+    fn answerer(&self) -> Option<Arc<dyn Answerer>> {
         None
     }
     /// The time of day.
@@ -281,6 +286,10 @@ impl Shared {
 
     pub(crate) fn translator(&self) -> Option<Arc<dyn Translate>> {
         self.platform.translator()
+    }
+
+    pub(crate) fn answerer(&self) -> Option<Arc<dyn Answerer>> {
+        self.platform.answerer()
     }
 
     pub(crate) fn state(&self) -> Arc<State> {

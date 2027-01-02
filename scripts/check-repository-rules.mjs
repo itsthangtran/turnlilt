@@ -109,6 +109,14 @@ const SETTINGS_PAGE_MAY = [
 ];
 const SETTINGS_PAGE_SAMPLE = `${SETTINGS_PAGE_ENTRY}\n${SETTINGS_PAGE_MAY.join('\n')}\n}\n`;
 
+const FINDER = 'apps/turnlilt/src/platform/finder.rs';
+const isFinder = (file) => file.replace(/^apps\/turnlilt\/plant-\d+\//, 'apps/turnlilt/src/') === FINDER;
+const FINDER_ENTRY = 'pub fn show_in_finder(folder: &Path, file: &Path) -> bool {';
+const SHOWS_FILE = 'activateFileViewerSelectingURLs';
+// Every way of NSWorkspace to show a file or to open it, which could run it.
+const FILE_OPENS = /\b(?:activateFileViewerSelectingURLs|selectFile_\w+|openFile\w*|openApplicationAtURL\w*|launchApplication\w*|NSWorkspaceOpenConfiguration)\b/g;
+const FINDER_SAMPLE = `${FINDER_ENTRY}\nworkspace.${SHOWS_FILE}(&urls);\n}\n`;
+
 // The panel's test calls AppKit as macOS does.
 const MAY_BE_UNSAFE = /^apps\/(?:turnlilt\/(?:src\/platform(?:\.rs$|\/)|tests\/panel\.rs$)|macos\/capture\/)/;
 
@@ -220,6 +228,35 @@ const RULES = [
       if (!isSettingsPage(file.path)) return;
       for (const m of file.text.matchAll(/\bpub\b[^\n]*|https?:\/\//g)) {
         if (m[0] !== SETTINGS_PAGE_ENTRY) yield { line: lineAt(file.text, m.index), what: m[0] };
+      }
+    },
+  },
+  {
+    // Opening a file of a project could run it.
+    name: 'finder-only-shows',
+    instead: `Turnlilt opens no file. The source of an answer is selected in the Finder, once, in ${FINDER}.`,
+    plants: [
+      ...[`workspace.${SHOWS_FILE}(&urls);`, 'workspace.selectFile_inFileViewerRootedAtPath(a, &b);', 'workspace.openFile(&path);',
+        'workspace.openApplicationAtURL_configuration_completionHandler(&url, &c, None);', 'workspace.launchApplication(&name);',
+        'let how = NSWorkspaceOpenConfiguration::configuration();',
+      ].map((code, i) => ({ path: `apps/turnlilt/src/plant-finder-${i}.rs`, text: `first line\n${code}\n`, line: 2 })),
+      ...[`workspace.${SHOWS_FILE}(&others);`, 'workspace.openFile(&path);', 'pub fn open(path: &Path) {}',
+      ].map((code, i) => ({ path: `apps/turnlilt/plant-${i}/platform/finder.rs`, text: `${FINDER_SAMPLE}${code}\n`, line: FINDER_SAMPLE.split('\n').length })),
+    ],
+    clean: [
+      { path: FINDER, text: FINDER_SAMPLE },
+      { path: 'apps/turnlilt/src/clean-finder.rs', text: 'platform::show_in_finder(&folder, &file);\n' },
+    ],
+    *find(file) {
+      if (!inOurRust(file.path)) return;
+      let isFirst = isFinder(file.path);
+      for (const m of file.text.matchAll(FILE_OPENS)) {
+        if (!(isFirst && m[0] === SHOWS_FILE)) yield { line: lineAt(file.text, m.index), what: m[0] };
+        else isFirst = false;
+      }
+      if (!isFinder(file.path)) return;
+      for (const m of file.text.matchAll(/\bpub\b[^\n]*/g)) {
+        if (m[0] !== FINDER_ENTRY) yield { line: lineAt(file.text, m.index), what: m[0] };
       }
     },
   },

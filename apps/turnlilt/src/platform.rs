@@ -1,7 +1,9 @@
 //! Everything that calls AppKit. The only place in the app where `unsafe` is allowed.
 #![allow(unsafe_code)]
 
+mod clipboard;
 mod displays;
+mod finder;
 mod menu;
 mod observe;
 mod panel;
@@ -29,6 +31,8 @@ use objc2_quartz_core::CATransaction;
 use rune::Color;
 
 use crate::theme::Palette;
+pub use clipboard::copy_text;
+pub use finder::show_in_finder;
 pub use menu::{MenuState, StatusItem};
 pub use observe::Observation;
 pub use panel::LivePanel;

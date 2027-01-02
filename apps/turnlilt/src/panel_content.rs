@@ -2,11 +2,13 @@
 
 use std::fmt;
 
+use turnlilt_core::answers::{AnswerView, SpeakingStyle};
 use turnlilt_core::captions::CaptionView;
 use turnlilt_core::{CaptionStyle, Opacity, TextSize};
 
 use crate::controls::Icon;
 use crate::meeting_text::{Controls, Panel};
+use crate::messages;
 
 /// Until the first line of a meeting.
 pub const LISTENING: &str = "Captions appear here when someone in the call speaks.";
@@ -14,6 +16,70 @@ pub const NO_VIETNAMESE: &str = "Vietnamese isn’t available. Captions go on in
 pub const PREPARES: &str = "Getting Vietnamese ready…";
 /// Under a sentence that shows in English meanwhile.
 pub const WAITS: &str = "Waiting for Vietnamese…";
+
+/// A button in the card of an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerAction {
+    Send,
+    NotNow,
+    Stop,
+    Close,
+    Style(SpeakingStyle),
+    Copy,
+    /// The source with this number.
+    Source(usize),
+}
+
+/// The answers, as the panel shows them.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct AnswerCard {
+    /// Whether the user can ask about a sentence.
+    pub is_possible: bool,
+    pub view: AnswerView,
+    /// How long the search has run.
+    pub seconds: u64,
+    /// The source that the user chose last is not in the project.
+    pub source_missing: bool,
+}
+
+impl AnswerCard {
+    /// What VoiceOver announces when this takes the place of `old`: an answer that is there now, or
+    /// why there is none.
+    pub fn news(&self, old: &Self) -> Option<String> {
+        match (&self.view, &old.view) {
+            (AnswerView::Ready { wording: new, .. }, AnswerView::Ready { wording: old, .. })
+                if new == old =>
+            {
+                None
+            }
+            (
+                AnswerView::Ready {
+                    wording,
+                    facts,
+                    project,
+                    ..
+                },
+                _,
+            ) => {
+                let state = messages::certainty(facts.certainty, project.as_str());
+                Some(format!("{} {state}", wording.english.as_str()))
+            }
+            (
+                AnswerView::Failed {
+                    problem, delivery, ..
+                },
+                old,
+            ) if self.view != *old => {
+                let (why, sent) = (
+                    messages::answer_problem(*problem),
+                    messages::delivery(*delivery),
+                );
+                Some(format!("{why} {sent}"))
+            }
+            _ => None,
+        }
+    }
+}
 
 /// The captions, with what the user must know about the recording.
 #[derive(Clone, PartialEq, Eq)]
@@ -28,6 +94,7 @@ pub struct Content {
     pub controls: Controls,
     /// Whether the microphone records. A static sign, not a level.
     pub microphone: bool,
+    pub answer: AnswerCard,
 }
 
 impl fmt::Debug for Content {
@@ -79,6 +146,7 @@ impl Content {
             style,
             controls: meeting.controls,
             microphone,
+            answer: AnswerCard::default(),
         }
     }
 
@@ -158,6 +226,7 @@ pub fn changed(style: CaptionStyle, change: StyleChange) -> CaptionStyle {
 mod tests {
     use std::sync::Arc;
 
+    use turnlilt_core::answers::{AnswerProblem, Certainty, Delivery, Facts, Wording};
     use turnlilt_core::captions::{Caption, CaptionId, Vietnamese};
     use turnlilt_core::transcript::SegmentId;
 
@@ -249,6 +318,49 @@ mod tests {
             content(unavailable(), saving).captions,
             CaptionView::default()
         );
+    }
+
+    #[test]
+    fn an_answer_is_announced_once() {
+        let ready = |english: &str, next| AnswerCard {
+            view: AnswerView::Ready {
+                sentence: "How many?".into(),
+                project: "Parcel tracker".into(),
+                facts: Arc::new(Facts {
+                    meant: "How many?".into(),
+                    certainty: Certainty::NotFound,
+                    points: Vec::new(),
+                    proofs: Vec::new(),
+                }),
+                wording: Wording {
+                    style: SpeakingStyle::Natural,
+                    english: english.into(),
+                    vietnamese: "Ba.".into(),
+                },
+                next,
+                style_failed: false,
+            },
+            ..AnswerCard::default()
+        };
+        let (none, three) = (AnswerCard::default(), ready("Three.", None));
+        let said = Some("Three. Not found in Parcel tracker".to_owned());
+        assert_eq!(three.news(&none), said);
+        let changes = ready("Three.", Some(SpeakingStyle::Casual));
+        assert_eq!(changes.news(&three), None, "the same words");
+        assert!(ready("Just three.", None).news(&changes).is_some());
+        assert_eq!(none.news(&three), None);
+        let failed = AnswerCard {
+            view: AnswerView::Failed {
+                sentence: "How many?".into(),
+                problem: AnswerProblem::SignedOut,
+                delivery: Delivery::NotSent,
+            },
+            ..AnswerCard::default()
+        };
+        let why =
+            "Claude Code is signed out. Sign in there, then try again. This request wasn’t sent.";
+        assert_eq!(failed.news(&none).as_deref(), Some(why));
+        assert_eq!(failed.news(&failed), None);
     }
 
     #[test]

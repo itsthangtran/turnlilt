@@ -1,31 +1,27 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
-use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
-use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
-};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibilityButtonRole, NSAccessibilityGroupRole, NSAnimationContext,
-    NSAppearanceCustomization, NSBaselineOffsetAttributeName, NSBezelStyle, NSButton,
-    NSCellImagePosition, NSColor, NSControlSize, NSEvent, NSEventPhase, NSFont,
-    NSFontAttributeName, NSFontWeight, NSFontWeightMedium, NSFontWeightRegular,
-    NSForegroundColorAttributeName, NSImageScaling, NSImageView, NSLineBreakMode,
-    NSLineBreakStrategy, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSTextField,
+    NSAccessibilityGroupRole, NSAppearanceCustomization, NSCellImagePosition, NSColor, NSEvent,
+    NSEventPhase, NSImageScaling, NSImageView, NSLineBreakMode, NSResponder, NSTextField,
     NSTrackingArea, NSTrackingAreaOptions, NSView, NSWorkspace,
     NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
-use objc2_foundation::{
-    NSArray, NSAttributedString, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString,
-};
-use objc2_quartz_core::{CAMediaTimingFunction, kCAMediaTimingFunctionEaseOut};
+use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
 
 use turnlilt_core::captions::{Caption, CaptionId, Vietnamese};
 
+use super::asking::{self, Asking, Spot};
+use super::card::{Card, Look};
+use super::parts::{
+    Callback, ClipView, PanelButton, TEXT_FIELD_INSET, cell, fade, font, frame_with_margin, height,
+    hide_cell_from_accessibility, reduces_motion, styled, text_field,
+};
 use crate::app::Command;
 use crate::caption_scroll::{GAP, Scroll, back_title, total};
 use crate::controls::Icon;
@@ -48,136 +44,8 @@ const LEAST_PULL: f64 = 8.0;
 const POINTS_PER_WHEEL_STEP: f64 = 22.0;
 const ICON_ROOM: f64 = 20.0;
 const BUTTON_GAP: f64 = 6.0;
-// Forced by AppKit: a text field insets its text by this much on each side.
-const TEXT_FIELD_INSET: f64 = 2.0;
-
-type Callback = Box<dyn Fn()>;
-
-struct ButtonState {
-    pressed: Callback,
-    focused: Cell<bool>,
-    focus_changed: OnceCell<Callback>,
-}
-
-define_class!(
-    // SAFETY: the overridden methods keep the contracts of NSButton. No Drop implementation.
-    #[unsafe(super(NSButton))]
-    #[thread_kind = MainThreadOnly]
-    #[ivars = ButtonState]
-    #[name = "TurnliltPanelButton"]
-    struct PanelButton;
-
-    impl PanelButton {
-        #[unsafe(method(press:))]
-        fn press(&self, _sender: Option<&AnyObject>) {
-            (self.ivars().pressed)();
-        }
-
-        #[unsafe(method(accessibilityPerformPress))]
-        fn accessibility_press(&self) -> bool {
-            // SAFETY: the button itself is a valid sender.
-            unsafe { self.performClick(None) };
-            true
-        }
-
-        #[unsafe(method(acceptsFirstMouse:))]
-        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
-            true
-        }
-
-        #[unsafe(method(becomeFirstResponder))]
-        fn become_first_responder(&self) -> bool {
-            // SAFETY: the same method of the superclass.
-            let focused = unsafe { msg_send![super(self), becomeFirstResponder] };
-            self.set_focused(focused);
-            focused
-        }
-
-        #[unsafe(method(resignFirstResponder))]
-        fn resign_first_responder(&self) -> bool {
-            self.set_focused(false);
-            // SAFETY: the same method of the superclass.
-            unsafe { msg_send![super(self), resignFirstResponder] }
-        }
-    }
-);
-
-impl PanelButton {
-    fn new(main: MainThreadMarker, title: &str, label: &str, pressed: Callback) -> Retained<Self> {
-        let this = Self::alloc(main).set_ivars(ButtonState {
-            pressed,
-            focused: Cell::new(false),
-            focus_changed: OnceCell::new(),
-        });
-        // SAFETY: the designated initializer of NSView.
-        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
-        this.setTitle(&NSString::from_str(title));
-        this.setBezelStyle(NSBezelStyle::Push);
-        this.setControlSize(NSControlSize::Regular);
-        // Forced by AppKit: the cell of a button cannot take the focus of assistive technology.
-        hide_cell_from_accessibility(&this);
-        // SAFETY: plain setters. The target is the button itself, which AppKit does not retain.
-        unsafe {
-            let () = msg_send![&*this, setAccessibilityElement: true];
-            let () = msg_send![&*this, setAccessibilityRole: NSAccessibilityButtonRole];
-            let () = msg_send![&*this, setAccessibilityLabel: &*NSString::from_str(label)];
-            this.setTarget(Some(&this));
-            this.setAction(Some(sel!(press:)));
-        }
-        this
-    }
-
-    fn show_symbol(&self, name: &str, label: &str) {
-        self.setImage(symbol(name, 12.0).as_deref());
-        let label = NSString::from_str(label);
-        self.setToolTip(Some(&label));
-        // SAFETY: a plain setter.
-        unsafe {
-            let () = msg_send![self, setAccessibilityLabel: &*label];
-        }
-    }
-
-    fn show_title(&self, title: &str) {
-        let title = NSString::from_str(title);
-        self.setTitle(&title);
-        // SAFETY: a plain setter.
-        unsafe {
-            let () = msg_send![self, setAccessibilityLabel: &*title];
-        }
-    }
-
-    fn set_focused(&self, focused: bool) {
-        self.ivars().focused.set(focused);
-        if let Some(changed) = self.ivars().focus_changed.get() {
-            changed();
-        }
-    }
-}
-
-define_class!(
-    // SAFETY: the overridden method keeps the contract of NSView. No Drop implementation.
-    #[unsafe(super(NSView))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "TurnliltClipView"]
-    struct ClipView;
-
-    impl ClipView {
-        #[unsafe(method(isFlipped))]
-        fn is_flipped(&self) -> bool {
-            true
-        }
-    }
-);
-
-impl ClipView {
-    fn new(main: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(main).set_ivars(());
-        // SAFETY: the designated initializer of NSView.
-        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
-        this.setClipsToBounds(true);
-        this
-    }
-}
+const CARD_GAP: f64 = 14.0;
+const LEAST_HISTORY_ROWS: f64 = 4.0;
 
 struct Sentence<'a> {
     main: &'a str,
@@ -224,6 +92,10 @@ pub struct ViewState {
     later: Retained<PanelButton>,
     back: Retained<PanelButton>,
     revision: Rc<Cell<u64>>,
+    asking: Asking,
+    card: Card,
+    card_height: Cell<f64>,
+    laying_out: Cell<bool>,
     icon: Retained<NSImageView>,
     microphone: Retained<NSImageView>,
     context: Retained<NSTextField>,
@@ -300,8 +172,14 @@ define_class!(
         }
 
         #[unsafe(method(mouseEntered:))]
-        fn mouse_entered(&self, _event: &NSEvent) {
+        fn mouse_entered(&self, event: &NSEvent) {
             self.set_hovered(true);
+            self.point(event);
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.point(event);
         }
 
         #[unsafe(method(scrollWheel:))]
@@ -398,6 +276,10 @@ impl PanelView {
             }),
             back: PanelButton::new(main, "", "", here(Self::back_to_now)),
             revision,
+            asking: Asking::new(main, Rc::clone(&run)),
+            card: Card::new(main, Rc::clone(&run), here(Self::lay_out_again)),
+            card_height: Cell::new(0.0),
+            laying_out: Cell::new(false),
             icon: NSImageView::new(main),
             microphone: NSImageView::new(main),
             context,
@@ -464,22 +346,33 @@ impl PanelView {
         for part in live {
             state.stage.addSubview(part);
         }
-        let parts: [&NSView; 4] = [&state.icon, &state.context, &state.microphone, &state.stage];
+        let parts: [&NSView; 7] = [
+            &state.icon,
+            &state.context,
+            &state.microphone,
+            &state.asking.highlight,
+            &state.stage,
+            &state.asking.button,
+            &state.card.view,
+        ];
         for part in parts {
             self.addSubview(part);
         }
         for button in self.buttons() {
             self.addSubview(button);
         }
-        for button in self.buttons() {
+        for button in self.buttons().chain([&state.asking.button]) {
             let changed = self.callback(Self::attention_changed);
             let _ = button.ivars().focus_changed.set(changed);
         }
+        let changed = self.callback(Self::attention_changed);
+        state.card.on_focus(changed.into());
         self.update_controls();
         let options = NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::MouseMoved
             | NSTrackingAreaOptions::ActiveAlways
             | NSTrackingAreaOptions::InVisibleRect;
-        // SAFETY: the view implements both methods of the owner, and removes the area when it goes.
+        // SAFETY: the view implements the methods of the owner, and removes the area when it goes.
         unsafe {
             let area = NSTrackingArea::initWithRect_options_owner_userInfo(
                 NSTrackingArea::alloc(),
@@ -529,14 +422,57 @@ impl PanelView {
 
     /// Whether a button can get the keyboard focus.
     pub fn set_focusable(&self, focusable: bool) {
-        for button in self.buttons() {
+        let state = self.ivars();
+        for button in self.buttons().chain([&state.asking.button]) {
             button.setRefusesFirstResponder(!focusable);
         }
+        state.card.set_focusable(focusable);
     }
 
     fn has_focus(&self) -> bool {
-        let mut buttons = self.buttons();
-        buttons.any(|button| button.ivars().focused.get())
+        let state = self.ivars();
+        let mut buttons = self.buttons().chain([&state.asking.button]);
+        buttons.any(|button| button.ivars().focused.get()) || state.card.has_focus()
+    }
+
+    fn point(&self, event: &NSEvent) {
+        let at = self.convertPoint_fromView(event.locationInWindow(), None);
+        if self.ivars().asking.point(Some(at)) {
+            self.lay_out_again();
+        }
+    }
+
+    fn follow_attention(&self) {
+        let state = self.ivars();
+        if state.laying_out.get() {
+            return;
+        }
+        let asking = &state.asking;
+        let is_drawn = asking.button.alphaValue() > 0.0;
+        let gave_room_back = !self.has_attention() && asking.close();
+        if gave_room_back && self.reads_back() {
+            self.scroll(0.0);
+        } else if gave_room_back || asking.shown().is_some() != is_drawn {
+            self.lay_out_again();
+        }
+    }
+
+    /// The panel leaves the screen, and the pointer with it.
+    pub fn leave(&self) {
+        if self.ivars().asking.close() {
+            self.lay_out_again();
+        }
+        self.back_to_now();
+    }
+
+    fn lay_out_again(&self) {
+        self.replace();
+        self.resized();
+    }
+
+    /// How far down the panel can reach before it has to move up.
+    pub fn set_room_below(&self, room: f64) {
+        self.ivars().asking.room_below.set(room);
     }
 
     fn set_hovered(&self, hovered: bool) {
@@ -546,6 +482,7 @@ impl PanelView {
 
     fn attention_changed(&self) {
         self.update_controls();
+        self.follow_attention();
         if let Some(changed) = self.ivars().attention.get() {
             changed();
         }
@@ -624,7 +561,9 @@ impl PanelView {
             if meeting_is_over {
                 *scroll = None;
             } else if let Some(scroll) = scroll.as_mut() {
-                let old = state.rooms.borrow().get(&scroll.anchor()).map(Room::height);
+                let anchor = scroll.anchor();
+                let old = state.rooms.borrow().get(&anchor).map(Room::height);
+                let old = old.map(|it| it + state.asking.room(anchor));
                 let joined = scroll.follow(&shown.captions.sentences);
                 if let (Some(old), Some(index)) = (old, joined) {
                     scroll.shift(old - self.entry_height(&shown, index));
@@ -643,8 +582,37 @@ impl PanelView {
 
     fn replace(&self) {
         let state = self.ivars();
+        let is_outer = !state.laying_out.replace(true);
+        let card_had_focus = state.card.has_focus();
+        self.lay_out_content();
+        if is_outer {
+            state.laying_out.set(false);
+        }
+        if card_had_focus
+            && !state.card.has_focus()
+            && let Some(window) = self.window()
+        {
+            let next = state.card.first_button();
+            let next = next.or_else(|| {
+                let find = &state.asking.button;
+                (!find.isHidden()).then(|| Retained::clone(find))
+            });
+            let next = next.as_ref().map(|it| &***it as &NSResponder);
+            window.makeFirstResponder(next);
+        }
+    }
+
+    fn lay_out_content(&self) {
+        let state = self.ivars();
         let (shown, palette) = (state.shown.borrow(), state.palette.get());
         let reading = theme::reading(shown.style.size);
+        let look = Look {
+            size: shown.style.size,
+            width: reading.measure(),
+            palette,
+        };
+        let card_height = state.card.show(&shown.answer, look);
+        state.card_height.set(card_height);
         let faint = color(palette.faint(shown.style.opacity));
         state
             .context
@@ -706,6 +674,16 @@ impl PanelView {
         } else {
             self.lay_out_live(&shown, &reading, top, &mut voiceover_order)
         };
+        let card_height = state.card_height.get();
+        let bottom = if card_height > 0.0 {
+            let origin = NSPoint::new(reading.inset, bottom + CARD_GAP);
+            let size = NSSize::new(reading.measure(), card_height);
+            state.card.place(NSRect::new(origin, size));
+            voiceover_order.push(Some(Retained::clone(&state.card.view).into()));
+            bottom + CARD_GAP + card_height
+        } else {
+            bottom
+        };
         state.fitting_height.set(bottom + reading.bottom);
         self.setNeedsLayout(true);
         let children: Vec<Retained<AnyObject>> = voiceover_order.into_iter().flatten().collect();
@@ -737,7 +715,7 @@ impl PanelView {
         state.speaking_clip.setHidden(speaking.is_empty());
         let palette = state.palette.get();
         let width = text_width(reading);
-        let (mut y, mut places) = (0.0, Vec::new());
+        let mut lines: Vec<(&NSView, f64, Option<CaptionId>)> = Vec::new();
         for (field, back) in [(&state.before, 1), (&state.now, 0)] {
             let index = live.end.checked_sub(back + 1);
             let index = index.filter(|index| live.contains(index));
@@ -753,9 +731,7 @@ impl PanelView {
             field.setAttributedStringValue(&styled(text, size, &color(ink)));
             cells.push(cell(field));
             let height = self.room(shown, index, false).0;
-            let view: &NSView = field;
-            places.push((view, y, height));
-            y += height + LIVE_SENTENCE_GAP;
+            lines.push((field, height, Some(captions.sentences[index].id)));
         }
         if !speaking.is_empty() {
             let field = &state.speaking;
@@ -766,21 +742,79 @@ impl PanelView {
             let part = whole.min(MOST_SPOKEN_ROWS * reading.english.line_height);
             let origin = NSPoint::new(0.0, part - whole);
             field.setFrame(NSRect::new(origin, NSSize::new(width, whole)));
-            let view: &NSView = &state.speaking_clip;
-            places.push((view, y, part));
-            y += part + LIVE_SENTENCE_GAP;
+            lines.push((&state.speaking_clip, part, None));
         }
-        if places.is_empty() {
+        let asking = &state.asking;
+        let is_possible = shown.answer.is_possible;
+        if lines.is_empty() {
             state.stage.setHidden(true);
+            asking.place(Vec::new(), is_possible, (top, top), reading, &palette);
+            let card = self.share_room(0.0, 0.0, reading, top, 0.0).1;
+            state.card_height.set(card);
             return top;
         }
-        let whole = y - LIVE_SENTENCE_GAP;
-        let height = whole.min(self.most_room_for_captions(reading, top, 0.0));
-        for (view, y, part) in places {
-            let origin = NSPoint::new(0.0, y + height - whole);
-            view.setFrame(NSRect::new(origin, NSSize::new(width, part)));
+        let heights = |lines: &[(&NSView, f64, Option<CaptionId>)]| {
+            let heights = lines
+                .iter()
+                .map(|(_, height, id)| height + id.map_or(0.0, |id| asking.room(id)));
+            heights.sum::<f64>() + LIVE_SENTENCE_GAP * lines.len().saturating_sub(1) as f64
+        };
+        let newest = lines.len() - if speaking.is_empty() { 1 } else { 2 }.min(lines.len());
+        if let Some(wanted) = asking.shown().filter(|_| is_possible)
+            && lines.iter().any(|it| it.2 == Some(wanted))
+            && asking.room(wanted) == 0.0
+        {
+            let whole = heights(&lines) + asking::ROOM;
+            let least = heights(&lines[newest..]) + asking::ROOM;
+            let (height, card) = self.share_room(whole, least, reading, top, 0.0);
+            let card = if card > 0.0 { CARD_GAP + card } else { 0.0 };
+            let bottom = top + CAPTION_GAP + height + card + reading.bottom;
+            if height >= whole && bottom <= asking.room_below.get() {
+                asking.open(wanted);
+            }
         }
-        self.set_stage(reading, top, height)
+        let (whole, least) = (heights(&lines), heights(&lines[newest..]));
+        let (height, card) = self.share_room(whole, least, reading, top, 0.0);
+        state.card_height.set(card);
+        let (mut y, mut spots) = (height - whole, Vec::new());
+        let start = top + CAPTION_GAP;
+        for (view, part, id) in lines {
+            let origin = NSPoint::new(0.0, y);
+            view.setFrame(NSRect::new(origin, NSSize::new(width, part)));
+            if let Some(id) = id {
+                spots.push(Spot {
+                    id,
+                    top: start + y,
+                    bottom: start + y + part,
+                });
+                y += asking.room(id);
+            }
+            y += part + LIVE_SENTENCE_GAP;
+        }
+        let bottom = self.set_stage(reading, top, height);
+        if asking.place(spots, is_possible, (start, bottom), reading, &palette) {
+            cells.push(Some(Retained::clone(&asking.button).into()));
+        }
+        bottom
+    }
+
+    fn share_room(
+        &self,
+        whole: f64,
+        least: f64,
+        reading: &Reading,
+        top: f64,
+        line: f64,
+    ) -> (f64, f64) {
+        let most = self.most_room_for_captions(reading, top, line);
+        let card = self.ivars().card_height.get();
+        if card == 0.0 {
+            return (whole.min(most), 0.0);
+        }
+        let most = most - CARD_GAP;
+        let least = least.min(whole).min((most / 2.0).round());
+        let card = card.min(most - least);
+        (whole.min(most - card), card)
     }
 
     fn lay_out_history(
@@ -799,8 +833,11 @@ impl PanelView {
         let sentences = &shown.captions.sentences;
         let down = top - state.history_top.replace(top);
         state.history_height.set(state.history_height.get() - down);
-        let (count, room) = (sentences.len(), state.history_height.get().max(0.0));
+        let count = sentences.len();
+        let (room, card) = self.share_history(reading, top);
+        state.card_height.set(card);
         let mut heights = |index| self.entry_height(shown, index);
+        let (asking, is_possible) = (&state.asking, shown.answer.is_possible);
         let (rows, unseen) = {
             let mut scroll = state.scroll.borrow_mut();
             let Some(scroll) = scroll.as_mut() else {
@@ -809,11 +846,29 @@ impl PanelView {
             if down != 0.0 {
                 scroll.move_edge(sentences, down, &mut heights);
             }
-            (
-                scroll.rows(sentences, room, &mut heights),
-                scroll.unseen(count),
-            )
+            let mut rows = scroll.rows(sentences, room, &mut heights);
+            if let Some(wanted) = asking.shown().filter(|_| is_possible)
+                && asking.room(wanted) == 0.0
+                && let Some((index, y)) = rows.iter().find(|it| sentences[it.0].id == wanted)
+                && y + heights(*index) + asking::ROOM <= room + GAP
+            {
+                asking.open(wanted);
+                rows = scroll.rows(sentences, room, &mut heights);
+            }
+            (rows, scroll.unseen(count))
         };
+        let start = top + CAPTION_GAP;
+        let spots = rows.iter().map(|&(index, y)| {
+            let id = sentences[index].id;
+            let text = self.entry_height(shown, index) - asking.room(id) - GAP;
+            Spot {
+                id,
+                top: start + y,
+                bottom: start + y + text,
+            }
+        });
+        let spots = spots.filter(|it| it.bottom > start && it.top < start + room);
+        let spots: Vec<_> = spots.collect();
         let mut history_pairs = state.history_pairs.borrow_mut();
         while history_pairs.len() < rows.len() {
             let pair = [(); 2].map(|()| text_field(self.mtm()));
@@ -847,6 +902,9 @@ impl PanelView {
             }
         }
         let bottom = self.set_stage(reading, top, room);
+        if asking.place(spots, is_possible, (start, bottom), reading, &palette) {
+            cells.push(Some(Retained::clone(&asking.button).into()));
+        }
         state.back.show_title(&back_title(unseen));
         let size = state.back.intrinsicContentSize();
         let origin = NSPoint::new(reading.inset, bottom + (BACK_BUTTON_LINE - size.height));
@@ -854,6 +912,12 @@ impl PanelView {
         state.back.setFrame(frame_with_margin(&state.back, visible));
         cells.push(Some(Retained::clone(&state.back).into()));
         bottom + BACK_BUTTON_LINE
+    }
+
+    fn share_history(&self, reading: &Reading, top: f64) -> (f64, f64) {
+        let whole = self.ivars().history_height.get().max(0.0);
+        let least = LEAST_HISTORY_ROWS * reading.vietnamese.line_height;
+        self.share_room(whole, least, reading, top, BACK_BUTTON_LINE)
     }
 
     fn set_stage(&self, reading: &Reading, top: f64, height: f64) -> f64 {
@@ -945,7 +1009,8 @@ impl PanelView {
 
     fn entry_height(&self, shown: &Content, index: usize) -> f64 {
         let (main, small) = self.room(shown, index, true);
-        entry_height(main, small)
+        let sentence = shown.captions.sentences[index].id;
+        entry_height(main, small) + self.ivars().asking.room(sentence)
     }
 
     /// Whether the user has scrolled up. The meeting goes on, but nothing on the screen moves.
@@ -973,6 +1038,8 @@ impl PanelView {
             let room = total(sentences.len(), most, &mut heights);
             state.history_height.set(room);
             state.history_top.set(top);
+            state.card_height.set(state.card.natural_height());
+            let room = self.share_history(&reading, top).0;
             let mut scroll = state.scroll.borrow_mut();
             if is_new {
                 *scroll = Scroll::at_end(sentences, room, &mut heights);
@@ -984,6 +1051,9 @@ impl PanelView {
             return self.back_to_now();
         }
         self.replace();
+        if state.asking.point_again() {
+            self.replace();
+        }
         self.resized();
     }
 
@@ -1148,98 +1218,4 @@ impl PanelView {
 
 fn text_width(reading: &Reading) -> f64 {
     reading.measure() + 2.0 * TEXT_FIELD_INSET
-}
-
-// Forced by AppKit: the size of a button leaves out the margin that its frame has.
-fn frame_with_margin(button: &PanelButton, visible: NSRect) -> NSRect {
-    // SAFETY: a plain getter of NSView.
-    unsafe { msg_send![button, frameForAlignmentRect: visible] }
-}
-
-fn text_field(main: MainThreadMarker) -> Retained<NSTextField> {
-    let field = NSTextField::wrappingLabelWithString(&NSString::new(), main);
-    field.setSelectable(false);
-    field
-}
-
-fn styled(text: &str, size: TypeSize, ink: &NSColor) -> Retained<NSAttributedString> {
-    let paragraph = NSMutableParagraphStyle::new();
-    paragraph.setMinimumLineHeight(size.line_height);
-    paragraph.setMaximumLineHeight(size.line_height);
-    paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-    paragraph.setLineBreakStrategy(NSLineBreakStrategy::PushOut);
-    let font = font(size);
-    // Forced by AppKit: it puts the extra line height above the text, and the design centers it.
-    let extra = size.line_height - (font.ascender() - font.descender() + font.leading());
-    let offset = NSNumber::new_f64((extra / 2.0).max(0.0));
-    // SAFETY: the types that AppKit documents for these attributes.
-    unsafe {
-        let attributes = NSDictionary::from_slices::<NSString>(
-            &[
-                NSFontAttributeName,
-                NSForegroundColorAttributeName,
-                NSParagraphStyleAttributeName,
-                NSBaselineOffsetAttributeName,
-            ],
-            &[
-                &font as &AnyObject,
-                ink as &AnyObject,
-                &paragraph as &AnyObject,
-                &offset as &AnyObject,
-            ],
-        );
-        NSAttributedString::new_with_attributes(&NSString::from_str(text), &attributes)
-    }
-}
-
-fn height(field: &NSTextField, width: f64) -> f64 {
-    let bounds = NSRect::new(NSPoint::ZERO, NSSize::new(width, f64::MAX));
-    let size = field.cell().map(|cell| cell.cellSizeForBounds(bounds));
-    size.map_or(0.0, |size| size.height.ceil())
-}
-
-fn font(size: TypeSize) -> Retained<NSFont> {
-    // SAFETY: constants of AppKit.
-    let weight: NSFontWeight = unsafe {
-        if size.medium {
-            NSFontWeightMedium
-        } else {
-            NSFontWeightRegular
-        }
-    };
-    NSFont::systemFontOfSize_weight(size.size, weight)
-}
-
-fn cell(field: &NSTextField) -> Option<Retained<AnyObject>> {
-    field.cell().map(Into::into)
-}
-
-fn hide_cell_from_accessibility(control: &objc2_app_kit::NSControl) {
-    if let Some(cell) = control.cell() {
-        // SAFETY: a plain setter.
-        unsafe {
-            let () = msg_send![&*cell, setAccessibilityElement: false];
-        }
-    }
-}
-
-fn reduces_motion() -> bool {
-    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
-}
-
-fn fade(view: &NSView, alpha: f64, seconds: f64) {
-    let changes = |context: NonNull<NSAnimationContext>| {
-        // SAFETY: AppKit passes a live context.
-        let context = unsafe { context.as_ref() };
-        context.setDuration(seconds);
-        // SAFETY: a constant of QuartzCore, and AppKit's proxy for the same view.
-        unsafe {
-            let ease_out = CAMediaTimingFunction::functionWithName(kCAMediaTimingFunctionEaseOut);
-            context.setTimingFunction(Some(&ease_out));
-            let animator: Retained<NSView> = msg_send![view, animator];
-            animator.setAlphaValue(alpha);
-        }
-    };
-    let changes = block2::StackBlock::new(changes);
-    NSAnimationContext::runAnimationGroup_completionHandler(&changes, None);
 }

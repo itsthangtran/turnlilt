@@ -1,0 +1,11 @@
+--- a/apps/turnlilt/src/answers.rs
++++ b/apps/turnlilt/src/answers.rs
+@@ -95,7 +95,7 @@
+             }
+             AnswerAction::Copy => {
+                 if let AnswerView::Ready { wording, .. } = self.answers.view() {
+-                    return Some(Outside::Copy(wording.english.clone()));
++                    return Some(Outside::Copy(wording.vietnamese.clone()));
+                 }
+             }
+             AnswerAction::Source(index) => {

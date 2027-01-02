@@ -299,6 +299,12 @@ impl Core {
         self.shared().translator()
     }
 
+    /// Answers questions about a project. `None` when this platform has nothing for it. Only
+    /// [`answers::Answers`] says when it may be asked.
+    pub fn answerer(&self) -> Option<Arc<dyn answers::Answerer>> {
+        self.shared().answerer()
+    }
+
     /// Persists an explicit shortcut, or turns it off. On failure the stored state is unchanged.
     pub fn set_hide_shortcut(&self, shortcut: Option<Shortcut>) -> Result<Preferences, CoreError> {
         self.write(|store| {
