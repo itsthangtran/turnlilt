@@ -19,7 +19,7 @@ This file has the direction and its reasons. The state is on GitHub: the owner a
 
 | Part | Built | Open |
 | --- | --- | --- |
-| Understand the call | Recording of both sides, English captions, Vietnamese for each sentence, scroll back, size, opacity, Hide, also by itself when the screen is shared | Vietnamese that waits while the speaker goes on without a clause or a full stop ([#93](https://github.com/itsthangtran/turnlilt/issues/93)), sentences cut by a pause (no repair known, tried in [#52](https://github.com/itsthangtran/turnlilt/issues/52)), always reading English instead of detecting the language |
+| Understand the call | Recording of both sides, English captions, Vietnamese for each sentence, scroll back, size, opacity, Hide, also by itself when the screen is shared | Vietnamese that waits while the speaker goes on without a clause or a full stop ([#93](https://github.com/itsthangtran/turnlilt/issues/93)), sentences cut by a pause (no repair known, tried in [#52](https://github.com/itsthangtran/turnlilt/issues/52)) |
 | Say what you mean | Nothing in the app | Everything. [Answers from a project](../../docs/decisions/README.md#adr-015-english-meetings-and-answers-from-a-project-on-request) had a trial outside the app. A [trial](../reports/261227-2348-research-live-help-directions.md#test-on-this-mac) of typed thoughts narrowly missed its bar. |
 | Keep hold of the meeting | Notes in both languages, Library, folders, search that opens the line, Copy and Export | Questions about a meeting. The summary is [dropped](../../docs/deferred.md#dropped). |
 
@@ -47,7 +47,6 @@ These limits are not met and stay recorded. The first two come from made-up spee
 
 - **Before step 5** the owner tries 5 to 10 real thoughts with the script that exists. The pass mark is fixed before that. If it fails, the input is not built. The next candidate is answers prepared before the call.
 - **Step 6** waits for no call by the owner. A recorded meeting can be repeated and measured, a call cannot. What only a call can show stays unverified.
-- **Reading everything as English** is measured and small. It waits for the owner's approval, like step 4.
 - **The summary of step 2 is dropped,** together with its step to build it ([#90](https://github.com/itsthangtran/turnlilt/issues/90)) and the choice of a language ([#91](https://github.com/itsthangtran/turnlilt/issues/91)).
 
 What comes after these steps is in [deferred](../../docs/deferred.md), without an order.
