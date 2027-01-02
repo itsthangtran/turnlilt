@@ -1,5 +1,6 @@
 //! Words for errors and shortcuts. The same error always gets the same words.
 
+use turnlilt_core::answers::{AnswerProblem, Certainty, Delivery};
 use turnlilt_core::{CoreError, Shortcut};
 
 pub const UNEXPECTED: &str = "Turnlilt couldn’t complete this request.";
@@ -14,6 +15,39 @@ pub const PROJECTS_NOT_SAVED: &str = "Couldn’t change the projects. Try again.
 pub const HIDDEN_FOR_SHARING: &str = "Captions are hidden while your screen is shared or recorded.";
 pub const SHARING_UNKNOWN: &str =
     "This version of macOS doesn’t say when the screen is shared. Hide the captions yourself.";
+
+pub const STYLE_NOT_CHANGED: &str = "Couldn’t say it in that style. Try again.";
+pub const SOURCE_MISSING: &str = "This file isn’t in the project folder anymore.";
+
+/// Why there is no answer.
+pub const fn answer_problem(problem: AnswerProblem) -> &'static str {
+    match problem {
+        AnswerProblem::NotInstalled => "Claude Code isn’t installed on this Mac.",
+        AnswerProblem::SignedOut => "Claude Code is signed out. Sign in there, then try again.",
+        AnswerProblem::ProjectUnreadable => {
+            "The folder of this project is gone, or Git doesn’t track it."
+        }
+        AnswerProblem::TookTooLong => "Claude took too long to answer.",
+        AnswerProblem::NotWorking => "Claude Code couldn’t give an answer.",
+    }
+}
+
+/// Never says more than is known about what left the Mac.
+pub const fn delivery(delivery: Delivery) -> &'static str {
+    match delivery {
+        Delivery::NotSent => "This request wasn’t sent.",
+        Delivery::MaySent => "Stopped waiting. Your request may have been sent to Claude.",
+    }
+}
+
+/// What plain code could check about an answer.
+pub fn certainty(certainty: Certainty, project: &str) -> String {
+    match certainty {
+        Certainty::FoundInCode => "Found in the code".to_owned(),
+        Certainty::NotCertain => "Not certain. It may exist somewhere else.".to_owned(),
+        Certainty::NotFound => format!("Not found in {project}"),
+    }
+}
 
 /// Why the profile could not be opened or read.
 pub fn profile_problem(error: &CoreError) -> &'static str {

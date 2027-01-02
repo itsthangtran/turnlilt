@@ -2,6 +2,7 @@
 //! the user and macOS do. The core decides what is stored and what may be on the screen.
 
 pub mod announce;
+pub mod answers;
 pub mod app;
 pub mod caption_scroll;
 pub mod captioner;
@@ -23,6 +24,7 @@ pub mod panel_content;
 pub mod platform;
 pub mod question;
 pub mod sample;
+pub mod sample_answers;
 pub mod sample_speech;
 pub mod sample_translation;
 pub mod saver;

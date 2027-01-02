@@ -171,6 +171,24 @@ async function plantedStore(t, sql) {
   return profile;
 }
 
+const [FIND, COPY, CONSENT] = ['Find Answer', 'Copy Answer', 'Send this to Claude?'];
+const ANSWER = 'We try twice more, so three times in total. That’s only for timeouts. Any other error isn’t retried.';
+const ANSWER_CASUAL = 'Two more tries, so three in all, and only for timeouts. Anything else, we don’t retry.';
+const ANSWER_MEANING = 'Mình thử thêm hai lần, tổng cộng ba lần. Chỉ áp dụng khi bị timeout. Lỗi khác thì không thử lại.';
+const says = (state, text) => state?.panel?.texts?.includes(text) === true;
+const has = (state, name) => state?.panel?.buttons?.includes(name) === true;
+/** No state looks for an answer or has one. */
+const asksNothing = ({ samples }) => samples.every(({ state }) => !has(state, 'Stop Looking') && !has(state, COPY));
+
+/** A profile whose answers use a made-up project with one of the two files that the sample names. */
+async function profileWithProject(t) {
+  const folder = t.profile('parcel-tracker');
+  t.makeDir(`${folder}/src`);
+  t.writeFile(`${folder}/src/notify.ts`, 'made up\n');
+  return plantedStore(t, `INSERT INTO projects (id, name, folder, style) VALUES (1, 'Parcel tracker', '${folder}', 'natural');
+    UPDATE preferences SET chosen_project = 1;`);
+}
+
 /** A profile with one meeting, whose first sentence has its Vietnamese. */
 async function storedMeeting(t) {
   const profile = t.profile('profile');
@@ -971,6 +989,66 @@ export const JOURNEYS = {
     },
   },
 
+  'answer-consent': {
+    summary: 'Find Answer says what would go to Claude and asks nothing before Send, and a new meeting asks again.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(await profileWithProject(t), { sample: true });
+      const seen = await t.act(app, waitForButton(FIND), button(FIND), picture('consent'), button('Show text'), picture('consent-text'),
+        button('Not Now'), watchFor(3), button(FIND), button('Send'), waitForButton(COPY), button('Close'), button(FIND), button('Stop Looking'),
+        menu(SWITCH_NOW), waitForButton(FIND), button(FIND));
+      const [offered, asked, , text, , refused, , , , answered, , again, stopped, , , next] = seen.after;
+      t.check('offers-only', !says(offered, CONSENT), 'nothing is asked before the click');
+      t.check('asks-first', says(asked, CONSENT) && asksNothing(seen.actions[1]), 'the first click only says what would be sent');
+      t.check('shows-the-text', has(text, 'Hide text') && text.panel.texts.includes('Others') && text.panel.texts.filter((it) => it === CAPTIONS[0][0]).length >= 1,
+        'the user can read the sentence and the talk that would go');
+      t.check('not-now', !says(refused, CONSENT) && seen.actions.slice(5, 7).every(asksNothing), 'Not Now closes the card, and nothing is asked afterwards');
+      t.check('answers-after-send', has(answered, COPY), 'the answer comes after Send');
+      t.check('asked-once', !says(again, CONSENT) && has(again, 'Stop Looking'), 'the same meeting does not ask again');
+      t.check('stops', says(stopped, 'Stopped waiting. Your request may have been sent to Claude.'), 'Stop says what is known about the sending');
+      t.check('new-meeting-asks', says(next, CONSENT) && asksNothing(seen.actions.at(-1)), 'another meeting asks again');
+      checkInactive(t, seen);
+      await t.quit(app);
+    },
+  },
+
+  'answer-card': {
+    summary: 'An answer names its sources, changes its style, copies the English only, and closes.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(await profileWithProject(t), { sample: true });
+      // The made-up project has no src/config.ts, so this source opens no window of the Finder.
+      const seen = await t.act(app, waitForButton(FIND), button(FIND), button('Send'), waitForButton(COPY), picture('answer'), { do: 'copies', title: COPY },
+        button('config.ts, line 2'), button('Casual'), waitForText(ANSWER_CASUAL), picture('casual'), button('Close'));
+      const [, , , answer, , , source, , casual, , closed] = seen.after;
+      t.check('answer', [ANSWER, ANSWER_MEANING, 'Found in the code'].every((text) => says(answer, text)), 'the card has the English, its meaning and what was checked');
+      t.check('sources', ['notify.ts, line 5', 'config.ts, line 2'].every((name) => has(answer, name)), 'each source is a button with its file and line');
+      t.check('copies-english', seen.actions[5].copied === ANSWER, 'Copy takes the English and nothing else');
+      t.check('missing-source', says(source, 'This file isn’t in the project folder anymore.'), 'a source that is gone is told, and nothing opens');
+      t.check('style', seen.actions[8].settled && says(casual, ANSWER_CASUAL) && !says(casual, ANSWER), 'another style takes the place of the first one');
+      t.check('closes', Boolean(closed.panel) && !has(closed, COPY), 'Close takes the card away and leaves the captions');
+      checkInactive(t, seen);
+      await t.quit(app);
+    },
+  },
+
+  'answer-hidden-while-sharing': {
+    summary: 'The card leaves with the panel while the screen is shared, also when the answer comes then, and shows nowhere else.',
+    unlocked: true,
+    async run(t) {
+      const app = t.launch(await profileWithProject(t), { sample: true });
+      const seen = await t.act(app, waitForButton(FIND), button(FIND), button('Send'), menu('Start Sharing'), watchFor(6), menu('End Sharing'),
+        waitForButton(COPY), picture('back'));
+      const shared = seen.actions.slice(3, 5);
+      t.check('looked-before', has(seen.after[2], 'Stop Looking'), 'the search runs when the sharing begins');
+      t.check('stays-away', hiddenOnceGone({ samples: shared.flatMap(({ samples }) => samples) }) && !seen.after[4].panel, 'the panel stays away, also when the answer comes');
+      const menus = shared.flatMap(({ samples }) => samples).flatMap(({ state }) => titles(state.menu));
+      t.check('not-in-the-menu', !menus.some((title) => [ANSWER, ANSWER_MEANING, 'Parcel tracker'].some((text) => title.includes(text))), 'the menu names neither the answer nor the project');
+      t.check('comes-back', says(seen.now, ANSWER), 'the answer is there after the sharing');
+      await t.quit(app);
+    },
+  },
+
   focus: {
     summary: 'A fullscreen call keeps the keyboard while Turnlilt starts and its panel changes, moves, hides, shows and stops.',
     core: true,
@@ -1037,4 +1115,7 @@ export const FAULTS = {
   'backup-keeps-words': { journey: 'library-delete', check: 'in-no-file' },
   'panel-takes-keyboard': { journey: 'focus', check: 'no-resign-key' },
   'helper-outlives-quit': { journey: 'quit-during-load', check: 'none-after-quit' },
+  'asks-without-consent': { journey: 'answer-consent', check: 'asks-first' },
+  'copies-the-meaning': { journey: 'answer-card', check: 'copies-english' },
+  'answer-shows-while-shared': { journey: 'answer-hidden-while-sharing', check: 'stays-away' },
 };

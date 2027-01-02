@@ -671,3 +671,35 @@ fn a_shared_screen_hides_the_panel_from_the_first_moment_until_the_user_says_yes
         "an old share does not hide the next meeting"
     );
 }
+
+#[derive(Default)]
+struct Forgets(AtomicU64);
+
+impl turnlilt_core::answers::Answerer for Forgets {
+    fn listen(&self, _: AnswerSink) {}
+    fn ask(&self, _: turnlilt_core::answers::Question) {}
+    fn reword(&self, _: turnlilt_core::answers::Rewording) {}
+    fn stop(&self) {}
+
+    fn forget(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn quit_forgets_the_project_of_the_answers() {
+    let (profile, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let core = recording_core(profile.path());
+    core.add_project(project.path()).unwrap();
+    let answerer = Arc::new(Forgets::default());
+    let forgotten = || answerer.0.load(Ordering::Relaxed);
+    let mut app = app(core);
+    app.update(|ui, tx| {
+        ui.answering = Answering::new(Some(Arc::clone(&answerer) as _));
+        ui.refresh(tx);
+        assert!(ui.answering.card(Instant::now()).is_possible);
+    });
+    let before = forgotten();
+    assert_eq!(app.request_quit(QuitReason::User), QuitResponse::Quit);
+    assert_eq!(forgotten(), before + 1);
+}

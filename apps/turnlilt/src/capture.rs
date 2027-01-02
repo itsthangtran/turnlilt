@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use turnlilt_caption::CaptionWorker;
 use turnlilt_capture_macos::{Report, Script};
+use turnlilt_core::answers::Answerer;
 use turnlilt_core::audio::{CaptureInput, InputEvent, InputProblem};
 use turnlilt_core::caption::Translate;
 use turnlilt_core::session::Source;
@@ -17,6 +18,7 @@ use turnlilt_speech::{EngineProcess, SpeechWorker};
 
 use crate::launch::{LaunchOptions, Sound};
 use crate::sample::Outages;
+use crate::sample_answers::SampleAnswerer;
 use crate::sample_speech::SampleSpeech;
 use crate::sample_translation::SampleTranslator;
 
@@ -156,6 +158,10 @@ impl Platform for MadeUp {
     fn translator(&self) -> Option<Arc<dyn Translate>> {
         let outage = self.outages.translation.clone();
         Some(Arc::new(SampleTranslator::new(outage)))
+    }
+
+    fn answerer(&self) -> Option<Arc<dyn Answerer>> {
+        Some(Arc::new(SampleAnswerer::default()))
     }
 }
 

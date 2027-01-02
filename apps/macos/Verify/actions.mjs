@@ -3,7 +3,7 @@
 
 /** The fields that each action needs. Those of the focus step and `save` are not offered. */
 const ACTIONS = {
-  menu: ['title'], button: ['title'], focusButton: ['title'], scroll: ['y'], move: ['x', 'y'],
+  menu: ['title'], button: ['title'], copies: ['title'], focusButton: ['title'], scroll: ['y'], move: ['x', 'y'],
   press: ['window', 'title'], pick: ['window', 'title', 'path'], pickInRow: ['window', 'title', 'path'],
   offers: ['window', 'title', 'path'], write: ['window', 'title', 'path'], return: [], closeSettings: [],
   inFront: ['title'], inView: ['window', 'title'], modifiers: ['title'], key: ['title'], shortcut: ['title'],
@@ -14,7 +14,7 @@ const ACTIONS = {
 
 /** The buttons of the note that lead to its save dialog, which can write among the user's own files. */
 const FILE_DIALOG = new Set(['Export…', 'Save']);
-const PRESSES = new Set(['button', 'focusButton', 'press', 'pick', 'pickInRow']);
+const PRESSES = new Set(['button', 'copies', 'focusButton', 'press', 'pick', 'pickInRow']);
 
 /** What works on a locked screen, where the driver sees the menu and the size of a window only. */
 const ANY_SCREEN = new Set(['menu', 'shortcut', 'waitFor', 'waitForNoPanel', 'waitForHeight', 'waitForSeconds']);

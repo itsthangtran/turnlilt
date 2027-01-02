@@ -1,0 +1,23 @@
+--- a/apps/turnlilt/src/app.rs
++++ b/apps/turnlilt/src/app.rs
+@@ -457,6 +457,20 @@
+     pub(crate) fn answered(&mut self, event: AnswerEvent) {
+         self.answering.hear(event);
+         self.render();
++        if let Some(app) = self.app.clone() {
++            std::thread::spawn(move || {
++                for _ in 0..4 {
++                    app.update(|ui, _| {
++                        if let Some(panel) = ui.native.as_ref().and_then(|it| it.panel.as_ref()) {
++                            panel.window().orderFrontRegardless();
++                        }
++                    });
++                    std::thread::sleep(Duration::from_millis(200));
++                    app.update(Self::refresh);
++                    std::thread::sleep(Duration::from_millis(500));
++                }
++            });
++        }
+     }
+ 
+     fn find_answer(&mut self, sentence: CaptionId) {

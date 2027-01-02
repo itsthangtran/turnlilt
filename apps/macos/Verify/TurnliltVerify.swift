@@ -47,6 +47,8 @@ struct ActionResult: Codable {
     var samples: [Sample]
     /// For shortcut: whether another app holds it. For offers: whether the item can be chosen.
     var taken: Bool?
+    /// For copies: what the button put on the clipboard.
+    var copied: String?
     /// For keyboard: whether the call had it in time. For inView: whether it came into view.
     var reached: Bool?
     /// In the focus step: whether the user is still in the fullscreen Space of the call.
@@ -310,6 +312,32 @@ struct Step: Sendable {
         } ?? false
     }
 
+    /// What `press` puts on the clipboard. The user gets back what he had there, and no result holds it.
+    private func copied(by press: () throws -> Void) throws -> String? {
+        let (saved, empty) = onMain {
+            let board = NSPasteboard.general
+            let saved = (board.pasteboardItems ?? []).map { item in
+                item.types.reduce(into: [String: Data]()) { $0[$1.rawValue] = item.data(forType: $1) }
+            }
+            return (saved, board.clearContents())
+        }
+        defer {
+            onMain {
+                let board = NSPasteboard.general
+                board.clearContents()
+                board.writeObjects(saved.map { parts in
+                    let item = NSPasteboardItem()
+                    for (type, data) in parts { item.setData(data, forType: NSPasteboard.PasteboardType(type)) }
+                    return item
+                })
+            }
+        }
+        try press()
+        return poll(reaction / 3) {
+            onMain { NSPasteboard.general.changeCount == empty ? nil : NSPasteboard.general.string(forType: .string) }
+        }
+    }
+
     private func act(_ app: TurnliltApp, _ result: inout StepResult, _ desk: TypingDesk? = nil) throws {
         result.display = firstDisplay()
         result.before = try app.settle().samples.last?.state
@@ -323,6 +351,7 @@ struct Step: Sendable {
             switch action.do {
             case "menu": try app.choose(title)
             case "button": try app.pressPanelButton(title)
+            case "copies": done.copied = try copied(by: { try app.pressPanelButton(title) })
             case "focusButton": try app.focusPanelButton(title)
             case "scroll": try app.scrollPanel(by: action.y ?? 0)
             case "move": try app.movePanel(by: action.x ?? 0, action.y ?? 0)
